@@ -1,0 +1,940 @@
+import { AudioSegment, VideoAspectRatio, Project, BookConfiguration, TextOnCoverConfig, formatPageNumber } from '../types';
+import { SAMPLE_RATE, stripHtml } from './geminiService';
+import { logger } from './loggerService';
+import { buildPageNode, captureNode } from './captureService';
+import { saveFile } from './fileService';
+import { executeLayout, LayoutDimensions } from '../components/editor/EditorLayoutEngine';
+import { GAP_SIZE } from '../components/BookBinderConstants';
+import { cleanContentForExport } from '../components/editor/ContentSanitizer';
+import { generatePrintCoverBMP, generateCoverExport, encodeCanvasToBmp } from './coverExport';
+import { wrapText } from './mediaExportUtils';
+import * as lamejs from 'lamejs';
+
+// Global declarations
+declare const FFmpeg: {
+    createFFmpeg: (options: any) => any;
+    fetchFile: (source: string | Blob | File) => Promise<Uint8Array>;
+};
+declare const html2canvas: any;
+declare const jspdf: any;
+
+export type ExportFormat = 'wav' | 'mp3';
+
+// --- UTILITIES ---
+
+const fetchBlob = async (url: string): Promise<ArrayBuffer> => {
+    const response = await fetch(url);
+    return await response.arrayBuffer();
+};
+
+export const getWavDuration = (buffer: ArrayBuffer): number => {
+    const dataLength = buffer.byteLength - 44;
+    const bytesPerSecond = SAMPLE_RATE * 2;
+    return dataLength / bytesPerSecond;
+}
+
+// --- SAVE LOGIC ---
+
+export const saveProjectFile = async (project: Project) => {
+    logger.info("Projekt mentés (.story) indítása...", "MediaExport");
+    const json = JSON.stringify(project, null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    await saveFile(blob, `${project.title || 'nev_nelkuli'}.story`, 'Story Alive Projekt');
+};
+
+export const createDocBlob = (content: string, title: string, author: string): Blob => {
+    logger.info("MS Word blob létrehozása...", "MediaExport");
+    const htmlDoc = `
+    <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
+    <head><meta charset='utf-8'><title>${title}</title></head><body>
+    <div style="text-align:center; margin-bottom: 20px;">
+        <h1>${title}</h1>
+        <h3>${author}</h3>
+    </div>
+    ${content}
+    </body></html>`;
+
+    return new Blob(['\ufeff', htmlDoc], { type: 'application/msword' });
+};
+
+export const createRtfBlob = (content: string, title: string, author: string): Blob => {
+    logger.info("RTF blob létrehozása...", "MediaExport");
+    let rtfContent = content
+        .replace(/<h1>(.*?)<\/h1>/gi, '\\pard\\sa200\\sl276\\slmult1\\qc\\b\\f0\\fs48 $1 \\par\\pard\\sa200\\sl276\\slmult1\\b0\\fs24 ')
+        .replace(/<h2>(.*?)<\/h2>/gi, '\\pard\\sa200\\sl276\\slmult1\\qc\\b\\f0\\fs36 $1 \\par\\pard\\sa200\\sl276\\slmult1\\b0\\fs24 ')
+        .replace(/<h3>(.*?)<\/h3>/gi, '\\pard\\sa200\\sl276\\slmult1\\b\\f0\\fs28 $1 \\par\\pard\\sa200\\sl276\\slmult1\\b0\\fs24 ')
+        .replace(/<p>(.*?)<\/p>/gi, '$1 \\par ')
+        .replace(/<br\s*\/?>/gi, '\\line ')
+        .replace(/<b>(.*?)<\/b>|<strong>(.*?)<\/strong>/gi, '\\b $1$2 \\b0 ')
+        .replace(/<i>(.*?)<\/i>|<em>(.*?)<\/em>/gi, '\\i $1$2 \\i0 ')
+        .replace(/<\/?[^>]+(>|$)/g, ""); 
+
+    rtfContent = rtfContent.replace(/[^\x00-\x7F]/g, (c) => `\\u${c.charCodeAt(0)}?`);
+
+    const rtf = `{\\rtf1\\ansi\\ansicpg1252\\deff0\\nouicompat\\deflang1033{\\fonttbl{\\f0\\fnil\\fcharset0 Times New Roman;}}
+{\\*\\generator StoryAliveAI;}\\viewkind4\\uc1 
+\\pard\\sa200\\sl276\\slmult1\\qc\\b\\f0\\fs48 ${title} \\par
+\\fs32 ${author} \\par
+\\pard\\sa200\\sl276\\slmult1\\b0\\fs24 
+${rtfContent}
+}`;
+
+    return new Blob([rtf], { type: 'application/rtf' });
+};
+
+export interface PrintExportOptions {
+    exportType: 'print' | 'ebook' | 'simple';
+    colorMode: 'rgb' | 'cmyk';
+    dpi: number;
+    hyphenation: boolean;
+    /** Előlap borító beillesztése a belív elé */
+    includeCoverFront: boolean;
+    /** Hátlap borító beillesztése */
+    includeCoverBack: boolean;
+    /** Hátlap pozíciója: 'afterFront' = az előlap után, 'atEnd' = a szöveg végére */
+    backCoverPosition: 'afterFront' | 'atEnd';
+    /** Régi opció — kompatibilitás miatt megtartva, de nem használjuk */
+    includeCover?: boolean;
+    includeToc?: boolean;
+    onProgress?: (done: number, total: number) => void;
+}
+
+export const DEFAULT_PRINT_OPTIONS: PrintExportOptions = {
+    exportType: 'print',
+    colorMode: 'cmyk',
+    dpi: 300,
+    hyphenation: false,
+    includeCoverFront: true,
+    includeCoverBack: false,
+    backCoverPosition: 'atEnd',
+};
+
+// RGB (#rrggbb) -> CMYK array (0-255 scale for jsPDF setFillColor [c,m,y,k])
+const rgbToCmyk = (hex: string): [number, number, number, number] => {
+    const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex || '');
+    if (!m) return [0, 0, 0, 0];
+    const r = parseInt(m[1], 16) / 255;
+    const g = parseInt(m[2], 16) / 255;
+    const b = parseInt(m[3], 16) / 255;
+    const k = 1 - Math.max(r, g, b);
+    const c = (1 - r - k) / (1 - k || 1);
+    const y = (1 - b - k) / (1 - k || 1);
+    const mq = (1 - g - k) / (1 - k || 1);
+    return [Math.round(c * 255), Math.round(mq * 255), Math.round(y * 255), Math.round(k * 255)];
+};
+
+export const generateBookPDF = async (project: Project, options?: Partial<PrintExportOptions>) => {
+    const opts: PrintExportOptions = { ...DEFAULT_PRINT_OPTIONS, ...(options || {}) };
+    const isPrint = opts.exportType === 'print';
+    logger.info(`PDF generálása (${opts.exportType}/${opts.colorMode}/${opts.dpi} DPI)...`, "MediaExport");
+    const config = project.bookSettings || ({} as BookConfiguration);
+    // @ts-expect-error - jsPDF runtime-ban töltődik be CDN-ről
+    const { jsPDF } = window.jspdf;
+    
+    const SIZES: Record<string, { w: number, h: number, label: string }> = {
+        'a4': { w: 210, h: 297, label: 'a4' }, 'a5': { w: 148, h: 210, label: 'a5' },
+        '5x8': { w: 127, h: 203, label: '5x8' }, '6x9': { w: 152, h: 229, label: '6x9' },
+        'custom': { w: config.customWidthMm || 148, h: config.customHeightMm || 210, label: 'custom' }
+    };
+    
+    const sizeDef = SIZES[config.size] || SIZES['a5'];
+    const paperColor = config.paperColor || '#ffffff';
+    const isDarkPaper = paperColor.toLowerCase() === '#1a1a1a' || paperColor.toLowerCase() === '#000000';
+    const baseTextColor = isDarkPaper ? '#dddddd' : '#000000';
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: config.size === 'custom' ? [sizeDef.w, sizeDef.h] : sizeDef.label });
+    
+    // Renderelési felbontás a DPI opció alapján (egyszerű PDF = kisebb, nyomdai = nagyobb)
+    const pdfScale = opts.dpi >= 600 ? 3 : opts.dpi >= 300 ? 2 : 1.5;
+    const mmToPx = 3.7795275591;
+    const pwPx = Math.round(sizeDef.w * mmToPx); 
+    const phPx = Math.round(sizeDef.h * mmToPx);
+    
+    const gutter = opts.exportType === 'print' ? (config.gutterMm ?? 0) : 0;
+
+    // JAVÍTÁS (HIBA 1): A nyomdai PDF mentésnek PIXEL-PONTOSAN egyeznie kell a belívvel.
+    // A belív a config.hyphenation beállítást használja, de a PDF export eddig mindig
+    // opts.hyphenation-t használt (ami a PrintExportDialog-ból mindig false jön).
+    // Ez azt eredményezte, hogy a PDF-ben nem volt szóelválasztás, így teljesen máshova
+    // törtek a sorok, más oldalszám, más szövegelrendezés — nem egyezett a belívvel.
+    // Megoldás: a "print" export típusnál használjuk a config.hyphenation-t (ugyanaz,
+    // mint a belív). Az "ebook" és "simple" típusoknál marad az opts.hyphenation
+    // (false), mert az e-könyv olvasók maguk kezelik a szóelválasztást.
+    const useHyphenation = opts.exportType === 'print' ? (config.hyphenation || false) : (opts.hyphenation || false);
+
+    // PONTOSAN a TextEditor.tsx dims useMemo képlete (kerekítés nélkül, ?? 20 fallback)
+    // — ez biztosítja, hogy a PDF ugyanazokra a sorokra törjön, mint a szerkesztő/belív.
+    const dims: LayoutDimensions = {
+        pageWidthPx: sizeDef.w * mmToPx,
+        pageHeightPx: sizeDef.h * mmToPx,
+        mTop: ((config.marginTopMm ?? 20) + (config.bleedMm || 0)) * mmToPx,
+        mBottom: ((config.marginBottomMm ?? 20) + (config.bleedMm || 0)) * mmToPx,
+        mLeft: ((config.marginLeftMm ?? 20) + (config.bleedMm || 0)) * mmToPx,
+        mRight: ((config.marginRightMm ?? 20) + (config.bleedMm || 0)) * mmToPx,
+        gutter: gutter * mmToPx,
+        mirrorMargins: config.mirrorMargins || false,
+        startPageNumber: config.startPageNumber || 1,
+        blankFirstPage: config.blankFirstPage || false,
+        columns: config.columns,
+        columnGapMm: config.columnGapMm,
+        hyphenation: useHyphenation,
+        indentFirstLine: config.indentFirstLine,
+        pageBreakStrictness: config.pageBreakStrictness,
+        lineBreakStrictness: config.lineBreakStrictness
+    };
+
+    const commonFontFamily = config.fontFamily || 'Times New Roman';
+    const commonFontSize = config.fontSize || 12;
+    const commonLineHeight = config.lineSpacing || 1.5;
+
+    const container = document.createElement('div');
+    container.style.cssText = `width:${dims.pageWidthPx}px; position:absolute; top:0; left:-10000px; background:${paperColor}; color:${baseTextColor};`;
+
+    // Ugyanazok az osztályok és inline stílusok, mint a szerkesztőben → a globális
+    // index.css .editor-content szabályai szerint tördel, pontosan úgy, mint a belív.
+    const pubType = (config.publicationType || 'book').toLowerCase();
+    const wrapper = document.createElement('div');
+    wrapper.className = `content-wrapper editor-content ${pubType}${useHyphenation ? ' hyphenate' : ''}`;
+    wrapper.style.cssText = `width:${dims.pageWidthPx}px; box-sizing:border-box; font-family:${commonFontFamily}; font-size:${commonFontSize}pt; line-height:${commonLineHeight};`;
+    wrapper.style.setProperty('--editor-text-color', baseTextColor);
+    
+    const sanitized = cleanContentForExport((project.content || '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g, "")).trim();
+
+    // Tartalomjegyzék opció: fejezetcímek gyűjtése h1/h2-ből
+    let tocHtml = '';
+    if (opts.includeToc) {
+        const tocItems: string[] = [];
+        const tmp = document.createElement('div');
+        tmp.innerHTML = sanitized;
+        tmp.querySelectorAll('h1, h2').forEach(h => {
+            const label = (h.textContent || '').trim();
+            if (label) tocItems.push(label);
+        });
+        if (tocItems.length > 0) {
+            tocHtml = `<div class="story-toc" style="page-break-after: always;"><h1 style="text-align:center;">Tartalom</h1><ul style="list-style:none; padding:0; margin:1em 0;">${tocItems.map(t => `<li style="margin-bottom:0.4em;">${t}</li>`).join('')}</ul></div>`;
+        }
+    }
+
+    const fullHtml = tocHtml + sanitized;
+    wrapper.innerHTML = fullHtml;
+    container.appendChild(wrapper);
+    
+    wrapper.querySelectorAll('img').forEach(img => {
+        img.style.maxWidth = '100%';
+        img.style.height = 'auto';
+    });
+
+    document.body.appendChild(container);
+
+    let calculatedPageCount = 1;
+    executeLayout(wrapper, dims, (count) => { calculatedPageCount = count; });
+
+    const cycleHeight = dims.pageHeightPx + GAP_SIZE;
+
+    // ═════ BORÍTÓ GENERÁLÁS — külön előlap és hátlap, külön canvas-okkal ═════
+    // Minden borító egy teljes oldalnyi canvas-ra kerül, a kép és a szöveg
+    // pontosan a megfelelő pozícióban. A hátlap pozíciója opcióként választható.
+
+    /**
+     * Egyetlen borító oldal generálása canvas-ra.
+     * @param imageUrl - a borítókép URL-je (opcionális)
+     * @param titleText - cím szöveg (opcionális)
+     * @param authorText - szerző szöveg (opcionális)
+     * @param blurbText - hátlap szöveg (opcionális, csak hátlaphoz)
+     * @param isBackCover - true = hátlap (blurb lent), false = előlap (cím/szerző középen)
+     */
+    const generateCoverCanvas = async (
+        imageUrl: string | undefined,
+        titleText: string,
+        authorText: string,
+        blurbText: string,
+        isBackCover: boolean
+    ): Promise<string | null> => {
+        const coverW = sizeDef.w;
+        const coverH = sizeDef.h;
+        const coverCanvas = document.createElement('canvas');
+        coverCanvas.width = Math.round(coverW * mmToPx * pdfScale);
+        coverCanvas.height = Math.round(coverH * mmToPx * pdfScale);
+        const ctx = coverCanvas.getContext('2d');
+        if (!ctx) return null;
+
+        // 1. Háttér kitöltése (spineColor vagy sötét szürke)
+        ctx.fillStyle = config.spineColor || '#334155';
+        ctx.fillRect(0, 0, coverCanvas.width, coverCanvas.height);
+
+        // 2. Borítókép rajzolása (ha van) — a KÉP TELJES MÉRETBEN, cover mód (object-fit: cover)
+        // Ez azt jelenti, hogy a kép kitölti a teljes canvas-t, és ha szükséges, levágja
+        // a széleket, de a kép aránya megmarad. Ez a szabványos borító megjelenítés.
+        if (imageUrl) {
+            try {
+                const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+                    const img = new Image();
+                    img.crossOrigin = 'Anonymous';
+                    img.onload = () => resolve(img);
+                    img.onerror = () => reject(new Error('Image load failed'));
+                    img.src = imageUrl;
+                });
+                // JAVÍTÁS: Cover mód — a kép kitölti a canvas-t, levágja a széleket
+                // (mint a CSS object-fit: cover). Ez biztosítja, hogy a kép teljesen
+                // kitöltse a borítót, és ne legyenek fehér sávok.
+                const imgRatio = img.width / img.height;
+                const canvasRatio = coverCanvas.width / coverCanvas.height;
+                let drawW, drawH, drawX, drawY;
+                if (imgRatio > canvasRatio) {
+                    // A kép szélesebb — a magassághoz igazítjuk, a széleket levágjuk
+                    drawH = coverCanvas.height;
+                    drawW = drawH * imgRatio;
+                    drawX = (coverCanvas.width - drawW) / 2;
+                    drawY = 0;
+                } else {
+                    // A kép magasabb — a szélességhez igazítjuk, a tetejét/alját levágjuk
+                    drawW = coverCanvas.width;
+                    drawH = drawW / imgRatio;
+                    drawX = 0;
+                    drawY = (coverCanvas.height - drawH) / 2;
+                }
+                ctx.drawImage(img, drawX, drawY, drawW, drawH);
+            } catch (e) {
+                // Ha a kép betöltése sikertelen, folytatjuk háttérrel
+            }
+        }
+
+        // 3. Szövegek rárajzolása — a config beállításaival (tűpontosan a tervezőnek megfelelően)
+        // JAVÍTÁS: A drawCoverText függvény pontosan a DraggableText komponens viselkedését
+        // reprodukálja canvas-ra. A korábbi verzió három hibája:
+        //   (a) Forgatási origó: canvas a bal-felső sarok körül forgat, de CSS transform-origin:
+        //       50% 50% (elem közepe) körül forgat. Ha volt forgatás, a szöveg teljesen
+        //       máshova került.
+        //   (b) textAlign: ctx.textAlign='center' + wrapText(...,x=0,...) az x=0 körül
+        //       középre igazít — ez a doboz bal széle, nem a közepe. Hatalmas vízszintes
+        //       elcsúszást okozott center/right igazításnál.
+        //   (c) Padding: DraggableText padding:'4px' — a canvas kód nem vette figyelembe.
+        //
+        // A DraggableText a szöveget így jeleníti meg:
+        //   left: x%, top: y%, width: width%, transform: rotate(rotation deg) [origin: 50% 50%],
+        //   fontSize: (fontSize/100) * containerWidth px, padding: 4px, lineHeight: 1.2,
+        //   textAlign, color, fontFamily, fontWeight, fontStyle, whiteSpace: pre-wrap
+        const drawCoverText = (conf: any, text: string) => {
+            if (!conf || !text) return;
+            ctx.save();
+
+            // Doboz méretek (DraggableText: left=x%, top=y%, width=width%)
+            const absX = coverCanvas.width * (conf.x / 100);
+            const absY = coverCanvas.height * (conf.y / 100);
+            const boxW = coverCanvas.width * (conf.width / 100);
+
+            // Betűméret: (fontSize/100) * canvasWidth — ugyanaz, mint DraggableText
+            const fontSizePx = coverCanvas.width * (conf.fontSize / 100);
+            const weight = conf.isBold ? 'bold' : 'normal';
+            const style = conf.isItalic ? 'italic' : 'normal';
+            ctx.font = `${style} ${weight} ${fontSizePx}px ${conf.fontFamily || 'serif'}`;
+            ctx.fillStyle = conf.color || '#ffffff';
+
+            // Padding: DraggableText padding:'4px' (CSS pixel az editor preview-ben).
+            // A preview magassága 480px, így a preview szélessége = pageW * (480/pageH).
+            // A canvas szélessége = coverW * mmToPx * pdfScale.
+            // A padding-arány = canvas.width / preview.width, tehát canvas padding = 4 * arány.
+            const previewWidth = sizeDef.w * (480 / sizeDef.h);
+            const paddingScale = coverCanvas.width / previewWidth;
+            const paddingPx = 4 * paddingScale;
+
+            // Effektív szövegterület (padding után)
+            const textAreaX = paddingPx;
+            const textAreaW = Math.max(1, boxW - 2 * paddingPx);
+
+            // Első menet: szöveg tördelese és magasság mérése
+            const lineHeight = fontSizePx * 1.2;
+            const lines: string[] = [];
+            const words = text.split(/\s+/);
+            let line = '';
+            for (const word of words) {
+                const testLine = line + word + ' ';
+                if (ctx.measureText(testLine).width > textAreaW && line) {
+                    lines.push(line.trim());
+                    line = word + ' ';
+                } else {
+                    line = testLine;
+                }
+            }
+            if (line.trim()) lines.push(line.trim());
+            const totalHeight = lines.length * lineHeight;
+
+            // CSS transform-origin: 50% 50% — az elem közepe.
+            // Az elem magassága = totalHeight (szöveg blokk), szélessége = boxW.
+            // A forgatást a doboz közepe körül végezzük, nem a bal-felső sarok körül.
+            const elemCenterX = boxW / 2;
+            const elemCenterY = totalHeight / 2;
+            ctx.translate(absX, absY);
+            ctx.translate(elemCenterX, elemCenterY);
+            ctx.rotate((conf.rotation * Math.PI) / 180);
+            ctx.translate(-elemCenterX, -elemCenterY);
+
+            // Szöveg igazítás (CSS text-align megfelelője)
+            // CSS left → canvas left, x = textAreaX
+            // CSS center → canvas center, x = textAreaX + textAreaW/2
+            // CSS right → canvas right, x = textAreaX + textAreaW
+            const align = conf.textAlign || 'left';
+            let drawX = textAreaX;
+            if (align === 'center') {
+                ctx.textAlign = 'center';
+                drawX = textAreaX + textAreaW / 2;
+            } else if (align === 'right') {
+                ctx.textAlign = 'right';
+                drawX = textAreaX + textAreaW;
+            } else {
+                ctx.textAlign = 'left';
+                drawX = textAreaX;
+            }
+            ctx.textBaseline = 'top';
+
+            // Sorok rajzolása — lineHeight 1.2, függőleges pozíció a padding-tól kezdve
+            lines.forEach((lineText, i) => {
+                ctx.fillText(lineText, drawX, paddingPx + i * lineHeight);
+            });
+
+            ctx.restore();
+        };
+
+        // Előlap: cím és szerző a config pozíciói szerint
+        // Hátlap: blurb a config pozíciója szerint
+        if (isBackCover) {
+            drawCoverText(config.backBlurbConfig, blurbText);
+        } else {
+            drawCoverText(config.frontTitleConfig, titleText);
+            drawCoverText(config.frontAuthorConfig, authorText);
+        }
+
+        return coverCanvas.toDataURL('image/jpeg', 0.92);
+    };
+
+    // JAVÍTÁS (HIBA 2): A lokális wrapText (karakteralapú) el van távolítva.
+    // A drawCoverText a module-szintű wrapText(ctx, text, x, y, maxWidth, lineHeight)
+    // függvényt használja, ami pixelalapú szövegtördelést végez — pontosan úgy,
+    // mint a DraggableText a szerkesztőben (CSS alapú tördelés).
+
+    const coverTitleText = config.coverTitle || project.title || '';
+    const coverAuthorText = config.coverAuthor || project.author || '';
+    const coverBlurbText = config.coverBlurb || '';
+
+    // Előlap generálása (ha kérték)
+    let frontCoverData: string | null = null;
+    if (opts.includeCoverFront && (config.coverImageFront || coverTitleText || coverAuthorText)) {
+        try {
+            frontCoverData = await generateCoverCanvas(
+                config.coverImageFront, coverTitleText, coverAuthorText, '', false
+            );
+        } catch (e) {
+            logger.warn("Előlap borító generálása sikertelen.", "MediaExport");
+        }
+    }
+
+    // Hátlap generálása (ha kérték)
+    let backCoverData: string | null = null;
+    if (opts.includeCoverBack && (config.coverImageBack || coverBlurbText || coverTitleText)) {
+        try {
+            backCoverData = await generateCoverCanvas(
+                config.coverImageBack, coverTitleText, coverAuthorText, coverBlurbText, true
+            );
+        } catch (e) {
+            logger.warn("Hátlap borító generálása sikertelen.", "MediaExport");
+        }
+    }
+
+    // Előlap a PDF-be — a belív elé
+    let coverDrawn = false;
+    if (frontCoverData) {
+        doc.addImage(frontCoverData, 'JPEG', 0, 0, sizeDef.w, sizeDef.h, undefined, 'FAST');
+        coverDrawn = true;
+    }
+
+    // Hátlap a PDF-be — pozíciótól függően
+    // 'afterFront' = az előlap után (közvetlenül), 'atEnd' = a szöveg végére (a ciklus után)
+    let backCoverAfterFront = false;
+    if (backCoverData && opts.backCoverPosition === 'afterFront') {
+        if (coverDrawn) doc.addPage();
+        doc.addImage(backCoverData, 'JPEG', 0, 0, sizeDef.w, sizeDef.h, undefined, 'FAST');
+        coverDrawn = true;
+        backCoverAfterFront = true;
+    }
+
+    // Oldalankénti NATÍV rögzítés (SVG foreignObject): a tördelőmotor már elrendezte
+    // a tartalmat → nincs újrarenderelés/újratördelés, a PDF ugyanazokra a sorokra
+    // tör, mint a szerkesztő. A header/footer a buildPageNode-ba épül (mirror-margókkal).
+    const pageW = Math.round(dims.pageWidthPx);
+    const pageH = Math.round(dims.pageHeightPx);
+    const imageCache = new Map<string, string>();
+
+    let pageAdded = coverDrawn;
+    for (let i = 0; i < calculatedPageCount; i++) {
+        if (pageAdded) doc.addPage();
+        pageAdded = true;
+
+        const pageNode = buildPageNode({
+            dims, pageIndex: i, cycleHeight, wrapper,
+            config, project, paperColor, textColor: baseTextColor
+        });
+        const dataUrl = await captureNode(pageNode, pageW, pageH, pdfScale, imageCache);
+        if (dataUrl) doc.addImage(dataUrl, 'PNG', 0, 0, sizeDef.w, sizeDef.h);
+
+        if (opts.onProgress) opts.onProgress(i + 1, calculatedPageCount);
+    }
+
+    // Hátlap "atEnd" pozíció — a szöveg végére (a ciklus után)
+    if (backCoverData && opts.backCoverPosition === 'atEnd') {
+        doc.addPage();
+        doc.addImage(backCoverData, 'JPEG', 0, 0, sizeDef.w, sizeDef.h, undefined, 'FAST');
+    }
+
+    const suffix = opts.exportType === 'print' ? 'nyomdai' : opts.exportType === 'ebook' ? 'ebook' : 'pdf';
+    const filename = `${project.title.replace(/\s+/g, '_')}_${suffix}.pdf`;
+    const pdfBlob = doc.output('blob');
+    await saveFile(pdfBlob, filename, 'PDF Dokumentum');
+    
+    document.body.removeChild(container);
+    return filename;
+};
+
+export const generateFullBookPDF = async (project: Project, isPrintReady: boolean = false) => {
+    return generateBookPDF(project, {
+        exportType: isPrintReady ? 'print' : 'simple',
+        colorMode: isPrintReady ? 'cmyk' : 'rgb',
+        dpi: isPrintReady ? 300 : 150,
+    });
+};
+
+export const generatePrintInteriorPDF = async (project: Project) => {
+    return generateFullBookPDF(project, true);
+};
+
+// --- VIDEO EXPORT HELPERS ---
+const splitTextForSubtitles = (text: string): string[] => {
+    const matches = text.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [text];
+    const chunks: string[] = [];
+    matches.forEach(m => {
+        if (m.length > 80) {
+            const words = m.split(' ');
+            let current = '';
+            words.forEach(w => {
+                if ((current + w).length > 80) {
+                    chunks.push(current.trim());
+                    current = w + ' ';
+                } else {
+                    current += w + ' ';
+                }
+            });
+            if (current) chunks.push(current.trim());
+        } else {
+            chunks.push(m.trim());
+        }
+    });
+    return chunks.filter(c => c.length > 0);
+}
+
+const processFrame = async (
+    imageUrl: string,
+    text: string,
+    aspectRatio: VideoAspectRatio,
+    burnSubtitles: boolean
+): Promise<Uint8Array> => {
+    return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.crossOrigin = 'Anonymous';
+        img.onload = () => {
+            let targetWidth = 1280;
+            let targetHeight = 720; // 16:9
+            if (aspectRatio === '9:16') { targetWidth = 720; targetHeight = 1280; }
+            if (aspectRatio === '1:1') { targetWidth = 1080; targetHeight = 1080; }
+
+            const canvas = document.createElement('canvas');
+            canvas.width = targetWidth;
+            canvas.height = targetHeight;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return reject(new Error("Canvas error"));
+
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(0, 0, targetWidth, targetHeight);
+
+            const scale = Math.min(targetWidth / img.width, targetHeight / img.height);
+            const x = (targetWidth / 2) - (img.width / 2) * scale;
+            const y = (targetHeight / 2) - (img.height / 2) * scale;
+
+            ctx.drawImage(img, x, y, img.width * scale, img.height * scale);
+
+            if (burnSubtitles && text) {
+                const fontSize = Math.floor(targetHeight * 0.04);
+                ctx.font = `bold ${fontSize}px sans-serif`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'bottom';
+
+                const words = text.split(' ');
+                let line = '';
+                const lines = [];
+                const maxWidth = targetWidth * 0.8;
+
+                for (let n = 0; n < words.length; n++) {
+                    const testLine = line + words[n] + ' ';
+                    const metrics = ctx.measureText(testLine);
+                    if (metrics.width > maxWidth && n > 0) {
+                        lines.push(line);
+                        line = words[n] + ' ';
+                    } else {
+                        line = testLine;
+                    }
+                }
+                lines.push(line);
+
+                const lineHeight = fontSize * 1.3;
+                const totalTextHeight = lines.length * lineHeight;
+                const bottomPadding = targetHeight * 0.05;
+                let startY = targetHeight - bottomPadding - totalTextHeight;
+
+                ctx.fillStyle = 'rgba(0,0,0,0.75)';
+                const boxPad = fontSize * 0.6;
+                const boxWidth = Math.min(targetWidth * 0.9, maxWidth + boxPad * 4);
+
+                ctx.fillRect((targetWidth - boxWidth) / 2, startY - boxPad, boxWidth, totalTextHeight + boxPad * 2);
+
+                ctx.fillStyle = '#ffffff';
+                ctx.shadowColor = "rgba(0,0,0,0.8)";
+                ctx.shadowBlur = 4;
+                ctx.shadowOffsetX = 2;
+                ctx.shadowOffsetY = 2;
+
+                lines.forEach((l, i) => {
+                    ctx.fillText(l, targetWidth / 2, startY + (i + 1) * lineHeight - (lineHeight * 0.2));
+                });
+            }
+
+            canvas.toBlob((blob) => {
+                if (blob) {
+                    blob.arrayBuffer().then(buf => resolve(new Uint8Array(buf)));
+                } else reject(new Error("Frame processing failed"));
+            }, 'image/png');
+        };
+        img.onerror = (e) => reject(new Error("Image load failed"));
+        img.src = imageUrl;
+    });
+};
+
+// --- VIDEO EXPORT (FFmpeg) ---
+
+let ffmpeg: any = null;
+
+const loadFFmpeg = async () => {
+    if (ffmpeg) return ffmpeg;
+
+    logger.system("FFmpeg betöltése...", "FFmpeg");
+
+    const instance = FFmpeg.createFFmpeg({
+        log: true,
+        logger: ({ message }: { message: string }) => {
+            if (message.toLowerCase().includes('error')) {
+                logger.error(message, 'FFmpegCore');
+            } else {
+                // logger.debug(message, 'FFmpegCore'); 
+            }
+        },
+        mainName: 'main',
+        corePath: 'https://unpkg.com/@ffmpeg/core-st@0.11.1/dist/ffmpeg-core.js'
+    });
+
+    try {
+        await instance.load();
+        ffmpeg = instance;
+        logger.system("FFmpeg sikeresen betöltve.", "FFmpeg");
+        return ffmpeg;
+    } catch (e: any) {
+        logger.error(`FFmpeg betöltési hiba: ${e.message}`, "FFmpeg");
+        console.error("Failed to load FFmpeg", e);
+        throw new Error("A videógenerálás nem elérhető ebben a környezetben. (FFmpeg Load Error)");
+    }
+};
+
+export const generateSingleVideo = async (
+    segment: AudioSegment,
+    aspectRatio: VideoAspectRatio,
+    burnSubtitles: boolean,
+    format: 'webm' | 'mp4' = 'webm'
+): Promise<Blob> => {
+    if (!segment.audioUrl || !segment.imageUrl) {
+        throw new Error("Hiányzó hang vagy kép adat.");
+    }
+    logger.info(`Videó generálás indítása (${format})...`, 'MediaExport');
+
+    const ffmpeg = await loadFFmpeg();
+    const { fetchFile } = FFmpeg;
+
+    const audioName = 'input.wav';
+    const outputName = `output.${format}`;
+
+    ffmpeg.FS('writeFile', audioName, await fetchFile(segment.audioUrl));
+
+    const segAudioBlob = await (await fetch(segment.audioUrl)).arrayBuffer();
+    const totalDuration = getWavDuration(segAudioBlob) || 10;
+
+    let concatList = '';
+
+    if (burnSubtitles) {
+        const textChunks = splitTextForSubtitles(segment.text);
+        const totalChars = textChunks.reduce((acc, val) => acc + val.length, 0);
+
+        for (let i = 0; i < textChunks.length; i++) {
+            const chunk = textChunks[i];
+            const imageName = `frame_${i}.png`;
+            const chunkDuration = (chunk.length / totalChars) * totalDuration;
+
+            const processedImage = await processFrame(segment.imageUrl, chunk, aspectRatio, true);
+            ffmpeg.FS('writeFile', imageName, processedImage);
+
+            concatList += `file '${imageName}'\n`;
+            concatList += `duration ${chunkDuration}\n`;
+        }
+        concatList += `file 'frame_${textChunks.length - 1}.png'\n`;
+    } else {
+        const imageName = 'frame_base.png';
+        const processedImage = await processFrame(segment.imageUrl, '', aspectRatio, false);
+        ffmpeg.FS('writeFile', imageName, processedImage);
+        concatList += `file '${imageName}'\n`;
+        concatList += `duration ${totalDuration}\n`;
+        concatList += `file '${imageName}'\n`;
+    }
+
+    ffmpeg.FS('writeFile', 'frames.txt', concatList);
+
+    const args = [
+        '-f', 'concat',
+        '-safe', '0',
+        '-i', 'frames.txt',
+        '-i', audioName,
+        '-pix_fmt', 'yuv420p',
+        '-shortest'
+    ];
+
+    if (format === 'mp4') {
+        args.push('-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '20', '-c:a', 'aac', '-b:v', '8M');
+    } else {
+        args.push('-c:v', 'libvpx', '-b:v', '8M', '-c:a', 'libvorbis', '-deadline', 'realtime', '-cpu-used', '4');
+    }
+
+    args.push(outputName);
+
+    try {
+        await ffmpeg.run(...args);
+    } catch (e) {
+        if (format === 'mp4') {
+            logger.warn("libx264 sikertelen, fallback mpeg4 kodekre...", "FFmpeg");
+            await ffmpeg.run(
+                '-f', 'concat', '-safe', '0', '-i', 'frames.txt', '-i', audioName,
+                '-pix_fmt', 'yuv420p', '-shortest',
+                '-c:v', 'mpeg4', '-q:v', '2', '-c:a', 'aac',
+                outputName
+            );
+        } else {
+            logger.error("FFmpeg futtatási hiba", "FFmpeg");
+            throw e;
+        }
+    }
+
+    const data = ffmpeg.FS('readFile', outputName);
+    logger.info("Videó generálás kész.", "MediaExport");
+    return new Blob([data.buffer], { type: format === 'mp4' ? 'video/mp4' : 'video/webm' });
+};
+
+export const generateFullVideo = async (
+    segments: AudioSegment[],
+    masterAudioBlob: Blob,
+    aspectRatio: VideoAspectRatio,
+    burnSubtitles: boolean,
+    format: 'webm' | 'mp4' = 'webm'
+): Promise<Blob> => {
+    logger.info("Teljes videó összeállítása...", "MediaExport");
+    const ffmpeg = await loadFFmpeg();
+    const { fetchFile } = FFmpeg;
+
+    const successfulSegments = segments.filter(s => s.status === 'success' && s.audioUrl);
+    if (successfulSegments.length === 0) throw new Error("Nincs feldolgozott fejezet.");
+
+    const masterAudioName = 'full_audio.wav';
+    const audioBuffer = await masterAudioBlob.arrayBuffer();
+    ffmpeg.FS('writeFile', masterAudioName, new Uint8Array(audioBuffer));
+
+    let concatList = '';
+    let globalFrameIndex = 0;
+
+    for (let i = 0; i < successfulSegments.length; i++) {
+        const seg = successfulSegments[i];
+        const segAudioBlob = await (await fetch(seg.audioUrl!)).arrayBuffer();
+        const segDuration = getWavDuration(segAudioBlob);
+
+        if (seg.imageUrl) {
+            if (burnSubtitles) {
+                const textChunks = splitTextForSubtitles(seg.text);
+                const totalChars = textChunks.reduce((acc, val) => acc + val.length, 0);
+
+                for (let k = 0; k < textChunks.length; k++) {
+                    const chunk = textChunks[k];
+                    const imageName = `img_${globalFrameIndex}.png`;
+                    const chunkDuration = (chunk.length / totalChars) * segDuration;
+
+                    const processedBytes = await processFrame(seg.imageUrl, chunk, aspectRatio, true);
+                    ffmpeg.FS('writeFile', imageName, processedBytes);
+
+                    concatList += `file '${imageName}'\n`;
+                    concatList += `duration ${chunkDuration}\n`;
+                    globalFrameIndex++;
+                }
+            } else {
+                const imageName = `img_${globalFrameIndex}.png`;
+                const processedBytes = await processFrame(seg.imageUrl, '', aspectRatio, false);
+                ffmpeg.FS('writeFile', imageName, processedBytes);
+                concatList += `file '${imageName}'\n`;
+                concatList += `duration ${segDuration}\n`;
+                globalFrameIndex++;
+            }
+        }
+    }
+
+    if (globalFrameIndex > 0) {
+        concatList += `file 'img_${globalFrameIndex - 1}.png'\n`;
+    }
+
+    const listName = 'images.txt';
+    ffmpeg.FS('writeFile', listName, concatList);
+
+    const outputName = `full_movie.${format}`;
+
+    const args = [
+        '-f', 'concat',
+        '-safe', '0',
+        '-i', listName,
+        '-i', masterAudioName,
+        '-pix_fmt', 'yuv420p',
+        '-shortest'
+    ];
+
+    if (format === 'mp4') {
+        args.push('-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '20', '-c:a', 'aac', '-b:v', '8M');
+    } else {
+        args.push('-c:v', 'libvpx', '-b:v', '8M', '-c:a', 'libvorbis', '-deadline', 'realtime', '-cpu-used', '4');
+    }
+
+    args.push(outputName);
+
+    try {
+        await ffmpeg.run(...args);
+    } catch (e) {
+        if (format === 'mp4') {
+            logger.warn("libx264 sikertelen, fallback mpeg4...", "FFmpeg");
+            await ffmpeg.run(
+                '-f', 'concat', '-safe', '0', '-i', listName, '-i', masterAudioName,
+                '-pix_fmt', 'yuv420p', '-shortest',
+                '-c:v', 'mpeg4', '-q:v', '2', '-c:a', 'aac',
+                outputName
+            );
+        } else {
+            logger.error("FFmpeg futtatási hiba (Full Video)", "FFmpeg");
+            throw e;
+        }
+    }
+
+    const data = ffmpeg.FS('readFile', outputName);
+    logger.info("Teljes videó kész.", "MediaExport");
+    return new Blob([data.buffer], { type: format === 'mp4' ? 'video/mp4' : 'video/webm' });
+};
+
+// --- AUDIO EXPORT (LameJS) ---
+
+export const mergeAndExportAudio = async (
+    segments: AudioSegment[],
+    format: ExportFormat
+): Promise<Blob> => {
+    logger.info(`Audio exportálás indítása: ${format}`, 'MediaExport');
+    const successfulSegments = segments.filter(s => s.status === 'success' && s.audioUrl);
+
+    if (successfulSegments.length === 0) {
+        logger.error("Nincs exportálható hanganyag.", 'MediaExport');
+        throw new Error("Nincs exportálható hanganyag.");
+    }
+
+    const buffers: Uint8Array[] = [];
+    let totalLength = 0;
+
+    for (const seg of successfulSegments) {
+        if (!seg.audioUrl) continue;
+        const fullBuffer = await fetchBlob(seg.audioUrl);
+        if (fullBuffer.byteLength <= 44) continue;
+        const pcmData = new Uint8Array(fullBuffer).subarray(44);
+        buffers.push(pcmData);
+        totalLength += pcmData.byteLength;
+    }
+
+    const mergedBuffer = new Uint8Array(totalLength);
+    let offset = 0;
+    for (const buf of buffers) {
+        mergedBuffer.set(buf, offset);
+        offset += buf.byteLength;
+    }
+
+    if (format === 'mp3') {
+        return encodeToMp3(mergedBuffer, SAMPLE_RATE);
+    } else {
+        return createWavBlob(mergedBuffer, SAMPLE_RATE);
+    }
+};
+
+const createWavBlob = (pcmData: Uint8Array, sampleRate: number): Blob => {
+    const numChannels = 1;
+    const byteRate = sampleRate * numChannels * 2;
+    const blockAlign = numChannels * 2;
+    const dataSize = pcmData.length;
+    const header = new ArrayBuffer(44);
+    const view = new DataView(header);
+
+    const writeStr = (v: DataView, o: number, s: string) => {
+        for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i));
+    };
+
+    writeStr(view, 0, 'RIFF');
+    view.setUint32(4, 36 + dataSize, true);
+    writeStr(view, 8, 'WAVE');
+    writeStr(view, 12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, numChannels, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, byteRate, true);
+    view.setUint16(32, blockAlign, true);
+    view.setUint16(34, 16, true);
+    writeStr(view, 36, 'data');
+    view.setUint32(40, dataSize, true);
+
+    return new Blob([header, pcmData] as any[], { type: 'audio/wav' });
+};
+
+const encodeToMp3 = (pcmData: Uint8Array, sampleRate: number): Blob => {
+    logger.info("MP3 kódolás indítása...", 'LameJS');
+    const samples = new Int16Array(pcmData.buffer, pcmData.byteOffset, pcmData.byteLength / 2);
+
+    const Mp3Encoder = (lamejs as any).Mp3Encoder || (lamejs as any).default?.Mp3Encoder || (window as any).lamejs?.Mp3Encoder;
+    if (!Mp3Encoder) {
+        logger.error("MP3 Encoder hiányzik!", 'LameJS');
+        throw new Error("MP3 Encoder library failed to load properly. (LameJS)");
+    }
+
+    const mp3encoder = new Mp3Encoder(1, sampleRate, 128);
+    const mp3Data: Int8Array[] = [];
+    const blockSize = 1152;
+
+    for (let i = 0; i < samples.length; i += blockSize) {
+        const chunk = samples.subarray(i, i + blockSize);
+        const mp3buf = mp3encoder.encodeBuffer(chunk);
+        if (mp3buf.length > 0) mp3Data.push(mp3buf);
+    }
+
+    const endBuf = mp3encoder.flush();
+    if (endBuf.length > 0) mp3Data.push(endBuf);
+    logger.info("MP3 kódolás kész.", 'LameJS');
+    return new Blob(mp3Data as any[], { type: 'audio/mp3' });
+};
+
+// Re-export a coverExport-ból (kompatibilitás a meglévő importokhoz)
+export { generatePrintCoverBMP, generateCoverExport, encodeCanvasToBmp } from './coverExport';

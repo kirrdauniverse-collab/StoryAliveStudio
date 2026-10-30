@@ -1,0 +1,532 @@
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import localforage from 'localforage';
+import { AIFixSuggestion, AIEditSettings, Project } from '../../types.ts';
+import { logger } from '../loggerService.ts';
+import { getAICurrentRequestId, setAIProcessingStatus, getAIProcessingStatus } from './aiBase.ts';
+import { getAIEditSuggestions } from './aiText.ts';
+import { markSuggestionsInDom } from '../../components/editor/SearchManager.ts';
+
+export interface AIProgress {
+    current: number;
+    total: number;
+    status: string;
+}
+
+export const useTextEditorAI = (
+    contentRef: React.RefObject<HTMLDivElement>,
+    project: Project,
+    updateProject: (p: Project) => void,
+    showToast: (msg: string, type: 'success' | 'error' | 'info') => void,
+    triggerLayout: () => void
+) => {
+    const [loading, setLoading] = useState(false);
+    const [suggestions, setSuggestions] = useState<AIFixSuggestion[]>([]);
+    const [progress, setProgress] = useState<AIProgress | null>(null);
+    const [activeAiMode, setActiveAiMode] = useState<'fix' | 'expand' | 'continue' | 'proofread' | 'format' | null>(null);
+    const abortControllerRef = useRef<AbortController | null>(null);
+
+    // HIBA 3 JAVÍTÁS: A jelenleg aktív mód ref-je, hogy az abort után a
+    // részeredményeket a megfelelő móddal (mode) együtt tudjuk menteni.
+    const currentModeRef = useRef<'fix' | 'expand' | 'continue' | 'proofread' | 'format' | null>(null);
+    // HIBA 4 JAVÍTÁS: Jelzi, ha éppen egy új feladat indítása folyamatban van,
+    // hogy a setSuggestions([]) NE váltsa ki a "munka befejezve" takarítást.
+    const isStartingNewTaskRef = useRef(false);
+
+    const hasAutoResumed = useRef(false);
+    // HIBA JAVÍTÁS (2026-10-03): A tényleges settings és completedCount ref-ek —
+    // ezek szükségesek ahhoz, hogy a stopAI a HELYES értékeket mentse el.
+    // Korábban a stopAI `settings: {}` és `completedCount: 0`-t mentett,
+    // ami miatt:
+    // 1. Újraindítás után az auto-resume üres settings-szel indult, tehát
+    //    a forcedModel üres volt → a default modellt használta → a modellek
+    //    FELCSERÉLŐDTEK.
+    // 2. A completedCount 0 volt → a folytatás ablak "4/0"-t mutatott
+    //    ahelyett, hogy "5/13"-at mutatott volna.
+    const lastSettingsRef = useRef<AIEditSettings | null>(null);
+    const lastCompletedCountRef = useRef<number>(0);
+    const lastTotalCountRef = useRef<number>(0);
+    // HIBA JAVÍTÁS (2026-10-05): A currentSuggestionsRef — a jelenlegi
+    // javaslatok listája ref-ként. Ez szükséges, hogy a stopAI a HELYES
+    // javaslatokat mentse el azonnal (nem a setSuggestions callback-en
+    // belül, ami React-ben nem garantált, hogy azonnal lefut).
+    const currentSuggestionsRef = useRef<AIFixSuggestion[]>([]);
+    // HIBA JAVÍTÁS (2026-10-05): useEffect figyeli a suggestions state-et
+    // és frissíti a currentSuggestionsRef-et. Így a stopAI mindig a
+    // legfrissebb javaslatokat látja.
+    useEffect(() => {
+        currentSuggestionsRef.current = suggestions;
+    }, [suggestions]);
+
+    useEffect(() => {
+        const loadState = async () => {
+            if (hasAutoResumed.current) return;
+            hasAutoResumed.current = true; 
+
+            try {
+                // ─────────────────────────────────────────────────────────────
+                // HIBA JAVÍTÁS (2026-10-05, STOP vs Éjjeli műszak):
+                // A felhasználó panasza: ha a STOP gombbal szakítja meg az AI
+                // munkát, újraindítás után a rendszer mégis folytatja — még
+                // akkor is, ha az összes adatot törölte a fájl menüben.
+                //
+                // Gyökérok: a STOP gomb (stopAI) aszinkron módon írja be a
+                // `completed: true` jelölőt a localforage-be (IndexedDB). Ha a
+                // böngésző bezárul az írás befejezése előtt, a régi
+                // `completed: false` bejegyzés marad → az auto-resume
+                // (Éjjeli műszak) tévesen folytatja a munkát.
+                //
+                // MEGOLDÁS: egy SZINKRON localStorage flag
+                // (`storyalive_stopped_<projectId>`), amelyet a stopAI AZONNAL
+                // beállít (a localforage írás előtt). A localStorage szinkron
+                // és azonnal perzisztens — nincs race condition.
+                //
+                // Ez a flag:)
+                //   • STOP gomb → BEÁLLÍTVA → auto-resume KIKAPCSOLVA
+                //   • Új munka indítása → TÖRÖLVE (handleAIAction, !resumeState)
+                //   • Crashe/összeomlás → NEM ÁLLÍTÓDIK BE (stopAI nem fut)
+                //     → auto-resume BEKAPCSOLVA (ez az Éjjeli műszak feladata)
+                //   • „Minden adat törlése" → TÖRÖLVE (localStorage.clear())
+                // ─────────────────────────────────────────────────────────────
+                const stoppedFlag = (() => {
+                    try { return localStorage.getItem(`storyalive_stopped_${project.id}`); }
+                    catch { return null; }
+                })();
+
+                // Szigorúan projekt-specifikus tárolás
+                const data: any = await localforage.getItem(`pending_ai_work_${project.id}`);
+                if (data && data.suggestions && data.suggestions.length > 0) {
+                    // HIBA JAVÍTÁS (2026-10-05): Biztonsági védelem — ha a mentett
+                    // munka nagyon régi (több mint 24 órája), automatikusan töröljük.
+                    // Ez megakadályozza, hogy egy régi, elfelejtett munka mindig
+                    // betöltődjön és blokkolja a felhasználót.
+                    const dataAge = Date.now() - (data.timestamp || 0);
+                    const MAX_PENDING_AGE_MS = 24 * 60 * 60 * 1000; // 24 óra
+                    if (dataAge > MAX_PENDING_AGE_MS) {
+                        logger.warn(`[RESUME] A mentett munka túl régi (${Math.round(dataAge / 1000 / 60)} perce). Törlés.`, "useTextEditorAI");
+                        await localforage.removeItem(`pending_ai_work_${project.id}`);
+                        try { localStorage.removeItem(`storyalive_stopped_${project.id}`); } catch {}
+                        setSuggestions([]);
+                        return;
+                    }
+
+                    logger.info(`[RESUME] Várakozó AI munka detektálva a(z) ${project.id} projekthez: ${data.suggestions.length} javaslat. (completed=${data.completed}, age=${Math.round(dataAge / 1000)}mp, stopped=${!!stoppedFlag})`, "useTextEditorAI");
+
+                    // ─────────────────────────────────────────────────────────
+                    // HIBA JAVÍTÁS (2026-10-05, STOP vs Éjjeli műszak):
+                    // Ha a felhasználó a STOP gombbal szakította meg a munkát,
+                    // a `storyalive_stopped_<projectId>` flag be van állítva.
+                    // Ilyenkor a részeredményeket NE töltsük be, és NE
+                    // indítsuk újra a munkát — a felhasználó egyértelműen
+                    // leállította. Töröljük a flag-et és a pending work-ot,
+                    // hogy tiszta lappal induljon.
+                    //
+                    // Ugyanez vonatkozik a `data.completed === true` esetre is
+                    // (a régi, megbízhatatlan útvonal — hátha a localforage
+                    // mégis sikerült kiírni a completed=true-t).
+                    // ─────────────────────────────────────────────────────────
+                    if (stoppedFlag || data.completed === true) {
+                        logger.info(
+                            `[RESUME] A munkát a felhasználó STOP gombbal szakította meg (stopped=${!!stoppedFlag}) vagy már "completed" státuszú (completed=${data.completed === true}). ` +
+                            `Nincs automatikus folytatás — a rendszer nem erőlteti. Tiszta lappal indulás.`,
+                            "useTextEditorAI"
+                        );
+                        // Flag és pending work törlése — tiszta állapot
+                        try { localStorage.removeItem(`storyalive_stopped_${project.id}`); } catch {}
+                        await localforage.removeItem(`pending_ai_work_${project.id}`);
+                        setSuggestions([]);
+                        return;
+                    }
+
+                    setSuggestions(data.suggestions);
+
+                    if (contentRef.current) {
+                        setTimeout(() => markSuggestionsInDom(contentRef.current!, data.suggestions), 500);
+                    }
+
+                    // HIBA 3 JAVÍTÁS: Ha a mentett munka "completed=true" (megszakított vagy
+                    // befejezett), NE indítsuk újra automatikusan — a felhasználó már áttekintette.
+                    // HIBA 4 JAVÍTÁS: Ugyanez vonatkozik az elfogadott/elutasított munkára is.
+                    // (Megjegyzés: a stoppedFlag / completed=true ágat fent már kezeltük és
+                    //  return-öltünk, így ide csak `completed !== true` esetén jutunk el.)
+                    if (data.completed === true) {
+                        logger.info(`[RESUME] A munka már "completed" státuszú — nincs automatikus újraindítás.`, "useTextEditorAI");
+                    } else if (data.mode && data.settings && !loading && !getAIProcessingStatus()) {
+                        logger.info(`[RESUME] Művelet újraindítása (${data.mode})...`, "useTextEditorAI");
+                        setTimeout(() => {
+                            handleAIAction(data.mode, data.settings, data);
+                        }, 1500);
+                    }
+                } else if (project.suggestions && project.suggestions.length > 0) {
+                    setSuggestions(project.suggestions);
+                    if (contentRef.current) {
+                        setTimeout(() => markSuggestionsInDom(contentRef.current!, project.suggestions!), 500);
+                    }
+                } else {
+                    // Ha nincs semmi, ürítsük a lokális state-et is (biztonsági játék)
+                    setSuggestions([]);
+                }
+            } catch (e) { 
+                logger.error("Hiba a mentett AI állapot betöltésekor: " + e, "useTextEditorAI");
+            }
+        };
+        loadState();
+    }, [project.id]);
+
+    // HIBA 3 / HIBA 4 JAVÍTÁS: A "completed" flag jelzi, hogy a munka befejeződött
+    // (megszakítás vagy az összes javaslat elfogadása/elutasítása után). Ilyenkor
+    // az auto-resume logika nem próbálja meg újraindítani a feladatot.
+    // HIBA JAVÍTÁS (2026-10-03): A `totalCount` paraméter hozzáadva, hogy a
+    // folytatás ablak a HELYES total értéket mutassa (pl. "5/13" ne "4/0").
+    const savePendingWork = useCallback(async (content: string, suggestions: AIFixSuggestion[], mode: string, settings: any, completedCount: number, completed: boolean = false, totalCount?: number) => {
+        // HIBA JAVÍTÁS (2026-10-03): A totalCount-ot is elmentjük, hogy a
+        // folytatás ablak a HELYES total értéket mutassa.
+        const data = {
+            content,
+            suggestions,
+            mode,
+            settings,
+            completedCount,
+            totalCount: totalCount ?? lastTotalCountRef.current,
+            completed,
+            timestamp: Date.now(),
+            projectId: project.id
+        };
+        await localforage.setItem(`pending_ai_work_${project.id}`, data);
+        logger.system(`[STABILITY] Részbeni munka mentve (${project.id}) - Kész: ${completedCount}/${data.totalCount}, Befejezett: ${completed}, forcedModel: ${(settings as any)?.forcedModel || 'auto'}`, "useTextEditorAI");
+    }, [project.id]);
+
+    const clearPendingWork = useCallback(async () => {
+        await localforage.removeItem(`pending_ai_work_${project.id}`);
+        // Biztonság kedvéért a régi globális kulcsot is töröljük egyszer, ha létezik
+        await localforage.removeItem('pending_ai_work');
+        logger.debug(`Várakozó AI munka törölve (${project.id}).`, "useTextEditorAI");
+    }, [project.id]);
+
+    const stopAI = useCallback(() => {
+        if (abortControllerRef.current) {
+            logger.warn("AI művelet megszakítása kérésre...", "useTextEditorAI");
+            abortControllerRef.current.abort();
+            abortControllerRef.current = null;
+        }
+        setLoading(false);
+        setAIProcessingStatus(false);
+        setActiveAiMode(null);
+        setProgress(null);
+
+        // ─────────────────────────────────────────────────────────────────
+        // HIBA JAVÍTÁS (2026-10-05, STOP vs Éjjeli műszak — SZINKRON flag):
+        // A felhasználó panasza: ha a STOP gombbal szakítja meg a munkát,
+        // újraindítás után a rendszer mégis folytatja (még adattörlés után is).
+        //
+        // Gyökérok: a `savePendingWork(completed=true)` lent ASZINKRON — ha a
+        // böngésző bezárul az IndexedDB írás befejezése előtt, a régi
+        // `completed=false` bejegyzés marad → az auto-resume folytatja.
+        //
+        // MEGOLDÁS: AZONNAL, SZINKRONON beállítunk egy localStorage flag-et
+        // (`storyalive_stopped_<projectId>`). A localStorage szinkron és
+        // azonnal perzisztens — nincs race condition. A `loadState` és az
+        // `App.tsx checkPending` is ellenőrzi ezt a flag-et, és ha be van
+        // állítva, NEM folytatja a munkát.
+        //
+        // Fontos: ez a flag NEM akadályozza meg az Éjjeli műszakot crash
+        // esetén — ha a böngésző összeomlik, a `stopAI` nem fut le, tehát a
+        // flag sem áll be, és az auto-resume (Éjjeli műszak) működik.
+        // ─────────────────────────────────────────────────────────────────
+        try {
+            localStorage.setItem(`storyalive_stopped_${project.id}`, String(Date.now()));
+            logger.info(`[STOP] Szinkron „stopped" flag beállítva: storyalive_stopped_${project.id}`, "useTextEditorAI");
+        } catch (e) {
+            logger.warn(`[STOP] Nem sikerült a stopped flag-et beállítani: ${e}`, "useTextEditorAI");
+        }
+
+        // HIBA JAVÍTÁS (2026-10-05, VÉGLEGES): A felhasználó panasza:
+        // "ha én szakítom meg a munkát akkor ne akarja folytatni"
+        //
+        // MANUÁLIS Stop = completed=true — az auto-resume logika
+        // (lent, a loadState-ben) ezt látva NEM indítja újra a munkát.
+        // A részeredmények MEGMARADNAK a UI-ban, de a rendszer nem
+        // erőlteti a folytatást.
+        //
+        // Ez különbözik a CRASH/ÚJRAINDÍTÁS esettől: ha a böngésző
+        // összeomlik vagy az oldalt bezárják, a `stopAI` nem fut le,
+        // tehát a mentett munka `completed=false` marad — ilyenkor
+        // az auto-resume folytatja a munkát.
+        //
+        // HIBA JAVÍTÁS (2026-10-05): A currentSuggestionsRef.current-ből
+        // olvassuk a javaslatokat, és a savePendingWork-öt KÖZVETLENÜL
+        // hívjuk (nem a setSuggestions callback-en belül). Ez biztosítja,
+        // hogy a completed=true azonnal beírásra kerüljön a localforage-be,
+        // mielőtt a böngésző bezáródna. Korábban a setSuggestions callback
+        // nem mindig futott le időben, így a completed=true nem mentődött el.
+        const currentMode = currentModeRef.current;
+        const currentSettings = lastSettingsRef.current;
+        const currentCompletedCount = lastCompletedCountRef.current;
+        const currentTotalCount = lastTotalCountRef.current;
+        const currentSuggestions = currentSuggestionsRef.current;
+
+        if (currentSuggestions.length > 0 && currentMode) {
+            const html = contentRef.current?.innerHTML || "";
+            // completed=true: manuális stop — NEM folytatódik újraindítás után.
+            // (A stopped flag-et fent már szinkron beállítottuk — ez egy dupla
+            //  biztosíték: ha a localforage írás sikerül, a completed=true is
+            //  megakadályozza az auto-resume-t; ha nem sikerül, a stopped flag
+            //  akkor is megvédi a felhasználót.)
+            savePendingWork(
+                html,
+                currentSuggestions,
+                currentMode,
+                currentSettings || {},
+                currentCompletedCount,
+                true, // completed=TRUE — auto-resume kikapcsolva
+                currentTotalCount
+            ).catch(() => {}); // Csendes hiba — nem blokkoljuk a UI-t
+            logger.info(
+                `[STOP] ${currentSuggestions.length} részeredmény mentve "completed=true" státuszsal — manuális stop, NEM folytatódik újraindítás után. ` +
+                `completedCount=${currentCompletedCount}/${currentTotalCount}`,
+                "useTextEditorAI"
+            );
+        } else {
+            clearPendingWork().catch(() => {});
+        }
+        currentModeRef.current = null;
+
+        showToast("AI művelet megszakítva. A részeredmények megmaradtak.", "info");
+    }, [showToast, clearPendingWork, savePendingWork]);
+
+    const handleAIAction = async (mode: 'fix' | 'expand' | 'continue' | 'proofread' | 'format', settings: AIEditSettings, resumeState?: any) => {
+        // Ha manuálisan indítunk újat, állítsuk le a korábbi (pl. auto-resume) folyamatot
+        if (!resumeState && loading) {
+            logger.info("Új munka indítása: korábbi folyamat leállítása...", "useTextEditorAI");
+            stopAI();
+            // Várunk egy kicsit a leállásra
+            await new Promise(r => setTimeout(r, 400));
+        }
+
+        if (loading && !resumeState) {
+            logger.warn("AI művelet már folyamatban (leállás alatt?), kérés elutasítva.", "useTextEditorAI");
+            return;
+        }
+
+        // HIBA 4 JAVÍTÁS: Jelöljük, hogy új feladat indul, így a setSuggestions([])
+        // NE váltsa ki a "munka befejezve" takarítást (ami loading=false-t állítana).
+        isStartingNewTaskRef.current = true;
+        // HIBA 3: az aktuális mód ref-je — később az abort-nál mentjük vele
+        currentModeRef.current = mode;
+        // HIBA JAVÍTÁS (2026-10-03): A settings-et is elmentjük ref-be, hogy
+        // a stopAI a HELYES settings-szel mentse el a munkát. Korábban a stopAI
+        // `settings: {}`-t mentett, ami miatt újraindítás után az auto-resume
+        // üres settings-szel indult és a default modellt használta.
+        lastSettingsRef.current = settings;
+        lastCompletedCountRef.current = resumeState?.completedCount || 0;
+        lastTotalCountRef.current = 0;
+
+        // A try blokkon KÍVÜL deklaráljuk, hogy a finally is lássa (ha a try korán hibázik).
+        const abortController = new AbortController();
+        abortControllerRef.current = abortController;
+
+        try {
+            // ÚJ MUNKA INDÍTÁSA - Teljes alaphelyzetbe állítás
+            if (!resumeState) {
+                await clearPendingWork(); // Szigorú törlés az indításkor is
+                // HIBA JAVÍTÁS (2026-10-05, STOP vs Éjjeli műszak): Új munka
+                // indításakor töröljük a „stopped" flag-et, mert a felhasználó
+                // most explicit új munkát indít — a korábbi STOP már nem
+                // releváns. Ha ezt nem tennénk, egy korábbi STOP miatt soha
+                // nem indulna el az új (crash-utáni) auto-resume.
+                try { localStorage.removeItem(`storyalive_stopped_${project.id}`); } catch {}
+                setSuggestions([]); // Régi javaslatok törlése
+            }
+
+            setLoading(true);
+            setProgress(null);
+            setActiveAiMode(mode as any);
+            setAIProcessingStatus(true);
+
+            let html = resumeState?.content || contentRef.current?.innerHTML || "";
+            
+            if (!resumeState) {
+                logger.info(`[NEW] Új AI munka indítása: ${mode}`, "useTextEditorAI");
+                setSuggestions([]); // Régi eredmények törlése
+                await clearPendingWork(); // Régi mentett állapot törlése
+                
+                const selection = window.getSelection();
+                if (selection && !selection.isCollapsed && contentRef.current?.contains(selection.anchorNode)) {
+                    const container = document.createElement("div");
+                    container.appendChild(selection.getRangeAt(0).cloneContents());
+                    if (container.innerHTML.trim().length > 0) {
+                        html = container.innerHTML;
+                        logger.info("AI futtatása csak a kijelölt szövegre.", "useTextEditorAI");
+                    }
+                }
+            } else {
+                logger.info(`[RESUME] Munka folytatása: ${mode} a ${resumeState.completedCount}. csomagtól`, "useTextEditorAI");
+            }
+
+            setLoading(true);
+            setActiveAiMode(mode as any);
+            setProgress({
+                current: resumeState?.completedCount || 0,
+                // HIBA JAVÍTÁS (2026-10-03): A total értéket a mentett
+                // totalCount-ból vesszük, hogy a folytatás ablak a HELYES
+                // értéket mutassa (pl. "5/13" ne "4/0").
+                total: resumeState?.totalCount || 0,
+                status: resumeState ? "Folytatás..." : "Indítás..."
+            });
+
+            const results = await getAIEditSuggestions(
+                html,
+                mode as any,
+                settings,
+                (cur, tot, stat) => {
+                    // HIBA 3 JAVÍTÁS: A progress callback-ben kapott státusz
+                    // (amely most már tartalmazza a sikeres/sikertelen/megtagadva
+                    // számlálókat is) továbbítjuk a UI-nak, ÉS naplózzuk.
+                    setProgress({ current: cur, total: tot, status: stat || "Feldolgozás..." });
+                    logger.info(`[AI Haladás] ${cur}/${tot} — ${stat || "Feldolgozás..."}`, "useTextEditorAI");
+                    // HIBA JAVÍTÁS (2026-10-03): Frissítjük a ref-eket, hogy a
+                    // stopAI a HELYES completedCount és totalCount értékeket
+                    // mentse el. Korábban a stopAI mindig 0-t mentett, ami
+                    // miatt a folytatás ablak "4/0"-t mutatott "5/13" helyett.
+                    lastCompletedCountRef.current = cur;
+                    lastTotalCountRef.current = tot;
+                },
+                async (partialSuggestions, count) => {
+                    if (contentRef.current) {
+                        const scrollTop = contentRef.current.scrollTop;
+                        setSuggestions([...partialSuggestions]);
+                        markSuggestionsInDom(contentRef.current, partialSuggestions);
+                        triggerLayout();
+                        // Restore scroll after layout reflow
+                        requestAnimationFrame(() => {
+                            if (contentRef.current) contentRef.current.scrollTop = scrollTop;
+                        });
+                    } else {
+                        setSuggestions([...partialSuggestions]);
+                    }
+
+                    // HIBA JAVÍTÁS (2026-10-03): Frissítjük a completedCount
+                    // ref-et, hogy a stopAI a HELYES értéket mentse el.
+                    lastCompletedCountRef.current = count;
+
+                    // Mentés minden csomagnál ha éjjeli műszak vagy megszakítás-biztosítás kell
+                    // HIBA JAVÍTÁS (2026-10-03): A HELYES settings-et és completedCount-ot
+                    // mentjük — korábban a savePendingWork a `settings` paramétert kapta,
+                    // ami a handleAIAction-ból érkezik (nem üres), DE a stopAI `settings: {}`-t
+                    // mentett. Itt a savePendingWork már helyes értékeket ment.
+                    if (count % 1 === 0 || settings.nightShift) {
+                        await savePendingWork(html, partialSuggestions, mode, settings, count, false, lastTotalCountRef.current);
+                    }
+                },
+                abortController.signal,
+                resumeState
+            );
+
+            if (abortController.signal.aborted) {
+                // HIBA 3 JAVÍTÁS: Megszakított munka = BEFEJEZETT. Az eddigi eredményeket
+                // a stopAI() már elmentette completed=true flag-gel. Itt csak jelezzük.
+                logger.warn("[SYNC] Megszakítva. A részeredmények megmaradtak és 'completed' státuszsal mentve.", "useTextEditorAI");
+                return;
+            }
+
+            setSuggestions(results);
+            if (contentRef.current) {
+                markSuggestionsInDom(contentRef.current, results);
+                setTimeout(triggerLayout, 100);
+            }
+            
+            if (results.length > 0) {
+                showToast(`Az AI ${results.length} javaslatot készített.`, "success");
+                logger.info(`[DONE] AI munka befejezve. Összesen ${results.length} javaslat.`, "useTextEditorAI");
+            } else {
+                showToast("Az AI nem talált javítani valót ebben a részben.", "info");
+            }
+            
+            // Csak akkor töröljük a várakozó munkát, ha sikeresen VÉGIGÉRT
+            await clearPendingWork();
+            
+        } catch (err: any) {
+            const errorMsg = String(err);
+            if (err.message === 'ABORTED' || errorMsg.includes("ABORTED")) {
+                // HIBA 3: Megszakítás — a stopAI() már mentette a részeredményeket.
+                logger.info("AI sikeresen megszakítva, részeredmények 'completed' státuszsal mentve.", "useTextEditorAI");
+            } else if (errorMsg.includes("AI_REFUSAL:")) {
+                const refusalReason = errorMsg.split("AI_REFUSAL:")[1].trim();
+                alert(`⚠️ AZ AI ELUTASÍTOTTA A KÉRÉST!\n\nAz AI szolgáltató nem hajlandó feldolgozni ezt a szövegrészt.\n\nIndoklás:\n"${refusalReason}"\n\nJavaslat: Próbálkozz más szöveggel, vagy engedélyezd a 18+ módot az AI beállításoknál.`);
+            } else if (errorMsg.includes("PUTER_AUTH_REQUIRED")) {
+                alert("Bejelentkezés szükséges a Puter.js használatához! Kattints a Puter ikonra a bejelentkezéshez.");
+            } else {
+                logger.error(`AI hiba: ${err.message}`, "useTextEditorAI");
+                showToast(`AI Hiba: ${err.message}`, "error");
+            }
+        } finally {
+            // HIBA 4 JAVÍTÁS: Új feladat indítása befejeződött — jöhet a takarítás trigger.
+            isStartingNewTaskRef.current = false;
+            // Csak akkor állítsuk le a loading-ot, ha ez a kérés volt az aktív
+            if (abortControllerRef.current === abortController) {
+                setLoading(false);
+                setAIProcessingStatus(false);
+                setProgress(null);
+                abortControllerRef.current = null;
+            }
+        }
+    };
+
+    // HIBA 4 JAVÍTÁS: Ha a felhasználó elfogadja vagy elutasítja az ÖSSZES javaslatot,
+    // a feladat státusza legyen "completed" (loading=false, activeAiMode=null, stb.),
+    // és töröljük a várakozó munkát — nehogy a rendszer újra próbálkozzon.
+    // Ez automata módon történik az alábbi useEffect-ben, ami figyeli a suggestions hosszát.
+
+    // HIBA 4 JAVÍTÁS: A markWorkCompleted függvény explicit módon jelzi, hogy
+    // a feladat befejeződött (pl. az összes javaslat elutasítása/elfogadása után).
+    // Használható külső hívókból (pl. a TextEditor.tsx-ből).
+    const markWorkCompleted = useCallback(async () => {
+        logger.info("[COMPLETED] AI munka befejezve (elfogadás/elutasítás után).", "useTextEditorAI");
+        setLoading(false);
+        setAIProcessingStatus(false);
+        setActiveAiMode(null);
+        setProgress(null);
+        currentModeRef.current = null;
+        await clearPendingWork();
+    }, [clearPendingWork]);
+
+    // HIBA 4 JAVÍTÁS: Figyeljük a suggestions state változásait. Ha 0-ra csökken
+    // ÉS nem új feladat indult ÉS volt korábban aktív mód, takarítsunk.
+    const prevSuggestionsLenRef = useRef(0);
+    useEffect(() => {
+        const prevLen = prevSuggestionsLenRef.current;
+        const currentLen = suggestions.length;
+        prevSuggestionsLenRef.current = currentLen;
+
+        // Csak akkor takarítunk, ha 0-ra csökkent (volt > 0, most 0),
+        // és nem új feladat indulása miatt (isStartingNewTaskRef).
+        if (prevLen > 0 && currentLen === 0 && !isStartingNewTaskRef.current) {
+            // HIBA 4: az összes javaslat elfogadva/elutasítva — feladat befejezve.
+            logger.info("[COMPLETED] Az összes javaslat feldolgozva (0 javaslat maradt). Munka státusz: completed.", "useTextEditorAI");
+            // HIBA 4: Ha az AI feladat még fut a háttérben, leállítjuk —
+            // nehogy újabb javaslatokkal írja felül a felhasználó döntését.
+            if (abortControllerRef.current) {
+                logger.info("[COMPLETED] Háttérben futó AI feladat abortálása...", "useTextEditorAI");
+                abortControllerRef.current.abort();
+                abortControllerRef.current = null;
+            }
+            // Minden állapotot visszaállítunk alaphelyzetbe
+            setLoading(false);
+            setAIProcessingStatus(false);
+            setActiveAiMode(null);
+            setProgress(null);
+            currentModeRef.current = null;
+            // Töröljük a várakozó munkát, nehogy a rendszer újra próbálkozzon
+            clearPendingWork();
+        }
+    }, [suggestions, clearPendingWork]);
+
+    return {
+        loading, setLoading,
+        suggestions, setSuggestions,
+        progress, setProgress,
+        activeAiMode, setActiveAiMode,
+        handleAIAction, stopAI, clearPendingWork,
+        markWorkCompleted,
+        abortControllerRef
+    };
+};

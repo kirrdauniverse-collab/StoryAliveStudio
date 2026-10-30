@@ -1,0 +1,160 @@
+import React from 'react';
+import { t as translate } from '../services/i18n';
+import { BookConfiguration, CalendarEventCategory } from '../types';
+import { CounterInput } from './CounterInput';
+import { Check, Wand2, Loader2 } from './Icons';
+import { discoverCalendarEvents } from '../services/ai/aiCalendar';
+import { logger } from '../services/loggerService';
+
+interface CalendarBinderSettingsProps {
+    config: BookConfiguration;
+    setConfig: React.Dispatch<React.SetStateAction<BookConfiguration>>;
+}
+
+const CATEGORIES: { id: CalendarEventCategory, label: string }[] = [
+    { id: 'ASTRONOMY', label: 'Csillagászat' },
+    { id: 'CAR_MOTO', label: 'Autós/Motoros találkozók' },
+    { id: 'EXHIBITIONS', label: 'Kiállítások' },
+    { id: 'TOURS', label: 'Túrák' },
+    { id: 'FESTIVALS', label: 'Fesztiválok' },
+    { id: 'CONCERTS', label: 'Koncertek' },
+    { id: 'SPORTS', label: 'Sportesemények' },
+    { id: 'HISTORY', label: 'Történelmi évfordulók' },
+    { id: 'TECH', label: 'Technológiai bemutatók' },
+    { id: 'GASTRO', label: 'Gasztro események' },
+    { id: 'NATURE', label: 'Természeti jelenségek' },
+    { id: 'ART', label: 'Művészeti események' }
+];
+
+export const CalendarBinderSettings: React.FC<CalendarBinderSettingsProps> = ({ config, setConfig }) => {
+    const [isSearching, setIsSearching] = React.useState(false);
+
+    const toggleCategory = (id: CalendarEventCategory) => {
+        const current = config.calendarEventCategories || [];
+        const next = current.includes(id) 
+            ? current.filter(c => c !== id) 
+            : [...current, id];
+        setConfig(prev => ({ ...prev, calendarEventCategories: next }));
+    };
+
+    const handleAIDiscovery = async () => {
+        if (!config.calendarEventCategories || config.calendarEventCategories.length === 0) {
+            alert("Kérlek válassz legalább egy kategóriát!");
+            return;
+        }
+
+        setIsSearching(true);
+        try {
+            const events = await discoverCalendarEvents(
+                config.calendarYear || 2026,
+                config.calendarEventCategories,
+                config.calendarCountry || 'hu'
+            );
+            
+            if (events.length > 0) {
+                // Here we would store these events in the project's metadata or similar
+                // For now, let's assume we add them to a new property 'discoveredEvents'
+                setConfig(prev => ({ 
+                    ...prev, 
+                    discoveredEvents: events,
+                    includeEvents: true 
+                }));
+                logger.info(`Sikeresen beillesztve ${events.length} esemény a naptárba.`, "CalendarConfig");
+            }
+        } catch (e) {
+            logger.error(`Hiba az események AI keresése során: ${e}`, "CalendarConfig");
+        } finally {
+            setIsSearching(false);
+        }
+    };
+
+    return (
+        <div className="space-y-6 animate-fade-in">
+            <h3 className="font-bold text-xl dark:text-white flex items-center gap-2">
+                <span className="p-1.5 bg-indigo-500 rounded-lg text-white">📅</span>
+                Naptár Specifikus Beállítások
+            </h3>
+
+            <div className="grid grid-cols-2 gap-4">
+                <CounterInput 
+                    label="Naptár Éve"
+                    value={config.calendarYear || new Date().getFullYear()}
+                    onChange={v => setConfig(prev => ({ ...prev, calendarYear: v }))}
+                    min={2000} max={2100}
+                />
+                <div className="space-y-2">
+                    <label className="text-xs font-bold text-slate-500 uppercase">Ország (Ünnepek)</label>
+                    <select 
+                        value={config.calendarCountry || 'hu'} 
+                        onChange={e => setConfig(prev => ({ ...prev, calendarCountry: e.target.value }))}
+                        className="w-full p-2 border rounded dark:bg-slate-900 dark:border-slate-700 dark:text-white"
+                    >
+                        <option value="hu">Magyarország</option>
+                        <option value="us">USA</option>
+                        <option value="uk">Egyesült Királyság</option>
+                        <option value="de">Németország</option>
+                    </select>
+                </div>
+            </div>
+
+            <div className="space-y-3 pt-4 border-t dark:border-slate-700">
+                <div className="flex items-center justify-between mb-2">
+                    <h4 className="text-sm font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">Események Keresése (AI)</h4>
+                    <button
+                        onClick={handleAIDiscovery}
+                        disabled={isSearching}
+                        className={`flex items-center gap-2 px-4 py-2 rounded-xl font-bold text-xs transition-all ${
+                            isSearching 
+                                ? 'bg-zinc-100 dark:bg-zinc-800 text-zinc-400 cursor-not-allowed' 
+                                : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-lg shadow-indigo-600/20 active:scale-95'
+                        }`}
+                    >
+                        {isSearching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}
+                        {isSearching ? translate('common.search') : translate('common.search')}
+                    </button>
+                </div>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400 mb-2">
+                    Válaszd ki azokat a kategóriákat, amikről az AI információt gyűjtsön és beillessze a naptár napjaihoz.
+                </p>
+                
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
+                    {CATEGORIES.map(cat => (
+                        <button
+                            key={cat.id}
+                            onClick={() => toggleCategory(cat.id)}
+                            className={`flex items-center justify-between p-2 rounded-lg border transition-all text-xs font-medium ${
+                                config.calendarEventCategories?.includes(cat.id)
+                                    ? 'bg-indigo-600 border-indigo-500 text-white shadow-md'
+                                    : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:border-indigo-400'
+                            }`}
+                        >
+                            <span>{cat.label}</span>
+                            {config.calendarEventCategories?.includes(cat.id) && <Check className="w-3 h-3" />}
+                        </button>
+                    ))}
+                </div>
+            </div>
+
+            <div className="flex flex-col gap-2 pt-4 border-t dark:border-slate-700">
+                <label className="flex items-center gap-3 cursor-pointer group">
+                    <input 
+                        type="checkbox" 
+                        checked={config.includeNameDays} 
+                        onChange={e => setConfig(prev => ({ ...prev, includeNameDays: e.target.checked }))}
+                        className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 accent-indigo-600"
+                    />
+                    <span className="text-sm font-medium text-slate-700 dark:text-slate-300 group-hover:text-indigo-500 transition-colors">Névnapok megjelenítése</span>
+                </label>
+                <label className="flex items-center gap-3 cursor-pointer group">
+                    <input 
+                        type="checkbox" 
+                        checked={config.includeEvents} 
+                        onChange={e => setConfig(prev => ({ ...prev, includeEvents: e.target.checked }))}
+                        className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 accent-indigo-600"
+                    />
+                    <span className="text-sm font-medium text-slate-700 dark:text-slate-300 group-hover:text-indigo-500 transition-colors">Választott AI események beillesztése</span>
+                </label>
+            </div>
+        </div>
+    );
+};

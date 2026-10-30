@@ -1,0 +1,707 @@
+export enum ViewMode {
+  EDITOR = 'EDITOR',
+  AI_WRITER = 'AI_WRITER',
+  BOOK_BINDER = 'BOOK_BINDER',
+  COMIC_CREATOR = 'COMIC_CREATOR',
+  AUDIOBOOK = 'AUDIOBOOK',
+  MOVIE_MAKER = 'MOVIE_MAKER',
+  GAME_CREATOR = 'GAME_CREATOR',
+  SETTINGS = 'SETTINGS'
+}
+
+export type VideoProvider = 'GOOGLE_VEO' | 'HUGGING_FACE' | 'HUGGING_FACE_ZEROSCOPE' | 'HUGGING_FACE_ALI' | 'KLING_AI' | 'QWEN_VIDEO' | 'GROK_VIDEO';
+export type AudioProvider = 'GOOGLE_TTS' | 'WEB_SPEECH_API' | 'HUGGING_FACE_MMS' | 'HUGGING_FACE_SPEECHT5';
+export type ImageProvider = 'GOOGLE_IMAGEN' | 'HUGGING_FACE_SDXL' | 'HUGGING_FACE_REALISTIC' | 'OPENAI_DALLE' | 'GEMINI_NANO_BANANA';
+export type GameModel = 'GEMINI_3_PRO' | 'GEMINI_3_FLASH' | 'GEMINI_2_5_FLASH' | 'GEMINI_1_5_FLASH' | 'DEEPSEEK_CODER_V2';
+
+export type GlobalAIProvider = 'google' | 'openai' | 'deepseek' | 'grok' | 'mistral' | 'openrouter' | 'huggingface' | 'pollinations' | 'puter' | 'qwen' | 'glm' | 'kimi' | 'ernie' | 'system' | 'local';
+
+// ════════════════════════════════════════════════════════════════════════
+// HELYI MODELL TÍPUSOK (Local LLM — Ollama, LM Studio, GPT4All, Custom)
+// ════════════════════════════════════════════════════════════════════════
+/**
+ * Helyi LLM szerver típusa.
+ *  - 'ollama'   → alapértelmezett port: 11434 (GET /api/tags, POST /v1/chat/completions)
+ *  - 'lmstudio' → alapértelmezett port: 1234   (GET /v1/models,  POST /v1/chat/completions)
+ *  - 'gpt4all'  → alapértelmezett port: 4891   (GET /v1/models,  POST /v1/chat/completions)
+ *  - 'custom'   → a felhasználó által megadott URL-t használja
+ *
+ * Mind a három fő implementáció OpenAI-kompatibilis API-t kínál a
+ * /v1/chat/completions végponton, így a meglévő OpenAI provider
+ * logikát tudjuk újrahasznosítani.
+ */
+export type LocalLLMType = 'ollama' | 'lmstudio' | 'gpt4all' | 'custom';
+
+/**
+ * Egy regisztrált helyi modell (a getLocalLLMModels() eredménye).
+ * A providerId mindig 'local', így az inferProviderFromModelId és a
+ * runWithFallback felismeri, hogy a hívást a callLocalLLM-on keresztül
+ * kell intézni.
+ */
+export interface LocalLLMModel {
+    id: string;
+    name?: string;
+    size?: number;
+    quantization?: string;
+    modifiedAt?: string;
+    providerId: 'local';
+}
+
+/**
+ * A "Kapcsolat tesztelése" gomb eredménye a helyi modell panelen.
+ */
+export interface LocalLLMTestResult {
+    success: boolean;
+    message: string;
+    modelCount?: number;
+    serverType?: LocalLLMType;
+    url?: string;
+}
+
+export interface ProviderSettings {
+  videoProvider: VideoProvider;
+  audioProvider: AudioProvider;
+  imageProvider?: ImageProvider;
+  gameModel?: GameModel;
+  activeModelId?: string;
+  huggingFaceToken?: string;
+  openaiApiKey?: string;
+  deepseekApiKey?: string;
+  googleApiKey?: string;
+  grokApiKey?: string;
+  mistralApiKey?: string;
+  qwenApiKey?: string;
+  glmApiKey?: string;
+  kimiApiKey?: string;
+  ernieApiKey?: string;
+  
+  // New Global AI Settings
+  globalAIProvider?: GlobalAIProvider;
+  puterApiKey?: string;
+  openRouterApiKey?: string;
+  freeModelsOnly?: boolean;
+  nightShiftEnabled?: boolean;
+  nightShiftHardRetry?: boolean;
+  nightShiftFallbackThreshold?: number;
+  nightShiftFallbackModels?: string;
+  fallbackModel1?: string;
+  fallbackModel2?: string;
+  fallbackModel3?: string;
+  nightShiftSkipThreshold?: number;
+
+  // ─── FINOMHANGOLT ÉJJELI MŰSZAK BEÁLLÍTÁSOK ──────────────────────────
+  /** Maximális próbálkozások száma az éjjeli műszakban.
+   *  0 = végtelen (sosem adja fel)
+   *  1, 3, 10, 20, 50, 100 = konkrét limit
+   *  Alapértelmezett: 0 (végtelen) — kompatibilis a korábbi viselkedéssel */
+  nightShiftMaxRetries?: number;
+
+  /** 429 (rate limit) esetén használt backoff ütemezés másodpercben.
+   *  Például: [5, 10, 20, 60, 120, 240] — egyre hosszabb várakozás.
+   *  Ha a tömb végére ér, az utolsó értéket használja. */
+  nightShiftBackoffSchedule?: number[];
+
+  /** AI megtagadás (refusal) esetén mit tegyen:
+   *  - 'retry_strategies': Próbálja meg a 3 stratégiát (FICTION → ROBOT → MEDICAL)
+   *  - 'switch_model': Azonnal váltson fallback modellre
+   *  - 'both': Először stratégiák, aztán modellváltás (alapértelmezett) */
+  nightShiftRefusalStrategy?: 'retry_strategies' | 'switch_model' | 'both';
+  
+  // Selected models per category
+  textModel?: string;
+  imageModel?: string;
+  audioModel?: string;
+  videoModel?: string;
+  coderModel?: string;
+  ocrModel?: string;
+  speechModel?: string;
+
+  // Default models per task
+  defaultTextModel?: string;
+  defaultImageModel?: string;
+  defaultAudioModel?: string;
+  defaultVideoModel?: string;
+  defaultCoderModel?: string;
+
+  enableAutoFallback?: boolean;
+  aiChunkSize?: number;
+  allowMatureContent?: boolean;
+  editorPaperColor?: string;
+  editorFontColor?: string;
+  autoBackupEnabled?: boolean;
+  autoBackupInterval?: number;
+  autoChunkSize?: boolean;
+  
+  // API Throttling
+  apiRetryInterval?: number;
+  apiMaxRetries?: number;
+  apiLongPauseInterval?: number;
+  apiCallFrequency?: number;
+  textGenerationDelay?: number;
+  // HIBA JAVÍTÁS (2026-10-04): Konfigurálható válaszvárakozási idő (timeout).
+  // Ha a modell nem válaszol ennyi másodpercen belül, a kérés megszakítódik
+  // és a rendszer újrapróbálkozik / stratégiát vált / modellt vált.
+  // Alapértelmezett: 60 mp (a felhasználó 30-120 sec közötti intervallumot kért).
+  modelResponseTimeout?: number;
+  imageGenerationDelay?: number;
+  analysisDelay?: number;
+  maxConcurrentThreads?: number;
+  useStrictJsonSchema?: boolean;
+  uiLanguage?: string;
+  contentLanguage?: string;
+  uiTheme?: string;
+  customUiBg?: string;
+  customUiText?: string;
+  customUiBorder?: string;
+  customWorkspaceBg?: string;
+  customAccentColor?: string;
+  
+  // Task-specific last selected models
+  lastWriterModel?: string;
+  lastPromptModel?: string;
+  lastCorrectionModel?: string;
+  
+  // Technical settings
+  maxTokens?: number;
+  temperature?: number;
+
+  // ════════════════════════════════════════════════════════════════════
+  // HELYI MODELL BEÁLLÍTÁSOK (Local LLM — Ollama / LM Studio / GPT4All)
+  // ════════════════════════════════════════════════════════════════════
+  /** Helyi modell (Ollama / LM Studio / GPT4All) engedélyezve. */
+  localLLMEnabled?: boolean;
+  /** Helyi szerver típusa. */
+  localLLMType?: LocalLLMType;
+  /** A helyi szerver baseURL-je (pl. http://localhost:11434/v1). */
+  localLLMUrl?: string;
+  /** Automatikus kapcsolatfelvétel a helyi szerverrel induláskor. */
+  localLLMAutoConnect?: boolean;
+  /** KÖZVETLEN MÓD (cron-review/fejlesztés): ha true, a böngésző KÖZVETLENÜL
+   *  hívja a helyi LLM szervert (nem a szerveroldali proxy-n keresztül).
+   *  Ez akkor működik, ha a Chrome engedélyezte az "Insecure content" -et
+   *  a Preview link domain-hez (Site Settings → Insecure content → Allow).
+   *  Alapértelmezés: false (proxy mód, biztonságos). */
+  localLLMDirectMode?: boolean;
+  /** Az utolsó sikeres kapcsolatfelvételkor lekérdezett modellek listája
+   *  (id szerint). Ez csak gyorsítótár — a "Modellek frissítése" gombbal
+   *  lehet újra lekérdezni. */
+  localLLMCachedModels?: string[];
+  /** Utolsó ismert állapot — 'online' / 'offline' / 'unknown'.
+   *  A UI mutatja, hogy éppen elérhető-e a helyi szerver. */
+  localLLMStatus?: 'online' | 'offline' | 'unknown';
+}
+
+export interface TextStyleConfig {
+  fontFamily?: string;
+  fontSize?: number;
+  isBold?: boolean;
+  isItalic?: boolean;
+  isUnderline?: boolean;
+  color?: string;
+  textAlign?: 'left' | 'center' | 'right' | 'justify';
+  // Gerinc-specifikus opciók (könyvborító gerinc szövege)
+  writingMode?: 'vertical-rl' | 'vertical-lr'; // alulról felfelé | felülről lefelé
+  letterSpacing?: number;  // betűköz (px)
+  stretchX?: number;       // vízszintes nyújtás szorzója (1 = normál)
+}
+
+export interface ModelCapability {
+    id: string;
+    displayName: string;
+    description: string;
+    isPro: boolean;       
+    isThinking: boolean;    
+    isFast: boolean;      
+    isImagen: boolean;     
+    isVeo: boolean;        
+    isTTS: boolean;        
+    contextWindow: number;
+    usageSnippet: string;
+    bestFor: string;
+    type: string;
+    cost: string;
+    testTask: 'text' | 'image' | 'video' | 'audio' | 'code' | 'vision' | 'ocr';
+    providerId: string;
+    favorite?: boolean;
+    note?: string;
+    blacklisted?: boolean;
+    maxTokens?: number;
+    chunkSize?: number;
+    concurrency?: number;
+    delay?: number;
+    stopSequences?: string;
+    temperature?: number;
+    topP?: number;
+    /** Belső használatra — az utolsó sikeres hívás ideje (timestamp).
+     *  Nem minden modellnél van kitöltve, csak a recordModelSuccess() hívás után. */
+    _lastSuccess?: number;
+}
+
+export interface TextOnCoverConfig extends TextStyleConfig {
+  x: number;
+  y: number;
+  width: number;
+  rotation: number;
+  color: string;
+  fontFamily: string;
+  fontSize: number;
+  textAlign: 'left' | 'center' | 'right' | 'justify';
+  isBold: boolean;
+  isItalic: boolean;
+  backgroundImage?: string;
+}
+
+export type PublicationType =
+    | 'BOOK'
+    | 'CALENDAR_PORTRAIT'
+    | 'CALENDAR_LANDSCAPE'
+    | 'CALENDAR_SQUARE'
+    | 'CALENDAR_DESK'
+    | 'CALENDAR_WALL'
+    | 'CALENDAR_PLANNER'
+    | 'NEWSPAPER'
+    | 'NEWSPAPER_CLASSIC'
+    | 'NEWSPAPER_MAGAZINE'
+    | 'NEWSPAPER_TABLOID'
+    | 'SCREENPLAY'
+    | 'BLOG'
+    | 'CV_RESUME'
+    | 'SYNOPSIS'
+    | 'POETRY'
+    | 'RECIPE'
+    | 'COMIC_BOOK'
+    | 'PHOTO_BOOK';
+
+export type CalendarEventCategory = 'ASTRONOMY' | 'CAR_MOTO' | 'EXHIBITIONS' | 'TOURS' | 'FESTIVALS' | 'CONCERTS' | 'SPORTS' | 'HISTORY' | 'TECH' | 'GASTRO' | 'NATURE' | 'ART';
+
+/**
+ * A naptár elrendezés stílusa — különböző vizuális megjelenések.
+ */
+export type CalendarLayout = 'classic' | 'modern' | 'minimal' | 'artistic' | 'photo';
+
+/**
+ * Az újság/magazin elrendezés stílusa.
+ */
+export type NewspaperLayout = 'mosaic' | 'classic' | 'magazine' | 'tabloid' | 'photoheavy';
+
+export interface BookConfiguration {
+  publicationType: PublicationType;
+  format: 'ebook' | 'hardcover' | 'softcover' | 'calendar' | 'slidefilm';
+  size: 'a4' | 'a5' | '5x8' | '6x9' | 'a3' | 'b3' | 'b4' | 'b5' | 'business_card' | 'publication' | 'calendar_sq' | 'custom';
+  customWidthMm?: number;
+  customHeightMm?: number;
+  paperThicknessGsm: number;
+  marginsMm: number;
+  marginTopMm?: number;
+  marginBottomMm?: number;
+  marginLeftMm?: number;
+  marginRightMm?: number;
+  gutterMm?: number;
+  bleedMm?: number;
+  lineSpacing?: number;
+  mirrorMargins?: boolean;
+  showPageNumbers: boolean;
+  startPageNumber: number;
+  
+  // Layout & Typography
+  columns?: number;
+  columnGapMm?: number;
+  hyphenation?: boolean;
+  smartBreaks?: boolean;
+  pageBreakStrictness?: number;
+  lineBreakStrictness?: number;
+  hyphenationStrength?: number;
+  indentDialogues?: boolean;
+  fontFamily?: string;
+  fontSize?: number;
+  
+  // Calendar specific
+  calendarYear?: number;
+  calendarPages?: 1 | 12;
+  includeNameDays?: boolean;
+  includeEvents?: boolean; 
+  calendarEventCategories?: CalendarEventCategory[];
+  calendarCountry?: string;
+  /** A naptár elrendezés stílusa (classic, modern, minimal, artistic, photo) */
+  calendarLayout?: CalendarLayout;
+  /** Heti kezdőnap: hétfő (1) vagy vasárnap (0) */
+  calendarWeekStart?: 0 | 1;
+  /** Hét számok megjelenítése a naptárban */
+  calendarShowWeekNumbers?: boolean;
+  /** Magyar jeles napok, ünnepek megjelenítése */
+  calendarShowHolidays?: boolean;
+  /** Holdfázisok megjelenítése a naptárban */
+  calendarShowMoonPhases?: boolean;
+  /** Időjárás ikonok helye (későbbi bővítés) */
+  calendarShowWeather?: boolean;
+  /** Kép a hónap fejlécében */
+  calendarHeaderImage?: string;
+  /** Naptár akcentus szín (HTML színkód) */
+  calendarAccentColor?: string;
+  /** Naptár vasárnap kiemelés színe */
+  calendarWeekendColor?: string;
+
+  /** Újság/magazin elrendezés stílusa */
+  newspaperLayout?: NewspaperLayout;
+  /** Háttérkép az újság címlaphoz vagy főcikkhez */
+  newspaperHeaderImage?: string;
+  /** Képek a szöveg mögött (vízjelként) */
+  newspaperBackgroundImage?: string;
+  /** Újság akcentus szín */
+  newspaperAccentColor?: string;
+  /** Cikkek száma az újságban */
+  newspaperArticleCount?: number;
+  /** Képek száma az újságban */
+  newspaperImageCount?: number;
+
+  coverImageFront?: string;
+  coverImageBack?: string;
+  spineText?: string;
+  coverTitle?: string;
+  coverAuthor?: string;
+  coverBlurb?: string;
+  spineColor?: string;
+  frontTitleConfig?: TextOnCoverConfig;
+  frontAuthorConfig?: TextOnCoverConfig;
+  backBlurbConfig?: TextOnCoverConfig;
+  discoveredEvents?: any[];
+  generateToc?: boolean;
+  tocPosition?: 'front' | 'back';
+  tocStyle?: 'simple' | 'classic' | 'modern';
+  tocPlacement?: 'start' | 'end';
+  interiorPreviewMode?: 'native' | 'photo';
+  headerAlignment?: 'outer' | 'inner' | 'center' | 'left' | 'right';
+  blankFirstPage?: boolean;
+  generateChapterIllustrations?: boolean;
+  headerText?: string;
+  footerText?: string;
+  headerStyle?: TextStyleConfig;
+  footerStyle?: TextStyleConfig;
+  spineStyle?: TextStyleConfig;
+  pageNumberStyle?: 'arabic' | 'roman' | 'futuristic' | 'binary' | 'hexadecimal' | 'cyberpunk' | 'morse' | 'barcode';
+  paperColor?: string;
+  showGuides?: boolean;
+  nightShift?: boolean;
+  indentFirstLine?: boolean;
+  cursorStyle?: 'neon' | 'classic' | 'text';
+  caretColor?: string;
+  defaultFontFamily?: string;
+  defaultFontSize?: number;
+  defaultTextModel?: string;
+  defaultImageModel?: string;
+  defaultAudioModel?: string;
+  defaultVideoModel?: string;
+  defaultCoderModel?: string;
+}
+
+export interface Anomaly {
+  char: string;
+  context: string;
+  action: 'skip' | 'replace' | 'keep';
+  replacement?: string;
+}
+
+export interface VoiceSettings {
+  voiceName: string;
+  speed: number;
+  language: string;
+  smartEnhance?: boolean;
+}
+
+export type ImageStyle = 'realistic' | 'comic' | 'cinematic' | 'cartoon';
+export type VideoAspectRatio = '16:9' | '9:16' | '1:1' | '21:9';
+
+export interface VideoSettings {
+  enabled: boolean;
+  textOnly?: boolean;
+  style: ImageStyle;
+  aspectRatio: VideoAspectRatio;
+  burnSubtitles: boolean;
+  visualContext?: string;
+  settingDetails?: string;
+  mainCharacter?: string;
+}
+
+export interface AudioSegment {
+  id: string;
+  text: string;
+  audioUrl: string | null;
+  imageUrl?: string | null;
+  status: 'pending' | 'loading' | 'success' | 'error' | 'retrying';
+  duration?: number;
+  retryCount?: number;
+  voiceOverride?: string;
+  speedOverride?: number;
+  imageStyleOverride?: ImageStyle;
+}
+
+export interface AudiobookState {
+  step: 'ANOMALY_CHECK' | 'SETTINGS' | 'PLAYER';
+  segments: AudioSegment[];
+  voiceSettings: VoiceSettings;
+  videoSettings: VideoSettings;
+  anomalies: Anomaly[];
+}
+
+export interface ComicPanel {
+  id: string;
+  description: string;
+  caption?: string;
+  dialogue?: string;
+  onomatopoeia?: string;
+  imageUrl?: string | null;
+  status: 'pending' | 'loading' | 'success' | 'error' | 'retrying';
+}
+
+export interface ComicState {
+  step: 'SCRIPT' | 'SETTINGS' | 'PRODUCTION';
+  panels: ComicPanel[];
+  style: string;
+  layout: 'grid' | 'strip' | 'masonry';
+  bookStyle?: string;
+}
+
+
+export interface MovieScene {
+  id: string;
+  sceneNumber?: number;
+  title?: string;
+  description: string;
+  characters?: string[];
+  location?: string;
+  mood?: string;
+  camera?: string;
+  audio?: string;
+  duration: number;
+  imageUrl?: string | null;
+  videoUrl?: string | null;
+  status: 'pending' | 'loading' | 'success' | 'error';
+  visualPrompt?: string;
+}
+
+export interface MovieState {
+  step: 'ANALYZE' | 'SCRIPT' | 'SETTINGS' | 'PRODUCTION';
+  scenes: MovieScene[];
+  style: string;
+}
+
+export type GameCategory = 'DIGITAL' | 'ANALOG';
+export type DigitalGenre = 'PLATFORMER' | 'RPG_TEXT' | 'QUIZ' | 'CLICKER' | 'SHOOTER' | 'PUZZLE';
+export type AnalogGenre = 'BOARD_GAME' | 'CARD_GAME' | 'RPG_TABLETOP' | 'LARP' | 'SCAVENGER_HUNT';
+
+export interface GameAsset {
+  id: string;
+  name: string;
+  description: string;
+  type: 'card' | 'token' | 'location' | 'character' | 'rule';
+  imageUrl?: string;
+}
+
+export interface GameState {
+  category: GameCategory;
+  digitalGenre: DigitalGenre;
+  analogGenre: AnalogGenre;
+  title: string;
+  description: string;
+  code: string | null;
+  rules: string;
+  assets: GameAsset[];
+  status: 'idle' | 'generating' | 'ready' | 'error';
+}
+
+export interface AIEditSettings {
+    creativity: number;
+    strictness?: number;
+    depth: number;
+    formatType?: string;
+    mode: 'fix' | 'expand' | 'continue' | 'proofread' | 'format';
+    variationCount: number;
+    autoHyphenate: boolean;
+    dialogueIndent: boolean;
+    keepEmptyLines: boolean;
+    headerText: string;
+    autoParagraphs: boolean;
+    insertEmptyLines: boolean;
+    removeEmptyLines: boolean;
+    forcedModel: string;
+    nightShift?: boolean;
+    customInstruction?: string;
+}
+
+export interface StoryBibleCharacter {
+    id: string;
+    name: string;
+    description: string;
+    type: 'bio' | 'tech' | 'other';
+    importance: 'major' | 'minor' | 'extra';
+    visualDescription?: string;
+    referenceImageUrl?: string;
+}
+
+export interface StoryBibleLocation {
+    id: string;
+    name: string;
+    description: string;
+    visualDescription?: string;
+    timeOfDay?: string;
+    weather?: string;
+}
+
+export interface StoryBiblePlotPoint {
+    id: string;
+    description: string;
+    status: 'happened' | 'planned';
+}
+
+export interface StoryBible {
+    characters: StoryBibleCharacter[];
+    locations: StoryBibleLocation[];
+    plotPoints: StoryBiblePlotPoint[];
+    notes: string;
+}
+
+export interface Project {
+  id: string;
+  title: string;
+  author: string;
+  note: string;
+  blurb: string;
+  content: string;
+  isProofread?: boolean;
+  coverImage?: string;
+  bookSettings?: BookConfiguration;
+  audiobookState?: AudiobookState;
+  comicState?: ComicState;
+  movieState?: MovieState;
+  gameState?: GameState;
+  scenes: any[];
+  suggestions?: AIFixSuggestion[];
+  storyBible?: StoryBible;
+  lastModified: number;
+}
+
+export interface StorySettings {
+  genre: string;
+  mood: string;
+  style: string;
+  lengthCategory: 'flash' | 'short_story' | 'novella' | 'novel';
+  customWordCount: number;
+  prompt: string;
+  referenceImage?: string;
+  referenceImageMimeType?: string;
+  customInstruction?: string;
+}
+
+export interface ToastMessage {
+  id: string;
+  type: 'success' | 'error' | 'info';
+  message: string;
+}
+
+export interface AIFixSuggestion {
+  id: string;
+  originalSnippet: string;
+  suggestedSnippet: string;
+  explanation: string;
+  type: 'Helyesírás' | 'Nyelgtan' | 'Stílus' | 'Ismétlés' | 'Logika' | 'Formázás' | 'Bővítés' | 'Folytatás' | 'Javítás' | 'Infó' | 'Korrektúra' | 'Formatálás' | 'Egyéb' | 'Kép' | 'LAYOUT_UPDATE';
+  imageUrl?: string;
+  layoutProps?: { margin?: string; pageSize?: string; orientation?: string; };
+}
+
+export interface GeneratedContent {
+  title: string;
+  content: string;
+}
+
+export const GENRES = [
+  'Fantasy', 'Sci-Fi', 'Cyberpunk', 'Krimi', 'Romantikus', 'Horror', 'Thriller',
+  'Történelmi', 'Kaland', 'Mese', 'Disztópia', 'Humor', 'Életrajz', 'Spirituális',
+  'Erotikus (18+)', 'Ismeretterjesztő'
+];
+
+export const MOODS = [
+  'Boldog', 'Sötét', 'Rejtélyes', 'Szomorú', 'Reményteli', 'Feszült', 'Nosztalgikus',
+  'Melankólikus', 'Euforikus', 'Nyomasztó', 'Békés', 'Kaotikus', 'Szenvedélyes', 'Semleges'
+];
+
+export const AI_STYLES = [
+  'Klasszikus Mesélő', 'Modern Minimalista', 'Lírai',
+  'Tömör', 'Humoros', 'Sötét & Nyers', 'Újságírói', 'Forgatókönyv', 'Magyarázó', 'Narratív'
+];
+
+export const LENGTH_OPTIONS = {
+  flash: { label: 'Villám (300 szó)', defaultWords: 300 },
+  short_story: { label: 'Novella (1.5k szó)', defaultWords: 1500 },
+  novella: { label: 'Kisregény (10k szó)', defaultWords: 10000 },
+  novel: { label: 'Regény (40k szó)', defaultWords: 40000 }
+};
+
+export const TARGET_LANGUAGES = [
+  'Angol', 'Német', 'Francia', 'Spanyol', 'Olasz', 'Orosz', 'Kínai', 'Japán', 'Latin', 'Magyar'
+];
+
+export const TRANS_STYLES = [
+  'Hivatalos', 'Irodalmi', 'Szleng / Köznyelvi', 'Technikai', 'Költői'
+];
+
+export const ANALYSIS_TYPES = [
+  'Szerkezeti elemzés', 'Karakterfejlődés', 'Stilisztikai kritika', 'Logikai ellentmondások', 'Összefoglaló',
+  'Karakter és Helyszín kinyerés', 'Mély logikai elemzés'
+];
+
+export const formatPageNumber = (num: number, style?: 'arabic' | 'roman' | 'futuristic' | 'binary' | 'hexadecimal' | 'cyberpunk' | 'morse' | 'barcode') => {
+  if (!style || style === 'arabic') return String(num);
+  
+  if (style === 'roman') {
+    const romanMap: { [key: string]: number } = {
+      M: 1000, CM: 900, D: 500, CD: 400,
+      C: 100, XC: 90, L: 50, XL: 40,
+      X: 10, IX: 9, V: 5, IV: 4, I: 1
+    };
+    let n = num;
+    let result = '';
+    for (const key in romanMap) {
+      while (n >= romanMap[key]) {
+        result += key;
+        n -= romanMap[key];
+      }
+    }
+    return result || String(num);
+  }
+  
+  if (style === 'futuristic') {
+    return `PAGE-[${String(num).padStart(3, '0')}]`;
+  }
+  
+  if (style === 'binary') {
+    return num.toString(2);
+  }
+  
+  if (style === 'hexadecimal') {
+    return `0x${num.toString(16).toUpperCase()}`;
+  }
+
+  if (style === 'cyberpunk') {
+    return `//${String(num).padStart(3, '0')}//`;
+  }
+
+  if (style === 'morse') {
+    const morseDigits = [
+      '-----', '.----', '..---', '...--', '....-',
+      '.....', '-....', '--...', '---..', '----.'
+    ];
+    return String(num).split('').map(digit => morseDigits[parseInt(digit)] || digit).join(' ');
+  }
+
+  if (style === 'barcode') {
+    const bin = num.toString(2);
+    let bar = '║';
+    for (let i = 0; i < bin.length; i++) {
+      bar += bin[i] === '1' ? '█║' : '▌│';
+    }
+    bar += '║';
+    return `${bar} (${num})`;
+  }
+  
+  return String(num);
+};

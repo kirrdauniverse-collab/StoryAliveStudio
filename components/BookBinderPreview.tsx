@@ -1,0 +1,510 @@
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { t as translate } from '../services/i18n';
+import { Project, BookConfiguration, formatPageNumber } from '../types';
+import { Loader2, BookOpen, RefreshCw, FileText, ArrowRight, AlertTriangle, ZoomIn, X } from './Icons';
+import { SIZES, MM_TO_PX, PAPER_COLORS, GAP_SIZE } from './BookBinderConstants';
+import { executeLayout, LayoutDimensions } from './editor/EditorLayoutEngine';
+import { PrintExportDialog } from './PrintExportDialog';
+import { buildPageNode, captureNode } from '../services/captureService';
+import { cleanContentForExport } from '../components/editor/ContentSanitizer';
+
+interface BookBinderPreviewProps {
+    project: Project;
+    config: BookConfiguration;
+    setConfig: React.Dispatch<React.SetStateAction<BookConfiguration>>;
+    previewDirty: boolean;
+    setPreviewDirty: (v: boolean) => void;
+    paginatedImages: string[];
+    setPaginatedImages: (imgs: string[]) => void;
+    activeTab: string;
+}
+
+export const BookBinderPreview: React.FC<BookBinderPreviewProps> = ({ project, config, setConfig, previewDirty, setPreviewDirty, paginatedImages, setPaginatedImages, activeTab }) => {
+    const [loading, setLoading] = useState(false);
+    const [progress, setProgress] = useState(0);
+    const [currentSpread, setCurrentSpread] = useState(0);
+    const [pageCount, setPageCount] = useState(0);
+    const [sanitizedHtml, setSanitizedHtml] = useState('');
+    const [layoutDims, setLayoutDims] = useState<LayoutDimensions | null>(null);
+    const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+    const [showExportDialog, setShowExportDialog] = useState(false);
+    const [zoomLevel, setZoomLevel] = useState(1);
+    const [zoomedPage, setZoomedPage] = useState<number | null>(null);
+    const paginationMeasureRef = useRef<HTMLDivElement>(null);
+    const isMounted = useRef(false);
+
+    const isFormatted = project.isProofread;
+
+    const generateBookImages = useCallback(async () => {
+        if (!project.content || !paginationMeasureRef.current || !isMounted.current) return;
+        setLoading(true);
+        setProgress(0);
+        setCurrentSpread(0);
+        setPageCount(0);
+
+        try {
+            const m = paginationMeasureRef.current;
+            m.innerHTML = '';
+            
+            // 1. CALCULATE CORE DIMENSIONS — PONTOSAN a TextEditor.tsx dims useMemo képlete:
+            //    kerekítés NÉLKÜL és ugyanazok a fallbackek (?? 20). Ez volt az egyik oka
+            //    annak, hogy a belív „néhány sorral” elcsúszott a szerkesztőhöz képest.
+            const sde = config.size === 'custom'
+                ? { w: config.customWidthMm || 210, h: config.customHeightMm || 297 }
+                : SIZES[config.size as keyof typeof SIZES] || SIZES['a5'];
+            const pw = sde.w * MM_TO_PX;
+            const ph = sde.h * MM_TO_PX;
+
+            const dims: LayoutDimensions = {
+                pageWidthPx: pw,
+                pageHeightPx: ph,
+                mTop: ((config.marginTopMm ?? 20) + (config.bleedMm || 0)) * MM_TO_PX,
+                mBottom: ((config.marginBottomMm ?? 20) + (config.bleedMm || 0)) * MM_TO_PX,
+                mLeft: ((config.marginLeftMm ?? 20) + (config.bleedMm || 0)) * MM_TO_PX,
+                mRight: ((config.marginRightMm ?? 20) + (config.bleedMm || 0)) * MM_TO_PX,
+                gutter: (config.gutterMm ?? 0) * MM_TO_PX,
+                mirrorMargins: config.mirrorMargins || false,
+                startPageNumber: config.startPageNumber || 1,
+                blankFirstPage: config.blankFirstPage || false,
+                columns: config.columns,
+                columnGapMm: config.columnGapMm,
+                hyphenation: config.hyphenation,
+                indentFirstLine: config.indentFirstLine,
+                pageBreakStrictness: config.pageBreakStrictness,
+                lineBreakStrictness: config.lineBreakStrictness
+            };
+
+            setLayoutDims(dims);
+
+            const commonFontFamily = config.fontFamily || 'Times New Roman';
+            const commonFontSize = config.fontSize || 12;
+            const commonLineHeight = config.lineSpacing || 1.5;
+
+const paperColor = config.paperColor || '#ffffff';
+            const isDarkPaper = paperColor === '#1a1a1a' || paperColor === '#000000';
+            const baseTextColor = isDarkPaper ? '#dddddd' : '#000000';
+
+            const container = document.createElement('div');
+            container.style.cssText = `width:${pw}px; position:absolute; top:0; left:0;`;
+            
+            // JAVÍTÁS: Belív előnézetben ne jelenjenek meg az AI-utasítás jelölések (színezés)
+            // - Hangoskönyv (audio) utasítás: szöveg marad, jelölés nélkül
+            // - Videó (háttér) utasítás: teljesen kikerül
+            const rawContent = (project.content || '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g, "").trim();
+            const sanitized = cleanContentForExport(rawContent);
+            setSanitizedHtml(sanitized);
+
+            // UGYANAZOK az osztályok és inline stílusok, mint a szerkesztő contentEl-je:
+            // a globális index.css .editor-content szabályai mindenhol érvényesülnek
+            // (szerkesztő + mérődoboz + Natív előnézet + fotó-capture), így a tördelés
+            // sorra pontosan megegyezik. Nincs több párhuzamos, eltérő CSS-másolat.
+            const pubType = (config.publicationType || 'book').toLowerCase();
+            const wrapper = document.createElement('div');
+            wrapper.className = `content-wrapper editor-content ${pubType}${config.hyphenation ? ' hyphenate' : ''}`;
+            wrapper.style.cssText = `width:${pw}px; box-sizing:border-box; font-family:${commonFontFamily}; font-size:${commonFontSize}pt; line-height:${commonLineHeight};`;
+            wrapper.style.setProperty('--editor-text-color', baseTextColor);
+            wrapper.innerHTML = sanitized;
+            container.appendChild(wrapper);
+
+
+            
+            // Fix images
+            wrapper.querySelectorAll('img').forEach(img => {
+                img.style.maxWidth = '100%';
+                img.style.height = 'auto';
+            });
+
+            m.style.display = 'block';
+            m.style.position = 'fixed';
+            m.style.top = '0';
+            m.style.left = '-10000px';
+            m.style.width = `${pw}px`;
+            m.style.height = `${ph}px`;
+            m.style.overflow = 'hidden';
+            
+            m.appendChild(container);
+            
+
+
+            // Execute the highly optimized layout engine
+            let calculatedPageCount = 1;
+            await executeLayout(wrapper, dims, (count) => { calculatedPageCount = count; });
+
+            // Renderelt mód: nincs html2canvas — a NativePage a DOM-ban rendereli pontosan a szerkesztő beállításaival.
+            // Fotó mód: oldalanként NATÍV rögzítés (SVG foreignObject) — a tördelőmotor már
+            // elrendezte a tartalmat, így nincs újrarenderelés/újratördelés (gyors + pixel-pontos).
+            const images: string[] = [];
+            const isPhoto = config.interiorPreviewMode === 'photo';
+
+            if (isPhoto) {
+                const cycleHeight = dims.pageHeightPx + GAP_SIZE;
+                const imageCache = new Map<string, string>();
+
+                for (let p = 0; p < calculatedPageCount; p++) {
+                    if (!isMounted.current) break;
+                    setProgress(Math.round((p / calculatedPageCount) * 100));
+
+                    try {
+                        const pageNode = buildPageNode({
+                            dims, pageIndex: p, cycleHeight, wrapper,
+                            config, project,
+                            paperColor: config.paperColor || '#ffffff',
+                            textColor: baseTextColor
+                        });
+                        // Kerekítés NÉLKÜL: az SVG viewBox és a vágódiv is a nyers dims-t használja,
+                        // így nincs szubpixeles levágás az oldal szélén.
+                        const dataUrl = await captureNode(pageNode, dims.pageWidthPx, dims.pageHeightPx, 2, imageCache);
+                        images.push(dataUrl || '');
+                    } catch {
+                        images.push('');
+                    }
+                }
+            }
+            
+            setSanitizedHtml(wrapper.outerHTML);
+            setPageCount(calculatedPageCount);
+            setPaginatedImages(images);
+            setPreviewDirty(false);
+            
+        } catch (e) {
+            console.error("Preview Generation Failed:", e);
+        } finally {
+            setLoading(false);
+            if (paginationMeasureRef.current) {
+                paginationMeasureRef.current.innerHTML = '';
+                paginationMeasureRef.current.style.display = 'none';
+            }
+        }
+    }, [project, config]);
+
+    useEffect(() => {
+        isMounted.current = true;
+        return () => { isMounted.current = false; };
+    }, []);
+
+    // JAVÍTÁS: Automatikus generálás ha a preview tabra lépünk és dirty
+    useEffect(() => {
+        if (activeTab === 'preview' && previewDirty && !loading && isMounted.current) {
+            generateBookImages();
+        }
+    }, [activeTab, previewDirty, loading, generateBookImages]);
+
+    const hNext = () => { if (currentSpread + 2 < pageCount) setCurrentSpread(currentSpread + 2); };
+    const hPrev = () => { if (currentSpread - 2 >= 0) setCurrentSpread(currentSpread - 2); };
+
+    function padEmpty() { return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="; }
+
+    // DYNAMIC STYLES FOR BOOK LOOK
+    const leftPageStyle = {
+        backgroundColor: config.paperColor,
+        boxShadow: 'inset -15px 0 20px -10px rgba(0,0,0,0.15), -5px 5px 15px rgba(0,0,0,0.15)', // Spine shadow on right, drop shadow left
+        transform: 'rotateY(2deg)', // Subtle 3D
+        transformOrigin: 'right center'
+    };
+    const rightPageStyle = {
+        backgroundColor: config.paperColor,
+        boxShadow: 'inset 15px 0 20px -10px rgba(0,0,0,0.15), 5px 5px 15px rgba(0,0,0,0.15)', // Spine shadow on left, drop shadow right
+        transform: 'rotateY(-2deg)', // Subtle 3D
+        transformOrigin: 'left center'
+    };
+
+    return (
+        <div className="h-full flex flex-col">
+            {loading ? (
+                <div className="flex-1 flex flex-col items-center justify-center space-y-4">
+                    <Loader2 className="w-12 h-12 text-indigo-600 animate-spin" />
+                    <p className="font-bold text-slate-600 dark:text-slate-400">{translate('bookbinder.preview.paginating')}</p>
+                </div>
+            ) : pageCount === 0 || previewDirty ? (
+                <div className="flex-1 flex flex-col items-center justify-center space-y-6 bg-white dark:bg-slate-800 rounded-2xl border-2 border-dashed dark:border-slate-700">
+                    {!isFormatted ? (
+                        <div className="text-center max-w-md p-6 bg-red-50 dark:bg-red-900/20 rounded-xl border border-red-200 dark:border-red-900">
+                            <AlertTriangle className="w-16 h-16 text-red-500 mx-auto mb-4" />
+                            <h3 className="text-xl font-bold text-red-600 dark:text-red-400 mb-2">{translate('bookbinder.preview.formattingRequired')}</h3>
+                            <p className="text-red-500/80 dark:text-red-300/80">
+                                {translate('bookbinder.preview.formattingRequired.desc')}
+                            </p>
+                        </div>
+                    ) : (
+                        <>
+                            <BookOpen className="w-16 h-16 text-slate-300" />
+                            <p className="text-xl font-bold dark:text-white">{translate('bookbinder.preview.contentChanged')}</p>
+                            <button onClick={generateBookImages} className="bg-indigo-600 text-white px-8 py-3 rounded-xl font-bold flex items-center gap-2 hover:bg-indigo-700 transition-colors shadow-lg">
+                                <RefreshCw className="w-5 h-5" /> {translate('bookbinder.preview.regenerate')}
+                            </button>
+                        </>
+                    )}
+                </div>
+            ) : (
+                <div className="flex-1 flex flex-col items-center justify-between py-6">
+                    <div className="flex gap-4 mb-6">
+                        {PAPER_COLORS.map(c => (
+                            <button key={c.id} onClick={() => setConfig(p => ({ ...p, paperColor: c.id }))} className={`w-8 h-8 rounded-full border-2 transition-all ${config.paperColor === c.id ? 'border-indigo-600 scale-110 shadow-lg' : 'border-zinc-200 hover:border-zinc-400'}`} style={{ backgroundColor: c.id }} title={c.label} />
+                        ))}
+                        <div className="w-px h-10 bg-slate-300 dark:bg-slate-700 mx-2" />
+                        <button 
+                            onClick={() => setShowExportDialog(true)}
+                            className="bg-indigo-600 text-white px-6 py-2 rounded-lg font-bold flex items-center gap-2 hover:bg-indigo-700 transition-colors"
+                            title={translate('bookbinder.preview.printSave.tooltip')}
+                        >
+                            <FileText className="w-5 h-5" /> {translate('bookbinder.preview.printSave')}
+                        </button>
+                        {!isFormatted && (
+                            <p className="text-[11px] text-amber-600 dark:text-amber-400 max-w-[200px] leading-tight self-center">
+                                {translate('bookbinder.preview.notFormatted')}
+                            </p>
+                        )}
+                    </div>
+                    
+                    {/* VISUAL PREVIEW AREA - NATIVE DOM RENDERING */}
+                    <div className="relative flex items-center justify-center gap-4 md:gap-10 w-full overflow-hidden flex-1 perspective-[1500px]">
+                        <button onClick={hPrev} disabled={currentSpread === 0} className="p-3 bg-white dark:bg-slate-800 rounded-full shadow hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-30 shrink-0 z-10 absolute left-4">
+                            <ArrowRight className="w-6 h-6 rotate-180 dark:text-white" />
+                        </button>
+                        
+                        {/* Book Spread Container */}
+                        <div className="flex justify-center items-center h-full max-w-[95vw]">
+                            {/* Left Page */}
+                            <NativePage 
+                                pageIndex={currentSpread} 
+                                maxPages={pageCount} 
+                                layoutDims={layoutDims} 
+                                sanitizedHtml={sanitizedHtml} 
+                                paginatedImages={paginatedImages}
+                                config={config} 
+                                project={project} 
+                                style={leftPageStyle} 
+                                onZoom={config.interiorPreviewMode === 'photo' ? (i) => { setZoomedPage(i); setZoomLevel(1); } : undefined}
+                            />
+                            
+                            {/* Spine Gap - Visual Only */}
+                            <div className="w-0 h-full relative z-20">
+                                <div className="absolute top-[5%] bottom-[5%] left-1/2 -translate-x-1/2 w-4 bg-gradient-to-r from-black/20 via-black/5 to-black/20 blur-sm pointer-events-none mix-blend-multiply"></div>
+                            </div>
+
+                            {/* Right Page */}
+                            <NativePage 
+                                pageIndex={currentSpread + 1} 
+                                maxPages={pageCount} 
+                                layoutDims={layoutDims} 
+                                sanitizedHtml={sanitizedHtml} 
+                                paginatedImages={paginatedImages}
+                                config={config} 
+                                project={project} 
+                                style={rightPageStyle} 
+                                onZoom={config.interiorPreviewMode === 'photo' ? (i) => { setZoomedPage(i); setZoomLevel(1); } : undefined}
+                            />
+                        </div>
+
+                        <button onClick={hNext} disabled={currentSpread + 2 >= pageCount} className="p-3 bg-white dark:bg-slate-800 rounded-full shadow hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-30 shrink-0 z-10 absolute right-4">
+                            <ArrowRight className="w-6 h-6 dark:text-white" />
+                        </button>
+                    </div>
+                    
+                    <p className="font-bold dark:text-white mt-6 bg-slate-100 dark:bg-slate-800 px-4 py-1 rounded-full shadow-inner text-sm">
+                        {currentSpread + 1} - {Math.min(currentSpread + 2, pageCount)} {translate('bookbinder.preview.of')} {pageCount} {translate('bookbinder.preview.page')}
+                    </p>
+                </div>
+            )}
+            <div ref={paginationMeasureRef} style={{ display: 'none' }} />
+
+            {/* ZOOM MODAL - csak Fotó módban */}
+            {zoomedPage !== null && paginatedImages[zoomedPage] && (
+                <div className="fixed inset-0 z-50 bg-black/90 flex flex-col items-center justify-center p-4" onClick={() => setZoomedPage(null)}>
+                    <div className="absolute top-4 right-4 flex items-center gap-3">
+                        <div className="flex items-center gap-1 bg-white/10 rounded-full p-1">
+                            <button onClick={(e) => { e.stopPropagation(); setZoomLevel(z => Math.max(1, z - 1)); }} className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white font-bold text-lg">−</button>
+                            <span className="text-white text-sm font-bold w-10 text-center">{Math.round(zoomLevel * 100)}%</span>
+                            <button onClick={(e) => { e.stopPropagation(); setZoomLevel(z => Math.min(4, z + 1)); }} className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white font-bold text-lg">+</button>
+                        </div>
+                        <button onClick={() => setZoomedPage(null)} className="p-2 bg-white/10 hover:bg-white/20 rounded-full text-white" title={translate('common.close')}>
+                            <X className="w-5 h-5" />
+                        </button>
+                    </div>
+                    <div className="overflow-auto max-w-full max-h-[90vh] flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
+                        <img
+                            src={paginatedImages[zoomedPage]}
+                            style={{ transform: `scale(${zoomLevel})`, transformOrigin: 'center', transition: 'transform 0.2s ease' }}
+                            className="max-w-none shadow-2xl rounded-sm"
+                            draggable={false}
+                        />
+                    </div>
+                </div>
+            )}
+
+            {showExportDialog && (
+                <PrintExportDialog
+                    project={project}
+                    config={config}
+                    onClose={() => setShowExportDialog(false)}
+                />
+            )}
+        </div>
+    );
+};
+
+// Helper component to render a single page slice from the layout
+const NativePage: React.FC<{
+    pageIndex: number, 
+    maxPages: number, 
+    layoutDims: LayoutDimensions | null, 
+    sanitizedHtml: string,
+    paginatedImages: string[],
+    config: BookConfiguration, 
+    project: Project,
+    style: any,
+    onZoom?: (pageIndex: number) => void
+}> = ({ pageIndex, maxPages, layoutDims, sanitizedHtml, paginatedImages, config, project, style, onZoom }) => {
+    if (pageIndex >= maxPages || !layoutDims) {
+        return (
+            <div className="relative h-full max-h-[85vh] transition-transform duration-500 ease-out" style={{ ...style, aspectRatio: `${SIZES[config.size as keyof typeof SIZES]?.w || 1}/${SIZES[config.size as keyof typeof SIZES]?.h || 1.4}` }} />
+        );
+    }
+
+    const { pageWidthPx, pageHeightPx, mTop, mBottom, mLeft, mRight, gutter, mirrorMargins } = layoutDims;
+    const cycleHeight = pageHeightPx + GAP_SIZE;
+    const absNum = (config.startPageNumber || 1) + pageIndex;
+    const isEven = absNum % 2 === 0;
+
+    // Per-page left/right target positions (matches applyMirrorMargins logic)
+    const targetL = mirrorMargins ? (isEven ? mRight : (mLeft + gutter)) : mLeft;
+    const targetR = mirrorMargins ? (isEven ? (mLeft + gutter) : mRight) : mRight;
+
+    const paperCol = config.paperColor || '#ffffff';
+    const isDark = paperCol === '#1a1a1a' || paperCol === '#000000';
+    const baseTextColor = isDark ? '#dddddd' : '#000000';
+
+    const footerContent = (config.footerText || '').trim();
+    let pageNumDisplay = '';
+    if (config.showPageNumbers) {
+        const formattedNum = formatPageNumber(absNum, config.pageNumberStyle);
+        if (!footerContent) pageNumDisplay = `- ${formattedNum} -`;
+        else if (!footerContent.includes('[OLDALSZÁM]')) pageNumDisplay = `${footerContent} - ${formattedNum}`;
+        else pageNumDisplay = footerContent;
+    } else {
+        pageNumDisplay = footerContent;
+    }
+    pageNumDisplay = pageNumDisplay.replace('[CÍM]', project.title || '').replace('[OLDALSZÁM]', formatPageNumber(absNum, config.pageNumberStyle));
+    const headerDisplay = (config.headerText || '').replace('[CÍM]', project.title || '').replace('[OLDALSZÁM]', formatPageNumber(absNum, config.pageNumberStyle));
+
+    // Offset into the full laid-out content to show the current page
+    const contentTopOffset = pageIndex * cycleHeight;
+
+    const commonFontFamily = config.fontFamily || 'Times New Roman';
+    const commonFontSize = config.fontSize || 12;
+    const commonLineHeight = config.lineSpacing || 1.5;
+
+    const commonStyles = `
+        .np-wrap h1 { font-size: 2em !important; font-weight: bold; margin: 0 0 0.5em 0; padding-bottom: 0.2em; }
+        .np-wrap h2 { font-size: 1.5em !important; font-weight: bold; margin: 0 0 0.5em 0; padding-bottom: 0.1em; }
+        .np-wrap h3 { font-size: 1.17em !important; font-weight: bold; margin: 0 0 0.5em 0; }
+        .np-wrap p { margin: 0; padding: 0; min-height: 1.2em; text-indent: 1.5em; }
+        .np-wrap p:first-of-type, .np-wrap p[data-layout-split="true"] { text-indent: 0; }
+        .np-wrap { text-align: justify; box-sizing: border-box; }
+        .np-wrap img { max-width: 100%; height: auto; display: block; margin: 1em auto; break-inside: avoid; }
+        .np-wrap blockquote { font-style: italic; margin: 1em 2em; break-inside: avoid; }
+        .np-wrap ul, .np-wrap ol { margin: 0.5em 0 0.5em 2em; break-inside: avoid; }
+        .np-wrap li { margin-bottom: 0.2em; }
+        .np-wrap .author { font-style: italic; color: #4b5563; font-size: 0.9em; margin-top: 0.5em; margin-bottom: 0.5em; }
+        .np-wrap .note { font-size: 0.85em; color: #6b7280; background-color: #f3f4f6; padding: 0.5em; border-left: 3px solid #d1d5db; margin-top: 0.5em; margin-bottom: 0.5em; }
+    `;
+
+    const pageImg = paginatedImages?.[pageIndex];
+
+    return (
+        <div className="relative h-full max-h-[85vh] transition-transform duration-500 ease-out flex items-center justify-center overflow-hidden"
+             style={{ ...style, aspectRatio: `${pageWidthPx}/${pageHeightPx}` }}>
+            <style>{commonStyles}</style>
+
+            {onZoom && pageImg ? (
+                <button
+                    onClick={() => onZoom(pageIndex)}
+                    className="absolute top-2 right-2 z-20 p-2 bg-black/50 hover:bg-black/70 text-white rounded-full shadow-lg transition-colors"
+                    title={translate('bookbinder.preview.zoomIn')}
+                >
+                    <ZoomIn className="w-5 h-5" />
+                </button>
+            ) : null}
+
+            {/* SVG viewbox for pixel-perfect scaling to any display size */}
+            <svg viewBox={`0 0 ${pageWidthPx} ${pageHeightPx}`} style={{ width: '100%', height: '100%' }}>
+                {pageImg ? (
+                    /* Pixel‑perfect image screenshot */
+                    <image href={pageImg} width={pageWidthPx} height={pageHeightPx} />
+                ) : (
+                <foreignObject width={pageWidthPx} height={pageHeightPx}>
+                    {/* Page background */}
+                    <div style={{ width: `${pageWidthPx}px`, height: `${pageHeightPx}px`, backgroundColor: paperCol, color: baseTextColor, position: 'relative', boxSizing: 'border-box', overflow: 'hidden' }}>
+
+                        {/* ── CONTENT CLIP ZONE ──────────────────────────────────────
+                            IMPORTANT: Use the SAME padding as the editor's contentEl during layout.
+                            The children already have marginLeft/Right applied to handle the shifts.
+                        */}
+                        <div style={{
+                            position: 'absolute',
+                            top: `${mTop}px`,
+                            left: 0,
+                            width: `${pageWidthPx}px`,
+                            bottom: `${mBottom}px`,
+                            overflow: 'hidden',
+                        }}>
+                            {/* Full laid-out content, offset upward to show current page */}
+                            <div
+                                className="np-wrap"
+                                style={{
+                                    position: 'absolute',
+                                    top: `-${contentTopOffset + mTop}px`,
+                                    left: 0,
+                                    width: `${pageWidthPx}px`,
+                                    fontFamily: config.fontFamily || 'Times New Roman',
+                                    fontSize: (config.fontSize || 12) + 'pt',
+                                    lineHeight: config.lineSpacing || 1.5,
+                                }}
+                                dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
+                            />
+                        </div>
+
+                        {/* Header overlay */}
+                        <div style={{ 
+                            position: 'absolute', top: 0, 
+                            left: `${targetL}px`, 
+                            width: `${pageWidthPx - targetL - targetR}px`, 
+                            height: `${mTop}px`, 
+                            display: 'flex', alignItems: 'center', 
+                            justifyContent: (() => {
+                                const align = config.headerAlignment || 'outer';
+                                if (align === 'center') return 'center';
+                                if (align === 'left') return 'flex-start';
+                                if (align === 'right') return 'flex-end';
+                                if (align === 'inner') return config.mirrorMargins ? (isEven ? 'flex-end' : 'flex-start') : 'flex-end';
+                                return config.mirrorMargins ? (isEven ? 'flex-start' : 'flex-end') : 'flex-start';
+                            })(), 
+                            fontSize: `${config.headerStyle?.fontSize || 8}pt`, 
+                            color: config.headerStyle?.color || '#999', 
+                            fontFamily: config.headerStyle?.fontFamily || 'serif', 
+                            backgroundColor: paperCol, zIndex: 10, boxSizing: 'border-box' 
+                        }}>
+                            {headerDisplay}
+                        </div>
+
+                        {/* Footer overlay */}
+                        <div style={{ 
+                            position: 'absolute', bottom: 0, 
+                            left: `${targetL}px`, 
+                            width: `${pageWidthPx - targetL - targetR}px`, 
+                            height: `${mBottom}px`, 
+                            display: 'flex', alignItems: 'center', justifyContent: 'center', 
+                            fontSize: `${config.footerStyle?.fontSize || 8}pt`, 
+                            color: config.footerStyle?.color || '#999', 
+                            fontFamily: config.footerStyle?.fontFamily || 'serif', 
+                            backgroundColor: paperCol, zIndex: 10 
+                        }}>
+                            {pageNumDisplay}
+                        </div>
+                    </div>
+                </foreignObject>
+                )}
+            </svg>
+        </div>
+    );
+};

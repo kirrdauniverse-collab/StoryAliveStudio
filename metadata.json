@@ -1,0 +1,7 @@
+{
+  "name": "Story Alive",
+  "description": "Egy átfogó kreatív író alkalmazás AI-támogatással, amely könyvek írásában, hangoskönyvek gyártásában, képregények és filmjelenetek készítésében, valamint játékok tervezésében segít.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}

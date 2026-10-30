@@ -1,0 +1,807 @@
+import { GAP_SIZE } from '../EditorConstants';
+
+// Hungarian digraphs (single letters made of two characters).
+// When hyphenating Hungarian text, these must never be split.
+const HUNGARIAN_DIGRAPHS_LOWER = ['cs', 'dz', 'gy', 'ly', 'ny', 'sz', 'ty', 'zs'];
+const HUNGARIAN_TRIGRAPH_LOWER = 'dzs';
+
+// Utility to check if a split position falls inside any Hungarian digraph or trigraph.
+const isInsideHungarianUnit = (text: string, position: number): boolean => {
+  // Reuse existing digraph check
+  if (isInsideHungarianDigraph(text, position)) return true;
+  // Check trigraph separately (covers dzs)
+  const lower = text.toLowerCase();
+  // Split could be before, inside, or after the three-char unit
+  if (position >= 2 && lower.substring(position - 2, position + 1) === HUNGARIAN_TRIGRAPH_LOWER) return true;
+  if (position >= 1 && position + 2 <= lower.length && lower.substring(position - 1, position + 2) === HUNGARIAN_TRIGRAPH_LOWER) return true;
+  return false;
+};
+
+const isInsideHungarianDigraph = (text: string, position: number): boolean => {
+    if (position <= 0 || position >= text.length) return false;
+    const lower = text.toLowerCase();
+    // Check if the pair starting at position-1 is a digraph
+    if (position + 1 <= text.length) {
+        if (HUNGARIAN_DIGRAPHS_LOWER.includes(lower.substring(position - 1, position + 1))) {
+            return true;
+        }
+    }
+    // Check trigraph: the split could cut between any two of the three chars
+    if (position >= 2 && lower.substring(position - 2, position + 1) === HUNGARIAN_TRIGRAPH_LOWER) return true;
+    if (position >= 1 && position + 2 <= text.length && lower.substring(position - 1, position + 2) === HUNGARIAN_TRIGRAPH_LOWER) return true;
+    return false;
+};
+
+export interface LayoutDimensions {
+    pageWidthPx: number;
+    pageHeightPx: number;
+    mTop: number;
+    mBottom: number;
+    mLeft: number;
+    mRight: number;
+    gutter: number;
+    mirrorMargins: boolean;
+    startPageNumber: number;
+    blankFirstPage: boolean;
+    columns?: number;
+    columnGapMm?: number;
+    hyphenation?: boolean;
+    pageBreakStrictness?: number;
+    lineBreakStrictness?: number;
+    indentFirstLine?: boolean;
+}
+
+// Helper: Find the DOM text node and offset for a character position within an element
+const findNodeAndOffset = (root: Node, target: number): { node: Node; offset: number } | null => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node, current = 0;
+    while ((node = walker.nextNode())) {
+        const len = node.textContent?.length || 0;
+        if (current + len >= target) return { node, offset: target - current };
+        current += len;
+    }
+    return null;
+};
+
+// Helper: Calculate and apply the mirror margin shift (marginLeft/marginRight)
+// for a single block element based on its page position.
+export const applyBlockMirrorMargin = (
+    el: HTMLElement,
+    dims: LayoutDimensions,
+    targetOffsetTop?: number
+) => {
+    if (!dims.mirrorMargins) {
+        el.style.marginLeft = '';
+        el.style.marginRight = '';
+        el.removeAttribute('data-layout-shift-l');
+        el.removeAttribute('data-layout-shift-r');
+        return;
+    }
+    const { mLeft, mRight, gutter, pageHeightPx, startPageNumber } = dims;
+    const symmetricPad = (mLeft + gutter + mRight) / 2;
+    const cycleHeight = Math.round(pageHeightPx) + GAP_SIZE;
+
+    let y = typeof targetOffsetTop === 'number' ? targetOffsetTop : el.offsetTop;
+    if (y === 0 && el.previousElementSibling) {
+        const prev = el.previousElementSibling as HTMLElement;
+        y = prev.offsetTop + prev.offsetHeight;
+    }
+
+    const pageIndex = Math.floor(y / cycleHeight);
+    const absPageNum = startPageNumber + pageIndex;
+    const isEven = absPageNum % 2 === 0;
+
+    const targetL = isEven ? mRight : (mLeft + gutter);
+    const targetR = isEven ? (mLeft + gutter) : mRight;
+
+    const diffL = targetL - symmetricPad;
+    const diffR = targetR - symmetricPad;
+
+    el.style.marginLeft = `${diffL}px`;
+    el.style.marginRight = `${diffR}px`;
+    el.setAttribute('data-layout-shift-l', `${diffL}`);
+    el.setAttribute('data-layout-shift-r', `${diffR}`);
+};
+
+// Helper: Split a block element at a character position
+const splitElementAt = (
+    el: HTMLElement, 
+    charPos: number,
+    dims?: LayoutDimensions,
+    targetOffsetTop?: number
+): HTMLElement | null => {
+    const pos = findNodeAndOffset(el, charPos);
+    if (!pos) return null;
+
+    const secondPart = el.cloneNode(false) as HTMLElement;
+    secondPart.setAttribute('data-layout-split', 'true');
+    secondPart.style.marginTop = '';
+    secondPart.style.marginBottom = '';
+    secondPart.style.textIndent = '0';
+    if (dims) {
+        applyBlockMirrorMargin(secondPart, dims, targetOffsetTop);
+    } else {
+        secondPart.style.marginLeft = '';
+        secondPart.style.marginRight = '';
+        secondPart.removeAttribute('data-layout-shift-l');
+        secondPart.removeAttribute('data-layout-shift-r');
+    }
+
+    const extractRange = document.createRange();
+    extractRange.setStart(pos.node, pos.offset);
+    if (el.lastChild) {
+        extractRange.setEndAfter(el.lastChild);
+        const fragment = extractRange.extractContents();
+        secondPart.appendChild(fragment);
+    }
+
+    el.after(secondPart);
+    return secondPart;
+};
+
+// Compute the additional marginTop needed to move an element to a target position,
+// accounting for CSS margin collapsing with the previous sibling's margin-bottom.
+const computeRequiredMarginTop = (child: HTMLElement, desiredOffsetTop: number): number => {
+    const prev = child.previousElementSibling as HTMLElement | null;
+    const prevMB = prev ? (parseFloat(getComputedStyle(prev).marginBottom) || 0) : 0;
+    const currentInlineMT = parseFloat(child.style.marginTop) || 0;
+    
+    // delta is the distance we need to move DOWN.
+    const delta = desiredOffsetTop - child.offsetTop;
+    if (Math.abs(delta) <= 1) return currentInlineMT; // Already at position
+    
+    // The current visual gap caused by margins is max(prevMB, currentInlineMT).
+    // We want to increase this visual gap by 'delta'.
+    // So the new visual gap should be max(prevMB, currentInlineMT) + delta.
+    return Math.max(prevMB, currentInlineMT) + delta;
+};
+
+// Scan back to find the nearest word boundary that respects Hungarian typography.
+// Priority: space > soft hyphen > explicit hyphen/dash, but NEVER split inside a digraph/trigraph.
+const findWordBoundary = (text: string, splitPos: number): number => {
+    if (splitPos <= 0) return 0;
+
+    // Step 1: scan backwards for a natural break (space, soft hyphen, tab, newline)
+    for (let i = splitPos; i > 0; i--) {
+        const char = text[i - 1];
+        if (char === ' ' || char === '\n' || char === '\t' || char === '\u00AD') {
+            // Ensure break is not inside a Hungarian digraph/trigraph
+            if (!isInsideHungarianUnit(text, i)) {
+                return i;
+            }
+        }
+    }
+
+    // Step 2: scan backwards for an explicit hyphen or dash that can serve as a break
+    for (let i = splitPos; i > 0; i--) {
+        const char = text[i - 1];
+        if (char === '-' || char === '\u2013' || char === '\u2014' || char === '\u2011') {
+            if (!isInsideHungarianUnit(text, i)) {
+                return i;
+            }
+        }
+    }
+
+    // Step 3: no boundary found. Return 0 to signal arbitrary cut is needed.
+    return 0;
+};
+
+// Apply mirror margins to all children based on their FINAL page positions.
+// Uses DIFFERENTIAL margins (targetL - symmetricPad) so the text width
+// stays constant; only the left/right offset changes.
+const applyMirrorMargins = (
+    contentEl: HTMLDivElement,
+    mLeft: number,
+    mRight: number,
+    gutter: number,
+    cycleHeight: number,
+    startPageNumber: number,
+    symmetricPad: number
+) => {
+    void contentEl.offsetHeight; // Force reflow so positions are accurate
+
+    (Array.from(contentEl.children) as HTMLElement[]).forEach(child => {
+        const pageIndex = Math.floor(child.offsetTop / cycleHeight);
+        const absPageNum = startPageNumber + pageIndex;
+        const isEven = absPageNum % 2 === 0;
+
+        // Odd page: spine on LEFT (larger left margin)
+        // Even page: spine on RIGHT (larger right margin)
+        const targetL = isEven ? mRight : (mLeft + gutter);
+        const targetR = isEven ? (mLeft + gutter) : mRight;
+
+        // Differential margins: shift text block left or right without changing width.
+        // May be slightly negative on the wider side — this is valid in CSS.
+        const diffL = targetL - symmetricPad;
+        const diffR = targetR - symmetricPad;
+
+        child.style.marginLeft = `${diffL}px`;
+        child.style.marginRight = `${diffR}px`;
+        child.setAttribute('data-layout-shift-l', `${diffL}`);
+        child.setAttribute('data-layout-shift-r', `${diffR}`);
+    });
+
+    void contentEl.offsetHeight; // Final reflow with margins applied
+};
+
+const applyTypography = (contentEl: HTMLDivElement, indentFirstLine: boolean) => {
+    (Array.from(contentEl.children) as HTMLElement[]).forEach(child => {
+        // Smart text-indent: no indent for headings, centered, split, or image-only elements
+        const text = child.textContent?.trim() || '';
+        const isCentered = child.style.textAlign === 'center';
+        const isHeading = child.tagName.startsWith('H');
+        const isSplit = child.getAttribute('data-layout-split') === 'true';
+        const isSpecialClass = child.classList.contains('author') || child.classList.contains('note');
+        const isImageOnly = !!child.querySelector('img') && text.length === 0;
+
+        child.style.textIndent = (indentFirstLine && !isCentered && !isHeading && !isSplit && !isSpecialClass && !isImageOnly)
+            ? '1.5em' : '0';
+    });
+};
+
+export const executeLayout = (
+    contentEl: HTMLDivElement,
+    dims: LayoutDimensions,
+    onPageCountChange?: (count: number) => void
+) => {
+    const { pageWidthPx, pageHeightPx, mTop, mBottom: rawMBottom, mLeft, mRight, gutter,
+        mirrorMargins, startPageNumber, blankFirstPage, columns, columnGapMm, hyphenation } = dims;
+    // Round all dimension values to integers to prevent cumulative subpixel drifting
+    const roundPx = (v: number) => Math.round(v);
+    const mBottom = roundPx(rawMBottom);
+    const pageH = roundPx(pageHeightPx);
+    const mTopR = roundPx(mTop);
+    const cycleHeight = pageH + GAP_SIZE;
+    const contentAreaHeight = pageH - mTopR - mBottom;
+
+    // Reset minHeight before measurement to prevent feedback loops
+    contentEl.style.minHeight = '0px';
+
+    // ===== 1. SET CONTAINER STYLES =====
+    // CRITICAL FIX: Use AVERAGE of the two margins as symmetric padding.
+    // This ensures the text area width during pagination = width after final margin application.
+    // (pageWidth - 2*avgPad = pageWidth - leftMargin - rightMargin for ALL pages)
+    // The final pass then applies small positive/negative differential margins to shift
+    // the text block toward the spine without changing its width.
+    const symmetricPad = mirrorMargins ? (mLeft + gutter + mRight) / 2 : 0;
+
+    contentEl.style.width = `${pageWidthPx}px`;
+    contentEl.style.minWidth = `${pageWidthPx}px`;
+    contentEl.style.maxWidth = `${pageWidthPx}px`;
+    contentEl.style.paddingTop = `${mTopR}px`;
+    contentEl.style.paddingBottom = `${mBottom}px`;
+
+    if (mirrorMargins) {
+        const symPad = roundPx(symmetricPad);
+        contentEl.style.paddingLeft = `${symPad}px`;
+        contentEl.style.paddingRight = `${symPad}px`;
+    } else {
+        contentEl.style.paddingLeft = `${roundPx(mLeft + gutter)}px`;
+        contentEl.style.paddingRight = `${roundPx(mRight)}px`;
+    }
+    contentEl.style.boxSizing = 'border-box';
+    contentEl.style.position = 'relative';
+
+    // Line break strictness (0: loose/break-all, 100: strict/keep-together)
+    const lbs = dims.lineBreakStrictness ?? 50;
+    if (lbs < 30) {
+        contentEl.style.overflowWrap = 'anywhere';
+        contentEl.style.wordBreak = 'break-all';
+    } else if (lbs < 70) {
+        contentEl.style.overflowWrap = 'break-word';
+        contentEl.style.wordBreak = 'normal';
+    } else {
+        contentEl.style.overflowWrap = 'normal';
+        contentEl.style.wordBreak = 'normal';
+    }
+
+    if (columns && columns > 1) {
+        contentEl.style.columnCount = `${columns}`;
+        contentEl.style.columnGap = `${columnGapMm || 5}mm`;
+        contentEl.style.columnFill = 'auto';
+    } else {
+        contentEl.style.columnCount = 'unset';
+        contentEl.style.columnGap = 'unset';
+    }
+
+    if (hyphenation) {
+        contentEl.setAttribute('lang', 'hu');
+        contentEl.style.hyphens = 'auto';
+        const styleAny = contentEl.style as any;
+        styleAny.webkitHyphens = 'auto';
+        styleAny.hyphenateCharacter = 'auto';
+        styleAny.hyphenateLimitChars = '5 3 2';
+        // The lang="hu" + hyphens:auto combo tells the browser to apply Hungarian rules
+        // (e.g. "sz" → "sz-sz", "gy" → "gy-gy", etc.)
+    } else {
+        contentEl.removeAttribute('lang');
+        contentEl.style.hyphens = 'none';
+        const styleAny = contentEl.style as any;
+        styleAny.webkitHyphens = 'none';
+        styleAny.hyphenateCharacter = '';
+        styleAny.hyphenateLimitChars = '';
+    }
+
+    // ===== 2. FULL RESET: Merge all split nodes back into their origin =====
+    // Reset any hyphenation artifacts before merging split nodes.
+    const resetHyphenationArtifacts = (root: Element) => {
+        // Remove temporary hyphen markers and strip soft/non‑breaking hyphens.
+        root.querySelectorAll('[data-layout-hyphen]').forEach(node => {
+            node.removeAttribute('data-layout-hyphen');
+        });
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        let tn;
+        while ((tn = walker.nextNode())) {
+            if (tn.textContent && /[\u00AD\u2011]/.test(tn.textContent)) {
+                tn.textContent = tn.textContent.replace(/\u00AD/g, '').replace(/\u2011/g, '');
+            }
+        }
+    };
+    // First clean hyphens, then merge split nodes.
+    resetHyphenationArtifacts(contentEl);
+
+    // Now merge split nodes
+    contentEl.querySelectorAll('[data-layout-split="true"]').forEach(node => {
+        const textLen = (node.textContent || '').length;
+        if (textLen === 0) {
+            // Empty node (e.g. created on Enter): do not merge into previous paragraph
+            node.removeAttribute('data-layout-split');
+            return;
+        }
+        const prev = node.previousElementSibling;
+        if (prev && prev.tagName === node.tagName) {
+            // Strip hyphens from the end of the first part before merging
+            const walker = document.createTreeWalker(prev, NodeFilter.SHOW_TEXT);
+            let lastText = null;
+            let tn;
+            while ((tn = walker.nextNode())) lastText = tn;
+            if (lastText && lastText.textContent && /[\u00AD\u2011]/.test(lastText.textContent)) {
+                lastText.textContent = lastText.textContent
+                    .replace(/\u00AD/g, '')
+                    .replace(/\u2011/g, '');
+            }
+            while (node.firstChild) prev.appendChild(node.firstChild);
+            node.remove();
+        } else {
+            node.removeAttribute('data-layout-split');
+        }
+    });
+
+    // ===== 3. RESET ALL ELEMENT MARGINS TO CLEAN STATE =====
+    const allChildren = Array.from(contentEl.children) as HTMLElement[];
+    allChildren.forEach((child, idx) => {
+        child.style.marginTop = idx === 0 ? '0px' : '';
+        child.style.marginBottom = '';
+        child.style.textIndent = '';
+        child.style.transform = '';
+        child.removeAttribute('data-layout-fits');
+        applyBlockMirrorMargin(child, dims);
+
+        // Ensure images fit within a single page content area without destroying custom styles
+        child.querySelectorAll('img').forEach(img => {
+            if (!img.style.maxWidth) img.style.maxWidth = '100%';
+            img.style.height = 'auto';
+
+            // Only constrain height if it's actually larger than a page
+            const safeMaxHeight = contentAreaHeight > 0 ? contentAreaHeight : 800;
+            img.style.maxHeight = `${safeMaxHeight}px`;
+
+            img.style.objectFit = 'contain';
+            if (!img.style.display || img.style.display === 'inline') img.style.display = 'block';
+            if (!img.style.margin) img.style.margin = '1.5em auto';
+        });
+    });
+
+    // Normalize empty paragraphs: remove truly empty <p> or <div> elements (no text, no <br>, no img).
+    // SEBÉSZETI JAVÍTÁS (Enter + üres oldal):
+    // A <p><br></p> a contentEditable kanonikus placeholder-e a kurzornak — NEM szabad eltávolítani
+    // (Enter után is ez jön létre az új sorként). Csak a valóban üres, br ÉS img nélküli elemeket
+    // takarítjuk. Ha minden gyerek üres volt, a safety net visszahelyez egy <p><br></p> placeholder-t,
+    // hogy (a) a kurzor mindig legyen hová villogni, (b) a blankFirstPage opció is tudjon hatni.
+    //
+    // HIBA JAVÍTÁS (Task 13, MODOSITASI_NAPLO.md):
+    // A kép közvetlenül a `contentEl`-be van beillesztve (nem egy <p> elembe). A korábbi
+    // `isTrulyEmpty(img)` azt vizsgálta, hogy az img ELEMEN BELÜL van-e img/br — de az <img>
+    // nem tartalmaz gyerekeket, így tévesen "üresnek" minősítette és ELTÁVOLÍTOTTA a képet.
+    // MEGOLDÁS: az elem MAGA is lehet media-elem (IMG, FIGURE, VIDEO, AUDIO, IFRAME,
+    // CANVAS, SVG, PICTURE). Ezeket SOSEM távolítjuk el — azonnal false-t adunk vissza,
+    // mielőtt a belső tartalom (children / szöveg) vizsgálata lefutna.
+    const MEDIA_TAGS = ['IMG', 'FIGURE', 'VIDEO', 'AUDIO', 'IFRAME', 'CANVAS', 'SVG', 'PICTURE'];
+    const isTrulyEmpty = (el: HTMLElement) => {
+        // HIBA JAVÍTÁS (Task 13): ha az elem maga egy media-elem (case-insensitive),
+        // sosem tekinthető üresnek — sosem szabad eltávolítani.
+        if (el.tagName && MEDIA_TAGS.includes(el.tagName.toUpperCase())) return false;
+        if (el.querySelector('img')) return false;
+        if (el.querySelector('br')) return false;
+        return (el.textContent?.trim() ?? '') === '';
+    };
+    allChildren.forEach(child => {
+        if (isTrulyEmpty(child)) child.remove();
+    });
+    // Biztonsági háló: ha minden gyerek üres volt, állítsuk vissza a placeholder-t.
+    if (contentEl.children.length === 0) {
+        const p = document.createElement('p');
+        p.appendChild(document.createElement('br'));
+        contentEl.appendChild(p);
+    }
+
+    // Apply blank first page offset
+    if (blankFirstPage) {
+        const firstReal = (Array.from(contentEl.children) as HTMLElement[])[0];
+        if (firstReal) firstReal.style.marginTop = `${cycleHeight}px`;
+    }
+
+    // ===== 4. FORCE A REFLOW before reading positions =====
+    void contentEl.offsetHeight;
+
+    // ===== 5. PAGINATE: Push elements across page boundaries =====
+    const splitableTags = new Set(['P', 'DIV', 'LI', 'BLOCKQUOTE']);
+    let children = Array.from(contentEl.children) as HTMLElement[];
+
+    // Handle page-break-before/after — push elements to start on a new page
+    for (let ci = 0; ci < children.length; ci++) {
+        const child = children[ci];
+        const isToc = child.className.includes('story-toc');
+        const hasBreakBefore = child.style.pageBreakBefore === 'always'
+            || child.style.breakBefore === 'page'
+            || (isToc && ci === 0);
+        const hasBreakAfter = child.style.pageBreakAfter === 'always'
+            || child.style.breakAfter === 'page'
+            || (isToc && ci < children.length - 1);
+        if (hasBreakBefore) {
+            void child.offsetHeight;
+            const cTop = child.offsetTop;
+            const cPage = Math.floor(cTop / cycleHeight);
+            const nextPageTop = (cPage + 1) * cycleHeight + mTopR;
+            const newMT = computeRequiredMarginTop(child, nextPageTop);
+            if (newMT > (parseFloat(child.style.marginTop) || 0)) {
+                child.style.marginTop = `${newMT}px`;
+                void child.offsetHeight;
+            }
+        }
+        if (hasBreakAfter && ci < children.length - 1) {
+            const nextChild = children[ci + 1];
+            void nextChild.offsetHeight;
+            const ncTop = nextChild.offsetTop;
+            const ncPage = Math.floor(ncTop / cycleHeight);
+            const nextPageTop = (ncPage + 1) * cycleHeight + mTopR;
+            const newMT = computeRequiredMarginTop(nextChild, nextPageTop);
+            if (newMT > (parseFloat(nextChild.style.marginTop) || 0)) {
+                nextChild.style.marginTop = `${newMT}px`;
+                void nextChild.offsetHeight;
+            }
+        }
+    }
+    children = Array.from(contentEl.children) as HTMLElement[];
+
+    let i = 0;
+    const TOL = 2;
+    while (i < children.length) {
+        const child = children[i];
+        if (child.offsetHeight === 0) { i++; continue; }
+
+        const rectTop = child.offsetTop;
+        const rectBottom = rectTop + child.offsetHeight;
+        const pageIndex = Math.floor(rectTop / cycleHeight);
+        const pageContentEnd = pageIndex * cycleHeight + pageH - mBottom;
+
+        let overflowPushed = false;
+
+        if (rectBottom > pageContentEnd + TOL) {
+            const hasImage = !!child.querySelector('img');
+            const isTextSplitable = splitableTags.has(child.tagName) && !hasImage && (child.textContent?.length ?? 0) > 15;
+            let splitSuccessful = false;
+
+            if (isTextSplitable) {
+                const text = child.textContent || '';
+                const range = document.createRange();
+                let low = 0, high = text.length, best = -1;
+                const scale = contentEl.getBoundingClientRect().width / contentEl.offsetWidth || 1;
+
+                while (low <= high) {
+                    const mid = Math.floor((low + high) / 2);
+                    const pos = findNodeAndOffset(child, mid);
+                    if (pos) {
+                        try {
+                            range.setStart(child, 0);
+                            range.setEnd(pos.node, pos.offset);
+                            // Recalculate containerTop each iteration: prior DOM mutations can shift it
+                            const containerTop = contentEl.getBoundingClientRect().top;
+                            const rangeBottom = (range.getBoundingClientRect().bottom - containerTop) / scale;
+                            // Add a strictness buffer (e.g. 5px) to ensure the physical <p> element won't overflow
+                            const strictContentEnd = pageContentEnd - 5;
+                            if (rangeBottom <= strictContentEnd) {
+                                best = mid;
+                                low = mid + 1;
+                            } else {
+                                high = mid - 1;
+                            }
+                        } catch {
+                            high = mid - 1;
+                        }
+                    } else {
+                        high = mid - 1;
+                    }
+                }
+
+                if (best === text.length) {
+                    // All text fits perfectly. The overflow is just subpixel/line-height/padding.
+                    // We can safely ignore this overflow.
+                    child.setAttribute('data-layout-fits', 'true');
+                    splitSuccessful = true;
+                } else if (best > 0) {
+                    let splitPoint = findWordBoundary(text, best);
+                    
+                    // Fallback: If no word boundary found, try to split at the best position
+                    // while avoiding Hungarian digraphs. If we're at the page top and the word
+                    // still overflows, an arbitrary cut is unavoidable.
+                    if (splitPoint === 0) {
+                        const isAtPageTop = Math.abs(rectTop - (pageIndex * cycleHeight + mTop)) <= TOL;
+                        if (isAtPageTop && best > 1) {
+                            // Adjust best position to avoid splitting inside a digraph
+                            splitPoint = best;
+                            while (splitPoint > 1 && isInsideHungarianDigraph(text, splitPoint)) {
+                                splitPoint--;
+                            }
+                            if (splitPoint <= 1) splitPoint = best; // give up and cut arbitrarily
+                        }
+                    }
+
+                    if (splitPoint > 0 && splitPoint < text.length) {
+                        const nextPageContentTop = (pageIndex + 1) * cycleHeight + mTop;
+                        const newNode = splitElementAt(child, splitPoint, dims, nextPageContentTop);
+                        void child.offsetHeight; // force reflow
+                        const childBottom = child.offsetTop + child.offsetHeight;
+                        if (childBottom <= pageContentEnd + TOL) {
+                            splitSuccessful = true;
+                            children = Array.from(contentEl.children) as HTMLElement[];
+                            i++;
+                            continue;
+                        } else if (newNode) {
+                            // Ha valamiért mégsem fér el, visszagörgetjük az osztást, hogy ne maradjon csonk a DOM-ban
+                            while (newNode.firstChild) child.appendChild(newNode.firstChild);
+                            newNode.remove();
+                        }
+                    }
+                }
+            }
+
+            if (!splitSuccessful) {
+                // Cannot split. Push whole element to next page
+                const isAtPageTop = Math.abs(rectTop - (pageIndex * cycleHeight + mTop)) <= TOL;
+                if (isAtPageTop) {
+                    // Already at the top, too big to fit, and cannot be split.
+                    overflowPushed = true;
+                } else {
+                    const nextPageContentTop = (pageIndex + 1) * cycleHeight + mTop;
+                    const newMT = computeRequiredMarginTop(child, nextPageContentTop);
+                    if (newMT > (parseFloat(child.style.marginTop) || 0) + TOL) {
+                        child.style.marginTop = `${newMT}px`;
+                        applyBlockMirrorMargin(child, dims, nextPageContentTop);
+                        void child.offsetHeight;
+                        continue; // Re-evaluate at new position!
+                    }
+                }
+            }
+        }
+
+        // If element starts in the gap between pages (after page end, before next mTop),
+        // or inside the top margin of the current page (e.g. after margin size was increased),
+        // push it down to the correct content start of the next/current page.
+        if (!overflowPushed) {
+            const curTop = child.offsetTop;
+            const curPageIdx = Math.floor(curTop / cycleHeight);
+            const relativeTop = curTop % cycleHeight;
+
+            let targetTop = -1;
+            
+            // Check if it's in the top margin of the current page
+            if (relativeTop < mTop - TOL) {
+                targetTop = curPageIdx * cycleHeight + mTop;
+            } 
+            // Check if it's in the bottom margin or gap after the current page
+            else if (relativeTop > pageHeightPx - mBottom + TOL) {
+                targetTop = (curPageIdx + 1) * cycleHeight + mTop;
+            }
+
+            if (targetTop !== -1) {
+                const newMT = computeRequiredMarginTop(child, targetTop);
+                const curInlineMT = parseFloat(child.style.marginTop) || 0;
+                if (newMT > curInlineMT + TOL) {
+                    child.style.marginTop = `${newMT}px`;
+                    applyBlockMirrorMargin(child, dims, targetTop);
+                    void child.offsetHeight;
+                    continue; // Re-evaluate!
+                }
+            }
+        }
+
+        i++;
+    }
+
+    // ===== 6. SAFETY RE-CHECK (overflow + content-top, max 10 iterations) =====
+    let anyChange = true;
+    let safetyIterations = 0;
+    while (anyChange && safetyIterations < 10) {
+        anyChange = false;
+        const safetyChildren = Array.from(contentEl.children) as HTMLElement[];
+        for (let ci = 0; ci < safetyChildren.length; ci++) {
+            const child = safetyChildren[ci];
+            if (child.offsetHeight === 0) continue;
+            const rTop = child.offsetTop;
+            const rBot = rTop + child.offsetHeight;
+            const pIdx = Math.floor(rTop / cycleHeight);
+            const pEnd = pIdx * cycleHeight + pageH - mBottom;
+            const relativeTop = rTop % cycleHeight;
+
+            let needsPushTo = -1;
+            let safetyReason = '';
+
+            if (relativeTop < mTopR - TOL) {
+                needsPushTo = pIdx * cycleHeight + mTopR;
+                safetyReason = 'top-margin';
+            } else if (rBot > pEnd + TOL && child.getAttribute('data-layout-fits') !== 'true') {
+                const isAtPageTop = Math.abs(rTop - (pIdx * cycleHeight + mTopR)) <= TOL;
+                const isSplitPart = child.getAttribute('data-layout-split') === 'true';
+                if (!isAtPageTop) {
+                    // Tolerate minor overflow for split parts to prevent layout thrashing and huge empty gaps
+                    if (isSplitPart && (rBot - pEnd) < 25) {
+                        // ignore
+                    } else {
+                        needsPushTo = (pIdx + 1) * cycleHeight + mTopR;
+                        safetyReason = 'overflow';
+                    }
+                }
+            }
+
+            if (needsPushTo !== -1) {
+                anyChange = true;
+                const newMT = computeRequiredMarginTop(child, needsPushTo);
+                // Use >= instead of > to catch even tiny positional errors before they accumulate
+                if (newMT >= (parseFloat(child.style.marginTop) || 0) + TOL) {
+                    child.style.marginTop = `${newMT}px`;
+                    applyBlockMirrorMargin(child, dims, needsPushTo);
+                    void child.offsetHeight;
+                }
+            }
+        }
+        safetyIterations++;
+    }
+
+    // ===== 7. APPLY MIRROR MARGINS =====
+    if (mirrorMargins) {
+        applyMirrorMargins(contentEl, mLeft, mRight, gutter, cycleHeight, startPageNumber, symmetricPad);
+        // Re-check after mirror margins: text may reflow at different widths,
+        // causing elements to overflow or land in margin zones.
+        void contentEl.offsetHeight;
+        const mmChildren = Array.from(contentEl.children) as HTMLElement[];
+        for (let ci = 0; ci < mmChildren.length; ci++) {
+            const child = mmChildren[ci];
+            if (child.offsetHeight === 0) continue;
+            const rTop = child.offsetTop;
+            const rBot = rTop + child.offsetHeight;
+            const pIdx = Math.floor(rTop / cycleHeight);
+            const pEnd = pIdx * cycleHeight + pageH - mBottom;
+            const relativeTop = rTop % cycleHeight;
+
+            let needsPushTo = -1;
+            let mmReason = '';
+            if (relativeTop < mTopR - TOL) {
+                needsPushTo = pIdx * cycleHeight + mTopR;
+                mmReason = 'top-margin';
+            } else if (rBot > pEnd + TOL && child.getAttribute('data-layout-fits') !== 'true') {
+                const isAtPageTop = Math.abs(rTop - (pIdx * cycleHeight + mTopR)) <= TOL;
+                if (!isAtPageTop) {
+                    needsPushTo = (pIdx + 1) * cycleHeight + mTopR;
+                    mmReason = 'overflow';
+                }
+            }
+            if (needsPushTo !== -1) {
+                const newMT = computeRequiredMarginTop(child, needsPushTo);
+                if (newMT >= (parseFloat(child.style.marginTop) || 0) + TOL) {
+                    child.style.marginTop = `${newMT}px`;
+                    void child.offsetHeight;
+                }
+            }
+        }
+    }
+
+    // ===== 7b. FINAL HARDENING PASS: Force any remaining top-margin offenders into position =====
+    void contentEl.offsetHeight;
+    for (let hardeningIter = 0; hardeningIter < 5; hardeningIter++) {
+        let hardened = false;
+        const hardChildren = Array.from(contentEl.children) as HTMLElement[];
+        for (let ci = 0; ci < hardChildren.length; ci++) {
+            const child = hardChildren[ci];
+            if (child.offsetHeight === 0) continue;
+            const rTop = child.offsetTop;
+            const pIdx = Math.floor(rTop / cycleHeight);
+            const relativeTop = rTop % cycleHeight;
+            if (relativeTop < mTopR - TOL) {
+                // Element is above the top margin on its page — push it down
+                const desired = pIdx * cycleHeight + mTopR;
+                const newMT = computeRequiredMarginTop(child, desired);
+                child.style.marginTop = `${newMT}px`;
+                void child.offsetHeight;
+                hardened = true;
+            }
+        }
+        if (!hardened) break;
+    }
+
+    // ===== 7c. COMPREHENSIVE POSITION CORRECTION PASS =====
+    // Realigns every element to the page grid, fixing cumulative sub‑pixel errors
+    // that push elements off the top margin after 7-8 pages.
+    const runPositionCorrection = () => {
+        void contentEl.offsetHeight;
+        for (let corrIter = 0; corrIter < 8; corrIter++) {
+            let corrected = false;
+            const corrChildren = Array.from(contentEl.children) as HTMLElement[];
+            for (let ci = 0; ci < corrChildren.length; ci++) {
+                const child = corrChildren[ci];
+                if (child.offsetHeight === 0) continue;
+                const rTop = child.offsetTop;
+                const pIdx = Math.floor(rTop / cycleHeight);
+                const relativeTop = rTop % cycleHeight;
+
+                const buffer = Math.max(2, mTopR * 0.08);
+                if (relativeTop < mTopR - buffer) {
+                    const desired = pIdx * cycleHeight + mTopR;
+                    const newMT = computeRequiredMarginTop(child, desired);
+                    if (newMT > (parseFloat(child.style.marginTop) || 0) + 1) {
+                        child.style.marginTop = `${newMT}px`;
+                        void child.offsetHeight;
+                        corrected = true;
+                    } else if (newMT < (parseFloat(child.style.marginTop) || 0) - 1) {
+                        child.style.marginTop = `${newMT}px`;
+                        void child.offsetHeight;
+                        corrected = true;
+                    }
+                }
+
+                const bottomGapStart = pageHeightPx - mBottom + 2;
+                if (relativeTop > bottomGapStart && relativeTop < cycleHeight - 2) {
+                    const desired = (pIdx + 1) * cycleHeight + mTopR;
+                    const newMT = computeRequiredMarginTop(child, desired);
+                    if (newMT > (parseFloat(child.style.marginTop) || 0) + 1) {
+                        child.style.marginTop = `${newMT}px`;
+                        void child.offsetHeight;
+                        corrected = true;
+                    }
+                }
+            }
+            if (!corrected) break;
+        }
+    };
+    runPositionCorrection();
+
+    applyTypography(contentEl, !!dims.indentFirstLine);
+
+    // ===== 7d. POST-TYPOGRAPHY HARDENING =====
+    // applyTypography changes textIndent; re-run correction after it to fix any shifts
+    runPositionCorrection();
+
+    // ===== 7e. FINAL HYPHENATION ARTIFACT CLEANUP =====
+    resetHyphenationArtifacts(contentEl);
+
+    // ===== 8. FINAL PAGE COUNT =====
+    void contentEl.offsetHeight;
+    // Calculate page count from actual element positions (more accurate than scrollHeight)
+    // Use the bottom edge of each element to determine which page it occupies.
+    // Since flatPageIdx captures the highest page index, this yields correct page counts
+    // even when sub‑pixel margins accumulate.
+    const allChildrenFinal = Array.from(contentEl.children) as HTMLElement[];
+    let lastPageIdx = 0;
+    for (const child of allChildrenFinal) {
+        if (child.offsetHeight > 0) {
+            const bottom = child.offsetTop + child.offsetHeight;
+            const flatPageIdx = Math.floor((bottom - 1) / cycleHeight);
+            if (flatPageIdx > lastPageIdx) lastPageIdx = flatPageIdx;
+        }
+    }
+    let finalCount = Math.max(1, lastPageIdx + 1);
+
+    contentEl.style.minHeight = `${finalCount * cycleHeight}px`;
+
+    if (onPageCountChange) onPageCountChange(finalCount);
+};

@@ -1,0 +1,591 @@
+import React, { useEffect, useState } from 'react';
+import { Sparkles, X, Check, Wand2, AlertTriangle, Zap, RefreshCw, Wifi, Moon } from './Icons';
+import { ModelManager } from './ModelManager';
+import { SmartInfo } from './SmartInfo';
+import { CounterInput } from './CounterInput';
+import { PROOFREAD_FORMATS } from './EditorConstants';
+import { AIEditSettings, ProviderSettings, Project } from '../types';
+import { getProviderSettings, getAvailableModels, refreshAvailableModels, saveProviderSettings, testConnection, getModelFetchStatus, resetSessionBlacklist } from '../services/ai/aiBase';
+import { t as translate } from '../services/i18n';
+
+interface TextEditorAIConfigProps {
+    project: Project;
+    aiConfigMode: 'fix' | 'expand' | 'continue' | 'proofread' | 'format' | null;
+    setAiConfigMode: (mode: 'fix' | 'expand' | 'continue' | 'proofread' | 'format' | null) => void;
+    aiSettings: AIEditSettings;
+    setAiSettings: (settings: AIEditSettings) => void;
+    handleAIAction: (mode: string, settings: AIEditSettings) => void;
+    markProofreadManual: () => void;
+    providerSettings: ProviderSettings;
+    setProviderSettings: (s: ProviderSettings) => void;
+}
+
+export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
+    project, aiConfigMode, setAiConfigMode, aiSettings, setAiSettings, handleAIAction, markProofreadManual, providerSettings, setProviderSettings
+}) => {
+    const [availableModels, setAvailableModels] = useState<any[]>([]);
+    const [refreshing, setRefreshing] = useState(false);
+
+    const loadModels = () => {
+        const models = getAvailableModels();
+        setAvailableModels(models);
+    };
+
+    useEffect(() => {
+        // Csak betöltjük a meglévőket, nem kényszerítünk teljes hálózati frissítést minden megnyitáskor
+        loadModels();
+        // HIBA JAVÍTÁS (2026-10-04, KULCSFIX): Az aiSettings.forcedModel
+        // értékét 'auto'-ra állítjuk, amikor a popup megnyílik. Ez biztosítja,
+        // hogy a rendszer MINDIG a SettingsModule-ben beállított fő modellt
+        // (textModel) használja — nem egy régi, elavult forcedModel értéket.
+        // Korábban a forcedModel egy korábbi AI popup választásból maradt ott,
+        // és "idegen modell szerepelt főmodellként" a popup-ban.
+        if (aiSettings.forcedModel && aiSettings.forcedModel !== 'auto') {
+            setAiSettings({ ...aiSettings, forcedModel: 'auto' });
+        }
+    }, [aiConfigMode]);
+
+    const handleSettingChange = (key: keyof ProviderSettings, val: any) => {
+        const newSettings = { ...providerSettings, [key]: val };
+        setProviderSettings(newSettings);
+        // KRITIKUS: Azonnal mentsük a localStorage-be is, mert a
+        // getProviderSettings() a localStorage-ből olvas, nem a React state-ből.
+        try {
+            localStorage.setItem('provider_settings', JSON.stringify(newSettings));
+        } catch {}
+    };
+
+    const handleRefreshSystem = async () => {
+        setRefreshing(true);
+        await refreshAvailableModels(true); // Force refresh
+        loadModels();
+        setRefreshing(false);
+    };
+
+    if (!aiConfigMode) return null;
+
+    // Find currently selected model to show description
+    const selectedModel = availableModels.find(m => m.id === aiSettings.forcedModel);
+
+    const { error: fetchError } = getModelFetchStatus();
+
+    return (
+        <div className="fixed inset-0 z-[9999] bg-black/60 flex items-center justify-center backdrop-blur-sm animate-fade-in p-2">
+            <div className="bg-[var(--ui-bg)] rounded-xl shadow-2xl w-[450px] p-6 border border-[var(--ui-border)] max-h-[90vh] overflow-y-auto">
+                <div className="flex justify-between items-center mb-6">
+                    <h3 className="text-lg font-bold text-zinc-900 dark:text-white flex items-center gap-2">
+                        <Sparkles className="w-5 h-5 text-indigo-500" />
+                        {aiConfigMode === 'expand' ? translate('editor.ai.expand') : 
+                         aiConfigMode === 'continue' ? translate('editor.ai.continue') : 
+                         aiConfigMode === 'fix' ? translate('editor.ai.improve') : 
+                         aiConfigMode === 'proofread' ? 'Helyesírás' : 'Formázás'}
+                    </h3>
+                    <button onClick={() => setAiConfigMode(null)} className="text-zinc-400 hover:text-zinc-600"><X className="w-5 h-5" /></button>
+                </div>
+
+                {fetchError && (
+                    <div className="mb-4 p-3 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-lg flex items-start gap-2">
+                        <AlertTriangle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
+                        <div className="overflow-hidden">
+                            <p className="text-xs font-bold text-red-700 dark:text-red-300">Modell lista hiba!</p>
+                            <p className="text-[10px] text-red-600 dark:text-red-400 mt-1 break-words">
+                                {fetchError}
+                            </p>
+                            <button 
+                                onClick={handleRefreshSystem}
+                                className="mt-2 text-[10px] bg-red-100 dark:bg-red-800 text-red-700 dark:text-red-200 px-2 py-1 rounded hover:bg-red-200"
+                            >
+                                Újrapróbálás
+                            </button>
+                        </div>
+                    </div>
+                )}
+
+                {!providerSettings.allowMatureContent && (
+                    <div className="mb-4 p-3 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-lg flex items-start gap-2">
+                        <AlertTriangle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
+                        <div>
+                            <p className="text-xs font-bold text-red-700 dark:text-red-300">18+ Tartalom Blokkolva!</p>
+                            <p className="text-[10px] text-red-600 dark:text-red-400 mt-1">
+                                Ha a szöveg felnőtt témájú, az AI elutasíthatja a kérést. Engedélyezd a 18+ módot a Beállításokban!
+                            </p>
+                        </div>
+                    </div>
+                )}
+
+                <div className="space-y-6">
+                    {/* Model Selector */}
+                    <div>
+                        <div className="flex justify-between items-center mb-1">
+                            <label className="text-xs font-bold text-zinc-500 uppercase flex items-center gap-1">
+                                <Zap className="w-3 h-3" /> AI Modell
+                            </label>
+                            <div className="flex gap-2">
+                                <button onClick={async () => {
+                                    const success = await testConnection();
+                                    alert(success ? "Sikeres kapcsolat!" : "Sikertelen kapcsolódás!");
+                                }} className="text-[10px] text-emerald-500 hover:text-emerald-400 flex items-center gap-1" title={translate('ai.global.testConnection')}>
+                                    <Wifi className="w-3 h-3" /> Teszt
+                                </button>
+                                <button onClick={handleRefreshSystem} className={`text-[10px] text-indigo-500 hover:text-indigo-400 flex items-center gap-1 ${refreshing ? 'animate-spin' : ''}`} title={translate('ai.global.refreshModels')}>
+                                    <RefreshCw className="w-3 h-3" /> {translate('common.refresh')}
+                                </button>
+                            </div>
+                        </div>
+                        
+                        <ModelManager
+                            // HIBA JAVÍTÁS (2026-10-04, KULCSFIX):
+                            // Korábban, ha az aiSettings.forcedModel nem 'auto'
+                            // volt (tehát korábban már választottál modellt az AI
+                            // popup-ban), a selectedModelId = aiSettings.forcedModel
+                            // — ami egy RÉGI, ELAVULT modell lehet. Ezért "idegen
+                            // modell szerepelt főmodellként" az AI popup-ban.
+                            //
+                            // MEGOLDÁS: a selectedModelId MINDIG a providerSettings
+                            // mezőkből jön (textModel / coderModel), soha nem az
+                            // elavult aiSettings.forcedModel-ből. Az aiSettings.forcedModel
+                            // értékét a 'useTextEditorAI' hook újraindítás/megszakítás
+                            // után visszaállítja 'auto'-ra, így a rendszer mindig a
+                            // SettingsModule-ben beállított fő modellt használja.
+                            selectedModelId={
+                                aiConfigMode === 'fix' ? (providerSettings.coderModel || providerSettings.textModel || 'gemini-2.0-flash-001') :
+                                (providerSettings.textModel || providerSettings.defaultTextModel || 'gemini-2.0-flash-001')
+                            }
+                            onSelect={(m) => {
+                                // HIBA JAVÍTÁS (2026-10-03, KULCSFIX):
+                                // A felhasználó panasza szerint "eggyel fentebb teszi
+                                // a fő modell és tartalékmodell rendszerben" — ez azért
+                                // történt, mert az onSelect handler nemcsak az
+                                // aiSettings.forcedModel-t frissítette, hanem a
+                                // providerSettings.textModel, defaultTextModel,
+                                // activeModelId mezőket is FELÜLÍRta. Ez az AI popup-ban
+                                // történő modell választás hatással volt a SettingsModule-ben
+                                // beállított fő modellre és a tartalékokra is.
+                                //
+                                // MEGOLDÁS: CSAK az aiSettings.forcedModel-t frissítjük.
+                                // A `resolveModel()` (aiText.ts) elsőként a `settings.forcedModel`-t
+                                // használja — tehát ha ez be van állítva (nem 'auto'), a modell
+                                // választás azonnal életbe lép az AI hívásnál. A
+                                // providerSettings mezőket (textModel, defaultTextModel,
+                                // activeModelId) nem módosítjuk — ezeket a SettingsModule-ben
+                                // kell beállítani, az AI popup nem írhatja felül.
+                                setAiSettings({ ...aiSettings, forcedModel: m.id });
+                                // Azonnali perzisztencia — ne várjuk meg a useEffect-et.
+                                try {
+                                    localStorage.setItem('selected_model_id', m.id);
+                                } catch {}
+                            }}
+                            providerSettings={providerSettings}
+                            setProviderSettings={setProviderSettings}
+                            taskType={aiConfigMode || 'text'}
+                        />
+                        
+                        {selectedModel && selectedModel.bestFor && (
+                            <p className="text-[10px] text-indigo-600 dark:text-indigo-400 mt-2 bg-indigo-50 dark:bg-indigo-900/20 p-2 rounded border border-indigo-100 dark:border-indigo-800">
+                                💡 <strong>Erőssége:</strong> {selectedModel.bestFor}
+                            </p>
+                        )}
+                    </div>
+
+                    {/* API Call Frequency & Fallback */}
+                    {providerSettings && (
+                        <div className="space-y-4">
+                            <div className="flex items-center justify-between bg-zinc-50 dark:bg-zinc-800/50 p-3 rounded-lg border border-zinc-200 dark:border-zinc-700">
+                                <div className="cursor-default">
+                                    <div className="flex items-center gap-1">
+                                        <h4 className="text-sm font-medium text-zinc-900 dark:text-white">{translate('settings.section.fallback')}</h4>
+                                        <SmartInfo text={translate('settings.fallback.enable.desc')} />
+                                    </div>
+                                    <p className="text-[10px] text-zinc-500">Hiba esetén öngyógyító üzemmód.</p>
+                                </div>
+                                <label className="relative inline-flex items-center cursor-pointer">
+                                    <input type="checkbox" className="sr-only peer" checked={providerSettings.enableAutoFallback === true} onChange={(e) => handleSettingChange('enableAutoFallback', e.target.checked as any)} />
+                                    <div className="w-9 h-5 bg-zinc-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-indigo-600"></div>
+                                </label>
+                            </div>
+
+                            {providerSettings.enableAutoFallback && (
+                                <div className="p-3 bg-indigo-50/50 dark:bg-indigo-900/10 rounded-lg border border-indigo-200/50 dark:border-indigo-800/50 space-y-4 animate-fade-in">
+                                    <h5 className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-widest">Tartalék modellek sorrendje</h5>
+                                    
+                                    <div className="space-y-3">
+                                        <div className="flex items-center gap-2">
+                                            <span className="w-5 h-5 flex items-center justify-center bg-indigo-600 text-white text-[10px] font-bold rounded-full">1</span>
+                                            <div className="flex-1">
+                                                <ModelManager 
+                                                    selectedModelId={providerSettings.fallbackModel1 || ""} 
+                                                    onSelect={(m) => handleSettingChange('fallbackModel1', m.id)} 
+                                                    providerSettings={providerSettings} 
+                                                    setProviderSettings={setProviderSettings} 
+                                                    taskType="fallback"
+                                                />
+                                            </div>
+                                        </div>
+
+                                        <div className="flex items-center gap-2">
+                                            <span className="w-5 h-5 flex items-center justify-center bg-indigo-400 text-white text-[10px] font-bold rounded-full">2</span>
+                                            <div className="flex-1">
+                                                <ModelManager 
+                                                    selectedModelId={providerSettings.fallbackModel2 || ""} 
+                                                    onSelect={(m) => handleSettingChange('fallbackModel2', m.id)} 
+                                                    providerSettings={providerSettings} 
+                                                    setProviderSettings={setProviderSettings} 
+                                                    taskType="fallback"
+                                                />
+                                            </div>
+                                        </div>
+
+                                        <div className="flex items-center gap-2">
+                                            <span className="w-5 h-5 flex items-center justify-center bg-indigo-300 text-white text-[10px] font-bold rounded-full">3</span>
+                                            <div className="flex-1">
+                                                <ModelManager 
+                                                    selectedModelId={providerSettings.fallbackModel3 || ""} 
+                                                    onSelect={(m) => handleSettingChange('fallbackModel3', m.id)} 
+                                                    providerSettings={providerSettings} 
+                                                    setProviderSettings={setProviderSettings} 
+                                                    taskType="fallback"
+                                                />
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <p className="text-[9px] text-zinc-400 italic text-center">A rendszer felülről lefelé haladva próbálja ki a modelleket hiba esetén.</p>
+                                </div>
+                            )}
+
+                            <div className="flex items-center justify-between bg-indigo-50 dark:bg-indigo-900/20 p-3 rounded-lg border border-indigo-100 dark:border-indigo-800">
+                                <div>
+                                    <div className="flex items-center gap-1">
+                                        <h4 className="text-sm font-medium text-indigo-900 dark:text-indigo-100 flex items-center gap-1">
+                                            <Moon className="w-3 h-3" /> Éjjeli Műszak
+                                        </h4>
+                                        <SmartInfo text="Kritikus hiba (pl. 402/403) esetén azonnal modellt vált, és soha nem adja fel a munkát. Hosszú dokumentumokhoz javasolt." />
+                                    </div>
+                                    <p className="text-[10px] text-indigo-600 dark:text-indigo-400">Megszakíthatatlan háttérmunka.</p>
+                                </div>
+                                <label className="relative inline-flex items-center cursor-pointer">
+                                    <input type="checkbox" className="sr-only peer" checked={providerSettings.nightShiftEnabled !== false} onChange={(e) => handleSettingChange('nightShiftEnabled', e.target.checked as any)} />
+                                    <div className="w-9 h-5 bg-zinc-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-indigo-600"></div>
+                                </label>
+                            </div>
+
+                            {providerSettings.nightShiftEnabled && (
+                                <div className="p-3 bg-zinc-100 dark:bg-zinc-800/30 rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700 space-y-3">
+                                    <div>
+                                        <div className="flex justify-between items-center mb-1">
+                                            <label className="text-[10px] font-bold text-zinc-500 uppercase cursor-pointer">{translate('settings.fallback.threshold')}</label>
+                                            <span className="text-[10px] font-mono text-indigo-500">{providerSettings.nightShiftFallbackThreshold || 3} hiba</span>
+                                        </div>
+                                        <input type="range" min="1" max="5" value={providerSettings.nightShiftFallbackThreshold || 3} onChange={e => handleSettingChange('nightShiftFallbackThreshold', parseInt(e.target.value))} className="w-full h-1 bg-zinc-300 rounded-lg appearance-none cursor-pointer accent-indigo-600" />
+                                    </div>
+
+                                    {/* ─── MAX PRÓBÁLKOZÁSOK CSÚSZKA ───────────────────────── */}
+                                    <div>
+                                        <div className="flex justify-between items-center mb-1">
+                                            <label className="text-[10px] font-bold text-zinc-500 uppercase cursor-pointer">
+                                                Max próbálkozások
+                                                <SmartInfo text="Hányszor próbálkozzon az éjjeli műszak, mielőtt feladná. A 'végtelen' sosem adja fel — kiváló hosszú éjszakai batch munkához, de rossz API kulcs esetén végtelen ciklushoz vezethet." />
+                                            </label>
+                                            <span className="text-[10px] font-mono text-indigo-500">
+                                                {(() => {
+                                                    const v = providerSettings.nightShiftMaxRetries ?? 0;
+                                                    return v === 0 ? '∞ végtelen' : `${v}x`;
+                                                })()}
+                                            </span>
+                                        </div>
+                                        <div className="flex gap-1 items-center">
+                                            {[
+                                                { v: 1, label: '1' },
+                                                { v: 3, label: '3' },
+                                                { v: 10, label: '10' },
+                                                { v: 20, label: '20' },
+                                                { v: 50, label: '50' },
+                                                { v: 100, label: '100' },
+                                                { v: 0, label: '∞' },
+                                            ].map(opt => (
+                                                <button
+                                                    key={opt.v}
+                                                    onClick={() => handleSettingChange('nightShiftMaxRetries', opt.v)}
+                                                    className={`flex-1 py-1 text-[9px] font-bold rounded transition-all ${
+                                                        (providerSettings.nightShiftMaxRetries ?? 0) === opt.v
+                                                            ? 'bg-indigo-600 text-white shadow'
+                                                            : 'bg-zinc-200 dark:bg-zinc-700 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-300 dark:hover:bg-zinc-600'
+                                                    }`}
+                                                >
+                                                    {opt.label}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    {/* ─── AI MEGTAGADÁS STRATÉGIA ──────────────────────── */}
+                                    <div>
+                                        <label className="text-[10px] font-bold text-zinc-500 uppercase cursor-pointer block mb-1">
+                                            AI megtagadás (refusal) kezelése
+                                            <SmartInfo text="Ha az AI megtagadja a választ (tartalom szűrés miatt): 'Stratégiák+modell' = először próbálja a 3 stratégiát (Felnőtt Regényíró → Technikai Robot → Orvosi/Anatómiai), aztán váltson modellt. 'Csak stratégia' = csak a 3 stratégiát próbálja. 'Csak modellváltás' = azonnal váltson a következő modellre." />
+                                        </label>
+                                        <select
+                                            value={providerSettings.nightShiftRefusalStrategy || 'both'}
+                                            onChange={e => handleSettingChange('nightShiftRefusalStrategy', e.target.value as any)}
+                                            className="w-full p-1.5 text-[10px] border border-zinc-300 dark:border-zinc-700 rounded bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300"
+                                        >
+                                            <option value="both">Stratégiák + Modellváltás (ajánlott)</option>
+                                            <option value="retry_strategies">Csak Stratégiák (3x)</option>
+                                            <option value="switch_model">Csak Modellváltás (azonnali)</option>
+                                        </select>
+                                        <p className="text-[9px] text-zinc-400 mt-1">
+                                            🎭 3 stratégia: Felnőtt Regényíró → Technikai Robot → Orvosi/Anatómiai/Edukációs
+                                        </p>
+                                    </div>
+
+                                    {/* ─── 429 BACKOFF SCHEDULE MEGJELENÍTÉSE ──────────── */}
+                                    <div className="p-2 bg-indigo-50 dark:bg-indigo-900/20 rounded border border-indigo-100 dark:border-indigo-800">
+                                        <label className="text-[9px] font-bold text-indigo-600 dark:text-indigo-400 uppercase block mb-1">
+                                            Rate Limit (429) várakozási ütemezés
+                                        </label>
+                                        <div className="flex gap-1 items-center text-[9px] font-mono text-indigo-500">
+                                            {(providerSettings.nightShiftBackoffSchedule || [5, 10, 20, 60, 120, 240]).map((sec, i, arr) => (
+                                                <span key={i} className="flex items-center gap-1">
+                                                    <span className="px-1.5 py-0.5 bg-indigo-100 dark:bg-indigo-800/50 rounded">{sec}mp</span>
+                                                    {i < arr.length - 1 && <span className="text-zinc-400">→</span>}
+                                                </span>
+                                            ))}
+                                        </div>
+                                        <p className="text-[8px] text-zinc-400 mt-1">Egyre hosszabb várakozás rate limit esetén. Az utolsó érték ismétlődik.</p>
+                                    </div>
+
+                                    <label className="flex items-center gap-2 cursor-pointer">
+                                        <input type="checkbox" checked={providerSettings.nightShiftHardRetry !== false} onChange={e => handleSettingChange('nightShiftHardRetry', e.target.checked)} className="rounded text-indigo-600 w-3 h-3 cursor-pointer" />
+                                        <span className="text-[10px] text-zinc-600 dark:text-zinc-400">Szigorú újrapróbálás (Hard Retry)</span>
+                                    </label>
+                                </div>
+                            )}
+
+                            <div className="flex items-center justify-between bg-indigo-50 dark:bg-indigo-900/20 p-3 rounded-lg border border-indigo-100 dark:border-indigo-800">
+                                <div>
+                                    <h4 className="text-sm font-medium text-indigo-900 dark:text-indigo-100">{translate('settings.throttling.strictJson')}</h4>
+                                    <p className="text-[10px] text-indigo-600 dark:text-indigo-400">Response Schema kényszerítése (stabilabb válaszok).</p>
+                                </div>
+                                <label className="relative inline-flex items-center cursor-pointer">
+                                    <input type="checkbox" className="sr-only peer" checked={providerSettings.useStrictJsonSchema !== false} onChange={(e) => handleSettingChange('useStrictJsonSchema', e.target.checked as any)} />
+                                    <div className="w-9 h-5 bg-zinc-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-indigo-600"></div>
+                                </label>
+                            </div>
+
+                            <div>
+                                <div className="flex justify-between items-center mb-1">
+                                    <label className="text-xs font-bold text-zinc-500 uppercase">{translate('settings.throttling.chunkSize')}</label>
+                                    <div className="flex items-center gap-2">
+                                        <label className="flex items-center gap-1 cursor-pointer">
+                                            <input 
+                                                type="checkbox" 
+                                                checked={providerSettings.autoChunkSize !== false} 
+                                                onChange={(e) => handleSettingChange('autoChunkSize', e.target.checked)} 
+                                                className="rounded text-indigo-600 w-3 h-3" 
+                                            />
+                                            <span className="text-[10px] text-zinc-500 font-bold uppercase">Automatikus</span>
+                                        </label>
+                                        <SmartInfo text="Mekkora szövegrészt küldjünk egyszerre az AI-nak. Nagyobb méret = kevesebb API hívás, de nagyobb esély a megszakadásra." />
+                                    </div>
+                                    <span className={`text-xs font-mono ${providerSettings.autoChunkSize !== false ? 'text-zinc-400' : 'text-indigo-500'}`}>
+                                        {providerSettings.autoChunkSize !== false ? 'Dinamikus' : `${providerSettings.aiChunkSize || 1200} kar.`}
+                                    </span>
+                                </div>
+                                <input 
+                                    type="range" min="500" max="50000" step="500" 
+                                    disabled={providerSettings.autoChunkSize !== false}
+                                    value={providerSettings.aiChunkSize || 1200} 
+                                    onChange={(e) => handleSettingChange('aiChunkSize', parseInt(e.target.value))} 
+                                    className={`w-full h-2 rounded-lg appearance-none cursor-pointer ${providerSettings.autoChunkSize !== false ? 'bg-zinc-100 dark:bg-zinc-800 accent-zinc-400 cursor-not-allowed' : 'bg-zinc-200 dark:bg-zinc-700 accent-indigo-600 cursor-pointer'}`} 
+                                />
+                                <p className="text-[10px] text-zinc-500 mt-1">Nagyobb méret = kevesebb API hívás, de nagyobb esély a megszakadásra.</p>
+                            </div>
+
+                            <div>
+                                <div className="flex justify-between mb-1">
+                                    <label className="text-xs font-bold text-zinc-500 uppercase">{translate('settings.throttling.callFrequency')}</label>
+                                    <SmartInfo text="Mennyi idő teljen el két API hívás között." />
+                                    <span className="text-xs font-mono text-indigo-500">{providerSettings.apiCallFrequency}s</span>
+                                </div>
+                                <input 
+                                    type="range" min="5" max="60" step="5" 
+                                    value={providerSettings.apiCallFrequency || 5} 
+                                    onChange={(e) => handleSettingChange('apiCallFrequency', parseInt(e.target.value))} 
+                                    className="w-full h-2 bg-zinc-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer accent-indigo-600" 
+                                />
+                            </div>
+                            <div className="grid grid-cols-2 gap-4">
+                                <div>
+                                    <div className="flex items-center gap-1 mb-1">
+                                        <label className="text-[10px] font-bold text-zinc-500 uppercase cursor-pointer">{translate('settings.throttling.textDelay')}</label>
+                                        <SmartInfo text="Minden szöveges AI válasz utáni várakozás (másodpercben). Segít elkerülni a szolgáltatók által küldött 'Too Many Requests' hibaüzeneteket." />
+                                    </div>
+                                    <CounterInput 
+                                        value={providerSettings.textGenerationDelay || 0.5} 
+                                        onChange={v => handleSettingChange('textGenerationDelay', v)} 
+                                        min={0} max={10} step={0.1}
+                                    />
+                                </div>
+                                <div>
+                                    <div className="flex items-center gap-1 mb-1">
+                                        <label className="text-[10px] font-bold text-zinc-500 uppercase cursor-pointer">{translate('settings.throttling.imageDelay')}</label>
+                                        <SmartInfo text="Képgenerálási műveletek közötti várakozás. A képgenerálás erőforrásigényes, így a szolgáltatók gyakran korlátozzák a gyakoriságát." />
+                                    </div>
+                                    <CounterInput 
+                                        value={providerSettings.imageGenerationDelay || 2} 
+                                        onChange={v => handleSettingChange('imageGenerationDelay', v)} 
+                                        min={0} max={30} step={0.5}
+                                    />
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-4">
+                                <div>
+                                    <div className="flex items-center gap-1 mb-1">
+                                        <label className="text-[10px] font-bold text-zinc-500 uppercase cursor-pointer">{translate('settings.throttling.analysisDelay')}</label>
+                                        <SmartInfo text="A szöveg elemzése (pl. prompt készítés) előtti rövid szünet. Biztosítja az API stabilitását sorozatos hívásoknál." />
+                                    </div>
+                                    <CounterInput 
+                                        value={providerSettings.analysisDelay || 1} 
+                                        onChange={v => handleSettingChange('analysisDelay', v)} 
+                                        min={0} max={10} step={0.1}
+                                    />
+                                </div>
+                                <div>
+                                    <div className="flex items-center gap-1 mb-1">
+                                        <label className="text-[10px] font-bold text-zinc-500 uppercase cursor-pointer">{translate('settings.throttling.maxConcurrent')}</label>
+                                        <SmartInfo text="Hány AI művelet futhat egyszerre a háttérben. Több szál = gyorsabb feldolgozás, de nagyobb az esélye az API kitiltásnak vagy kvóta túllépésnek." />
+                                    </div>
+                                    <CounterInput 
+                                        value={providerSettings.maxConcurrentThreads || 1} 
+                                        onChange={v => handleSettingChange('maxConcurrentThreads', v)} 
+                                        min={1} max={10} step={1}
+                                    />
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {aiConfigMode === 'format' || aiConfigMode === 'proofread' ? (
+                        <>
+                            <div>
+                                <div className="mb-4 p-3 bg-indigo-50 dark:bg-indigo-900/30 rounded-lg text-xs text-indigo-800 dark:text-indigo-200">
+                                    <strong>Figyelem:</strong> A formázás módosítja a szöveget (H1, H2, gondolatjelek). Az AI nem írja át a tartalmat.
+                                </div>
+                                <label className="block text-sm font-bold text-zinc-700 dark:text-zinc-300 mb-2">{translate('bookbinder.interior.publicationType')}</label>
+                                <select className="w-full p-2 bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-600 rounded text-zinc-900 dark:text-white" value={aiSettings.formatType} onChange={(e) => setAiSettings({ ...aiSettings, formatType: e.target.value })}>
+                                    {PROOFREAD_FORMATS.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
+                                </select>
+                            </div>
+
+                            {/* VISSZATETT OPCIÓK */}
+                            <div className="space-y-2 pt-2 border-t dark:border-zinc-700">
+                                <label className="flex items-center gap-2 cursor-pointer" title="Eltávolítja a felesleges elválasztó üres sorokat a bekezdések közül">
+                                    <input type="checkbox" checked={aiSettings.removeEmptyLines} onChange={e => setAiSettings({ ...aiSettings, removeEmptyLines: e.target.checked })} className="rounded text-indigo-600" />
+                                    <span className="text-sm text-zinc-700 dark:text-zinc-300">Üres sorok eltávolítása</span>
+                                </label>
+                                <label className="flex items-center gap-2 cursor-pointer" title="Üres sorokat szúr be a párbeszédek közé a jobb olvashatóságért">
+                                    <input type="checkbox" checked={aiSettings.insertEmptyLines} onChange={e => setAiSettings({ ...aiSettings, insertEmptyLines: e.target.checked })} className="rounded text-indigo-600" />
+                                    <span className="text-sm text-zinc-700 dark:text-zinc-300">Sorközök beszúrása (Párbeszéd)</span>
+                                </label>
+                                <label className="flex items-center gap-2 cursor-pointer" title="Az AI megpróbálja elhelyezni a kötőjeleket a sorok végén">
+                                    <input type="checkbox" checked={aiSettings.autoHyphenate} onChange={e => setAiSettings({ ...aiSettings, autoHyphenate: e.target.checked })} className="rounded text-indigo-600" />
+                                    <span className="text-sm text-zinc-700 dark:text-zinc-300">{translate('editor.settings.layout.hyphenation')} (Hyphen)</span>
+                                </label>
+                                <label className="flex items-center gap-2 cursor-pointer" title="Speciális tördelési szabály: Párbeszédek belsőbb behúzása">
+                                    <input type="checkbox" checked={aiSettings.dialogueIndent} onChange={e => setAiSettings({ ...aiSettings, dialogueIndent: e.target.checked })} className="rounded text-indigo-600" />
+                                    <span className="text-sm text-zinc-700 dark:text-zinc-300">Safi szabály (Párbeszéd)</span>
+                                </label>
+                            </div>
+                        </>
+                    ) : aiConfigMode === 'fix' ? (
+                        <>
+                            <div>
+                                <div className="flex justify-between mb-2">
+                                    <label className="text-sm font-bold text-zinc-700 dark:text-zinc-300 cursor-pointer">Javítás Szigorúsága</label>
+                                    <span className="text-xs font-mono text-indigo-500">{aiSettings.strictness}%</span>
+                                </div>
+                                <input type="range" min="1" max="100" value={aiSettings.strictness} onChange={(e) => setAiSettings({ ...aiSettings, strictness: parseInt(e.target.value) })} className="w-full h-2 bg-zinc-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer accent-indigo-600" />
+                                <div className="flex justify-between text-[10px] text-zinc-400 mt-1 cursor-default">
+                                    <span>Csak helyesírás</span>
+                                    <span>Normál</span>
+                                    <span>Pedáns (Stílus is)</span>
+                                </div>
+                            </div>
+                        </>
+                    ) : (
+                        <>
+                            {(aiConfigMode === 'continue' || aiConfigMode === 'expand') && (
+                                <div className="space-y-4">
+                                    {aiConfigMode === 'continue' && (
+                                        <div>
+                                            <div className="flex justify-between mb-2">
+                                                <label className="text-sm font-bold text-zinc-700 dark:text-zinc-300 cursor-pointer">Változatok száma</label>
+                                                <span className="text-xs font-mono text-indigo-500">{aiSettings.variationCount}</span>
+                                            </div>
+                                            <input type="range" min="1" max="3" step="1" value={aiSettings.variationCount} onChange={(e) => setAiSettings({ ...aiSettings, variationCount: parseInt(e.target.value) })} className="w-full h-2 bg-zinc-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer accent-indigo-600" />
+                                        </div>
+                                    )}
+                                    <div>
+                                        <div className="flex justify-between mb-2">
+                                            <label className="text-sm font-bold text-zinc-700 dark:text-zinc-300 cursor-pointer">
+                                                {aiConfigMode === 'expand' ? 'Részletesség' : 'Szigorúság'}
+                                            </label>
+                                            <span className="text-xs font-mono text-indigo-500">{aiSettings.strictness}%</span>
+                                        </div>
+                                        <input type="range" min="1" max="100" value={aiSettings.strictness} onChange={(e) => setAiSettings({ ...aiSettings, strictness: parseInt(e.target.value) })} className="w-full h-2 bg-zinc-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer accent-indigo-600" />
+                                    </div>
+                                    <div>
+                                        <div className="flex justify-between mb-2">
+                                            <label className="text-sm font-bold text-zinc-700 dark:text-zinc-300 cursor-pointer">Munka mértéke / Hossz</label>
+                                            <span className="text-xs font-mono text-indigo-500">{aiSettings.creativity}%</span>
+                                        </div>
+                                        <input type="range" min="1" max="100" value={aiSettings.creativity} onChange={(e) => setAiSettings({ ...aiSettings, creativity: parseInt(e.target.value) })} className="w-full h-2 bg-zinc-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer accent-indigo-600" />
+                                    </div>
+                                </div>
+                            )}
+                        </>
+                    )}
+
+                    <div className="space-y-2 pt-2 border-t dark:border-zinc-700">
+                        <label className="block text-xs font-bold text-zinc-500 mb-1 uppercase">{translate('editor.ai.customPrompt')}</label>
+                        <textarea 
+                            className="w-full h-16 p-2 bg-zinc-50 dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-600 rounded text-xs text-zinc-800 dark:text-white resize-none focus:ring-1 focus:ring-indigo-500 outline-none"
+                            placeholder={translate('editor.ai.customPrompt.placeholder')}
+                            value={aiSettings.customInstruction || ''}
+                            onChange={(e) => setAiSettings({ ...aiSettings, customInstruction: e.target.value })}
+                        />
+                    </div>
+                </div>
+                <div className="mt-8 flex justify-between items-center gap-3 flex-wrap">
+                    <button 
+                        onClick={() => {
+                            resetSessionBlacklist();
+                            localStorage.removeItem('ai_models_last_refresh');
+                            localStorage.removeItem('ai_dynamic_models');
+                            window.location.reload();
+                        }}
+                        className="text-[10px] text-zinc-400 hover:text-zinc-600 flex items-center gap-1"
+                        title="Motor újraindítása és lista kényszerített frissítése"
+                    >
+                        <RefreshCw className="w-3 h-3" /> Motor RESET
+                    </button>
+                    <div className="flex gap-3">
+                        <button onClick={() => setAiConfigMode(null)} className="px-4 py-2 text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-white font-bold text-sm">{translate('common.cancel')}</button>
+
+                        {aiConfigMode === 'proofread' && (
+                            <button 
+                                onClick={() => { markProofreadManual(); setAiConfigMode(null); }} 
+                                className="px-4 py-2 bg-zinc-200 hover:bg-zinc-300 text-zinc-800 rounded-lg text-sm font-bold shadow flex items-center gap-2"
+                            >
+                                <Check className="w-4 h-4" /> Kész (Manuális)
+                            </button>
+                        )}
+
+                        <button onClick={() => handleAIAction(aiConfigMode!, aiSettings)} className="px-6 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-sm font-bold shadow-lg flex items-center gap-2">
+                            <Wand2 className="w-4 h-4" /> {(aiConfigMode === 'proofread' || aiConfigMode === 'format') ? translate('common.start') : translate('common.start')}
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+};

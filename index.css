@@ -1,0 +1,1336 @@
+@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Share+Tech+Mono&family=Playfair+Display:ital,wght@0,400;0,700;1,400&family=Dancing+Script:wght@700&family=Russo+One&family=Bangers&family=Rajdhani:wght@500;700&family=Exo+2:wght@400;700&family=Inter:wght@400;700;900&display=swap');
+
+:root {
+  color-scheme: only light;
+  forced-color-adjust: none;
+  -webkit-forced-color-adjust: none;
+  --workspace-bg: #ffffff;
+  --workspace-text: #0f172a;
+  --ui-bg: #ffffff;
+  --ui-text: #0f172a;
+  --ui-border: #e2e8f0;
+  --page-bg: #ffffff;
+  --page-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1);
+  --sidebar-bg: #f8fafc;
+  --header-bg: #ffffff;
+  --accent-color: #4f46e5;
+  --text-primary: #000000;
+  --bg-color: #ffffff;
+  --text-color: #0f172a;
+  --editor-text-color: #000000;
+}
+
+/* Dark mode osztály — működik, ha a felhasználó a navigációs sáv alján lévő
+   Hold/Nap gombbal sötét módra vált. A .dark osztály `color-scheme: dark`-ot
+   állít be, ami a böngésző Auto Dark Mode algoritmusát is aktiválja — de ez
+   csak a UI-ra hat, nem a szerkesztő papírjára (azt a TextEditor.tsx inline
+   style védi). */
+
+/* UI Cursor Fixes */
+select, 
+input[type="range"], 
+input[type="checkbox"], 
+input[type="radio"], 
+button {
+  cursor: pointer !important;
+}
+
+input[type="number"] {
+  cursor: default !important;
+}
+
+.dark {
+  /* Sötét mód — a felhasználó választhatja a navigációs sáv alján lévő
+     Hold/Nap gombbal. Ez a .dark osztály rákerül a :root-ra, és aktiválja
+     a sötét UI színeket. A szerkesztő papírja ettől még fehér marad,
+     mert a TextEditor.tsx-ben az inline style felülírja. */
+  color-scheme: dark;
+  --workspace-bg: #020617;
+  --workspace-text: #f1f5f9;
+  --ui-bg: #0f172a;
+  --ui-text: #f1f5f9;
+  --ui-border: #1e293b;
+  --page-bg: #ffffff;
+  --page-shadow: 0 20px 40px -10px rgba(0, 0, 0, 0.8);
+  --sidebar-bg: #020617;
+  --header-bg: #0f172a;
+  --accent-color: #6366f1;
+  --text-primary: #000000;
+  --bg-color: #020617;
+  --text-color: #f1f5f9;
+  --editor-text-color: #000000;
+}
+
+/* Explicit light class to fight browser overrides */
+.light {
+  color-scheme: only light;
+  forced-color-adjust: none;
+  -webkit-forced-color-adjust: none;
+  --workspace-bg: #ffffff;
+  --ui-bg: #ffffff;
+  --workspace-text: #000000;
+  --text-color: #000000;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--workspace-bg) !important;
+  color: var(--workspace-text) !important;
+  font-family: Inter, system-ui, -apple-system, sans-serif;
+  transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+html, #root {
+  background-color: var(--workspace-bg) !important;
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 4px;
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: #334155;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* ─── UI CSEMPÉK SZÖVEGMÉRET ALKALMAZKODÁS ────────────────────────────
+   A fordítások miatt a szövegek hossza változó — pl. "Szolíd / Alap" (10 karakter)
+   vs "Solid / Default" (16 karakter). Ha a szöveg nem fér el a csempében,
+   automatikusan kisebb betűméretet használ, hogy a layout ne törjön el.
+   Ez minden nyelven megőrzi a felület arányait. */
+
+/* Téma csempék és gombok szövegméret alkalmazkodás */
+@media (max-width: 768px) {
+  .theme-tile-name,
+  .nav-btn-label,
+  .setting-tile-label {
+    font-size: 0.75rem !important;
+    line-height: 1.1 !important;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+/* Csempékben a szöveg ne törjön többsorossá — egy sorban maradjon */
+.theme-tile-name,
+.nav-btn-label,
+.setting-tile-label,
+.button-label-auto {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+/* Ha a szöveg túl hosszú, automatikusan zsugorodjon */
+.theme-tile-desc {
+  font-size: 0.625rem !important;
+  line-height: 1.2 !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+/* Print Overrides */
+@media print {
+  nav, header, .fixed, .absolute.bottom-6 {
+    display: none !important;
+  }
+  body, #root, main {
+    background: white !important;
+    height: auto !important;
+    overflow: visible !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  .editor-content {
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    transform: none !important;
+    box-shadow: none !important;
+    border: none !important;
+    overflow: visible !important;
+    color: black !important;
+  }
+  * {
+    color: black !important;
+    text-shadow: none !important;
+  }
+}
+
+/* Margók kezelése a JS tördeléshez */
+.editor-content h1 { font-size: 2em !important; font-weight: bold; margin: 0 0 0.5em 0; margin-bottom: 0 !important; padding-bottom: 0.2em; page-break-inside: avoid; }
+.editor-content h2 { font-size: 1.5em !important; font-weight: bold; margin: 0 0 0.5em 0; margin-bottom: 0 !important; padding-bottom: 0.1em; page-break-inside: avoid; }
+.editor-content h3 { font-size: 1.17em !important; font-weight: bold; margin: 0 0 0.5em 0; margin-bottom: 0 !important; page-break-inside: avoid; }
+
+.editor-content p { 
+    margin: 0; 
+    padding: 0; 
+    min-height: 1.2em;
+    text-indent: 1.5em; /* Professional book indent */
+}
+
+.editor-content p:first-of-type,
+.editor-content p[data-layout-split="true"] { 
+    text-indent: 0; 
+}
+
+.editor-content.hyphenate { 
+    hyphens: auto !important; 
+    -webkit-hyphens: auto !important; 
+}
+
+.editor-content { 
+    text-align: justify; 
+    font-family: "Times New Roman", Times, serif !important; /* ELKÜLÖNÍTVE: Mindig olvasható könyv-font */
+    color: var(--editor-text-color) !important;
+    background-color: transparent !important;
+    /* Böngésző függetlenség: Windows High Contrast, macOS Accessibility, és más
+       rendszer-szintű színbeállítások NE írják felül a szerkesztő tartalmát.
+       Ez biztosítja, hogy a fehér papír / fekete szöveg beállítás stabil maradjon. */
+    forced-color-adjust: none;
+    -webkit-forced-color-adjust: none;
+}
+
+/* JAVÍTÁS: Sötét módban is a változót használjuk a szöveghez */
+.dark .editor-content {
+    color: var(--editor-text-color) !important;
+}
+
+/* ─── AI Utasítás kiemelések a szerkesztőben ──────────────────────────────
+   FONTOS: Ezek a kiemelések CSAK a szerkesztőben látszanak (tájékoztatásul).
+   A belív exportálásakor a ContentSanitizer.cleanContentForExport() eltávolítja
+   a span-t, csak a szöveg marad meg — így a könyvben nincs semmilyen kiemelés.
+
+   Formázási szabályok:
+   - display: inline (SOHA inline-block vagy block — ne törje a sort)
+   - nincs padding, margin, border (csak background + box-shadow)
+   - line-height: inherit (ne változtassa meg a sormagasságot)
+   - vertical-align: baseline (ne tolja el a szöveget)
+   ─────────────────────────────────────────────────────────────────────────── */
+.editor-content .instruction-highlight {
+  display: inline !important;
+  background-color: #fef08a;
+  /* box-shadow: a jelölés ne befolyásolja a sormagasságot (nincs padding/border) */
+  box-shadow: inset 0 -2px 0 #eab308;
+  cursor: pointer;
+  position: relative;
+  /* Formázás reset — ne befolyásolja a szöveg layout-ját */
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  line-height: inherit !important;
+  vertical-align: baseline !important;
+  font-size: inherit !important;
+  font-family: inherit !important;
+  font-weight: inherit !important;
+  font-style: inherit !important;
+  color: inherit !important;
+  text-decoration: inherit !important;
+  text-indent: 0 !important;
+  text-align: inherit !important;
+  white-space: inherit !important;
+  word-spacing: inherit !important;
+  letter-spacing: inherit !important;
+  /* Biztosítsuk, hogy a span ne legyen block szintű */
+  width: auto !important;
+  height: auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+}
+.editor-content .author {
+  font-style: italic;
+  color: #4b5563;
+  font-size: 0.9em;
+  margin-top: 0.5em;
+  margin-bottom: 0.5em;
+}
+.editor-content .note {
+  font-size: 0.85em;
+  color: #6b7280;
+  background-color: #f3f4f6;
+  padding: 0.5em;
+  border-left: 3px solid #d1d5db;
+  margin-top: 0.5em;
+  margin-bottom: 0.5em;
+}
+.editor-content.night-shift {
+  filter: sepia(0.5) hue-rotate(-20deg) brightness(0.9);
+}
+.dark .editor-content .instruction-highlight {
+  background-color: #422006;
+  box-shadow: inset 0 -2px 0 #ca8a04;
+  color: #fef08a;
+}
+.editor-content .instruction-video {
+  display: inline !important;
+  background-color: #c7d2fe;
+  box-shadow: inset 0 -2px 0 #6366f1;
+  cursor: pointer;
+  position: relative;
+  /* Ugyanazok a resetek, mint az instruction-highlight-nál */
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  line-height: inherit !important;
+  vertical-align: baseline !important;
+  font-size: inherit !important;
+  font-family: inherit !important;
+  font-weight: inherit !important;
+  font-style: inherit !important;
+  color: inherit !important;
+  text-decoration: inherit !important;
+  text-indent: 0 !important;
+  text-align: inherit !important;
+  white-space: inherit !important;
+  word-spacing: inherit !important;
+  letter-spacing: inherit !important;
+  width: auto !important;
+  height: auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+}
+.dark .editor-content .instruction-video {
+  background-color: #312e81;
+  box-shadow: inset 0 -2px 0 #818cf8;
+  color: #c7d2fe;
+}
+
+/* Utasítás-buborék: a kurzort a jelölt szövegre téve kiírja a háttér utasítást */
+.editor-content span[data-instruction]:hover {
+  position: relative;
+}
+.editor-content span[data-instruction]:hover::after {
+  content: attr(data-instruction);
+  position: absolute;
+  left: 0;
+  top: 100%;
+  z-index: 1000;
+  min-width: 160px;
+  max-width: 320px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.95);
+  color: #ffffff;
+  font-size: 11px;
+  line-height: 1.4;
+  font-weight: normal;
+  text-align: left;
+  white-space: normal;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+/* Videó utasítás-tooltip: lila szegély + ikon a megkülönböztetéshez */
+.editor-content span.instruction-video[data-instruction]:hover::after {
+  background: rgba(49, 46, 129, 0.97);
+  border-left: 3px solid #818cf8;
+  content: "🎬 " attr(data-instruction);
+}
+
+/* Hangoskönyv utasítás-tooltip: sárga szegély + ikon */
+.editor-content span.instruction-highlight[data-instruction-type="audio"]:hover::after,
+.editor-content span.instruction-highlight:not([data-instruction-type="video"]):hover::after {
+  background: rgba(66, 32, 6, 0.97);
+  border-left: 3px solid #eab308;
+  content: "🔊 " attr(data-instruction);
+}
+.dark .editor-content .author {
+  color: #9ca3af;
+}
+.dark .editor-content .note {
+  color: #9ca3af;
+  background-color: #374151;
+  border-left: 3px solid #4b5563;
+}
+.search-highlight {
+  background-color: yellow;
+  color: black;
+  border-radius: 2px;
+}
+
+/* ── HIBA JAVÍTÁS (2026-10-12, "Oldalpanel a találatok megjelenítéséhez") ──
+   Amikor a felhasználó rákattint egy találatra az oldalsó panelben, ez a class
+   rövid ideig (1.5s) kiemeli a találatot a szövegszerkesztőben. */
+.search-highlight-active {
+  background-color: #6366f1 !important;
+  color: white !important;
+  border-radius: 3px;
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.4);
+  animation: searchHighlightPulse 1.5s ease-out;
+}
+
+@keyframes searchHighlightPulse {
+  0% { box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.8); }
+  50% { box-shadow: 0 0 0 8px rgba(99, 102, 241, 0.3); }
+  100% { box-shadow: 0 0 0 0 rgba(99, 102, 241, 0); }
+}
+
+/* ── Képfelirat (figure + figcaption) stílusok ──
+   A szövegbe illesztett képekhez adható felirat konténer.
+   A figure elem tartalmazza a képet és a feliratot. */
+figure {
+  margin: 1.5em auto;
+  max-width: 100%;
+}
+figure img {
+  margin: 0;
+  max-width: 100%;
+  height: auto;
+  border-radius: 12px;
+}
+figure figcaption {
+  font-size: 0.85em;
+  color: #666;
+  font-style: italic;
+  padding: 0.25em 0.5em;
+  cursor: text;
+  border-radius: 4px;
+  transition: outline 0.2s;
+}
+figure figcaption:focus {
+  outline: 2px solid #6366f1;
+  outline-offset: 1px;
+}
+.dark figure figcaption {
+  color: #9ca3af;
+}
+
+/* Kurzor és kijelölés láthatósága */
+::selection {
+  background-color: rgba(79, 70, 229, 0.2);
+}
+.dark ::selection {
+  background-color: rgba(129, 140, 248, 0.3);
+}
+
+/* Egér kurzor láthatósága sötét háttéren */
+body {
+  cursor: default;
+}
+
+/* Kurzor és kijelölés láthatósága a szerkesztőben.
+   Univerzális Szuper-Kontrasztos Neon I-beam: az alapoperációs
+   rendszer kurzora fehér lapon sok Windows témán nem látszik.
+   Az editor-content-ra osztály kerül a config.cursorStyle alapján:
+   - cursor-neon  (alapértelmezett, kontrasztos narancs I-beam)
+   - cursor-neonblue (kontrasztos kék I-beam)
+   - cursor-classic (nagy klasszikus I-beam, fekete-fehér)
+   - cursor-text  (a rendszer alap szöveg kurzora)
+   A .editor-content önmagában (osztály nélkül) neon marad,
+   hogy a BookBinderPreview és a sidebar is látható kurzort kapjon. */
+.editor-content,
+.editor-content[contenteditable],
+.editor-content p,
+.editor-content span,
+.editor-content div,
+.editor-content h1,
+.editor-content h2,
+.editor-content h3,
+.editor-content h4,
+.editor-content h5,
+.editor-content h6,
+.editor-content blockquote,
+.dark .editor-content,
+.dark .editor-content[contenteditable],
+.dark .editor-content p,
+.dark .editor-content span,
+.dark .editor-content div,
+.dark .editor-content h1,
+.dark .editor-content h2,
+.dark .editor-content h3,
+.dark .editor-content h4,
+.dark .editor-content h5,
+.dark .editor-content h6,
+.dark .editor-content blockquote {
+  /* A [contenteditable] variáns specificitása (0,2,0) felülírja a későbbi
+     `[contenteditable="true"] { cursor: text !important }` általános szabályt (0,1,0),
+     így a fókuszban lévő szerkesztőben is látszik a neon kurzor. */
+  cursor: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHdpZHRoPScxNicgaGVpZ2h0PScyNCcgdmlld0JveD0nMCAwIDE2IDI0Jz48cGF0aCBkPSdNNyAydjIwTTkgMnYyMCcgc3Ryb2tlPScjMDAwMDAwJyBzdHJva2Utd2lkdGg9JzMuNScgc3Ryb2tlLWxpbmVjYXA9J3JvdW5kJy8+PHBhdGggZD0nTTcgMnYyME05IDJ2MjAnIHN0cm9rZT0nI2ZmZmZmZicgc3Ryb2tlLXdpZHRoPScyJyBzdHJva2UtbGluZWNhcD0ncm91bmQnLz48cGF0aCBkPSdNNyAydjIwTTkgMnYyMCcgc3Ryb2tlPScjZjNiMTMwJyBzdHJva2Utd2lkdGg9JzAuOCcgc3Ryb2tlLWxpbmVjYXA9J3JvdW5kJy8+PC9zdmc+") 8 12, text !important;
+}
+
+/* Neon kék változat */
+.editor-content.cursor-neonblue,
+.editor-content.cursor-neonblue[contenteditable],
+.editor-content.cursor-neonblue p,
+.editor-content.cursor-neonblue span,
+.editor-content.cursor-neonblue div,
+.editor-content.cursor-neonblue h1,
+.editor-content.cursor-neonblue h2,
+.editor-content.cursor-neonblue h3,
+.editor-content.cursor-neonblue blockquote,
+.dark .editor-content.cursor-neonblue,
+.dark .editor-content.cursor-neonblue[contenteditable],
+.dark .editor-content.cursor-neonblue p,
+.dark .editor-content.cursor-neonblue span,
+.dark .editor-content.cursor-neonblue div,
+.dark .editor-content.cursor-neonblue h1,
+.dark .editor-content.cursor-neonblue h2,
+.dark .editor-content.cursor-neonblue h3,
+.dark .editor-content.cursor-neonblue blockquote {
+  cursor: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHdpZHRoPScxNicgaGVpZ2h0PScyNCcgdmlld0JveD0nMCAwIDE2IDI0Jz48cGF0aCBkPSdNNyAydjIwTTkgMnYyMCcgc3Ryb2tlPScjMDAwMDAwJyBzdHJva2Utd2lkdGg9JzMuNScgc3Ryb2tlLWxpbmVjYXA9J3JvdW5kJy8+PHBhdGggZD0nTTcgMnYyME05IDJ2MjAnIHN0cm9rZT0nI2ZmZmZmZicgc3Ryb2tlLXdpZHRoPScyJyBzdHJva2UtbGluZWNhcD0ncm91bmQnLz48cGF0aCBkPSdNNyAydjIwTTkgMnYyMCcgc3Ryb2tlPScjM2I4MmY2JyBzdHJva2Utd2lkdGg9JzAuOCcgc3Ryb2tlLWxpbmVjYXA9J3JvdW5kJy8+PC9zdmc+") 8 12, text !important;
+}
+
+/* Klasszikus fekete-fehér I-beam */
+.editor-content.cursor-classic,
+.editor-content.cursor-classic p,
+.editor-content.cursor-classic span,
+.editor-content.cursor-classic div,
+.editor-content.cursor-classic h1,
+.editor-content.cursor-classic h2,
+.editor-content.cursor-classic h3,
+.editor-content.cursor-classic blockquote,
+.dark .editor-content.cursor-classic,
+.dark .editor-content.cursor-classic p,
+.dark .editor-content.cursor-classic span,
+.dark .editor-content.cursor-classic div,
+.dark .editor-content.cursor-classic h1,
+.dark .editor-content.cursor-classic h2,
+.dark .editor-content.cursor-classic h3,
+.dark .editor-content.cursor-classic blockquote {
+  cursor: text !important;
+}
+
+/* Rendszer szöveg kurzor */
+.editor-content.cursor-text,
+.editor-content.cursor-text p,
+.editor-content.cursor-text span,
+.editor-content.cursor-text div,
+.editor-content.cursor-text h1,
+.editor-content.cursor-text h2,
+.editor-content.cursor-text h3,
+.editor-content.cursor-text blockquote,
+.dark .editor-content.cursor-text,
+.dark .editor-content.cursor-text p,
+.dark .editor-content.cursor-text span,
+.dark .editor-content.cursor-text div,
+.dark .editor-content.cursor-text h1,
+.dark .editor-content.cursor-text h2,
+.dark .editor-content.cursor-text h3,
+.dark .editor-content.cursor-text blockquote {
+  cursor: text !important;
+}
+
+/* Kijelölés és caret szín a beállításból */
+.editor-content {
+  caret-color: var(--editor-caret-color, #4f46e5);
+}
+.dark .editor-content {
+  caret-color: var(--editor-caret-color, #3730a3);
+}
+
+input[type="text"], 
+input[type="email"], 
+input[type="password"], 
+textarea, 
+[contenteditable="true"] {
+  cursor: text !important;
+}
+
+input[type="range"], 
+input[type="checkbox"], 
+input[type="radio"], 
+button, 
+select, 
+label, 
+a {
+    cursor: pointer;
+}
+
+input[type="range"]:disabled,
+button:disabled {
+    cursor: not-allowed;
+}
+
+/* Ensure number inputs don't show the default arrows if we are replacing them */
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+input[type="number"] {
+    appearance: textfield;
+    -moz-appearance: textfield;
+}
+
+/* Publication Types */
+
+/* Book - Default */
+.editor-content.book {
+    text-align: justify;
+}
+
+/* Screenplay - Hollywood Standard */
+.editor-content.screenplay {
+    text-align: left;
+}
+.editor-content.screenplay p {
+    margin: 0;
+    line-height: 1.1;
+    min-height: 1.1em;
+}
+.editor-content.screenplay .slugline {
+    font-weight: bold;
+    text-transform: uppercase;
+    margin-top: 1.5em;
+    margin-bottom: 0.5em;
+}
+.editor-content.screenplay .character {
+    margin-left: 2.2in;
+    text-transform: uppercase;
+    margin-top: 1em;
+}
+.editor-content.screenplay .parenthetical {
+    margin-left: 1.6in;
+    width: 2.5in;
+}
+.editor-content.screenplay .dialogue {
+    margin-left: 1.0in;
+    width: 3.5in;
+    margin-bottom: 0.5em;
+}
+.editor-content.screenplay .transition {
+    text-align: right;
+    text-transform: uppercase;
+    margin-top: 1em;
+    margin-bottom: 1em;
+}
+
+/* Newspaper */
+.editor-content.newspaper {
+    text-align: justify;
+    font-size: 10pt;
+}
+.editor-content.newspaper h1 {
+    text-align: center;
+    border-bottom: 2px solid #000;
+    margin-bottom: 0.5em !important;
+}
+
+/* Blog Post */
+.editor-content.blog {
+    text-align: left;
+    max-width: 800px;
+    margin-left: auto;
+    margin-right: auto;
+}
+.editor-content.blog p {
+    margin-bottom: 1.5em;
+}
+
+/* CV / Resume */
+.editor-content.cv_resume h1 {
+    text-align: center;
+    text-transform: uppercase;
+    border-bottom: 1px solid #334155;
+}
+.editor-content.cv_resume .section-header {
+    font-weight: bold;
+    border-bottom: 1px solid #e2e8f0;
+    margin-top: 1em;
+    margin-bottom: 0.5em;
+}
+
+/* Synopsis */
+.editor-content.synopsis {
+    text-align: justify;
+}
+
+/* ─── ADVANCED THEME SKINS ──────────────────────────────────────────
+   Minden téma támogatja a világos és sötét módokat is. A felhasználó a
+   navigációs sáv alján lévő Hold/Nap gombbal válthat a módok között,
+   és a kiválasztott téma mindkét módban megfelelően megjelenik.
+   A téma csak a UI-ra hat — a szerkesztő papírja mindig fehér marad,
+   függetlenül a választott témától és módtól.
+*/
+
+/* 1. SCI-FI (Cybernetic / Futuristic) — VILÁGOS mód */
+:root.theme-sci-fi:not(.dark) {
+  --accent-color: #0284c7;
+  --panel-radius: 0px;
+  --font-main: 'Share Tech Mono', monospace;
+  --font-heading: 'Orbitron', sans-serif;
+  --ui-bg: #ffffff;
+  --ui-text: #0c4a6e;
+  --ui-border: rgba(2, 132, 199, 0.3);
+  --workspace-bg: #f0f9ff;
+  --workspace-text: #0c4a6e;
+}
+
+/* SCI-FI — SÖTÉT mód */
+:root.theme-sci-fi.dark {
+  --accent-color: #0ea5e9;
+  --panel-radius: 0px;
+  --font-main: 'Share Tech Mono', monospace;
+  --font-heading: 'Orbitron', sans-serif;
+  --ui-bg: rgba(15, 23, 42, 0.9);
+  --ui-text: #38bdf8;
+  --ui-border: rgba(14, 165, 233, 0.3);
+  --workspace-bg: #020617;
+  --workspace-text: #38bdf8;
+}
+
+/* Sci-Fi csúcs-dizájn csak sötét módban érvényesüljön igazán */
+:root.theme-sci-fi.dark body {
+  background-color: #020617 !important;
+  background-image: 
+    linear-gradient(rgba(14, 165, 233, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(14, 165, 233, 0.05) 1px, transparent 1px),
+    url("https://images.unsplash.com/photo-1475274047050-1d0c0975c63e?q=80&w=2070&auto=format&fit=crop");
+  background-size: 50px 50px, 50px 50px, cover;
+  background-attachment: fixed;
+  font-family: var(--font-main);
+}
+
+:root.theme-sci-fi:not(.dark) body {
+  background-color: #f0f9ff !important;
+  background-image: linear-gradient(rgba(2, 132, 199, 0.08) 1px, transparent 1px), linear-gradient(90deg, rgba(2, 132, 199, 0.08) 1px, transparent 1px);
+  background-size: 40px 40px;
+  color: #0c4a6e !important;
+}
+:root.theme-sci-fi .bg-white, 
+:root.theme-sci-fi .dark .bg-slate-900,
+:root.theme-sci-fi .dark .bg-slate-800 {
+  background-color: var(--ui-bg) !important;
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--ui-border) !important;
+  box-shadow: 0 0 15px rgba(14, 165, 233, 0.1);
+  clip-path: polygon(0% 10px, 10px 0%, 100% 0%, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0% 100%);
+  color: var(--ui-text) !important;
+}
+:root.theme-sci-fi button:not(.nav-btn) {
+  border: 1px solid var(--accent-color) !important;
+  background: rgba(14, 165, 233, 0.1) !important;
+  color: var(--accent-color) !important;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  font-weight: bold;
+  box-shadow: inset 0 0 10px rgba(14, 165, 233, 0.2);
+  transition: all 0.3s;
+}
+:root.theme-sci-fi button:hover:not(.nav-btn) {
+  background: var(--accent-color) !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 20px rgba(14, 165, 233, 0.5);
+}
+
+/* 2. ROMANTIC (Elegant / Classic) — VILÁGOS mód (alapértelmezett) */
+:root.theme-romantic:not(.dark) {
+  --accent-color: #ec4899;
+  --panel-radius: 2rem;
+  --font-main: 'Playfair Display', serif;
+  --font-heading: 'Dancing Script', cursive;
+  --ui-bg: rgba(255, 255, 255, 0.95);
+  --ui-text: #831843;
+  --ui-border: #fecdd3;
+  --workspace-bg: #fff1f2;
+  --workspace-text: #831843;
+}
+
+/* ROMANTIC — SÖTÉT mód */
+:root.theme-romantic.dark {
+  --accent-color: #f472b6;
+  --panel-radius: 2rem;
+  --font-main: 'Playfair Display', serif;
+  --font-heading: 'Dancing Script', cursive;
+  --ui-bg: rgba(45, 12, 25, 0.9);
+  --ui-text: #fbcfe8;
+  --ui-border: #831843;
+  --workspace-bg: #1a0b12;
+  --workspace-text: #fbcfe8;
+}
+:root.theme-romantic:not(.dark) body {
+  background-color: var(--workspace-bg) !important;
+  background-image: 
+    url("https://www.transparenttextures.com/patterns/cream-paper.png"),
+    linear-gradient(135deg, rgba(251, 113, 133, 0.1) 0%, rgba(253, 244, 255, 0.5) 100%);
+  background-attachment: fixed;
+  font-family: var(--font-main);
+  color: var(--workspace-text) !important;
+}
+:root.theme-romantic.dark body {
+  background-color: var(--workspace-bg) !important;
+  background-image: linear-gradient(135deg, var(--workspace-bg) 0%, #0d0508 100%);
+  color: var(--workspace-text) !important;
+}
+:root.theme-romantic .bg-white, 
+:root.theme-romantic .dark .bg-slate-900,
+:root.theme-romantic .dark .bg-slate-800 {
+  background-color: var(--ui-bg) !important;
+  border: 2px solid var(--ui-border) !important;
+  border-radius: var(--panel-radius) !important;
+  box-shadow: 0 15px 35px rgba(236, 72, 153, 0.1);
+  color: var(--ui-text) !important;
+}
+:root.theme-romantic button:not(.nav-btn) {
+  border-radius: 9999px !important;
+  background: linear-gradient(to right, #fb7185, #ec4899) !important;
+  color: white !important;
+  font-family: var(--font-main);
+  font-weight: 700;
+  border: none !important;
+  padding-left: 1.5rem;
+  padding-right: 1.5rem;
+}
+
+/* 3. ACTION (Rugged / Intense) — VILÁGOS mód */
+:root.theme-action:not(.dark) {
+  --accent-color: #dc2626;
+  --panel-radius: 4px;
+  --font-main: 'Russo One', sans-serif;
+  --font-heading: 'Bangers', cursive;
+  --ui-bg: #ffffff;
+  --ui-text: #7f1d1d;
+  --ui-border: #fecaca;
+  --workspace-bg: #fef2f2;
+  --workspace-text: #7f1d1d;
+}
+
+/* ACTION — SÖTÉT mód (eredeti, intenzív megjelenés) */
+:root.theme-action.dark {
+  --accent-color: #ef4444;
+  --panel-radius: 4px;
+  --font-main: 'Russo One', sans-serif;
+  --font-heading: 'Bangers', cursive;
+  --ui-bg: #292524;
+  --ui-text: #fafaf9;
+  --ui-border: #44403c;
+  --workspace-bg: #1c1917;
+  --workspace-text: #fafaf9;
+}
+:root.theme-action.dark body {
+  background-color: #1c1917 !important;
+  background-image: 
+    url("https://www.transparenttextures.com/patterns/brushed-alum.png"),
+    url("https://images.unsplash.com/photo-1550684848-fac1c5b4e853?q=80&w=2070&auto=format&fit=crop");
+  background-blend-mode: multiply;
+  background-size: auto, cover;
+  background-attachment: fixed;
+  font-family: var(--font-main);
+}
+:root.theme-action:not(.dark) body {
+  background-color: #fef2f2 !important;
+  color: #7f1d1d !important;
+}
+:root.theme-action .bg-white, 
+:root.theme-action .dark .bg-slate-900,
+:root.theme-action .dark .bg-slate-800 {
+  background-color: var(--ui-bg) !important;
+  border-left: 6px solid var(--accent-color) !important;
+  border-top: 1px solid var(--ui-border) !important;
+  border-right: 1px solid var(--ui-border) !important;
+  border-bottom: 1px solid var(--ui-border) !important;
+  border-radius: var(--panel-radius) !important;
+  color: var(--ui-text) !important;
+}
+:root.theme-action button:not(.nav-btn) {
+  background: var(--accent-color) !important;
+  color: #ffffff !important;
+  text-transform: uppercase;
+  font-style: italic;
+  border: none !important;
+  box-shadow: 4px 4px 0px rgba(0,0,0,0.3);
+}
+:root.theme-action button:active:not(.nav-btn) {
+  transform: translate(2px, 2px);
+  box-shadow: 2px 2px 0px #991b1b;
+}
+
+/* 4. GAMER (Neon / RGB) — VILÁGOS mód */
+:root.theme-gamer:not(.dark) {
+  --accent-color: #7c3aed;
+  --panel-radius: 12px;
+  --font-main: 'Rajdhani', sans-serif;
+  --font-heading: 'Orbitron', sans-serif;
+  --ui-bg: #ffffff;
+  --ui-text: #581c87;
+  --ui-border: #c4b5fd;
+  --workspace-bg: #faf5ff;
+  --workspace-text: #581c87;
+}
+
+/* GAMER — SÖTÉT mód */
+:root.theme-gamer.dark {
+  --accent-color: #8b5cf6;
+  --panel-radius: 12px;
+  --font-main: 'Rajdhani', sans-serif;
+  --font-heading: 'Orbitron', sans-serif;
+  --ui-bg: rgba(23, 23, 23, 0.95);
+  --ui-text: #a855f7;
+  --ui-border: #8b5cf6;
+  --workspace-bg: #0a0a0a;
+  --workspace-text: #a855f7;
+}
+:root.theme-gamer.dark body {
+  background-color: #0a0a0a !important;
+  background-image: 
+    linear-gradient(45deg, rgba(139, 92, 246, 0.05) 25%, transparent 25%, transparent 50%, rgba(139, 92, 246, 0.05) 50%, rgba(139, 92, 246, 0.05) 75%, transparent 75%, transparent),
+    url("https://images.unsplash.com/photo-1542751371-adc38448a05e?q=80&w=2070&auto=format&fit=crop");
+  background-size: 60px 60px, cover;
+  background-attachment: fixed;
+  font-family: var(--font-main);
+}
+:root.theme-gamer:not(.dark) body {
+  background-color: #faf5ff !important;
+  background-image: linear-gradient(45deg, rgba(124, 58, 237, 0.08) 25%, transparent 25%, transparent 50%, rgba(124, 58, 237, 0.08) 50%, rgba(124, 58, 237, 0.08) 75%, transparent 75%, transparent);
+  background-size: 60px 60px;
+  color: #581c87 !important;
+}
+:root.theme-gamer .bg-white, 
+:root.theme-gamer .dark .bg-slate-900,
+:root.theme-gamer .dark .bg-slate-800 {
+  background-color: var(--ui-bg) !important;
+  border: 2px solid transparent !important;
+  background-image: linear-gradient(var(--ui-bg), var(--ui-bg)), linear-gradient(90deg, var(--accent-color), var(--accent-color));
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+  box-shadow: 0 0 20px rgba(139, 92, 246, 0.2);
+  color: var(--ui-text) !important;
+}
+:root.theme-gamer button:not(.nav-btn) {
+  background: linear-gradient(90deg, #8b5cf6, #ec4899) !important;
+  color: white !important;
+  border: none !important;
+  font-weight: 700;
+  box-shadow: 0 4px 15px rgba(139, 92, 246, 0.4);
+}
+
+/* 5. SOLID (Professional / Minimal) — VILÁGOS mód (alapértelmezett) */
+:root.theme-solid:not(.dark) {
+  --accent-color: #4f46e5;
+  --panel-radius: 12px;
+  --font-main: 'Inter', sans-serif;
+  --font-heading: 'Inter', sans-serif;
+  --ui-bg: #ffffff;
+  --ui-text: #0f172a;
+  --ui-border: #e2e8f0;
+  --workspace-bg: #ffffff;
+  --workspace-text: #0f172a;
+}
+
+/* SOLID — SÖTÉT mód */
+:root.theme-solid.dark {
+  --accent-color: #6366f1;
+  --panel-radius: 12px;
+  --font-main: 'Inter', sans-serif;
+  --font-heading: 'Inter', sans-serif;
+  --ui-bg: #0f172a;
+  --ui-text: #f1f5f9;
+  --ui-border: #1e293b;
+  --workspace-bg: #020617;
+  --workspace-text: #f1f5f9;
+}
+:root.theme-solid:not(.dark) body {
+  background-color: var(--workspace-bg) !important;
+  background-image: radial-gradient(var(--ui-border) 1px, transparent 1px);
+  background-size: 20px 20px;
+  font-family: var(--font-main);
+  color: var(--workspace-text) !important;
+}
+:root.theme-solid.dark body {
+  background-color: var(--workspace-bg) !important;
+  color: var(--workspace-text) !important;
+}
+:root.theme-solid .bg-white,
+:root.theme-solid .dark .bg-slate-900 {
+  background-color: var(--ui-bg) !important;
+  border: 1px solid var(--ui-border) !important;
+  border-radius: var(--panel-radius) !important;
+  box-shadow: 0 4px 20px rgba(0,0,0,0.05);
+  color: var(--ui-text) !important;
+}
+
+/* 6. 8-BIT (Commodore 64 + Sinclair Spectrum) — Retro pixel art stílus */
+/* VILÁGOS mód — Commodore 64 BASIC kék háttérrel */
+:root.theme-8bit:not(.dark) {
+  --accent-color: #7869c4;              /* C64 BASIC kék */
+  --panel-radius: 0px;                   /* Éles sarkok — pixel art stílus */
+  --font-main: 'VT323', 'Share Tech Mono', monospace;
+  --font-heading: 'Press Start 2P', monospace;
+  --ui-bg: #957fe6;                     /* C64 BASIC screen kék */
+  --ui-text: #ffffff;                   /* Fehér szöveg (C64 BASIC) */
+  --ui-border: #4a3a8a;
+  --workspace-bg: #6f5dc4;              /* C64 alap kék háttér */
+  --workspace-text: #ffffff;
+}
+
+/* 8-BIT — SÖTÉT mód — Sinclair ZX Spectrum stílus (fekete háttér, színes elemek) */
+:root.theme-8bit.dark {
+  --accent-color: #ff00ff;              /* Magenta — Spectrum Bright Magenta */
+  --panel-radius: 0px;
+  --font-main: 'VT323', 'Share Tech Mono', monospace;
+  --font-heading: 'Press Start 2P', monospace;
+  --ui-bg: #000000;                     /* Fekete háttér (Spectrum) */
+  --ui-text: #ffff00;                   /* Citromsárga (Spectrum Bright Yellow) */
+  --ui-border: #00ffff;                 /* Cián (Spectrum Bright Cyan) */
+  --workspace-bg: #0a0a0a;
+  --workspace-text: #ffffff;
+}
+
+/* 8-BIT világos mód body — Commodore 64 BASIC képernyő hangulat */
+:root.theme-8bit:not(.dark) body {
+  background-color: #6f5dc4 !important;
+  background-image: 
+    /* Pixel rács a C64 karakteres megjelenés emlékeztetésére */
+    repeating-linear-gradient(0deg, transparent, transparent 7px, rgba(0,0,0,0.05) 7px, rgba(0,0,0,0.05) 8px),
+    repeating-linear-gradient(90deg, transparent, transparent 7px, rgba(0,0,0,0.05) 7px, rgba(0,0,0,0.05) 8px);
+  font-family: var(--font-main) !important;
+  color: var(--workspace-text) !important;
+  /* Nincs simítás — pixel art hatás a betűknél */
+  -webkit-font-smoothing: none;
+  font-smooth: never;
+}
+
+/* 8-BIT sötét mód body — Sinclair Spectrum fekete képernyő hangulat */
+:root.theme-8bit.dark body {
+  background-color: #0a0a0a !important;
+  background-image: 
+    /* CRT scanlines hatás */
+    repeating-linear-gradient(0deg, rgba(0,255,255,0.03) 0px, rgba(0,255,255,0.03) 1px, transparent 1px, transparent 3px),
+    /* Pixel rács */
+    repeating-linear-gradient(0deg, transparent, transparent 7px, rgba(255,0,255,0.05) 7px, rgba(255,0,255,0.05) 8px),
+    repeating-linear-gradient(90deg, transparent, transparent 7px, rgba(255,0,255,0.05) 7px, rgba(255,0,255,0.05) 8px);
+  font-family: var(--font-main) !important;
+  color: var(--workspace-text) !important;
+  -webkit-font-smoothing: none;
+  font-smooth: never;
+}
+
+/* 8-BIT panelek — pixel art border (dupla keret, kemény sarkok) */
+:root.theme-8bit .bg-white, 
+:root.theme-8bit .dark .bg-slate-900,
+:root.theme-8bit .dark .bg-slate-800 {
+  background-color: var(--ui-bg) !important;
+  border: 4px solid var(--ui-text) !important;
+  border-radius: 0 !important;
+  box-shadow: 
+    4px 4px 0 var(--ui-border),
+    /* Pixel art highlight */
+    inset -2px -2px 0 rgba(0,0,0,0.3),
+    inset 2px 2px 0 rgba(255,255,255,0.2);
+  color: var(--ui-text) !important;
+  font-family: var(--font-main) !important;
+  -webkit-font-smoothing: none;
+  font-smooth: never;
+}
+
+/* 8-BIT gombok — C64 BASIC gomb stílus */
+:root.theme-8bit button:not(.nav-btn) {
+  background: var(--accent-color) !important;
+  color: #ffffff !important;
+  border: 3px solid var(--ui-text) !important;
+  border-radius: 0 !important;
+  font-family: var(--font-main) !important;
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  box-shadow: 
+    3px 3px 0 var(--ui-border),
+    inset -2px -2px 0 rgba(0,0,0,0.3),
+    inset 2px 2px 0 rgba(255,255,255,0.3);
+  padding: 8px 16px;
+  -webkit-font-smoothing: none;
+  font-smooth: never;
+  transition: none !important;
+}
+
+:root.theme-8bit button:hover:not(.nav-btn) {
+  background: var(--ui-text) !important;
+  color: var(--accent-color) !important;
+  transform: translate(1px, 1px);
+  box-shadow: 
+    2px 2px 0 var(--ui-border),
+    inset -2px -2px 0 rgba(0,0,0,0.3),
+    inset 2px 2px 0 rgba(255,255,255,0.3);
+}
+
+:root.theme-8bit button:active:not(.nav-btn) {
+  transform: translate(3px, 3px);
+  box-shadow: 
+    0 0 0 var(--ui-border),
+    inset -2px -2px 0 rgba(0,0,0,0.3),
+    inset 2px 2px 0 rgba(255,255,255,0.3);
+}
+
+/* 8-BIT navigációs gombok */
+:root.theme-8bit nav button {
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  font-family: var(--font-main) !important;
+}
+
+/* 8-BIT fejlécek — nagyobb, pixeles betűk */
+:root.theme-8bit h1, 
+:root.theme-8bit h2, 
+:root.theme-8bit h3 {
+  font-family: var(--font-heading) !important;
+  letter-spacing: 2px;
+  -webkit-font-smoothing: none;
+  font-smooth: never;
+}
+
+/* Global Navigation Sync */
+.theme-sci-fi h1, .theme-gamer h1 { font-family: var(--font-heading); }
+.theme-romantic h1 { font-family: var(--font-heading); font-size: 3rem; }
+.theme-action h1 { font-family: var(--font-heading); font-style: italic; }
+.theme-8bit h1 { font-family: var(--font-heading); letter-spacing: 2px; }
+
+/* Global Tailwind Indigo Overrides */
+[class*='theme-'] .bg-indigo-600,
+[class*='theme-'] .bg-indigo-500 {
+    background-color: var(--accent-color) !important;
+}
+[class*='theme-'] .text-indigo-600,
+[class*='theme-'] .text-indigo-500,
+[class*='theme-'] .text-indigo-400 {
+    color: var(--accent-color) !important;
+}
+[class*='theme-'] .border-indigo-600,
+[class*='theme-'] .border-indigo-500 {
+    border-color: var(--accent-color) !important;
+}
+
+/* [INAKTÍV] Ensure headings in editor respect the theme */
+/* .editor-content h1, .editor-content h2 {
+  font-family: var(--font-heading);
+} */
+
+/* Nav Button Theme Integration */
+nav button {
+  font-family: var(--font-main) !important;
+  transition: all 0.2s ease-in-out !important;
+}
+
+[class*='theme-'] nav button:hover:not(.bg-indigo-600) {
+  background-color: rgba(var(--accent-color-rgb, 79, 70, 229), 0.1) !important;
+  color: var(--accent-color) !important;
+}
+
+.theme-sci-fi nav button { text-transform: uppercase; letter-spacing: 1px; }
+.theme-romantic nav button { font-style: italic; }
+.theme-action nav button { font-weight: 900; transform: skew(-5deg); }
+
+/* ════════════════════════════════════════════════════════════════════ */
+/* Task 16: Új animációk és effektek az App.tsx UI/UX javításaihoz       */
+/* ════════════════════════════════════════════════════════════════════ */
+
+/* ── @keyframes shimmer: skeleton loader háttér animáció ──────────── */
+@keyframes shimmer {
+  0%   { background-position: -1000px 0; }
+  100% { background-position: 1000px 0; }
+}
+
+/* ── @keyframes fadeInUp: felfelé csúszó bejelentkezés ────────────── */
+@keyframes fadeInUp {
+  0%   { opacity: 0; transform: translateY(20px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+/* ── @keyframes pulseGlow: pulzáló gyűrű effekt (box-shadow pulsálás) */
+@keyframes pulseGlow {
+  0%, 100% {
+    box-shadow:
+      0 0 0 0 rgba(99, 102, 241, 0.35),
+      0 4px 14px rgba(0, 0, 0, 0.2);
+  }
+  50% {
+    box-shadow:
+      0 0 0 8px rgba(139, 92, 246, 0.0),
+      0 0 18px 4px rgba(139, 92, 246, 0.45),
+      0 4px 14px rgba(0, 0, 0, 0.2);
+  }
+}
+
+/* ── @keyframes scaleIn: skálázódó megjelenés ─────────────────────── */
+@keyframes scaleIn {
+  0%   { opacity: 0; transform: scale(0.92); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+/* ── Animáció class-ok ───────────────────────────────────────────── */
+.animate-fade-in-up {
+  animation: fadeInUp 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-scale-in {
+  animation: scaleIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-pulse-glow {
+  animation: pulseGlow 1.8s ease-in-out infinite;
+}
+
+/* ── @keyframes soundwave: hanghullám animáció (cron-review #8) ────── */
+/* A karakterhang-preview gombon beszéd közben megjelenő hanghullám sávok.
+   5 függőleges sáv, mindegyik különböző magassággal és késleltetéssel pulzál,
+   hogy a beszéd "élő" érzetét keltse. */
+@keyframes soundwave {
+  0%, 100% {
+    transform: scaleY(0.3);
+    opacity: 0.5;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+/* Hanghullám sáv komponens — beszéd közbeni vizuális visszajelzés */
+.soundwave-bars {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 16px;
+}
+
+.soundwave-bars span {
+  display: inline-block;
+  width: 2.5px;
+  height: 100%;
+  background: currentColor;
+  border-radius: 2px;
+  transform-origin: center;
+  animation: soundwave 0.8s ease-in-out infinite;
+}
+
+.soundwave-bars span:nth-child(1) { animation-delay: 0s; }
+.soundwave-bars span:nth-child(2) { animation-delay: 0.15s; }
+.soundwave-bars span:nth-child(3) { animation-delay: 0.3s; }
+.soundwave-bars span:nth-child(4) { animation-delay: 0.15s; }
+.soundwave-bars span:nth-child(5) { animation-delay: 0s; }
+
+/* ── .shimmer-bg: skeleton loader háttér (világos + sötét mód) ────── */
+.shimmer-bg {
+  background: linear-gradient(
+    90deg,
+    rgba(226, 232, 240, 0.4) 0%,
+    rgba(241, 245, 249, 0.9) 50%,
+    rgba(226, 232, 240, 0.4) 100%
+  );
+  background-size: 2000px 100%;
+  animation: shimmer 2.2s linear infinite;
+}
+
+.dark .shimmer-bg {
+  background: linear-gradient(
+    90deg,
+    rgba(30, 41, 59, 0.4) 0%,
+    rgba(51, 65, 85, 0.9) 50%,
+    rgba(30, 41, 59, 0.4) 100%
+  );
+  background-size: 2000px 100%;
+}
+
+/* ── .glass-panel: glass morphism effekt (backdrop-blur, átlátszó) ── */
+.glass-panel {
+  background: rgba(255, 255, 255, 0.7);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  box-shadow:
+    0 8px 32px rgba(15, 23, 42, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+
+.dark .glass-panel {
+  background: rgba(15, 23, 42, 0.7);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(99, 102, 241, 0.25);
+  box-shadow:
+    0 8px 32px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* ── .gradient-text: gradiens szöveg (indigo → violet → pink) ─────── */
+.gradient-text {
+  background-image: linear-gradient(to right, #4f46e5, #7c3aed, #db2777);
+  -webkit-background-clip: text;
+          background-clip: text;
+  -webkit-text-fill-color: transparent;
+          color: transparent;
+}
+
+/* Sötét módban élénkebb gradiens a jobb olvashatóságért */
+.dark .gradient-text {
+  background-image: linear-gradient(to right, #818cf8, #a78bfa, #f472b6);
+  -webkit-background-clip: text;
+          background-clip: text;
+  -webkit-text-fill-color: transparent;
+          color: transparent;
+}
+
+/* ── .focus-ring: fókusz gyűrű effekt (box-shadow transition) ─────── */
+.focus-ring {
+  transition: box-shadow 0.2s ease-in-out, border-color 0.2s ease-in-out;
+  outline: none;
+}
+
+.focus-ring:focus,
+.focus-ring:focus-visible {
+  box-shadow:
+    0 0 0 3px rgba(99, 102, 241, 0.35),
+    0 0 0 1px rgba(99, 102, 241, 0.6);
+  border-color: #6366f1;
+}
+
+/* ── Scrollbar hover javítás (világos mód) ────────────────────────── */
+.custom-scrollbar::-webkit-scrollbar,
+.no-scrollbar::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track,
+.no-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+  border-radius: 4px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb,
+.no-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(203, 213, 225, 0.6);
+  border-radius: 4px;
+  transition: background 0.2s ease-in-out;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover,
+.no-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.9);
+}
+
+/* ── Scrollbar hover javítás (sötét mód külön stílus) ────────────── */
+.dark .custom-scrollbar::-webkit-scrollbar-thumb,
+.dark .no-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(51, 65, 85, 0.7);
+}
+
+.dark .custom-scrollbar::-webkit-scrollbar-thumb:hover,
+.dark .no-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(99, 102, 241, 0.8);
+}

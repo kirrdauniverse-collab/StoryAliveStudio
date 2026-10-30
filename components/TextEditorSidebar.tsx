@@ -1,0 +1,164 @@
+import React from 'react';
+import { t as translate } from '../services/i18n';
+import { Sparkles, CheckCircle, Trash2, X, Eye, Check } from './Icons';
+import { TOOLTIPS } from './tooltips';
+import { AIFixSuggestion, BookConfiguration } from '../types';
+import { LayoutDimensions } from './editor/EditorLayoutEngine';
+import { logger } from '../services/loggerService';
+
+interface TextEditorSidebarProps {
+    suggestions: AIFixSuggestion[];
+    setSuggestions: (s: AIFixSuggestion[]) => void;
+    acceptAllSuggestions: () => void;
+    rejectAllSuggestions: () => void;
+    scrollToSuggestion: (s: AIFixSuggestion) => void;
+    rejectSuggestion: (s: AIFixSuggestion) => void;
+    applySuggestion: (s: AIFixSuggestion) => void;
+    saveSelection: () => void;
+    dims?: LayoutDimensions;
+    config?: BookConfiguration;
+}
+
+export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
+    suggestions, setSuggestions, acceptAllSuggestions, rejectAllSuggestions,
+    scrollToSuggestion, rejectSuggestion, applySuggestion, saveSelection,
+    dims, config
+}) => {
+    if (suggestions.length === 0) return null;
+
+    // Helper to clean explanation text - keep some basic tags if present
+    const cleanText = (text: string) => text.trim();
+
+    // Helper to translate/format type
+    const formatType = (type: string) => {
+        const map: Record<string, string> = {
+            'Spelling': 'Helyesírás',
+            'Grammar': 'Nyelvtan',
+            'Style': 'Stílus',
+            'Formatting': 'Formázás',
+            'Repetition': 'Ismétlés',
+            'Formatálás': 'Formázás'
+        };
+        return map[type] || type;
+    };
+
+    return (
+        <div className="w-80 bg-[var(--ui-bg)] border-l border-[var(--ui-border)] flex flex-col shadow-2xl animate-fade-in-right z-50">
+            <div className="p-4 border-b dark:border-zinc-800 flex justify-between items-center bg-zinc-50 dark:bg-zinc-800/50">
+                <h3 className="font-black text-[10px] uppercase tracking-widest text-indigo-600 dark:text-indigo-400 flex items-center gap-2"><Sparkles className="w-4 h-4" /> AI Javaslatok ({suggestions.length})</h3>
+                <div className="flex gap-2">
+                    <button 
+                        title={TOOLTIPS.ai.acceptAll}
+                        onClick={(e) => { 
+                            e.stopPropagation(); 
+                            e.preventDefault();
+                            logger.info("SIDEBAR: 'Mindent Elfogad' gomb megnyomva.", "UI");
+                            acceptAllSuggestions(); 
+                        }} 
+                        className="text-emerald-600 hover:text-emerald-700 p-1 hover:bg-emerald-50 rounded transition-colors" 
+                    >
+                        <CheckCircle className="w-5 h-5" />
+                    </button>
+                    <button 
+                        title={TOOLTIPS.ai.rejectAll}
+                        onClick={(e) => { 
+                            e.stopPropagation(); 
+                            e.preventDefault();
+                            logger.info("SIDEBAR: 'Mindent Elutasít' gomb megnyomva.", "UI");
+                            rejectAllSuggestions(); 
+                        }} 
+                        className="text-red-500 hover:text-red-600 p-1 hover:bg-red-50 rounded transition-colors" 
+                    >
+                        <Trash2 className="w-5 h-5" />
+                    </button>
+                    <button 
+                        title={translate('common.close')}
+                        onClick={(e) => { 
+                            e.stopPropagation(); 
+                            e.preventDefault();
+                            setSuggestions([]); 
+                        }} 
+                        className="text-zinc-400 hover:text-zinc-600 p-1 hover:bg-zinc-100 rounded transition-colors"
+                    >
+                        <X className="w-5 h-5" />
+                    </button>
+                </div>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 space-y-4 custom-scrollbar">
+                {suggestions.map(s => (
+                    <div key={s.id} className="p-3 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 shadow-sm hover:border-indigo-300 transition-colors">
+                        <div className="flex justify-between items-start mb-2">
+                            <span className={`text-[8px] font-black uppercase px-1.5 py-0.5 rounded ${s.type === 'Formázás' || s.type === 'Formatálás' ? 'bg-orange-100 text-orange-700' : 'bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300'}`}>
+                                {formatType(s.type)}
+                            </span>
+                            <div className="flex gap-1">
+                                <button onClick={() => scrollToSuggestion(s)} className="p-1 text-blue-500 hover:bg-blue-50 rounded" title="Mutasd a helyét"><Eye className="w-4 h-4" /></button>
+                                <button onClick={() => rejectSuggestion(s)} className="p-1 text-red-500 hover:bg-red-50 rounded" title="Elutasítás"><X className="w-4 h-4" /></button>
+                                <button 
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        e.preventDefault();
+                                        saveSelection();
+                                        logger.info(`SIDEBAR: Egyedi elfogadás kattintva (ID: ${s.id}, Típus: ${s.type})`, "UI");
+                                        applySuggestion(s);
+                                    }} 
+                                    className="p-1 text-emerald-600 hover:bg-emerald-50 rounded" 
+                                    title="Elfogadás"
+                                >
+                                    <Check className="w-4 h-4" />
+                                </button>
+                            </div>
+                        </div>
+                        {s.type === 'Formázás' || s.type === 'Formatálás' ? (
+                            <div 
+                                className="relative group rounded-lg bg-indigo-50/10 mb-2 cursor-pointer hover:bg-indigo-50/20 transition-all duration-300"
+                                onClick={() => applySuggestion(s)}
+                            >
+                                <div className="text-[7px] uppercase font-black text-indigo-400 mb-2 flex items-center justify-center gap-1 tracking-[0.2em] py-1 border-b border-indigo-100/20">
+                                    <Sparkles className="w-3 h-3" /> Új Formátum Előnézet
+                                </div>
+                                <div className="bg-white rounded shadow-2xl overflow-y-auto custom-scrollbar relative mx-auto my-2 border border-zinc-100" style={{ 
+                                    maxWidth: '100%', 
+                                    width: dims ? `${dims.pageWidthPx * 0.25}px` : '100%',
+                                    maxHeight: '350px'
+                                }}>
+                                    <div 
+                                        className="editor-content select-none pointer-events-none"
+                                        style={{ 
+                                            width: dims ? `${dims.pageWidthPx}px` : '850px', 
+                                            zoom: dims ? '0.25' : '0.3', 
+                                            minHeight: dims ? `${dims.pageHeightPx}px` : '100px',
+                                            height: 'auto',
+                                            padding: dims ? `${dims.mTop}px ${dims.mRight}px ${dims.mBottom}px ${dims.mLeft + dims.gutter}px` : '20px 40px',
+                                            backgroundColor: config?.paperColor || '#ffffff',
+                                            boxSizing: 'border-box'
+                                        }}
+                                        dangerouslySetInnerHTML={{ __html: s.suggestedSnippet }} 
+                                    />
+                                </div>
+                                <div className="mt-1 flex justify-center pb-2">
+                                    <span className="text-[7px] font-bold text-indigo-500 bg-indigo-100/50 px-3 py-1 rounded-full shadow-sm border border-indigo-100/20 opacity-80 group-hover:opacity-100 transition-opacity uppercase tracking-widest">Kattints az alkalmazáshoz</span>
+                                </div>
+                                <div className="p-2 bg-zinc-50 dark:bg-zinc-900/30 rounded-b-lg border-t dark:border-zinc-700">
+                                    <div className="text-[7px] uppercase font-bold text-zinc-400 mb-1">Eredeti (Formázatlan):</div>
+                                    <div className="text-[9px] text-zinc-400 line-through italic opacity-60 max-h-20 overflow-y-auto custom-scrollbar editor-content pointer-events-none" dangerouslySetInnerHTML={{ __html: s.originalSnippet }}></div>
+                                </div>
+                            </div>
+                        ) : s.type === 'Kép' ? (
+                            <>
+                                <div className="text-[10px] text-zinc-500 line-through mb-1 italic opacity-60 editor-content pointer-events-none" dangerouslySetInnerHTML={{ __html: s.originalSnippet }}></div>
+                                <img src={s.imageUrl} alt="AI Javaslat" className="w-full h-auto rounded-md mb-2" />
+                            </>
+                        ) : (
+                            <>
+                                <div className="text-[10px] text-zinc-500 line-through mb-1 italic opacity-60 editor-content pointer-events-none" dangerouslySetInnerHTML={{ __html: s.originalSnippet }}></div>
+                                <div className="text-xs font-bold text-zinc-900 dark:text-white mb-2 leading-snug editor-content pointer-events-none" dangerouslySetInnerHTML={{ __html: s.suggestedSnippet }}></div>
+                            </>
+                        )}
+                        <p className="text-[9px] text-zinc-400 border-t dark:border-zinc-700 pt-2">{cleanText(s.explanation)}</p>
+                    </div>
+                ))}
+            </div>
+        </div>
+    );
+};

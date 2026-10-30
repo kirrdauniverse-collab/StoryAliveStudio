@@ -1,0 +1,1586 @@
+import { TOOLTIPS } from './tooltips';
+import React, { useEffect, useState } from 'react';
+import { logger, LogEntry, LogLevel } from '../services/loggerService';
+import { exportAppToTextFile } from '../services/textExportService';
+import { Settings, Download, Trash2, AlertTriangle, FileText, Zap, AlertCircle, Link, ImagePlus, Gamepad2, RefreshCw, Minus, Plus, Bot, BookOpen, Type } from './Icons';
+import { ProviderSettings, LocalLLMType, LocalLLMModel } from '../types';
+import { CounterInput } from './CounterInput';
+import { ModelManager } from './ModelManager';
+import { t as translate, getAvailableLanguages } from '../services/i18n';
+import {
+    getLocalLLMDefaultUrl, testLocalLLMConnection, refreshLocalLLMModels,
+    registerLocalLLMAsFallback, unregisterLocalLLMFromFallback, getLocalLLMFallbackModels,
+    getRawApiKey
+} from '../services/ai/aiBase';
+import { PROVIDER_BASE_URLS } from '../services/ai/aiConstants';
+
+interface SettingsModuleProps {
+    debugMode: boolean;
+    setDebugMode: (enabled: boolean) => void;
+    providerSettings: ProviderSettings;
+    setProviderSettings: (settings: ProviderSettings) => void;
+}
+
+const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode, providerSettings, setProviderSettings }) => {
+    const [activeTab, setActiveTab] = useState<'system' | 'integrations'>('integrations');
+    const [logs, setLogs] = useState<LogEntry[]>([]);
+    const [filter, setFilter] = useState<LogLevel | 'all'>('all');
+
+    // ── HELYI MODELL (Local LLM) UI ÁLLAPOT ────────────────────────────────
+    // Ezek a state-ek csak a SettingsModule-on belül élnek — nincs hatásuk
+    // a perzisztens ProviderSettings-re, kivéve ha a felhasználó explicit
+    // módosít valamelyik mezőn (az handleChange-en keresztül).
+    const [localLLMTesting, setLocalLLMTesting] = useState(false);
+    const [localLLMTestMsg, setLocalLLMTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
+    const [localLLMRefreshing, setLocalLLMRefreshing] = useState(false);
+    const [localLLMModels, setLocalLLMModels] = useState<LocalLLMModel[]>([]);
+
+    // ── PROVIDER HEALTH CHECK UI ÁLLAPOT ───────────────────────────────────
+    // A Provider Health Check funkció (cron-review #2) vizuálisan mutatja,
+    // mely AI provider-ek érhetők el a szerver földrajzi elhelyezkedéséből.
+    // Ez kritikus a geo-blokkolt Google/OpenAI felismeréséhez.
+    type ProviderHealthStatus = 'unknown' | 'checking' | 'ok' | 'no-key' | 'error';
+    interface ProviderHealth {
+        id: string;
+        name: string;
+        status: ProviderHealthStatus;
+        detail: string;
+        latencyMs?: number;
+    }
+    const [providerHealth, setProviderHealth] = useState<ProviderHealth[]>([
+        { id: 'google', name: 'Google Gemini', status: 'unknown', detail: '' },
+        { id: 'mistral', name: 'Mistral AI', status: 'unknown', detail: '' },
+        { id: 'openrouter', name: 'OpenRouter', status: 'unknown', detail: '' },
+        { id: 'pollinations', name: 'Pollinations', status: 'unknown', detail: '' },
+        { id: 'openai', name: 'OpenAI', status: 'unknown', detail: '' },
+        { id: 'deepseek', name: 'DeepSeek', status: 'unknown', detail: '' },
+        { id: 'huggingface', name: 'HuggingFace', status: 'unknown', detail: '' },
+        { id: 'grok', name: 'xAI Grok', status: 'unknown', detail: '' },
+    ]);
+    const [healthChecking, setHealthChecking] = useState(false);
+    const [healthCheckedAt, setHealthCheckedAt] = useState<number | null>(null);
+    const [autoRefresh, setAutoRefresh] = useState(false);
+
+    // ── IMAGE PROVIDER HEALTH CHECK (cron-review #4) ──────────────────────
+    // A képgenerálási provider-ek külön tesztelése — a Pollinations image API
+    // időszakos kimaradásokat mutat, ami kritikus a képregény/borító generáláshoz.
+    const [imageProviderHealth, setImageProviderHealth] = useState<ProviderHealth[]>([
+        { id: 'pollinations-image', name: 'Pollinations Kép', status: 'unknown', detail: '' },
+        { id: 'google-imagen', name: 'Google Imagen', status: 'unknown', detail: '' },
+    ]);
+    const [imageHealthChecking, setImageHealthChecking] = useState(false);
+    const [imageHealthCheckedAt, setImageHealthCheckedAt] = useState<number | null>(null);
+
+    // ── PERZISZTENCIA (cron-review #3) ──────────────────────────────────────
+    // A health check eredmények localStorage-be kerülnek, hogy a felhasználó
+    // navigálás (modul váltás, Beállítások bezárása) után is lássa az utolsó
+    // eredményeket. A tárolt adat: { results: ProviderHealth[], checkedAt: number }.
+    const HEALTH_STORAGE_KEY = 'sa_provider_health';
+
+    // Betöltjük a perzisztált eredményeket mount-kor
+    useEffect(() => {
+        try {
+            const raw = localStorage.getItem(HEALTH_STORAGE_KEY);
+            if (raw) {
+                const data = JSON.parse(raw);
+                if (data?.results && Array.isArray(data.results) && data.results.length === 8) {
+                    setProviderHealth(data.results);
+                    setHealthCheckedAt(data.checkedAt || null);
+                }
+            }
+        } catch { /* ignore corrupt data */ }
+    }, []);
+
+    // Mentjük az eredményeket, amikor frissülnek
+    const persistHealth = (results: ProviderHealth[], checkedAt: number) => {
+        try {
+            localStorage.setItem(HEALTH_STORAGE_KEY, JSON.stringify({ results, checkedAt }));
+        } catch { /* ignore quota errors */ }
+    };
+
+    /**
+     * Provider Health Check — teszteli az összes konfigurált provider elérhetőségét.
+     * Minden provider-hez egy GET /models kérést küld (ahol lehet) és méri a válaszidőt.
+     * Ez feltárja a geo-blokkolt provider-eket (pl. Google "User location is not supported").
+     */
+    const runProviderHealthCheck = async () => {
+        setHealthChecking(true);
+        // Kezdetben mindenkit 'checking'-re állítunk
+        setProviderHealth(prev => prev.map(p => ({ ...p, status: 'checking' as ProviderHealthStatus, detail: '', latencyMs: undefined })));
+
+        const providers: { id: string; name: string }[] = [
+            { id: 'google', name: 'Google Gemini' },
+            { id: 'mistral', name: 'Mistral AI' },
+            { id: 'openrouter', name: 'OpenRouter' },
+            { id: 'pollinations', name: 'Pollinations' },
+            { id: 'openai', name: 'OpenAI' },
+            { id: 'deepseek', name: 'DeepSeek' },
+            { id: 'huggingface', name: 'HuggingFace' },
+            { id: 'grok', name: 'xAI Grok' },
+        ];
+
+        // Párhuzamosan teszteljük az összes providert (gyorsabb)
+        const results = await Promise.all(providers.map(async (p) => {
+            const key = getRawApiKey(p.id);
+            if (!key && p.id !== 'pollinations') {
+                return { ...p, status: 'no-key' as ProviderHealthStatus, detail: 'Nincs API kulcs konfigurálva', latencyMs: undefined };
+            }
+            const start = Date.now();
+            try {
+                let res: Response;
+                if (p.id === 'google') {
+                    // Google Generative Language API — modellek listázása
+                    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key || '')}`, {
+                        signal: AbortSignal.timeout(15000)
+                    });
+                } else if (p.id === 'pollinations') {
+                    // JAVÍTÁS (cron-review #3): A böngésző CORS korlátai miatt a
+                    // Pollinations direct kérése 403-at ad. HELYETTE a saját
+                    // szerveroldali /api/provider-health/pollinations végpontot
+                    // hívjuk, ami a szerverről pingeli a Pollinations-t (nincs CORS).
+                    const proxyUrl = `/api/provider-health/pollinations?XTransformPort=3001${key ? `&token=${encodeURIComponent(key)}` : ''}`;
+                    const proxyRes = await fetch(proxyUrl, { signal: AbortSignal.timeout(15000) });
+                    const proxyData = await proxyRes.json();
+                    const latency = Date.now() - start;
+                    if (proxyData?.status === 'ok') {
+                        return { ...p, status: 'ok' as ProviderHealthStatus, detail: `Elérhető (${proxyData.latencyMs || latency}ms)`, latencyMs: proxyData.latencyMs || latency };
+                    } else {
+                        const errMsg = proxyData?.error || `HTTP ${proxyData?.httpStatus || '?'}`;
+                        return { ...p, status: 'error' as ProviderHealthStatus, detail: errMsg.substring(0, 120), latencyMs: latency };
+                    }
+                } else {
+                    // OpenAI-kompatibilis provider-ek: GET /models
+                    const baseUrl = PROVIDER_BASE_URLS[p.id];
+                    if (!baseUrl) {
+                        return { ...p, status: 'error' as ProviderHealthStatus, detail: 'Ismeretlen baseUrl', latencyMs: undefined };
+                    }
+                    res = await fetch(`${baseUrl}/models`, {
+                        headers: { 'Authorization': `Bearer ${key}` },
+                        signal: AbortSignal.timeout(15000)
+                    });
+                }
+                const latency = Date.now() - start;
+                if (res.ok) {
+                    return { ...p, status: 'ok' as ProviderHealthStatus, detail: `Elérhető (${latency}ms)`, latencyMs: latency };
+                } else {
+                    let errText = '';
+                    try {
+                        const data = await res.json();
+                        errText = data?.error?.message || data?.message || `HTTP ${res.status}`;
+                    } catch {
+                        errText = `HTTP ${res.status}`;
+                    }
+                    // Rövid, felhasználóbarát hibaüzenet
+                    let detail = errText.substring(0, 120);
+                    if (errText.includes('location is not supported')) {
+                        detail = 'Geo-blokkolt: a szerver régiója nem támogatott';
+                    } else if (res.status === 401 || res.status === 403) {
+                        detail = `Hitelesítési hiba (${res.status}): ${detail}`;
+                    } else if (errText.includes('Insufficient')) {
+                        detail = `Nincs egyenleg: ${detail}`;
+                    }
+                    return { ...p, status: 'error' as ProviderHealthStatus, detail, latencyMs: latency };
+                }
+            } catch (e: any) {
+                const latency = Date.now() - start;
+                const msg = e?.message || String(e);
+                let detail = msg.substring(0, 120);
+                if (msg.includes('abort') || msg.includes('timeout')) {
+                    detail = 'Időkorlát (15mp) — a provider nem válaszolt';
+                }
+                return { ...p, status: 'error' as ProviderHealthStatus, detail, latencyMs: latency };
+            }
+        }));
+
+        setProviderHealth(results);
+        const now = Date.now();
+        setHealthCheckedAt(now);
+        persistHealth(results, now);
+        setHealthChecking(false);
+    };
+
+    /**
+     * Image Provider Health Check (cron-review #4) — teszteli a képgenerálási
+     * provider-eket. A Pollinations image API-t a saját /api/image-gen végponton
+     * keresztül teszteljük (szerveroldali proxy, nincs CORS). A Google Imagen-t
+     * a geo-blokkolt Google API-n keresztül (várhatóan 404/403).
+     */
+    const runImageProviderHealthCheck = async () => {
+        setImageHealthChecking(true);
+        setImageProviderHealth(prev => prev.map(p => ({ ...p, status: 'checking' as ProviderHealthStatus, detail: '', latencyMs: undefined })));
+
+        const pollinationsKey = getRawApiKey('pollinations');
+        const googleKey = getRawApiKey('google');
+
+        const results = await Promise.all([
+            // 1. Pollinations image API — a saját /api/image-gen végponton keresztül
+            (async (): Promise<ProviderHealth> => {
+                const start = Date.now();
+                try {
+                    const url = `/api/image-gen?prompt=test&width=64&height=64${pollinationsKey ? `&token=${encodeURIComponent(pollinationsKey)}` : ''}&XTransformPort=3001`;
+                    const res = await fetch(url, { signal: AbortSignal.timeout(45000) });
+                    const data = await res.json();
+                    const latency = Date.now() - start;
+                    if (data?.success === true && data?.dataUrl) {
+                        return { id: 'pollinations-image', name: 'Pollinations Kép', status: 'ok', detail: `Képgenerálás OK (${latency}ms)`, latencyMs: latency };
+                    } else {
+                        let detail = data?.error || `HTTP ${res.status}`;
+                        if (detail.includes('402')) detail = 'Fizetés szükséges (402) — token probléma';
+                        else if (detail.includes('503') || detail.includes('530')) detail = 'Szerver túlterhelés (503)';
+                        return { id: 'pollinations-image', name: 'Pollinations Kép', status: 'error', detail: detail.substring(0, 120), latencyMs: latency };
+                    }
+                } catch (e: any) {
+                    const latency = Date.now() - start;
+                    const msg = e?.message || String(e);
+                    return { id: 'pollinations-image', name: 'Pollinations Kép', status: 'error', detail: msg.substring(0, 120), latencyMs: latency };
+                }
+            })(),
+            // 2. Google Imagen — geo-blokkolt ebből a szerverből
+            (async (): Promise<ProviderHealth> => {
+                if (!googleKey) {
+                    return { id: 'google-imagen', name: 'Google Imagen', status: 'no-key', detail: 'Nincs Google API kulcs', latencyMs: undefined };
+                }
+                const start = Date.now();
+                try {
+                    // Google Generative Language API modellek listázása (Imagen elérhetőség)
+                    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(googleKey)}`, {
+                        signal: AbortSignal.timeout(15000)
+                    });
+                    const latency = Date.now() - start;
+                    if (res.ok) {
+                        return { id: 'google-imagen', name: 'Google Imagen', status: 'ok', detail: `Google API OK (${latency}ms)`, latencyMs: latency };
+                    } else {
+                        let detail = '';
+                        try { const d = await res.json(); detail = d?.error?.message || `HTTP ${res.status}`; } catch { detail = `HTTP ${res.status}`; }
+                        if (detail.includes('location is not supported')) detail = 'Geo-blokkolt: a szerver régiója nem támogatott';
+                        return { id: 'google-imagen', name: 'Google Imagen', status: 'error', detail: detail.substring(0, 120), latencyMs: latency };
+                    }
+                } catch (e: any) {
+                    const latency = Date.now() - start;
+                    return { id: 'google-imagen', name: 'Google Imagen', status: 'error', detail: (e?.message || String(e)).substring(0, 120), latencyMs: latency };
+                }
+            })(),
+        ]);
+
+        setImageProviderHealth(results);
+        setImageHealthCheckedAt(Date.now());
+        setImageHealthChecking(false);
+    };
+
+    // Auto-refresh: ha bekapcsolt, 30 másodpercenként frissíti a text ÉS image
+    // provider státuszokat (cron-review #5: kiterjesztve az image provider-ekre is)
+    useEffect(() => {
+        if (!autoRefresh) return;
+        const interval = setInterval(() => {
+            runProviderHealthCheck();
+            // Image provider-ek frissítése is (cron-review #5 kiterjesztés)
+            runImageProviderHealthCheck();
+        }, 30000);
+        return () => clearInterval(interval);
+    }, [autoRefresh]);
+
+    useEffect(() => {
+        const unsubscribe = logger.subscribe((updatedLogs) => {
+            setLogs(updatedLogs);
+        });
+        return unsubscribe;
+    }, []);
+
+    const filteredLogs = filter === 'all' ? logs : logs.filter(l => l.level === filter);
+
+    const getIcon = (level: LogLevel) => {
+        switch (level) {
+            case 'error': return <AlertTriangle className="w-4 h-4 text-red-500" />;
+            case 'warn': return <AlertTriangle className="w-4 h-4 text-yellow-500" />;
+            case 'system': return <Zap className="w-4 h-4 text-indigo-400" />;
+            case 'debug': return <Settings className="w-4 h-4 text-zinc-500" />;
+            default: return <FileText className="w-4 h-4 text-zinc-400" />;
+        }
+    };
+
+    const getColor = (level: LogLevel) => {
+        switch (level) {
+            case 'error': return 'text-red-400 bg-red-900/10 border-red-900/20';
+            case 'warn': return 'text-yellow-400 bg-yellow-900/10 border-yellow-900/20';
+            case 'system': return 'text-indigo-400 bg-indigo-900/10 border-indigo-900/20';
+            case 'debug': return 'text-zinc-500 bg-zinc-900/20 border-zinc-800';
+            default: return 'text-zinc-300 border-zinc-800 bg-zinc-900/40';
+        }
+    };
+
+    const handleChange = (key: keyof ProviderSettings, value: any) => {
+        // Téma rendszer AKTIVÁLVA — a UI témák biztonságosak, nem érintik
+        // a szerkesztő tartalmát (a CSS szektorálva van).
+        // A változtatások a providerSettings state-be kerülnek, onnan pedig
+        // az App.tsx useEffect-je alkalmazza a dokumentum :root-ján.
+        logger.debug(`Beállítás módosítás: ${key} = ${value}`, "Settings");
+        setProviderSettings({ ...providerSettings, [key]: value });
+    };
+
+    const handleFactoryReset = async () => {
+        if (window.confirm(translate('settings.danger.resetConfirm'))) {
+            localStorage.clear();
+            try {
+                const localforage = (await import('localforage')).default;
+                await localforage.clear();
+            } catch (e) {}
+            window.location.reload();
+        }
+    };
+
+    // ─── HELYI MODELL (Local LLM) HANDLERS ─────────────────────────────────
+    // Ezek a függvények a "Helyi modellek" szekció gombjait kezelik. Minden
+    // egy hívás aszinkron, mert a helyi szervertől fetch-el kérdeznek le.
+
+    /** Típus váltásakor automatikusan frissítjük az URL mezőt az alapértelmezett
+     *  porttal (11434 / 1234 / 4891 / egyéni) — de CSAK ha a felhasználó még
+     *  nem módosította az URL-t, vagy ha a jelenlegi URL egy korábbi típushoz
+     *  tartozó alapértelmezett (tehát nem egyéni). */
+    const handleLocalLLMTypeChange = (type: LocalLLMType) => {
+        const defaults: Record<LocalLLMType, string> = {
+            ollama: 'http://localhost:11434/v1',
+            lmstudio: 'http://localhost:1234/v1',
+            gpt4all: 'http://localhost:4891/v1',
+            custom: 'http://localhost:8080/v1'
+        };
+        const currentUrl = providerSettings.localLLMUrl || '';
+        // Ha az URL egy korábbi alapértelmezett (bármelyik típushoz), vagy üres,
+        // akkor frissítjük az új típus alapértelmezettjére.
+        const isDefault = Object.values(defaults).includes(currentUrl) || currentUrl === '';
+        const newUrl = isDefault ? defaults[type] : currentUrl;
+        setProviderSettings({
+            ...providerSettings,
+            localLLMType: type,
+            localLLMUrl: newUrl
+        });
+        // Töröljük a korábbi teszt eredményt, mert új típussal újra tesztelni kell
+        setLocalLLMTestMsg(null);
+    };
+
+    /** "Kapcsolat tesztelése" gomb handler-e. Megpróbál csatlakozni a helyi
+     *  szerverhez és lekérdezni a modelleket. Ha sikerül, megmutatja a count-ot
+     *  és az első néhány modell nevét. */
+    const handleLocalLLMTest = async () => {
+        setLocalLLMTesting(true);
+        setLocalLLMTestMsg(null);
+        try {
+            const result = await testLocalLLMConnection({
+                type: providerSettings.localLLMType,
+                url: providerSettings.localLLMUrl
+            });
+            setLocalLLMTestMsg({ ok: result.success, text: result.message });
+            // Ha sikeres volt, frissítjük a status-t a settings-ben is
+            if (result.success) {
+                setProviderSettings({
+                    ...providerSettings,
+                    localLLMStatus: 'online'
+                });
+                // JAVÍTÁS (felhasználói kérés): sikeres teszt után AUTOMATIKUSAN
+                // frissítjük a modelleket is (refreshLocalLLMModels), hogy a
+                // modellek bekerüljenek a dynamicModels listába — és így a
+                // Modell Menedzser "Helyi modellek" csempéje is listázza őket.
+                // Korábban a felhasználónak külön a "Modellek frissítése"
+                // gombra kellett kattintania, ami nem volt egyértelmű.
+                try {
+                    const models = await refreshLocalLLMModels({
+                        type: providerSettings.localLLMType,
+                        url: providerSettings.localLLMUrl
+                    });
+                    setLocalLLMModels(models);
+                    if (models.length > 0) {
+                        setProviderSettings(prev => ({
+                            ...prev,
+                            localLLMCachedModels: models.map(m => m.id)
+                        }));
+                        logger.info(`[LocalLLM] Modellek automatikusan frissítve: ${models.length} db`, 'Settings');
+                    }
+                } catch (refreshErr: any) {
+                    logger.warn(`[LocalLLM] Automatikus modell frissítés sikertelen: ${refreshErr?.message}`, 'Settings');
+                }
+            } else {
+                setProviderSettings({
+                    ...providerSettings,
+                    localLLMStatus: 'offline'
+                });
+            }
+            logger.info(`[LocalLLM] Teszt eredmény: ${result.message}`, 'Settings');
+        } catch (e: any) {
+            setLocalLLMTestMsg({ ok: false, text: `Hiba: ${e?.message || String(e)}` });
+            setProviderSettings({ ...providerSettings, localLLMStatus: 'offline' });
+        } finally {
+            setLocalLLMTesting(false);
+        }
+    };
+
+    /** "Modellek frissítése" gomb handler-e. Lekérdezi a modelleket és
+     *  beregisztrálja őket a globális dynamicModels listába, hogy a
+     *  ModelManager / getAvailableModels / runWithFallback megtalálja őket. */
+    const handleLocalLLMRefresh = async () => {
+        setLocalLLMRefreshing(true);
+        setLocalLLMTestMsg(null);
+        try {
+            const models = await refreshLocalLLMModels({
+                type: providerSettings.localLLMType,
+                url: providerSettings.localLLMUrl
+            });
+            setLocalLLMModels(models);
+            // Cache-eljük a modell ID-kat a settings-be, hogy a UI és a
+            // connection test is tudja használni őket később.
+            setProviderSettings({
+                ...providerSettings,
+                localLLMCachedModels: models.map(m => m.id),
+                localLLMStatus: models.length > 0 ? 'online' : 'offline'
+            });
+            // HIBA JAVÍTÁS (2026-10-03): Ha nem talál modelleket, de nem
+            // dobott hibát a refreshLocalLLMModels (mert csendesen továbblépett),
+            // mutassunk egy üzenetet — a felhasználó úgyis tudni akarja, miért
+            // nem látja a modelleket.
+            if (models.length === 0) {
+                setLocalLLMTestMsg({
+                    ok: false,
+                    text: 'Nem találhatók modellek. Lehetséges okok: 1) A lokális LLM szerver (Ollama/LM Studio/GPT4All) nem fut. 2) Ha a preview linken vagy (HTTPS), a böngésző blokkolja a HTTP hívásokat (Mixed Content) — futtasd az appot saját gépen (npm run dev). 3) Rossz az URL vagy a port.'
+                });
+            } else {
+                setLocalLLMTestMsg({
+                    ok: true,
+                    text: `${models.length} modell sikeresen betöltve.`
+                });
+            }
+            logger.info(`[LocalLLM] ${models.length} modell frissítve.`, 'Settings');
+        } catch (e: any) {
+            logger.error(`[LocalLLM] Modell frissítési hiba: ${e?.message || e}`, 'Settings');
+            // HIBA JAVÍTÁS (2026-10-03): A hibaüzenetet mutassuk a felhasználónak
+            // is, ne csak naplózzuk.
+            setLocalLLMTestMsg({
+                ok: false,
+                text: `Hiba: ${e?.message || String(e)}`
+            });
+            setProviderSettings({ ...providerSettings, localLLMStatus: 'offline' });
+        } finally {
+            setLocalLLMRefreshing(false);
+        }
+    };
+
+    /** Helyi modell hozzáadása az éjjeli műszak fallback listájához. */
+    const handleAddLocalLLMFallback = (modelId: string) => {
+        const newList = registerLocalLLMAsFallback(modelId, providerSettings);
+        setProviderSettings({ ...providerSettings, nightShiftFallbackModels: newList });
+        logger.info(`[LocalLLM] Helyi modell hozzáadva fallback-ként: ${modelId}`, 'Settings');
+    };
+
+    /** Helyi modell eltávolítása az éjjeli műszak fallback listájából. */
+    const handleRemoveLocalLLMFallback = (modelId: string) => {
+        const newList = unregisterLocalLLMFromFallback(modelId, providerSettings);
+        setProviderSettings({ ...providerSettings, nightShiftFallbackModels: newList });
+        logger.info(`[LocalLLM] Helyi modell eltávolítva a fallback listából: ${modelId}`, 'Settings');
+    };
+
+    return (
+        <div className="h-full bg-white dark:bg-slate-900 overflow-y-auto p-4 md:p-8">
+            <div className="max-w-6xl mx-auto space-y-8">
+
+                {/* Header */}
+                <div className="flex items-center justify-between mb-6">
+                    <div className="flex items-center gap-3">
+                        <Settings className="w-8 h-8 text-indigo-600 dark:text-indigo-400" />
+                        <h1 className="text-3xl font-black text-slate-800 dark:text-white uppercase tracking-tighter">{translate('settings.title')}</h1>
+                    </div>
+
+                    <div className="flex bg-white dark:bg-slate-800 rounded-lg p-1 shadow-sm border border-slate-200 dark:border-slate-700">
+                        <button
+                            onClick={() => { logger.debug("Tab váltás: Integrációk", "Settings"); setActiveTab('integrations'); }}
+                            className={`px-4 py-2 text-sm font-bold rounded-md transition-all ${activeTab === 'integrations' ? 'bg-indigo-600 text-white shadow' : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'}`}
+                        >
+                            {translate('settings.tab.integrations')}
+                        </button>
+                        <button
+                            onClick={() => { logger.debug("Tab váltás: Rendszernapló", "Settings"); setActiveTab('system'); }}
+                            className={`px-4 py-2 text-sm font-bold rounded-md transition-all ${activeTab === 'system' ? 'bg-indigo-600 text-white shadow' : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'}`}
+                        >
+                            {translate('settings.tab.system')}
+                        </button>
+                    </div>
+                </div>
+
+                {activeTab === 'integrations' && (
+                    <div className="space-y-6 animate-fade-in">
+
+                        {/* Auto-Fallback Control */}
+                        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-6">
+                            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                                <div>
+                                    <h2 className="text-xl font-bold dark:text-white flex items-center gap-2">
+                                        <RefreshCw className="w-5 h-5 text-emerald-500" />
+                                        Automatikus Tartalékrendszer (Fallback)
+                                    </h2>
+                                    <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm max-w-2xl">
+                                        Ha a Google API korlátja ("quota exceeded") miatt leállna a generálás, a rendszer automatikusan megpróbál másik eszközt (pl. Hugging Face vagy takarékosabb Gemini modellt) használni.
+                                    </p>
+                                </div>
+                                <label className="flex items-center gap-3 bg-slate-100 dark:bg-slate-900 p-3 rounded-lg border dark:border-slate-700 cursor-pointer hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors">
+                                    <input
+                                        type="checkbox"
+                                        checked={providerSettings.enableAutoFallback ?? true}
+                                        onChange={(e) => handleChange('enableAutoFallback', e.target.checked)}
+                                        className="w-5 h-5 accent-emerald-500 rounded"
+                                    />
+                                    <span className={`text-sm font-bold uppercase ${providerSettings.enableAutoFallback !== false ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`}>
+                                        {providerSettings.enableAutoFallback !== false ? 'Engedélyezve' : 'Kikapcsolva'}
+                                    </span>
+                                </label>
+                            </div>
+
+                            <div className="mt-6 pt-6 border-t border-slate-100 dark:border-slate-700 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                                <div>
+                                    <h2 className="text-xl font-bold dark:text-white flex items-center gap-2">
+                                        <Zap className="w-5 h-5 text-indigo-500" />
+                                        Éjjeli Műszak (Végtelen Újrapróbálás)
+                                    </h2>
+                                    <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm max-w-2xl">
+                                        Ha bekapcsolod, a rendszer nem adja fel a hibaüzeneteknél, hanem végtelen ciklusban próbálkozik a feladat befejezésével. Ideális nagy volumenű munkákhoz, amiket éjszakára hagysz.
+                                    </p>
+                                </div>
+                                <label className="flex items-center gap-3 bg-slate-100 dark:bg-slate-900 p-3 rounded-lg border dark:border-slate-700 cursor-pointer hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors">
+                                    <input
+                                        type="checkbox"
+                                        checked={providerSettings.nightShiftEnabled ?? false}
+                                        onChange={(e) => handleChange('nightShiftEnabled', e.target.checked)}
+                                        className="w-5 h-5 accent-indigo-500 rounded"
+                                    />
+                                    <span className={`text-sm font-bold uppercase ${providerSettings.nightShiftEnabled ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'}`}>
+                                        {providerSettings.nightShiftEnabled ? 'Aktív' : 'Inaktív'}
+                                    </span>
+                                </label>
+                            </div>
+                        </div>
+
+                        {/* ════════════════════════════════════════════════════════════
+                            HELYI MODELL (Local LLM — Ollama / LM Studio / GPT4All)
+                           ════════════════════════════════════════════════════════════
+                            Ez a szekció a helyi LLM szerverek (Ollama, LM Studio,
+                            GPT4All) integrációját kezeli. A felhasználó itt:
+                              - bekapcsolhatja a helyi modell támogatást
+                              - kiválaszthatja a szerver típusát (Ollama / LM Studio /
+                                GPT4All / Egyéni)
+                              - megadhatja vagy módosíthatja a szerver URL-jét
+                              - tesztelheti a kapcsolatot
+                              - frissítheti a modellek listáját
+                              - bekapcsolhatja az automatikus kapcsolatfelvételt
+                              - beregisztrálhat modelleket a night-shift fallback listába
+                        */}
+                        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-6">
+                            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
+                                <div>
+                                    <h2 className="text-xl font-bold dark:text-white flex items-center gap-2">
+                                        <Bot className="w-5 h-5 text-emerald-500" />
+                                        {translate('settings.localLLM.title')}
+                                    </h2>
+                                    <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm max-w-2xl">
+                                        {translate('settings.localLLM.desc')}
+                                    </p>
+                                </div>
+                                <label className="flex items-center gap-3 bg-slate-100 dark:bg-slate-900 p-3 rounded-lg border dark:border-slate-700 cursor-pointer hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors">
+                                    <input
+                                        type="checkbox"
+                                        checked={providerSettings.localLLMEnabled ?? false}
+                                        onChange={(e) => handleChange('localLLMEnabled', e.target.checked)}
+                                        className="w-5 h-5 accent-emerald-500 rounded"
+                                    />
+                                    <span className={`text-sm font-bold uppercase ${providerSettings.localLLMEnabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`}>
+                                        {providerSettings.localLLMEnabled ? translate('common.enabled') : translate('common.disabled')}
+                                    </span>
+                                </label>
+                            </div>
+
+                            {/* Státusz indikátor */}
+                            <div className="mb-4 flex items-center gap-2 text-xs">
+                                <span className={`inline-block w-2.5 h-2.5 rounded-full ${
+                                    providerSettings.localLLMStatus === 'online' ? 'bg-emerald-500 animate-pulse' :
+                                    providerSettings.localLLMStatus === 'offline' ? 'bg-red-500' :
+                                    'bg-slate-400'
+                                }`}></span>
+                                <span className="font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                    {providerSettings.localLLMStatus === 'online'
+                                        ? translate('settings.localLLM.status.online')
+                                        : providerSettings.localLLMStatus === 'offline'
+                                            ? translate('settings.localLLM.status.offline')
+                                            : translate('settings.localLLM.status.unknown')}
+                                </span>
+                            </div>
+
+                            {/* Konfigurációs panel — csak ha engedélyezve van */}
+                            {providerSettings.localLLMEnabled && (
+                                <div className="space-y-5 border-t border-slate-100 dark:border-slate-700 pt-5">
+                                    {/* Típus + URL sor */}
+                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                        <div>
+                                            <label className="block text-xs font-black text-slate-500 uppercase tracking-widest mb-2">
+                                                {translate('settings.localLLM.type')}
+                                            </label>
+                                            <select
+                                                value={providerSettings.localLLMType || 'ollama'}
+                                                onChange={(e) => handleLocalLLMTypeChange(e.target.value as LocalLLMType)}
+                                                className="w-full p-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-white text-sm font-medium focus:ring-2 focus:ring-emerald-500 outline-none"
+                                            >
+                                                <option value="ollama">Ollama (port 11434)</option>
+                                                <option value="lmstudio">LM Studio (port 1234)</option>
+                                                <option value="gpt4all">GPT4All (port 4891)</option>
+                                                <option value="custom">{translate('settings.localLLM.type.custom')}</option>
+                                            </select>
+                                        </div>
+                                        <div className="md:col-span-2">
+                                            <label className="block text-xs font-black text-slate-500 uppercase tracking-widest mb-2">
+                                                {translate('settings.localLLM.url')}
+                                            </label>
+                                            <input
+                                                type="text"
+                                                value={providerSettings.localLLMUrl || ''}
+                                                onChange={(e) => handleChange('localLLMUrl', e.target.value)}
+                                                placeholder="http://localhost:11434/v1"
+                                                className="w-full p-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-white text-sm font-mono focus:ring-2 focus:ring-emerald-500 outline-none"
+                                            />
+                                        </div>
+                                    </div>
+
+                                    {/* Gombsor: Kapcsolat tesztelése + Modellek frissítése */}
+                                    <div className="flex flex-wrap gap-3">
+                                        <button
+                                            onClick={handleLocalLLMTest}
+                                            disabled={localLLMTesting}
+                                            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-400 disabled:cursor-not-allowed text-white font-bold rounded-xl shadow-lg shadow-emerald-600/20 transition-all uppercase tracking-wider text-xs flex items-center gap-2"
+                                        >
+                                            <Link className="w-4 h-4" />
+                                            {localLLMTesting ? translate('settings.localLLM.testing') : translate('settings.localLLM.test')}
+                                        </button>
+                                        <button
+                                            onClick={handleLocalLLMRefresh}
+                                            disabled={localLLMRefreshing}
+                                            className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-400 disabled:cursor-not-allowed text-white font-bold rounded-xl shadow-lg shadow-indigo-600/20 transition-all uppercase tracking-wider text-xs flex items-center gap-2"
+                                        >
+                                            <RefreshCw className={`w-4 h-4 ${localLLMRefreshing ? 'animate-spin' : ''}`} />
+                                            {localLLMRefreshing ? translate('settings.localLLM.refreshing') : translate('settings.localLLM.refresh')}
+                                        </button>
+                                    </div>
+
+                                    {/* Teszt eredmény megjelenítése */}
+                                    {localLLMTestMsg && (
+                                        <div className={`p-3 rounded-xl border text-xs font-medium ${
+                                            localLLMTestMsg.ok
+                                                ? 'bg-emerald-50 dark:bg-emerald-900/10 border-emerald-200 dark:border-emerald-900/30 text-emerald-700 dark:text-emerald-400'
+                                                : 'bg-red-50 dark:bg-red-900/10 border-red-200 dark:border-red-900/30 text-red-700 dark:text-red-400'
+                                        }`}>
+                                            {localLLMTestMsg.text}
+                                        </div>
+                                    )}
+
+                                    {/* Modellek listája */}
+                                    {(localLLMModels.length > 0 || (providerSettings.localLLMCachedModels?.length ?? 0) > 0) && (
+                                        <div className="border-t border-slate-100 dark:border-slate-700 pt-4">
+                                            <h3 className="text-xs font-black text-slate-500 uppercase tracking-widest mb-3">
+                                                {translate('settings.localLLM.models')} ({localLLMModels.length || providerSettings.localLLMCachedModels?.length || 0})
+                                            </h3>
+                                            <div className="space-y-2 max-h-48 overflow-y-auto custom-scrollbar">
+                                                {(localLLMModels.length > 0 ? localLLMModels : (providerSettings.localLLMCachedModels || []).map(id => ({ id, name: id.replace(/^local:/, ''), providerId: 'local' as const }))).map(m => {
+                                                    const isFallback = getLocalLLMFallbackModels(providerSettings).includes(m.id);
+                                                    return (
+                                                        <div key={m.id} className="flex items-center justify-between gap-3 p-2 bg-slate-50 dark:bg-slate-900/50 rounded-lg border dark:border-slate-700">
+                                                            <div className="flex-1 min-w-0">
+                                                                <div className="text-sm font-bold text-slate-800 dark:text-slate-200 truncate">
+                                                                    💻 {m.name || m.id.replace(/^local:/, '')}
+                                                                </div>
+                                                                <div className="text-[10px] text-slate-500 font-mono truncate">{m.id}</div>
+                                                            </div>
+                                                            {isFallback ? (
+                                                                <button
+                                                                    onClick={() => handleRemoveLocalLLMFallback(m.id)}
+                                                                    className="px-2.5 py-1 bg-red-100 dark:bg-red-900/30 hover:bg-red-200 dark:hover:bg-red-900/50 text-red-700 dark:text-red-400 text-[10px] font-black uppercase rounded transition-colors"
+                                                                    title={translate('settings.localLLM.fallback.remove')}
+                                                                >
+                                                                    ✓ Fallback
+                                                                </button>
+                                                            ) : (
+                                                                <button
+                                                                    onClick={() => handleAddLocalLLMFallback(m.id)}
+                                                                    className="px-2.5 py-1 bg-slate-100 dark:bg-slate-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/30 text-slate-600 dark:text-slate-400 hover:text-emerald-700 dark:hover:text-emerald-400 text-[10px] font-black uppercase rounded transition-colors"
+                                                                    title={translate('settings.localLLM.fallback.add')}
+                                                                >
+                                                                    + Fallback
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {/* Automatikus kapcsolat kapcsoló */}
+                                    <div className="border-t border-slate-100 dark:border-slate-700 pt-5 flex items-center justify-between">
+                                        <div>
+                                            <h3 className="text-sm font-bold dark:text-slate-200">
+                                                {translate('settings.localLLM.autoConnect')}
+                                            </h3>
+                                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md">
+                                                {translate('settings.localLLM.autoConnect.desc')}
+                                            </p>
+                                        </div>
+                                        <label className="flex items-center gap-3 cursor-pointer">
+                                            <input
+                                                type="checkbox"
+                                                checked={providerSettings.localLLMAutoConnect ?? false}
+                                                onChange={(e) => handleChange('localLLMAutoConnect', e.target.checked)}
+                                                className="w-5 h-5 accent-emerald-500 rounded"
+                                            />
+                                            <span className={`text-sm font-bold uppercase ${providerSettings.localLLMAutoConnect ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`}>
+                                                {providerSettings.localLLMAutoConnect ? translate('common.enabled') : translate('common.disabled')}
+                                            </span>
+                                        </label>
+                                    </div>
+
+                                    {/* KÖZVETLEN MÓD kapcsoló (fejlesztés): ha be van
+                                        kapcsolva, a böngésző KÖZVETLENÜL hívja a helyi
+                                        LLM szervert (proxy megkerülése). Ehhez a Chrome-ban
+                                        az "Insecure content" -et engedélyezni kell a Preview
+                                        link domain-hez. Lásd a worklog dokumentációt. */}
+                                    <div className="flex items-start justify-between gap-4 p-4 bg-amber-50 dark:bg-amber-900/10 rounded-xl border border-amber-200 dark:border-amber-700/30">
+                                        <div className="flex-1">
+                                            <h3 className="text-sm font-bold text-amber-700 dark:text-amber-400 flex items-center gap-2">
+                                                <AlertCircle className="w-4 h-4" />
+                                                Közvetlen mód (kísérleti)
+                                            </h3>
+                                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md">
+                                                Ha bekapcsolod, a böngésző közvetlenül hívja a helyi modell szervert (a szerveroldali proxy megkerülésével). Ehhez a Chrome böngészőben engedélyezni kell az "Insecure content" -et a Preview link domain-hez (Site Settings → Insecure content → Allow). Részletes útmutató a worklog-ban.
+                                            </p>
+                                        </div>
+                                        <label className="flex items-center gap-3 cursor-pointer">
+                                            <input
+                                                type="checkbox"
+                                                checked={providerSettings.localLLMDirectMode ?? false}
+                                                onChange={(e) => handleChange('localLLMDirectMode', e.target.checked)}
+                                                className="w-5 h-5 accent-amber-500 rounded"
+                                            />
+                                            <span className={`text-sm font-bold uppercase ${providerSettings.localLLMDirectMode ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'}`}>
+                                                {providerSettings.localLLMDirectMode ? translate('common.enabled') : translate('common.disabled')}
+                                            </span>
+                                        </label>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Editor Surface Color */}
+                        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-6">
+                            <div className="flex flex-col gap-4">
+                                <div>
+                                    <h2 className="text-xl font-bold dark:text-white flex items-center gap-2">
+                                        🎨 {translate('settings.section.paper')}
+                                    </h2>
+                                    <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm max-w-2xl">
+                                        Állítsd be a szerkesztő papír/lap színét. Alapértelmezés: Világos módban fehér, sötét módban szürke.
+                                    </p>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-3">
+                                    <button
+                                        onClick={() => handleChange('editorPaperColor', undefined)}
+                                        className={`px-4 py-2 rounded-lg font-bold border-2 transition-all ${!providerSettings.editorPaperColor ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-white' : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600'}`}
+                                    >
+                                        {translate('settings.paper.default')}
+                                    </button>
+                                    <button
+                                        onClick={() => handleChange('editorPaperColor', '#ffffff')}
+                                        className={`px-4 py-2 rounded-lg font-bold border-2 transition-all ${providerSettings.editorPaperColor === '#ffffff' ? 'border-indigo-600 ring-2 ring-indigo-300' : 'border-slate-300 dark:border-slate-600'}`}
+                                        style={{ backgroundColor: '#ffffff', color: '#000' }}
+                                    >
+                                        {translate('settings.paper.white')}
+                                    </button>
+                                    <button
+                                        onClick={() => handleChange('editorPaperColor', '#fffef0')}
+                                        className={`px-4 py-2 rounded-lg font-bold border-2 transition-all ${providerSettings.editorPaperColor === '#fffef0' ? 'border-indigo-600 ring-2 ring-indigo-300' : 'border-slate-300 dark:border-slate-600'}`}
+                                        style={{ backgroundColor: '#fffef0', color: '#000' }}
+                                    >
+                                        {translate('settings.paper.cream')}
+                                    </button>
+                                    <button
+                                        onClick={() => handleChange('editorPaperColor', '#4a4a4a')}
+                                        className={`px-4 py-2 rounded-lg font-bold border-2 transition-all ${providerSettings.editorPaperColor === '#4a4a4a' ? 'border-indigo-600 ring-2 ring-indigo-300' : 'border-slate-300 dark:border-slate-600'}`}
+                                        style={{ backgroundColor: '#4a4a4a', color: '#fff' }}
+                                    >
+                                        Szürke
+                                    </button>
+                                    <button
+                                        onClick={() => handleChange('editorPaperColor', '#2d2d2d')}
+                                        className={`px-4 py-2 rounded-lg font-bold border-2 transition-all ${providerSettings.editorPaperColor === '#2d2d2d' ? 'border-indigo-600 ring-2 ring-indigo-300' : 'border-slate-300 dark:border-slate-600'}`}
+                                        style={{ backgroundColor: '#2d2d2d', color: '#fff' }}
+                                    >
+                                        {translate('settings.paper.darkGray')}
+                                    </button>
+                                    <div className="flex items-center gap-2 ml-2">
+                                        <label className="text-sm font-bold text-slate-600 dark:text-slate-400">Egyéni:</label>
+                                        <input
+                                            type="color"
+                                            value={providerSettings.editorPaperColor || '#ffffff'}
+                                            onChange={(e) => handleChange('editorPaperColor', e.target.value)}
+                                            className="w-10 h-10 rounded-lg border-2 border-slate-300 dark:border-slate-600 cursor-pointer"
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        {/* Chunk Size Control */}
+                        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-6">
+                            <div className="flex flex-col gap-4">
+                                <div>
+                                    <h2 className="text-xl font-bold dark:text-white flex items-center gap-2">
+                                        <Zap className="w-5 h-5 text-orange-500" />
+                                        AI Teljesítmény & Tartalom
+                                    </h2>
+                                </div>
+
+                                {/* 18+ Content Toggle */}
+                                <div className="flex items-center justify-between bg-red-50 dark:bg-red-900/10 p-4 rounded-xl border border-red-200 dark:border-red-900/30">
+                                    <div className="flex items-start gap-3">
+                                        <div className="p-2 bg-red-100 dark:bg-red-900/50 rounded-lg text-red-600 dark:text-red-400 mt-1">
+                                            <AlertTriangle className="w-5 h-5" />
+                                        </div>
+                                        <div>
+                                            <h3 className="font-bold text-red-800 dark:text-red-400">18+ Felnőtt Tartalom / Szűrőmentes Mód</h3>
+                                            <p className="text-xs text-red-700/70 dark:text-red-300/70 mt-1 max-w-lg">
+                                                A funkció bekapcsolásával kikapcsolod a Google biztonsági szűrőit (BLOCK_NONE). Erotikus, horror vagy egyéb felnőtt témájú történetek és képek generálása válik lehetővé.
+                                                <br /><strong>A felelősség a tiéd!</strong>
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <label className="flex items-center gap-3 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={providerSettings.allowMatureContent || false}
+                                            onChange={(e) => handleChange('allowMatureContent', e.target.checked)}
+                                            className="w-6 h-6 accent-red-600 rounded"
+                                        />
+                                        <span className={`text-sm font-bold uppercase ${providerSettings.allowMatureContent ? 'text-red-600' : 'text-slate-400'}`}>
+                                            {providerSettings.allowMatureContent ? 'ENGEDÉLYEZVE' : 'TILTVA'}
+                                        </span>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* UI Theme Selector */}
+                        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-6">
+                            <h2 className="text-xl font-bold dark:text-white mb-6 flex items-center gap-2">
+                                {translate('settings.section.theme')}
+                            </h2>
+                            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-8">
+                                {[
+                                    { id: 'solid', name: translate('theme.solid'), color: 'bg-indigo-600', desc: translate('theme.solid.desc') },
+                                    { id: 'sci-fi', name: translate('theme.scifi'), color: 'bg-cyan-500', desc: translate('theme.scifi.desc') },
+                                    { id: 'romantic', name: translate('theme.romantic'), color: 'bg-pink-400', desc: translate('theme.romantic.desc') },
+                                    { id: 'action', name: translate('theme.action'), color: 'bg-red-600', desc: translate('theme.action.desc') },
+                                    { id: 'gamer', name: translate('theme.gamer'), color: 'bg-purple-600', desc: translate('theme.gamer.desc') },
+                                    { id: '8bit', name: translate('theme.8bit'), color: 'bg-[#7869c4]', desc: translate('theme.8bit.desc') }
+                                ].map(t => (
+                                    <button
+                                        key={t.id}
+                                        onClick={() => handleChange('uiTheme', t.id)}
+                                        className={`group relative flex flex-col p-3 rounded-xl border-2 transition-all ${providerSettings.uiTheme === t.id ? 'border-indigo-500 ring-2 ring-indigo-500/20 bg-indigo-50 dark:bg-indigo-900/10' : 'border-slate-100 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600 bg-white dark:bg-slate-900'}`}
+                                    >
+                                        <div className={`w-full h-12 rounded-lg mb-2 ${t.color} flex items-center justify-center text-white font-black text-xs uppercase shadow-inner ${t.id === '8bit' ? 'font-mono' : ''}`}>
+                                            {t.id === 'gamer' ? <span className="animate-pulse">RGB</span> : t.id === '8bit' ? <span style={{fontFamily: 'Press Start 2P, monospace', fontSize: '8px'}}>8-BIT</span> : t.id.substring(0, 3)}
+                                        </div>
+                                        <div className="text-sm font-bold dark:text-white">{t.name}</div>
+                                        <div className="text-[10px] text-slate-500 leading-tight mt-1">{t.desc}</div>
+                                        {providerSettings.uiTheme === t.id && (
+                                            <div className="absolute top-2 right-2 w-4 h-4 bg-indigo-500 rounded-full flex items-center justify-center">
+                                                <Zap className="w-2 h-2 text-white" />
+                                            </div>
+                                        )}
+                                    </button>
+                                ))}
+                            </div>
+
+                            {/* Egyéni Szín Finomhangoló */}
+                            <div className="border-t border-slate-100 dark:border-slate-700 pt-6">
+                                <h3 className="text-sm font-black text-slate-400 uppercase tracking-widest mb-4">{translate('settings.section.colors')}</h3>
+                                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                                    {[
+                                        { key: 'customAccentColor', label: translate('settings.color.accent'), icon: <Zap className="w-4 h-4" /> },
+                                        { key: 'customUiBg', label: translate('settings.color.uiBg'), icon: <ImagePlus className="w-4 h-4" /> },
+                                        { key: 'customUiText', label: translate('settings.color.uiText'), icon: <FileText className="w-4 h-4" /> },
+                                        { key: 'customUiBorder', label: translate('settings.color.uiBorder'), icon: <RefreshCw className="w-4 h-4" /> },
+                                        { key: 'customWorkspaceBg', label: translate('settings.color.workspaceBg'), icon: <Gamepad2 className="w-4 h-4" /> },
+                                    ].map(item => (
+                                        <div key={item.key} className="flex flex-col gap-2 p-3 bg-slate-50 dark:bg-slate-900/50 rounded-xl border dark:border-slate-700">
+                                            <div className="flex items-center justify-between">
+                                                <label className="text-xs font-bold dark:text-slate-300 flex items-center gap-2">
+                                                    {item.icon} {item.label}
+                                                </label>
+                                                {providerSettings[item.key as keyof ProviderSettings] && (
+                                                    <button 
+                                                        onClick={() => handleChange(item.key as keyof ProviderSettings, undefined)}
+                                                        className="text-[10px] font-black text-red-500 hover:text-red-600 uppercase"
+                                                    >
+                                                        Reset
+                                                    </button>
+                                                )}
+                                            </div>
+                                            <div className="flex items-center gap-2">
+                                                <input
+                                                    type="color"
+                                                    value={String(providerSettings[item.key as keyof ProviderSettings] ?? '#4f46e5')}
+                                                    onChange={(e) => handleChange(item.key as keyof ProviderSettings, e.target.value)}
+                                                    className="w-full h-8 rounded cursor-pointer border-none bg-transparent"
+                                                />
+                                                <input 
+                                                    type="text"
+                                                    value={String(providerSettings[item.key as keyof ProviderSettings] ?? '')}
+                                                    onChange={(e) => handleChange(item.key as keyof ProviderSettings, e.target.value)}
+                                                    placeholder="Auto"
+                                                    className="w-20 p-1 text-[10px] bg-white dark:bg-slate-800 border dark:border-slate-700 rounded text-center font-mono"
+                                                />
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+
+                            {/* Szerkesztő Papír és Betű Szín */}
+                            <div className="border-t border-slate-100 dark:border-slate-700 mt-6 pt-6">
+                                <h3 className="text-sm font-black text-slate-400 uppercase tracking-widest mb-4">Szerkesztő Felület Színei</h3>
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    {[
+                                        { key: 'editorPaperColor', label: translate('settings.color.paperBg'), icon: <BookOpen className="w-4 h-4" /> },
+                                        { key: 'editorFontColor', label: translate('settings.color.fontColor'), icon: <Type className="w-4 h-4" /> },
+                                    ].map(item => (
+                                        <div key={item.key} className="flex flex-col gap-2 p-3 bg-slate-50 dark:bg-slate-900/50 rounded-xl border dark:border-slate-700">
+                                            <div className="flex items-center justify-between">
+                                                <label className="text-xs font-bold dark:text-slate-300 flex items-center gap-2">
+                                                    {item.icon} {item.label}
+                                                </label>
+                                                {providerSettings[item.key as keyof ProviderSettings] && (
+                                                    <button 
+                                                        onClick={() => handleChange(item.key as keyof ProviderSettings, undefined)}
+                                                        className="text-[10px] font-black text-red-500 hover:text-red-600 uppercase"
+                                                    >
+                                                        Reset
+                                                    </button>
+                                                )}
+                                            </div>
+                                            <div className="flex items-center gap-2">
+                                                <input
+                                                    type="color"
+                                                    value={String(providerSettings[item.key as keyof ProviderSettings] ?? (item.key === 'editorFontColor' ? '#000000' : '#ffffff'))}
+                                                    onChange={(e) => handleChange(item.key as keyof ProviderSettings, e.target.value)}
+                                                    className="w-full h-8 rounded cursor-pointer border-none bg-transparent"
+                                                />
+                                                <input 
+                                                    type="text"
+                                                    value={String(providerSettings[item.key as keyof ProviderSettings] ?? '')}
+                                                    onChange={(e) => handleChange(item.key as keyof ProviderSettings, e.target.value)}
+                                                    placeholder={translate('settings.paper.default')}
+                                                    className="w-20 p-1 text-[10px] bg-white dark:bg-slate-800 border dark:border-slate-700 rounded text-center font-mono"
+                                                />
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Language & Locale */}
+                        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-6">
+                            <h2 className="text-xl font-bold dark:text-white mb-6 flex items-center gap-2">
+                                <Bot className="w-6 h-6 text-indigo-500" />
+                                Alapértelmezett AI Modellek (Globális)
+                            </h2>
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                                <div className="space-y-2">
+                                    <label className="block text-xs font-black text-slate-500 uppercase tracking-widest">Szövegírás / Szerkesztés</label>
+                                    <ModelManager
+                                        selectedModelId={providerSettings.textModel || 'gemini-2.0-flash-001'}
+                                        onSelect={(m) => handleChange('textModel', m.id)}
+                                        providerSettings={providerSettings}
+                                        setProviderSettings={setProviderSettings}
+                                        // HIBA JAVÍTÁS (2026-10-03): Explicit taskType —
+                                        // enélkül az "Add" gomb a modell testTask-ja alapján
+                                        // döntötte el, melyik mezőt frissítse, ami miatt a
+                                        // képgenerálásra választott modell a szövegírásba
+                                        // került (ha a modell text típusú volt). Mostantól
+                                        // a taskType='text' azt jelzi: CSAK a textModel mezőt
+                                        // frissítse, függetlenül a modell saját típusától.
+                                        taskType="text"
+                                    />
+                                    <p className="text-[10px] text-slate-400">Az író és a szöveges javító eszközök alapértelmezett modellje.</p>
+                                </div>
+                                <div className="space-y-2">
+                                    <label className="block text-xs font-black text-slate-500 uppercase tracking-widest">Képgenerálás</label>
+                                    <ModelManager
+                                        selectedModelId={providerSettings.imageModel || 'imagen-3.0-generate-002'}
+                                        onSelect={(m) => handleChange('imageModel', m.id)}
+                                        providerSettings={providerSettings}
+                                        setProviderSettings={setProviderSettings}
+                                        taskType="image"
+                                    />
+                                    <p className="text-[10px] text-slate-400">Illusztrációk és borítóképek generálásához.</p>
+                                </div>
+                                <div className="space-y-2">
+                                    <label className="block text-xs font-black text-slate-500 uppercase tracking-widest">Hangszintézis (TTS)</label>
+                                    <ModelManager
+                                        selectedModelId={providerSettings.audioModel || 'tts-1'}
+                                        onSelect={(m) => handleChange('audioModel', m.id)}
+                                        providerSettings={providerSettings}
+                                        setProviderSettings={setProviderSettings}
+                                        taskType="audio"
+                                    />
+                                    <p className="text-[10px] text-slate-400">Hangoskönyv és karakterhangok modellje.</p>
+                                </div>
+                                <div className="space-y-2">
+                                    <label className="block text-xs font-black text-slate-500 uppercase tracking-widest">Videó Generálás</label>
+                                    <ModelManager
+                                        selectedModelId={providerSettings.videoModel || 'veo-3.1-fast-generate-preview'}
+                                        onSelect={(m) => handleChange('videoModel', m.id)}
+                                        providerSettings={providerSettings}
+                                        setProviderSettings={setProviderSettings}
+                                        taskType="video"
+                                    />
+                                    <p className="text-[10px] text-slate-400">Előzetesek és rövid klipek generálásához.</p>
+                                </div>
+                                <div className="space-y-2">
+                                    <label className="block text-xs font-black text-slate-500 uppercase tracking-widest">Kódolás (Játékgenerátor)</label>
+                                    <ModelManager
+                                        selectedModelId={providerSettings.coderModel || 'gemini-2.0-flash-001'}
+                                        onSelect={(m) => handleChange('coderModel', m.id)}
+                                        providerSettings={providerSettings}
+                                        setProviderSettings={setProviderSettings}
+                                        taskType="code"
+                                    />
+                                    <p className="text-[10px] text-slate-400">Játék kódok és komplex struktúrák építéséhez.</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Provider Health Check — cron-review #2 új funkció */}
+                        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-6">
+                            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-5">
+                                <div>
+                                    <h2 className="text-xl font-bold dark:text-white flex items-center gap-2">
+                                        <Zap className="w-5 h-5 text-amber-500" />
+                                        Provider Státusz Ellenőrzés
+                                    </h2>
+                                    <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm max-w-2xl">
+                                        Teszteli az összes konfigurált AI provider elérhetőségét a szerver jelenlegi földrajzi elhelyezkedéséből. Feltárja a geo-blokkolt provider-eket és a hitelesítési/egyenleg problémákat.
+                                    </p>
+                                </div>
+                                <button
+                                    onClick={runProviderHealthCheck}
+                                    disabled={healthChecking}
+                                    className="px-5 py-2.5 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold rounded-xl shadow-lg hover:shadow-xl transition-all hover:scale-105 flex items-center gap-2 whitespace-nowrap"
+                                >
+                                    {healthChecking ? (
+                                        <><RefreshCw className="w-4 h-4 animate-spin" /> Ellenőrzés...</>
+                                    ) : (
+                                        <><Zap className="w-4 h-4" /> Státuszok frissítése</>
+                                    )}
+                                </button>
+                            </div>
+                            {/* Auto-refresh kapcsoló (cron-review #4) — 30 mp-enként frissíti a státuszokat */}
+                            <div className="flex items-center gap-3 mb-4 px-4 py-2 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200 dark:border-slate-700">
+                                <button
+                                    onClick={() => setAutoRefresh(!autoRefresh)}
+                                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${autoRefresh ? 'bg-amber-500' : 'bg-slate-300 dark:bg-slate-600'}`}
+                                    role="switch"
+                                    aria-checked={autoRefresh}
+                                    aria-label="Auto-frissítés kapcsoló"
+                                >
+                                    <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${autoRefresh ? 'translate-x-6' : 'translate-x-1'}`} />
+                                </button>
+                                <div className="flex-1">
+                                    <span className="text-sm font-bold text-slate-700 dark:text-slate-200">Auto-frissítés</span>
+                                    <span className="text-xs text-slate-400 dark:text-slate-500 ml-2">(30 másodpercenként)</span>
+                                </div>
+                                {autoRefresh && (
+                                    <span className="flex items-center gap-1.5 text-xs font-semibold text-amber-600 dark:text-amber-400">
+                                        <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+                                        Aktív
+                                    </span>
+                                )}
+                            </div>
+                            {/* Összesítő státusz sor (cron-review #3): mutatja hány provider elérhető + utolsó ellenőrzés ideje */}
+                            {healthCheckedAt && !healthChecking && (
+                                <div className="flex flex-wrap items-center gap-3 mb-4 px-4 py-2.5 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
+                                    {(() => {
+                                        const okCount = providerHealth.filter(p => p.status === 'ok').length;
+                                        const errCount = providerHealth.filter(p => p.status === 'error').length;
+                                        const noKeyCount = providerHealth.filter(p => p.status === 'no-key').length;
+                                        const date = new Date(healthCheckedAt);
+                                        const timeStr = date.toLocaleString('hu-HU', { hour: '2-digit', minute: '2-digit', second: '2-digit', month: '2-digit', day: '2-digit' });
+                                        return (
+                                            <>
+                                                <span className="flex items-center gap-1.5 font-semibold text-emerald-600 dark:text-emerald-400">
+                                                    <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+                                                    {okCount} elérhető
+                                                </span>
+                                                {errCount > 0 && (
+                                                    <span className="flex items-center gap-1.5 font-semibold text-red-500 dark:text-red-400">
+                                                        <span className="w-2 h-2 rounded-full bg-red-500"></span>
+                                                        {errCount} nem elérhető
+                                                    </span>
+                                                )}
+                                                {noKeyCount > 0 && (
+                                                    <span className="flex items-center gap-1.5 font-semibold text-slate-400">
+                                                        <span className="w-2 h-2 rounded-full bg-slate-400"></span>
+                                                        {noKeyCount} nincs kulcs
+                                                    </span>
+                                                )}
+                                                <span className="ml-auto text-slate-400 dark:text-slate-500 flex items-center gap-1">
+                                                    <AlertCircle className="w-3 h-3" />
+                                                    Utolsó ellenőrzés: {timeStr}
+                                                </span>
+                                            </>
+                                        );
+                                    })()}
+                                </div>
+                            )}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                                {providerHealth.map((p) => {
+                                    const statusConfig: Record<ProviderHealthStatus, { label: string; bg: string; text: string; dot: string; icon: string }> = {
+                                        'unknown': { label: 'Még nem ellenőrizve', bg: 'bg-slate-100 dark:bg-slate-700/50', text: 'text-slate-500 dark:text-slate-400', dot: 'bg-slate-400', icon: '○' },
+                                        'checking': { label: 'Ellenőrzés...', bg: 'bg-amber-50 dark:bg-amber-900/20', text: 'text-amber-600 dark:text-amber-400', dot: 'bg-amber-500 animate-pulse', icon: '◐' },
+                                        'ok': { label: 'Elérhető', bg: 'bg-emerald-50 dark:bg-emerald-900/20', text: 'text-emerald-600 dark:text-emerald-400', dot: 'bg-emerald-500', icon: '✓' },
+                                        'no-key': { label: 'Nincs kulcs', bg: 'bg-slate-100 dark:bg-slate-700/30', text: 'text-slate-400 dark:text-slate-500', dot: 'bg-slate-300', icon: '∅' },
+                                        'error': { label: 'Nem elérhető', bg: 'bg-red-50 dark:bg-red-900/20', text: 'text-red-600 dark:text-red-400', dot: 'bg-red-500', icon: '✗' },
+                                    };
+                                    const cfg = statusConfig[p.status];
+                                    return (
+                                        <div key={p.id} className={`p-3 rounded-xl border border-slate-200 dark:border-slate-700 ${cfg.bg} transition-all hover:scale-[1.02]`}>
+                                            <div className="flex items-center justify-between mb-1.5">
+                                                <span className="text-sm font-bold text-slate-700 dark:text-slate-200 truncate">{p.name}</span>
+                                                <span className={`w-2.5 h-2.5 rounded-full ${cfg.dot} flex-shrink-0`}></span>
+                                            </div>
+                                            <div className={`text-xs font-semibold ${cfg.text} flex items-center gap-1`}>
+                                                <span>{cfg.icon}</span>
+                                                <span>{cfg.label}</span>
+                                            </div>
+                                            {p.detail && (
+                                                <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1 leading-tight" title={p.detail}>
+                                                    {p.detail}
+                                                </p>
+                                            )}
+                                            {p.latencyMs !== undefined && p.status === 'ok' && (
+                                                <p className="text-[10px] text-emerald-500 dark:text-emerald-500/70 mt-0.5 font-mono">{p.latencyMs}ms</p>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                            <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-700 text-xs text-slate-400 dark:text-slate-500 flex items-center gap-2">
+                                <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                                <span>A Google és OpenAI provider-ek bizonyos szerver régiókban geo-blokkoltak lehetnek ("User location is not supported"). Ez nem kódhiba, hanem a provider földrajzi korlátozása.</span>
+                            </div>
+                        </div>
+
+                        {/* Image Provider Health Check — cron-review #4 új funkció */}
+                        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-6">
+                            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-5">
+                                <div>
+                                    <h2 className="text-xl font-bold dark:text-white flex items-center gap-2">
+                                        <ImagePlus className="w-5 h-5 text-fuchsia-500" />
+                                        Képgeneráló Provider Státusz
+                                    </h2>
+                                    <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm max-w-2xl">
+                                        Teszteli a képgenerálási provider-eket (Pollinations image, Google Imagen). A Pollinations image API időszakos kimaradásokat mutat — ez a funkció segít időben észrevenni, ha a képgenerálás nem érhető el.
+                                    </p>
+                                </div>
+                                <button
+                                    onClick={runImageProviderHealthCheck}
+                                    disabled={imageHealthChecking}
+                                    className="px-5 py-2.5 bg-gradient-to-r from-fuchsia-500 to-pink-600 hover:from-fuchsia-600 hover:to-pink-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold rounded-xl shadow-lg hover:shadow-xl transition-all hover:scale-105 flex items-center gap-2 whitespace-nowrap"
+                                >
+                                    {imageHealthChecking ? (
+                                        <><RefreshCw className="w-4 h-4 animate-spin" /> Tesztelés...</>
+                                    ) : (
+                                        <><ImagePlus className="w-4 h-4" /> Kép provider teszt</>
+                                    )}
+                                </button>
+                            </div>
+                            {/* Összesítő a kép provider-ekről */}
+                            {imageHealthCheckedAt && !imageHealthChecking && (
+                                <div className="flex flex-wrap items-center gap-3 mb-4 px-4 py-2.5 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
+                                    {(() => {
+                                        const okCount = imageProviderHealth.filter(p => p.status === 'ok').length;
+                                        const errCount = imageProviderHealth.filter(p => p.status === 'error').length;
+                                        const date = new Date(imageHealthCheckedAt);
+                                        const timeStr = date.toLocaleString('hu-HU', { hour: '2-digit', minute: '2-digit', second: '2-digit', month: '2-digit', day: '2-digit' });
+                                        return (
+                                            <>
+                                                <span className={`flex items-center gap-1.5 font-semibold ${okCount > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500'}`}>
+                                                    <span className={`w-2 h-2 rounded-full ${okCount > 0 ? 'bg-emerald-500' : 'bg-red-500'}`}></span>
+                                                    {okCount}/{imageProviderHealth.length} kép provider elérhető
+                                                </span>
+                                                {errCount > 0 && (
+                                                    <span className="flex items-center gap-1.5 font-semibold text-red-500 dark:text-red-400">
+                                                        <span className="w-2 h-2 rounded-full bg-red-500"></span>
+                                                        {errCount} nem elérhető
+                                                    </span>
+                                                )}
+                                                <span className="ml-auto text-slate-400 dark:text-slate-500 flex items-center gap-1">
+                                                    <AlertCircle className="w-3 h-3" />
+                                                    Utolsó teszt: {timeStr}
+                                                </span>
+                                            </>
+                                        );
+                                    })()}
+                                </div>
+                            )}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                {imageProviderHealth.map((p) => {
+                                    const statusConfig: Record<ProviderHealthStatus, { label: string; bg: string; text: string; dot: string; icon: string }> = {
+                                        'unknown': { label: 'Még nem tesztelve', bg: 'bg-slate-100 dark:bg-slate-700/50', text: 'text-slate-500 dark:text-slate-400', dot: 'bg-slate-400', icon: '○' },
+                                        'checking': { label: 'Tesztelés...', bg: 'bg-fuchsia-50 dark:bg-fuchsia-900/20', text: 'text-fuchsia-600 dark:text-fuchsia-400', dot: 'bg-fuchsia-500 animate-pulse', icon: '◐' },
+                                        'ok': { label: 'Képgenerálás OK', bg: 'bg-emerald-50 dark:bg-emerald-900/20', text: 'text-emerald-600 dark:text-emerald-400', dot: 'bg-emerald-500', icon: '✓' },
+                                        'no-key': { label: 'Nincs kulcs', bg: 'bg-slate-100 dark:bg-slate-700/30', text: 'text-slate-400 dark:text-slate-500', dot: 'bg-slate-300', icon: '∅' },
+                                        'error': { label: 'Nem elérhető', bg: 'bg-red-50 dark:bg-red-900/20', text: 'text-red-600 dark:text-red-400', dot: 'bg-red-500', icon: '✗' },
+                                    };
+                                    const cfg = statusConfig[p.status];
+                                    return (
+                                        <div key={p.id} className={`p-4 rounded-xl border border-slate-200 dark:border-slate-700 ${cfg.bg} transition-all hover:scale-[1.02]`}>
+                                            <div className="flex items-center justify-between mb-2">
+                                                <span className="text-sm font-bold text-slate-700 dark:text-slate-200">{p.name}</span>
+                                                <span className={`w-2.5 h-2.5 rounded-full ${cfg.dot} flex-shrink-0`}></span>
+                                            </div>
+                                            <div className={`text-xs font-semibold ${cfg.text} flex items-center gap-1`}>
+                                                <span>{cfg.icon}</span>
+                                                <span>{cfg.label}</span>
+                                            </div>
+                                            {p.detail && (
+                                                <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1 leading-tight" title={p.detail}>
+                                                    {p.detail}
+                                                </p>
+                                            )}
+                                            {p.latencyMs !== undefined && p.status === 'ok' && (
+                                                <p className="text-[10px] text-emerald-500 dark:text-emerald-500/70 mt-0.5 font-mono">{p.latencyMs}ms</p>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                            <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-700 text-xs text-slate-400 dark:text-slate-500 flex items-center gap-2">
+                                <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                                <span>A Pollinations image API időszakos kimaradásokat mutat (402/503). Ha nem elérhető, a képgenerálás a 3-szintű fallback (proxy → canvas → placeholder) miatt sem omlik össze.</span>
+                            </div>
+                        </div>
+
+                        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-6">
+                            <h2 className="text-xl font-bold dark:text-white mb-4 flex items-center gap-2">
+                                {translate('settings.section.language')}
+                            </h2>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                <div>
+                                    <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2 uppercase tracking-wider text-[10px]">{translate('settings.language.ui')}</label>
+                                    <p className="text-xs text-slate-500 mb-3 text-justify">{translate('settings.language.ui.desc')}</p>
+                                    <select 
+                                        value={providerSettings.uiLanguage || 'hu'} 
+                                        onChange={(e) => handleChange('uiLanguage', e.target.value)}
+                                        className="w-full p-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-white font-medium focus:ring-2 focus:ring-indigo-500 outline-none"
+                                    >
+                                        {getAvailableLanguages().map(lang => (
+                                            <option key={lang.code} value={lang.code}>
+                                                {lang.flag} {lang.nativeName}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2 uppercase tracking-wider text-[10px]">{translate('settings.language.content')}</label>
+                                    <p className="text-xs text-slate-500 mb-3 text-justify">{translate('settings.language.content.desc')}</p>
+                                    <select 
+                                        value={providerSettings.contentLanguage || 'hu'} 
+                                        onChange={(e) => handleChange('contentLanguage', e.target.value)}
+                                        className="w-full p-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-white font-medium focus:ring-2 focus:ring-indigo-500 outline-none"
+                                    >
+                                        <option value="hu">Magyar</option>
+                                        <option value="en">English</option>
+                                        <option value="de">Deutsch</option>
+                                        <option value="fr">Français</option>
+                                        <option value="es">Español</option>
+                                        <option value="it">Italiano</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+
+
+
+
+
+                    </div>
+                )}
+
+                {activeTab === 'system' && (
+                    <>
+                        <div className="space-y-8 animate-fade-in">
+                        {/* Auto Backup Section */}
+                        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-6">
+                            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                                <div>
+                                    <h2 className="text-xl font-bold dark:text-white flex items-center gap-2">
+                                        <Download className="w-5 h-5 text-blue-500" />
+                                        Automatikus Biztonsági Mentés
+                                    </h2>
+                                    <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm max-w-2xl">
+                                        Ha bekapcsolod, a rendszer a megadott időközönként automatikusan letölt egy .story kiterjesztésű fájlt a gépedre (Letöltések mappa). Ez garantálja, hogy áramszünet esetén is megmarad a munkád fizikai másolata. (A böngésző belső memóriájába történő mentés ezen felül is folyamatosan, 2 másodpercenként fut).
+                                    </p>
+                                </div>
+                                <div className="flex flex-col items-end gap-3">
+                                    <div className="flex items-center gap-3 bg-slate-100 dark:bg-slate-900 p-2 rounded-lg border dark:border-slate-700">
+                                        <span className={`text-sm font-bold uppercase ${providerSettings.autoBackupEnabled ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400'}`}>
+                                            {providerSettings.autoBackupEnabled ? 'BEKAPCSOLVA' : 'KIKAPCSOLVA'}
+                                        </span>
+                                        <button
+                                            onClick={() => handleChange('autoBackupEnabled', !providerSettings.autoBackupEnabled)}
+                                            className={`relative w-14 h-7 rounded-full transition-colors duration-300 focus:outline-none ${providerSettings.autoBackupEnabled ? 'bg-blue-500' : 'bg-slate-400'}`}
+                                        >
+                                            <div className={`absolute top-1 w-5 h-5 bg-white rounded-full shadow-md transform transition-transform duration-300 ${providerSettings.autoBackupEnabled ? 'left-8' : 'left-1'}`} />
+                                        </button>
+                                    </div>
+                                    {providerSettings.autoBackupEnabled && (
+                                        <div className="flex items-center gap-4 text-sm text-slate-600 dark:text-slate-300">
+                                            <span>Mentési időköz (perc):</span>
+                                            <CounterInput 
+                                                value={providerSettings.autoBackupInterval || 5}
+                                                onChange={(v) => handleChange('autoBackupInterval', v)}
+                                                min={1} max={60}
+                                                className="w-32"
+                                            />
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Full Project Export Section */}
+                        <div className="bg-indigo-50 dark:bg-indigo-900/10 rounded-2xl shadow-xl border border-indigo-200 dark:border-indigo-900/30 p-6">
+                            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                                <div>
+                                    <h2 className="text-xl font-bold text-indigo-800 dark:text-indigo-400 flex items-center gap-2">
+                                        <Download className="w-5 h-5" />
+                                        {translate('settings.export.sourceZip')}
+                                    </h2>
+                                    <p className="text-indigo-700/70 dark:text-indigo-300/70 mt-1 text-sm max-w-2xl">
+                                        {translate('settings.export.sourceZip.desc')}
+                                    </p>
+                                </div>
+                                <button
+                                    onClick={() => window.open('/api/export-zip', '_blank')}
+                                    className="px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-xl shadow-lg shadow-indigo-600/20 transition-all uppercase tracking-wider text-sm flex items-center gap-2"
+                                >
+                                    <Download className="w-5 h-5" /> {translate('common.download')}
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* ─── TELJES BIZTONSÁGI MENTÉS (API kulcsokkal!) ────────────
+                             Ez a gomb a korábban rejtett watchdog backup logikát
+                             emeli ki a Settings UI-ba. Tartalmazza:
+                              - Projekt tartalom (current_project)
+                              - API kulcsok (saját felelősségre!)
+                              - Beállítások, témák, modellek
+                              - Backup-ok és pending AI munkák
+
+                             A fájl visszaállítható a lenti gombbal. */}
+                        <div className="bg-amber-50 dark:bg-amber-900/10 rounded-2xl shadow-xl border-2 border-amber-300 dark:border-amber-700/50 p-6">
+                            <div className="flex flex-col gap-4">
+                                <div>
+                                    <h2 className="text-xl font-bold text-amber-800 dark:text-amber-400 flex items-center gap-2">
+                                        <span className="text-2xl">💾</span>
+                                        {translate('settings.export.fullBackup')}
+                                    </h2>
+                                    <p className="text-amber-700/80 dark:text-amber-300/70 mt-1 text-sm max-w-2xl">
+                                        {translate('settings.export.fullBackup.desc')}
+                                    </p>
+                                    <div className="mt-2 p-3 bg-amber-100 dark:bg-amber-900/20 rounded-lg border border-amber-300 dark:border-amber-700/50">
+                                        <p className="text-xs text-amber-800 dark:text-amber-300 font-bold">
+                                            ⚠️ {translate('settings.export.fullBackup.warning')}
+                                        </p>
+                                    </div>
+                                </div>
+                                <div className="flex flex-wrap gap-3">
+                                    <button
+                                        onClick={async () => {
+                                            try {
+                                                const { downloadFullBackup } = await import('../services/backupService');
+                                                await downloadFullBackup();
+                                                logger.info('Teljes biztonsági mentés letöltve.', 'Settings');
+                                            } catch (e: any) {
+                                                logger.error(`Biztonsági mentés hiba: ${e.message}`, 'Settings');
+                                            }
+                                        }}
+                                        className="px-6 py-3 bg-amber-600 hover:bg-amber-700 text-white font-black rounded-xl shadow-lg shadow-amber-600/20 transition-all uppercase tracking-wider text-sm flex items-center gap-2"
+                                    >
+                                        <Download className="w-5 h-5" /> {translate('settings.export.downloadBackup')}
+                                    </button>
+                                    <button
+                                        onClick={() => {
+                                            const input = document.createElement('input');
+                                            input.type = 'file';
+                                            input.accept = '.json';
+                                            input.onchange = async (e) => {
+                                                const file = (e.target as HTMLInputElement).files?.[0];
+                                                if (!file) return;
+                                                if (!window.confirm('Biztosan visszaállítod a biztonsági mentést? Ez FELÜLÍRJA az összes jelenlegi adatot (projekt, API kulcsok, beállítások)!')) return;
+                                                try {
+                                                    const { restoreFullBackup } = await import('../services/backupService');
+                                                    await restoreFullBackup(file);
+                                                } catch (e: any) {
+                                                    alert('Visszaállítás sikertelen: ' + e.message);
+                                                }
+                                            };
+                                            input.click();
+                                        }}
+                                        className="px-6 py-3 bg-slate-600 hover:bg-slate-700 text-white font-black rounded-xl shadow-lg shadow-slate-600/20 transition-all uppercase tracking-wider text-sm flex items-center gap-2"
+                                    >
+                                        <RefreshCw className="w-5 h-5" /> {translate('settings.export.restoreBackup')}
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Text Export Section */}
+                        <div className="bg-emerald-50 dark:bg-emerald-900/10 rounded-2xl shadow-xl border border-emerald-200 dark:border-emerald-900/30 p-6">
+                            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                                <div>
+                                    <h2 className="text-xl font-bold text-emerald-800 dark:text-emerald-400 flex items-center gap-2">
+                                        <FileText className="w-5 h-5" />
+                                        Forráskód Export (TXT)
+                                    </h2>
+                                    <p className="text-emerald-700/70 dark:text-emerald-300/70 mt-1 text-sm max-w-2xl">
+                                        Az alkalmazás ÖSSZES forrásfájljának exportálása egyetlen olvasható TXT fájlba.
+                                        Tartalmazza a fájlok listáját, a teljes forráskódot, a függőségeket,
+                                        a Next.js wrapper fájlokat és az újraépítési instrukciókat.
+                                        <strong>Minden fájl szerepel, kivétel nélkül.</strong>
+                                    </p>
+                                </div>
+                                <button
+                                    onClick={() => { logger.info("Szöveges export indítása (szerveroldali)...", "Settings"); window.open('/api/export-txt?XTransformPort=3001', '_blank'); }}
+                                    className="px-6 py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl shadow-lg shadow-emerald-600/20 transition-all uppercase tracking-wider text-sm flex items-center gap-2"
+                                >
+                                    <FileText className="w-5 h-5" /> Export TXT-be
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* Debug Control Section */}
+                        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-6">
+                            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                                <div>
+                                    <h2 className="text-xl font-bold dark:text-white flex items-center gap-2">
+                                        <AlertTriangle className="w-5 h-5 text-yellow-500" />
+                                        Fejlesztői Debug Mód
+                                    </h2>
+                                    <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm max-w-2xl">
+                                        Ha bekapcsolod, a hosszú folyamatok (pl. hangoskönyv generálás) lépésenként állnak meg, és a rendszer jóváhagyást kér minden művelet előtt.
+                                        Hibakereséshez ajánlott. <span className="text-indigo-500 font-bold">Bármikor kikapcsolható.</span>
+                                    </p>
+                                </div>
+                                <div className="flex items-center gap-3 bg-slate-100 dark:bg-slate-900 p-2 rounded-lg border dark:border-slate-700">
+                                    <span className={`text-sm font-bold uppercase ${debugMode ? 'text-green-600 dark:text-green-400' : 'text-slate-400'}`}>
+                                        {debugMode ? 'AKTÍV' : 'INAKTÍV'}
+                                    </span>
+                                    <button
+                                        onClick={() => { logger.system(`Debug Mód váltás: ${!debugMode}`, "Settings"); setDebugMode(!debugMode); }}
+                                        className={`relative w-14 h-7 rounded-full transition-colors duration-300 focus:outline-none ${debugMode ? 'bg-green-500' : 'bg-slate-400'}`}
+                                    >
+                                        <div className={`absolute top-1 w-5 h-5 bg-white rounded-full shadow-md transform transition-transform duration-300 ${debugMode ? 'left-8' : 'left-1'}`} />
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Factory Reset Section */}
+                        <div className="bg-red-50 dark:bg-red-900/10 rounded-2xl shadow-xl border border-red-200 dark:border-red-900/30 p-6">
+                            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                                <div>
+                                    <h2 className="text-xl font-bold text-red-800 dark:text-red-400 flex items-center gap-2">
+                                        <Trash2 className="w-5 h-5" />
+                                        {translate('settings.danger.reset')}
+                                    </h2>
+                                    <p className="text-red-700/70 dark:text-red-300/70 mt-1 text-sm max-w-2xl">
+                                        Ez a művelet törli az összes beállítást, API kulcsot, mentett modellt és projektet a böngésző memóriájából. A művelet nem vonható vissza!
+                                    </p>
+                                </div>
+                                <button
+                                    onClick={handleFactoryReset}
+                                    className="px-6 py-3 bg-red-600 hover:bg-red-700 text-white font-black rounded-xl shadow-lg shadow-red-600/20 transition-all uppercase tracking-wider text-sm"
+                                >
+                                    Minden Adat Törlése
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* Logs Section */}
+                        <div className="bg-zinc-950 rounded-2xl shadow-2xl border border-zinc-800 overflow-hidden flex flex-col h-[600px]">
+                            <div className="bg-zinc-900 p-4 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-4">
+                                <div className="flex items-center gap-3">
+                                    <FileText className="w-5 h-5 text-zinc-400" />
+                                    <h3 className="text-white font-bold">Rendszernapló (Logs)</h3>
+                                    <span className="text-xs bg-zinc-800 text-zinc-400 px-2 py-0.5 rounded-full">{logs.length} bejegyzés</span>
+                                </div>
+
+                                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+                                    {(['all', 'info', 'warn', 'error', 'system', 'debug'] as const).map(f => (
+                                        <button
+                                            key={f}
+                                            onClick={() => setFilter(f)}
+                                            className={`px-3 py-1 text-xs font-bold uppercase rounded transition-colors ${filter === f ? 'bg-indigo-600 text-white' : 'bg-zinc-800 text-zinc-500 hover:text-zinc-300'}`}
+                                        >
+                                            {f}
+                                        </button>
+                                    ))}
+                                </div>
+
+                                <div className="flex items-center gap-2">
+                                    <button onClick={() => logger.downloadLogs()} className="flex items-center gap-2 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-bold rounded transition-colors border border-zinc-700">
+                                        <Download className="w-4 h-4" /> {translate('common.save')}
+                                    </button>
+                                    <button onClick={() => { if (confirm('Törlöd a naplót?')) logger.clear() }} className="flex items-center gap-2 px-3 py-1.5 bg-red-900/20 hover:bg-red-900/40 text-red-400 hover:text-red-300 text-xs font-bold rounded transition-colors border border-red-900/30">
+                                        <Trash2 className="w-4 h-4" /> {translate('common.delete')}
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div className="flex-1 overflow-y-auto p-4 space-y-2 font-mono text-xs custom-scrollbar bg-black">
+                                {filteredLogs.length === 0 && (
+                                    <div className="h-full flex flex-col items-center justify-center text-zinc-700">
+                                        <AlertCircle className="w-12 h-12 mb-2 opacity-20" />
+                                        <p>Nincs megjeleníthető bejegyzés.</p>
+                                    </div>
+                                )}
+                                {filteredLogs.map((log) => (
+                                    <div key={log.id} className={`flex items-start gap-3 p-2 rounded border ${getColor(log.level)}`}>
+                                        <span className="text-zinc-600 flex-shrink-0 w-20 pt-0.5">
+                                            {new Date(log.timestamp).toLocaleTimeString()}
+                                        </span>
+                                        <span className="flex-shrink-0 pt-0.5 opacity-80">
+                                            {getIcon(log.level)}
+                                        </span>
+                                        <span className="flex-shrink-0 font-bold uppercase w-24 pt-0.5 opacity-70 truncate" title={log.source}>
+                                            {log.source || 'SYSTEM'}
+                                        </span>
+                                        <span className="break-all whitespace-pre-wrap flex-1 text-zinc-300 leading-relaxed">
+                                            {log.message}
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+                    <div className="p-6 space-y-8">
+                        {/* Eltávolítva a duplikált factory reset */}
+                    </div>
+                    </>
+                )}
+            </div>
+        </div>
+    );
+};
+
+export default SettingsModule;
