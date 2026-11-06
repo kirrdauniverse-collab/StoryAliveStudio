@@ -68,3 +68,19 @@ oldalanként ~0.3 px drift → a 10+. oldalon 3–7 px → félbevágott betűk.
 ## Szerver-megjegyzés (S1)
 - `server.ts`: dev mód CSAK `SA_DEV=1` esetén; alap = production dist/.
   Indítás: `start-servers.py` (NODE_ENV=production PORT=3001 bun server.ts).
+
+## B5 — Zoom-rutin belív (2026-11-06)
+- **BookBinderPreview.tsx** — `NativePage` natív módja mostantól a szerkesztő
+  zoom-rutinjával renderel: teljes (1:1) oldalméretű ÉLŐ DOM-oldal a
+  szerkesztői `.editor-content` osztályokkal, majd `transform: scale()`
+  zsugorítás (`transform-origin: top left`). SVG `<foreignObject>` és a
+  párhuzamos `.np-wrap` CSS törölve. A kivágás az oldal határánál történik
+  (mint a szerkesztő oldalnézete), nem a margóvonalnál → a ±2px TOL sáv
+  már nem vág betűt. Header/footer a tartalom margó-céljaihoz igazodik
+  (nem-mirror módban gutter-rel).
+- **captureService.ts** — `buildPageNode` (Fotó mód + PDF export): oldalküszöb-
+  vágás (top:0 / height:pageH, offset mTop nélkül); `mirrorTargets` gutter-fix.
+- **Eredmény:** belív = szerkesztő WYSIWYG (kivétel: margó-/vágóvonalak és
+  AI-utasítás színezés, ami csak a szerkesztőben él). Verifikálva: 41 oldalas
+  projekten 0 margó-átlépés, képernyő-pozíció == tördelt pozíció, tiszta
+  margósávok natív ÉS fotó módban.

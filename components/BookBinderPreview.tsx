@@ -347,7 +347,28 @@ const paperColor = config.paperColor || '#ffffff';
     );
 };
 
-// Helper component to render a single page slice from the layout
+// ─────────────────────────────────────────────────────────────────────────────
+// Task B5 (2026-11-06): ZOOM-RUTIN BELÍV — a felhasználó javaslata alapján.
+// A natív (renderelt) belív-oldal MOSTANTÓL a szerkesztő zoom-rutinjával
+// készül: a tartalom ÉLŐ DOM-ban, a szerkesztővel AZONOS osztályokkal
+// (.editor-content …) renderelődik a TELJES (1:1) oldalméretben, majd a kész
+// oldalt CSS transform: scale() zsugorítja a képernyő méretére — pont úgy,
+// ahogy a szerkesztő zoom-ja (scale = zoom/100) működik.
+//
+// Miért ez a jó megoldás (WYSIWYG garancia):
+//   • Nincs SVG <foreignObject> → nincs MÁSODIK tördelési kontextus, amely a
+//     rejtett mérődobozban mért sormagasságoktól néhány tized px-et eltérhetett
+//     volna — ez vágta félbe a betűket az alsó margónál.
+//   • Nincs párhuzamos CSS (.np-wrap) → a globális index.css .editor-content
+//     szabályai érvényesülnek, pontosan mint a szerkesztőben.
+//   • A transform NEM számolja újra a layout-ot: arányosan zsugorítja a már
+//     kirajzolt oldalt — a zoom sosem vág bele a szövegbe.
+//   • A kivágás az OLDAL határánál van (mint a szerkesztő oldalnézete), nem a
+//     margóvonalnál → a tördelőmotor ±2px-es tűrése (TOL) itt is pontosan
+//     úgy látszik, mint a szerkesztőben.
+// Az AI-utasítás színezése továbbra is TILOS a belívben: a tartalom a
+// cleanContentForExport() után kerül ide (jelölő span-ek nélkül).
+// ─────────────────────────────────────────────────────────────────────────────
 const NativePage: React.FC<{
     pageIndex: number, 
     maxPages: number, 
@@ -359,9 +380,24 @@ const NativePage: React.FC<{
     style: any,
     onZoom?: (pageIndex: number) => void
 }> = ({ pageIndex, maxPages, layoutDims, sanitizedHtml, paginatedImages, config, project, style, onZoom }) => {
+    // ── ZOOM-RUTIN skála: a megjelenítési doboz szélességéből számoljuk,
+    //    pontosan mint a szerkesztőben a zoom (scale → transform). ──
+    const boxRef = useRef<HTMLDivElement>(null);
+    const [zoomScale, setZoomScale] = useState(0);
+    const W = layoutDims?.pageWidthPx || 0;
+    useEffect(() => {
+        const el = boxRef.current;
+        if (!el || W <= 0) return;
+        const update = () => { const w = el.clientWidth; if (w > 0) setZoomScale(w / W); };
+        update();
+        const ro = new ResizeObserver(update);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, [W]);
+
     if (pageIndex >= maxPages || !layoutDims) {
         return (
-            <div className="relative h-full max-h-[85vh] transition-transform duration-500 ease-out" style={{ ...style, aspectRatio: `${SIZES[config.size as keyof typeof SIZES]?.w || 1}/${SIZES[config.size as keyof typeof SIZES]?.h || 1.4}` }} />
+            <div ref={boxRef} className="relative h-full max-h-[85vh] transition-transform duration-500 ease-out" style={{ ...style, aspectRatio: `${SIZES[config.size as keyof typeof SIZES]?.w || 1}/${SIZES[config.size as keyof typeof SIZES]?.h || 1.4}` }} />
         );
     }
 
@@ -370,8 +406,12 @@ const NativePage: React.FC<{
     const absNum = (config.startPageNumber || 1) + pageIndex;
     const isEven = absNum % 2 === 0;
 
-    // Per-page left/right target positions (matches applyMirrorMargins logic)
-    const targetL = mirrorMargins ? (isEven ? mRight : (mLeft + gutter)) : mLeft;
+    // Tartalomhoz igazított margó-célok (Task B5) — a tördelőmotor
+    // applyBlockMirrorMargin() logikája szerint: nem-mirror módban a gutter a
+    // bal oldalon ül (paddingLeft = mLeft + gutter), mirror módban páros oldalon
+    // mRight, páratlan oldalon mLeft + gutter. KORÁBBAN a nem-mirror ág
+    // elhagyta a gutter-t → a header/footer a tartalomhoz képest balra csúszott.
+    const targetL = mirrorMargins ? (isEven ? mRight : (mLeft + gutter)) : (mLeft + gutter);
     const targetR = mirrorMargins ? (isEven ? (mLeft + gutter) : mRight) : mRight;
 
     const paperCol = config.paperColor || '#ffffff';
@@ -391,34 +431,16 @@ const NativePage: React.FC<{
     pageNumDisplay = pageNumDisplay.replace('[CÍM]', project.title || '').replace('[OLDALSZÁM]', formatPageNumber(absNum, config.pageNumberStyle));
     const headerDisplay = (config.headerText || '').replace('[CÍM]', project.title || '').replace('[OLDALSZÁM]', formatPageNumber(absNum, config.pageNumberStyle));
 
-    // Offset into the full laid-out content to show the current page
+    // Offset a teljes, eltördelt tartalomhoz: a kért oldal CÍME kerül a vágómező
+    // tetejére (a wrapper saját padding-top-ja adja a felső margót) — pontosan
+    // úgy, ahogy a szerkesztőben az oldalak a folyamatos tartalomra simulnak.
     const contentTopOffset = pageIndex * cycleHeight;
-
-    const commonFontFamily = config.fontFamily || 'Times New Roman';
-    const commonFontSize = config.fontSize || 12;
-    const commonLineHeight = config.lineSpacing || 1.5;
-
-    const commonStyles = `
-        .np-wrap h1 { font-size: 2em !important; font-weight: bold; margin: 0 0 0.5em 0; padding-bottom: 0.2em; }
-        .np-wrap h2 { font-size: 1.5em !important; font-weight: bold; margin: 0 0 0.5em 0; padding-bottom: 0.1em; }
-        .np-wrap h3 { font-size: 1.17em !important; font-weight: bold; margin: 0 0 0.5em 0; }
-        .np-wrap p { margin: 0; padding: 0; min-height: 1.2em; text-indent: 1.5em; }
-        .np-wrap p:first-of-type, .np-wrap p[data-layout-split="true"] { text-indent: 0; }
-        .np-wrap { text-align: justify; box-sizing: border-box; }
-        .np-wrap img { max-width: 100%; height: auto; display: block; margin: 1em auto; break-inside: avoid; }
-        .np-wrap blockquote { font-style: italic; margin: 1em 2em; break-inside: avoid; }
-        .np-wrap ul, .np-wrap ol { margin: 0.5em 0 0.5em 2em; break-inside: avoid; }
-        .np-wrap li { margin-bottom: 0.2em; }
-        .np-wrap .author { font-style: italic; color: #4b5563; font-size: 0.9em; margin-top: 0.5em; margin-bottom: 0.5em; }
-        .np-wrap .note { font-size: 0.85em; color: #6b7280; background-color: #f3f4f6; padding: 0.5em; border-left: 3px solid #d1d5db; margin-top: 0.5em; margin-bottom: 0.5em; }
-    `;
 
     const pageImg = paginatedImages?.[pageIndex];
 
     return (
-        <div className="relative h-full max-h-[85vh] transition-transform duration-500 ease-out flex items-center justify-center overflow-hidden"
+        <div ref={boxRef} className="relative h-full max-h-[85vh] transition-transform duration-500 ease-out flex items-center justify-center overflow-hidden"
              style={{ ...style, aspectRatio: `${pageWidthPx}/${pageHeightPx}` }}>
-            <style>{commonStyles}</style>
 
             {onZoom && pageImg ? (
                 <button
@@ -430,85 +452,73 @@ const NativePage: React.FC<{
                 </button>
             ) : null}
 
-            {/* SVG viewbox for pixel-perfect scaling to any display size */}
-            <svg viewBox={`0 0 ${pageWidthPx} ${pageHeightPx}`} style={{ width: '100%', height: '100%' }}>
-                {pageImg ? (
-                    /* Pixel‑perfect image screenshot */
+            {pageImg ? (
+                /* Fotó mód: rögzített PNG — SVG viewBox arányos skálázás (változatlan) */
+                <svg viewBox={`0 0 ${pageWidthPx} ${pageHeightPx}`} style={{ width: '100%', height: '100%' }}>
                     <image href={pageImg} width={pageWidthPx} height={pageHeightPx} />
-                ) : (
-                <foreignObject width={pageWidthPx} height={pageHeightPx}>
-                    {/* Page background */}
-                    <div style={{ width: `${pageWidthPx}px`, height: `${pageHeightPx}px`, backgroundColor: paperCol, color: baseTextColor, position: 'relative', boxSizing: 'border-box', overflow: 'hidden' }}>
+                </svg>
+            ) : zoomScale > 0 ? (
+                /* ── NATÍV MÓD — ZOOM-RUTIN (Task B5) ─────────────────────────────
+                   A teljes (1:1) oldalméretű ÉLŐ DOM-oldal, a szerkesztővel azonos
+                   osztályokkal (a sanitizedHtml-ben lévő wrapper .editor-content),
+                   majd transform: scale() zsugorítja a megjelenítési méretre —
+                   pont, ahogy a szerkesztő zoom-ja. A transform NEM tördeli újra
+                   a szöveget, ezért betűt sosem vághat le. A kivágás az OLDAL
+                   határánál van (mint a szerkesztő oldalnézete), nem a margóvonalnál. */
+                <div style={{
+                    position: 'absolute', top: 0, left: 0,
+                    width: `${pageWidthPx}px`, height: `${pageHeightPx}px`,
+                    backgroundColor: paperCol, color: baseTextColor,
+                    overflow: 'hidden',
+                    transform: `scale(${zoomScale})`, transformOrigin: 'top left',
+                }}>
+                    {/* A TELJES, eltördelt tartalom: a kért oldal címét illesztjük a
+                        vágómező tetejére; a wrapper saját padding-top-ja adja a felső
+                        margót — pontosan mint a szerkesztő folyamatos tartalma */}
+                    <div
+                        style={{ position: 'absolute', top: `-${contentTopOffset}px`, left: 0, width: `${pageWidthPx}px` }}
+                        dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
+                    />
 
-                        {/* ── CONTENT CLIP ZONE ──────────────────────────────────────
-                            IMPORTANT: Use the SAME padding as the editor's contentEl during layout.
-                            The children already have marginLeft/Right applied to handle the shifts.
-                        */}
-                        <div style={{
-                            position: 'absolute',
-                            top: `${mTop}px`,
-                            left: 0,
-                            width: `${pageWidthPx}px`,
-                            bottom: `${mBottom}px`,
-                            overflow: 'hidden',
-                        }}>
-                            {/* Full laid-out content, offset upward to show current page */}
-                            <div
-                                className="np-wrap"
-                                style={{
-                                    position: 'absolute',
-                                    top: `-${contentTopOffset + mTop}px`,
-                                    left: 0,
-                                    width: `${pageWidthPx}px`,
-                                    fontFamily: config.fontFamily || 'Times New Roman',
-                                    fontSize: (config.fontSize || 12) + 'pt',
-                                    lineHeight: config.lineSpacing || 1.5,
-                                }}
-                                dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
-                            />
-                        </div>
-
-                        {/* Header overlay */}
-                        <div style={{ 
-                            position: 'absolute', top: 0, 
-                            left: `${targetL}px`, 
-                            width: `${pageWidthPx - targetL - targetR}px`, 
-                            height: `${mTop}px`, 
-                            display: 'flex', alignItems: 'center', 
-                            justifyContent: (() => {
-                                const align = config.headerAlignment || 'outer';
-                                if (align === 'center') return 'center';
-                                if (align === 'left') return 'flex-start';
-                                if (align === 'right') return 'flex-end';
-                                if (align === 'inner') return config.mirrorMargins ? (isEven ? 'flex-end' : 'flex-start') : 'flex-end';
-                                return config.mirrorMargins ? (isEven ? 'flex-start' : 'flex-end') : 'flex-start';
-                            })(), 
-                            fontSize: `${config.headerStyle?.fontSize || 8}pt`, 
-                            color: config.headerStyle?.color || '#999', 
-                            fontFamily: config.headerStyle?.fontFamily || 'serif', 
-                            backgroundColor: paperCol, zIndex: 10, boxSizing: 'border-box' 
-                        }}>
-                            {headerDisplay}
-                        </div>
-
-                        {/* Footer overlay */}
-                        <div style={{ 
-                            position: 'absolute', bottom: 0, 
-                            left: `${targetL}px`, 
-                            width: `${pageWidthPx - targetL - targetR}px`, 
-                            height: `${mBottom}px`, 
-                            display: 'flex', alignItems: 'center', justifyContent: 'center', 
-                            fontSize: `${config.footerStyle?.fontSize || 8}pt`, 
-                            color: config.footerStyle?.color || '#999', 
-                            fontFamily: config.footerStyle?.fontFamily || 'serif', 
-                            backgroundColor: paperCol, zIndex: 10 
-                        }}>
-                            {pageNumDisplay}
-                        </div>
+                    {/* Header overlay (margin sáv, a tartalom margó-céljaihoz igazítva) */}
+                    <div style={{ 
+                        position: 'absolute', top: 0, 
+                        left: `${targetL}px`, 
+                        width: `${pageWidthPx - targetL - targetR}px`, 
+                        height: `${mTop}px`, 
+                        display: 'flex', alignItems: 'center', 
+                        justifyContent: (() => {
+                            const align = config.headerAlignment || 'outer';
+                            if (align === 'center') return 'center';
+                            if (align === 'left') return 'flex-start';
+                            if (align === 'right') return 'flex-end';
+                            if (align === 'inner') return config.mirrorMargins ? (isEven ? 'flex-end' : 'flex-start') : 'flex-end';
+                            return config.mirrorMargins ? (isEven ? 'flex-start' : 'flex-end') : 'flex-start';
+                        })(), 
+                        fontSize: `${config.headerStyle?.fontSize || 8}pt`, 
+                        color: config.headerStyle?.color || '#999', 
+                        fontFamily: config.headerStyle?.fontFamily || 'serif', 
+                        backgroundColor: paperCol, zIndex: 10, boxSizing: 'border-box' 
+                    }}>
+                        {headerDisplay}
                     </div>
-                </foreignObject>
-                )}
-            </svg>
+
+                    {/* Footer overlay (margin sáv) */}
+                    <div style={{ 
+                        position: 'absolute', bottom: 0, 
+                        left: `${targetL}px`, 
+                        width: `${pageWidthPx - targetL - targetR}px`, 
+                        height: `${mBottom}px`, 
+                        display: 'flex', alignItems: 'center', justifyContent: 'center', 
+                        fontSize: `${config.footerStyle?.fontSize || 8}pt`, 
+                        color: config.footerStyle?.color || '#999', 
+                        fontFamily: config.footerStyle?.fontFamily || 'serif', 
+                        backgroundColor: paperCol, zIndex: 10 
+                    }}>
+                        {pageNumDisplay}
+                    </div>
+                </div>
+            ) : null}
         </div>
     );
 };

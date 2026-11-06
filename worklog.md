@@ -185,3 +185,45 @@ margó 3mm kifutóval, tükörmargó 8mm, 1.15 sorköz, 259 blokk, 41 oldal):**
   MINDENHOL 0 tintapixel (a fejléc/lábjegyzés a margó közepén, ahol
   tervezetten van).
 - Gépelés + undo (both beginContentSwap útvonalak): működik, 0 konzolhiba.
+
+## Task ID: B5 — ZOOM-RUTIN BELÍV: a belív a szerkesztő zoom-logikájával renderel (2026-11-06)
+
+**Felhasználói jelzés:** „A szerkesztő valóban [jó], de a belív továbbra is
+levágja. Nem lehetne a zoom rutinjával elkészíteni a belívet? az elvileg
+tökéletesen zsugorítja belív méretűre a szöveget."
+
+**Gyökérok:** a natív (renderelt) belív-oldal a tördelt HTML-t egy SVG
+`<foreignObject>`-ben jelenítette meg egy `.np-wrap` párhuzamos CSS-sel, és a
+kivágási ablak a MARGÓVONALNÁL vágott (top:mTop / bottom:mBottom). Két
+szerkezeti hiba ebből:
+1. A foreignObject MÁSODIK tördelési kontextus — a rejtett mérődobozban
+   mért sormagasságoktól néhány tized px-et elcsúszhat a szöveg, és
+2. a tördelőmotor ±2px (TOL) tűrése pontosan a margóvonal alatti sávban
+   lakik — a margónál vágó ablak ezért levágta az utolsó sor betűit.
+
+**Javítás — a felhasználó javaslatával, a zoom-rutinnal (WYSIWYG garancia):**
+| Fájl | Változás |
+|---|---|
+| `BookBinderPreview.tsx` | `NativePage` ÚJRAÍRVA: a natív mód a TELJES (1:1) oldalméretű ÉLŐ DOM-oldalt rendereli a szerkesztővel azonos osztályokkal (a sanitizedHtml-ben lévő `.editor-content` wrapper + globális index.css), majd `transform: scale(k)` + `transform-origin: top left` zsugorítja a megjelenítési méretre — pont, ahogy a szerkesztő zoom-ja. `k` a megjelenítési doboz szélességéből számolódik ResizeObserverrel. SVG/foreignObject és a `.np-wrap` CSS TÖRÖLVE. A kivágás az OLDAL határánál van (mint a szerkesztő oldalnézete), nem a margóvonalnál. |
+| `BookBinderPreview.tsx` | header/footer margó-céljai a tartalomhoz igazodva (a `applyBlockMirrorMargin` logikája): nem-mirror módban mostantól a gutter-t is tartalmazzák — korábban a fejléc/lábléc a tartalomhoz képest balra csúszott. |
+| `captureService.ts` | `buildPageNode` (Fotó mód + nyomdai PDF): a kivágó ablak az OLDAL határánál vág (top:0, height:pageH) és a wrapper offsetjéből a `+ mTop` eltűnt — a natív móddal 1:1. `mirrorTargets` ugyanaz a gutter-javítás. |
+
+**Miért ez a jó megoldás:** a transform NEM számolja újra a layout-ot
+(arányosan zsugorítja a kirajzolt oldalt), nincs második tördelési kontextus,
+nincs párhuzamos CSS — a belív szerkezeten AZONOS a szerkesztővel. Az
+AI-utasítás színezés továbbra is tiltott a belívben
+(cleanContentForExport kibontja a spaneket).
+
+**Verifikáció (valódi böngésző, 259 blokkos / 41 oldalas projekt,
+A5, 20mm margó + 3mm kifutó, tükörmargó 8mm gutter, 1.15 sorköz):**
+- SZERKESZTŐ: 0 margó-átlépés (259 gyermek, 41 oldal).
+- BELÍV NATÍV (zoom-rutin): 11., 12., 13., 14., 41. oldal — első sor
+  pontosan a 87px-es felső margónál; utolsó sor alja 695/694/547 ≤ 707
+  (margóhatár); 0 oldalhatár-átlépő elem; a KÉPERNYŐN mért pozíció == a
+  tördelt pozíció (nincs újratördelés); oldalszám 41 = szerkesztő 41.
+- BELÍV NATÍV pixel-szint (11-12. oldal): alsó margósávban 0 sötét pixel.
+- BELÍV FOTÓ mód (új buildPageNode): 11-12. oldal alsó margója 0,00-0,02%
+  (csak a lábléc antialiasingje) — a PDF export ugyanezen az útvonalon fut.
+- WYSIWYG paritás: a belív wrapper és a szerkesztő ugyanazon a motorfutáson
+  alapul (azonos 259 gyermek, azonos első-elem-geometria: marginTop 874,
+  marginLeft -15), 0 konzolhiba.

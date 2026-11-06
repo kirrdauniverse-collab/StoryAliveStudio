@@ -68,14 +68,17 @@ export interface BuildPageNodeOptions {
 }
 
 // Ugyanaz a tükörmargó-számítás, mint a NativePage-ben — hogy a header/footer
-// a fotó-üzemmódban is a margó-vonatok szerinti helyre kerüljön.
+// a fotó-üzemmódban is a tartalom margóvonalaira kerüljön.
+// Task B5: a nem-mirror ág mostantól a GUTTER-T is tartalmazza (a tördelőmotor
+// nem-mirror módban paddingLeft = mLeft + gutter-t használ), így a fejléc/
+// lábléc pontosan a tartalomhoz igazodik — mint a szerkesztőben.
 function mirrorTargets(config: BookConfiguration, dims: LayoutDimensions, absNum: number) {
     const gutter = dims.gutter;
     const mirrorMargins = !!config.mirrorMargins;
     const mLeft = dims.mLeft;
     const mRight = dims.mRight;
     const isEven = absNum % 2 === 0;
-    const targetL = mirrorMargins ? (isEven ? mRight : (mLeft + gutter)) : mLeft;
+    const targetL = mirrorMargins ? (isEven ? mRight : (mLeft + gutter)) : (mLeft + gutter);
     const targetR = mirrorMargins ? (isEven ? (mLeft + gutter) : mRight) : mRight;
     return { targetL, targetR, isEven };
 }
@@ -120,24 +123,32 @@ export function buildPageNode(opts: BuildPageNodeOptions): HTMLDivElement {
     const absNum = (config.startPageNumber || 1) + pageIndex;
     const { targetL, targetR, isEven } = mirrorTargets(config, dims, absNum);
 
-    // --- Oldalvágó div: pontosan ugyanaz a kivágási geometria, mint a Natív (rendered) mód ---
+    // --- Oldalvágó div (Task B5, 2026-11-06): a kivágás az OLDAL határánál
+    //     történik, pontosan mint a szerkesztő oldalnézete és a natív belív
+    //     (NativePage zoom-rutin). KORÁBBAN top:mTop / bottom:mBottom vágott
+    //     (a margóvonalnál): a tördelőmotor ±2px (TOL) tűrése ebben a sávban
+    //     lakik, ezért az utolsó sor betűi levágódtak a fotó-módban és a
+    //     nyomdai PDF-ben. Az oldalhatárnál vágva a belív pontosan azt mutatja,
+    //     amit a szerkesztő is mutat (WYSIWYG). ---
     const clip = document.createElement('div');
     clip.style.cssText = [
         `position:absolute`,
-        `top:${mTop}px`,
+        `top:0`,
         `left:0`,
         `width:${pageWidthPx}px`,
-        `bottom:${mBottom}px`,
+        `height:${pageHeightPx}px`,
         `overflow:hidden`
     ].join(';') + ';';
 
     // --- A TELJES, már eltördelt wrapper klónja: ugyanaz a DOM + inline stílus,
     // mint a szerkesztőben (a tördelőmotor minden stílusa benne van). A klónt
-    // felfelé toljuk, hogy a kívánt oldal tartalma a vágómezőbe essen — ez a
-    // rendered mód pontosan bevált technikája, így a fotó-mód is 1:1 egyezik.
+    // felfelé toljuk, hogy a kért oldal CÍME kerüljön a vágómező tetejére —
+    // a wrapper saját padding-top-ja adja a felső margót (a natív móddal 1:1,
+    // korábban itt még + mTop is volt a offsetben, ami a margin-vonalnál vágó
+    // ablakhoz illeszkedett). ---
     const wrapperClone = wrapper.cloneNode(true) as HTMLElement;
     wrapperClone.style.position = 'absolute';
-    wrapperClone.style.top = `-${pageIndex * cycleHeight + mTop}px`;
+    wrapperClone.style.top = `-${pageIndex * cycleHeight}px`;
     wrapperClone.style.left = '0';
     wrapperClone.style.margin = '0';
     clip.appendChild(wrapperClone);
