@@ -1576,6 +1576,27 @@ const App = () => {
           }
           
           logger.info(`Automatikus biztonsági mentés elkészült a háttérben (${providerSettings.autoBackupInterval} percenként).`, "App");
+
+          // JAVÍTÁS (2026-11-04, AI beállítások mentése): Az automatikus mentés
+          // mellé szinkronizáljuk az AI beállításokat (provider_settings,
+          // ai_model_settings, API kulcsok) a backend-del. Ez biztosítja,
+          // hogy konténer újraindulás után a loadFromBackend visszatöltse őket —
+          // a felhasználónak nem kell újra beállítania a modelleket, kedvenceket,
+          // teszt eredményeket, megjegyzéseket, fallback csomagméretet, éjjeli
+          // műszak beállításokat.
+          //
+          // Ez a szinkronizálás kikapcsolható a `autoSyncAIConfig` beállítással
+          // (alapértelmezett: bekapcsolva). Ha a felhasználó nem akarja, hogy az
+          // AI beállítások a szerverre kerüljenek, kikapcsolhatja a Beállításokban.
+          if (providerSettings.autoSyncAIConfig !== false) {
+              try {
+                  const aiBase = await import('./services/ai/aiBase');
+                  await aiBase.syncConfigToBackend(providerSettings);
+                  logger.debug('[Auto-backup] AI beállítások szinkronizálva a backend-del.', "App");
+              } catch (e: any) {
+                  logger.warn(`[Auto-backup] AI beállítások szinkronizálása sikertelen: ${e?.message}`, "App");
+              }
+          }
         } catch (err: any) {
           console.error("Hiba az automatikus mentés során:", err);
           // ─── FIX R5: QuotaExceededError kezelés az auto-backup-ban is ────

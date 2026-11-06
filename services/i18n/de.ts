@@ -534,6 +534,12 @@ export const de: TranslationDictionary = {
         'ai.mode.description': 'Beschreibung',
         'ai.prompt': 'Anweisung',
         'ai.prompt.placeholder': 'Was soll die KI generieren?',
+        // Prompt-Modus-Option für das AI Writer-Modul
+        'ai.promptMode': 'Prompt-Modus',
+        'ai.promptMode.editorBased': 'Basierend auf Editor-Inhalt',
+        'ai.promptMode.editorBased.desc': 'Die KI fährt den Text fort/erweitert ihn basierend auf dem Inhalt im Editor mit dem angegebenen Thema und Stil.',
+        'ai.promptMode.isolated': 'Vollständig isoliert (eigener Prompt)',
+        'ai.promptMode.isolated.desc': 'Die KI generiert von Grund an nur aus dem angegebenen Prompt. Editor-Inhalt wird nicht gesendet.',
         'ai.context': 'Kontext',
         'ai.context.length': 'Kontextlänge (Zeichen)',
         'ai.context.fullProject': 'Gesamtes Projekt',

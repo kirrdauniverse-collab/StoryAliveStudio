@@ -300,3 +300,4 @@ export function encodeCanvasToBmp(canvas: HTMLCanvasElement, dpi: number): Blob 
     }
     return new Blob([buffer], { type: 'image/bmp' });
 }
+

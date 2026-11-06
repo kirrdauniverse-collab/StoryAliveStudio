@@ -80,6 +80,20 @@ export const POLLINATIONS_MODELS: ModelCapability[] = [
     { id: 'pollinations-image', displayName: 'Pollinations Image Gen', description: 'Egyszerű és gyors képgenerálás.', isPro: false, isThinking: false, isFast: true, isImagen: true, isVeo: false, isTTS: false, contextWindow: 0, usageSnippet: '', bestFor: 'Gyors illusztrációk', type: '🖼️', cost: '🆓', testTask: 'image', providerId: 'pollinations' }
 ];
 
+// ─── TOGETHER AI statikus modellek (2026-11-01) ────────────────────────────────
+// Together AI (api.together.xyz) OpenAI-kompatibilis végpontot kínál. Ezek a
+// statikus modellek biztosítják, hogy a felhasználó lásson választható modelleket
+// azonnal (mielőtt a dinamikus /models lista betölt). A dinamikus lista is
+// betöltődik, ha van API kulcs (OPENAI_COMPATIBLE_PROVIDERS tartalmazza 'together'-t).
+export const TOGETHER_MODELS: ModelCapability[] = [
+    { id: 'meta-llama/Llama-3.3-70B-Instruct-Turbo', displayName: 'Llama 3.3 70B Turbo', description: 'Meta Llama 3.3 70B — Together AI Turbo (gyors, olcsó).', isPro: true, isThinking: false, isFast: true, isImagen: false, isVeo: false, isTTS: false, contextWindow: 128000, usageSnippet: '', bestFor: 'Általános szöveg', type: '📝', cost: '💰', testTask: 'text', providerId: 'together' },
+    { id: 'meta-llama/Meta-Llama-3.1-405B-Instruct-Turbo', displayName: 'Llama 3.1 405B Turbo', description: 'Meta Llama 3.1 405B — csúcsmodell, Together AI Turbo.', isPro: true, isThinking: false, isFast: false, isImagen: false, isVeo: false, isTTS: false, contextWindow: 128000, usageSnippet: '', bestFor: 'Mély tartalom', type: '🧠', cost: '💰', testTask: 'text', providerId: 'together' },
+    { id: 'Qwen/Qwen2.5-72B-Instruct-Turbo', displayName: 'Qwen 2.5 72B Turbo', description: 'Alibaba Qwen 2.5 72B — Together AI Turbo.', isPro: true, isThinking: false, isFast: true, isImagen: false, isVeo: false, isTTS: false, contextWindow: 32000, usageSnippet: '', bestFor: 'Többnyelvű', type: '📝', cost: '💰', testTask: 'text', providerId: 'together' },
+    { id: 'Qwen/Qwen2.5-Coder-32B-Instruct', displayName: 'Qwen 2.5 Coder 32B', description: 'Qwen 2.5 Coder — kódolásra optimalizált.', isPro: true, isThinking: false, isFast: true, isImagen: false, isVeo: false, isTTS: false, contextWindow: 32000, usageSnippet: '', bestFor: 'Kódolás', type: '💻', cost: '💰', testTask: 'code', providerId: 'together' },
+    { id: 'deepseek-ai/DeepSeek-V3', displayName: 'DeepSeek V3 (Together)', description: 'DeepSeek V3 — Together AI elérésben.', isPro: true, isThinking: false, isFast: true, isImagen: false, isVeo: false, isTTS: false, contextWindow: 64000, usageSnippet: '', bestFor: 'Logika', type: '📝', cost: '💰', testTask: 'text', providerId: 'together' },
+    { id: 'meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo', displayName: 'Llama 3.1 8B Turbo', description: 'Meta Llama 3.1 8B — kismodell, Together AI Turbo (nagyon gyors, olcsó).', isPro: false, isThinking: false, isFast: true, isImagen: false, isVeo: false, isTTS: false, contextWindow: 128000, usageSnippet: '', bestFor: 'Gyors feladatok', type: '📝', cost: '💰', testTask: 'text', providerId: 'together' }
+];
+
 export const ALL_STATIC_MODELS: ModelCapability[] = [
     ...GOOGLE_MODELS,
     ...OPENAI_MODELS,
@@ -87,5 +101,6 @@ export const ALL_STATIC_MODELS: ModelCapability[] = [
     ...DEEPSEEK_MODELS,
     ...GROK_MODELS,
     ...PUTER_MODELS,
-    ...POLLINATIONS_MODELS
+    ...POLLINATIONS_MODELS,
+    ...TOGETHER_MODELS
 ];

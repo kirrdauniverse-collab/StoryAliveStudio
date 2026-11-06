@@ -568,6 +568,12 @@ export const hu: TranslationDictionary = {
         'ai.mode.description': 'Leírás',
         'ai.prompt': 'Utasítás',
         'ai.prompt.placeholder': 'Mit szeretnél, ha az AI generálna?',
+        // JAVÍTÁS (2026-11-02): Prompt mód opció az AI Író modulban
+        'ai.promptMode': 'Prompt mód',
+        'ai.promptMode.editorBased': 'Szerkesztő tartalom alapján',
+        'ai.promptMode.editorBased.desc': 'Az AI a szerkesztőben lévő tartalmat alapul véve folytatja/bővíti a szöveget a megadott témával és stílussal.',
+        'ai.promptMode.isolated': 'Teljesen izolált (egyéni prompt)',
+        'ai.promptMode.isolated.desc': 'Az AI a megadott promptból nulláról generál, a szerkesztő tartalom nem kerül elküldésre.',
         'ai.context': 'Kontextus',
         'ai.context.length': 'Kontextus hossza (karakter)',
         'ai.context.fullProject': 'Teljes projekt',

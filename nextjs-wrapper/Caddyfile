@@ -1,0 +1,44 @@
+:81 {
+        # HIBA JAVÍTÁS (2026-10-21): A /assets/ útvonalat MINDIG a Story Alive
+        # szerverre (3001) forwardoljuk, függetlenül a query-től. A böngésző
+        # dynamic import kérései (amelyek a böngésző belső modul loader-ével
+        # jönnek) NEM tartalmazzák a XTransformPort query-t, így a Caddy
+        # alapértelmezés szerint a 3000-es portra (Next.js) forwardolná,
+        # ami 404-et ad (a Next.js szervernek nincs /assets/ mappája).
+        # A /assets/ útvonal mindig a SA szerverre megy, így a dynamic
+        # import kérések is sikeresek lesznek.
+        @assets_path {
+                path /assets/*
+        }
+
+        @transform_port_query {
+                query XTransformPort=*
+        }
+
+        handle @assets_path {
+                reverse_proxy localhost:3001 {
+                        header_up Host {host}
+                        header_up X-Forwarded-For {remote_host}
+                        header_up X-Forwarded-Proto {scheme}
+                        header_up X-Real-IP {remote_host}
+                }
+        }
+
+        handle @transform_port_query {
+                reverse_proxy localhost:{query.XTransformPort} {
+                        header_up Host {host}
+                        header_up X-Forwarded-For {remote_host}
+                        header_up X-Forwarded-Proto {scheme}
+                        header_up X-Real-IP {remote_host}
+                }
+        }
+
+        handle {
+                reverse_proxy localhost:3000 {
+                        header_up Host {host}
+                        header_up X-Forwarded-For {remote_host}
+                        header_up X-Forwarded-Proto {scheme}
+                        header_up X-Real-IP {remote_host}
+                }
+        }
+}

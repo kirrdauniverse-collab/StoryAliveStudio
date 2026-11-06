@@ -1,12 +1,21 @@
 import { TOOLTIPS } from './tooltips';
 import React, { useState, useEffect } from 'react';
-import { ProviderSettings, GlobalAIProvider, ModelCapability } from '../types';
+// TASK-5: A GlobalAIProvider union nem tartalmazza a dinamikus custom-<id>
+// szolgáltatókat, így az activeTab state típusát `string`-re módosítottuk
+// (lásd lentebb). Emiatt a GlobalAIProvider típusra már nincs közvetlen
+// szükség ebben a modulban — eltávolítottuk az importból.
+import { ProviderSettings, ModelCapability } from '../types';
 import { Bot, X, ExternalLink, Shield, Moon, Check, Play, RefreshCw, Zap, Minus, Plus } from './Icons';
 import { getAvailableModels, fetchProviderModels, refreshAvailableModels, testConnection, getAIProcessingStatus } from '../services/ai/aiBase';
 import { CounterInput } from './CounterInput';
 import { SmartTooltip } from './SmartTooltip';
 import { logger } from '../services/loggerService';
 import { t as translate } from '../services/i18n';
+// TASK-5: Egyéni szolgáltatók dinamikus hozzáadása a PROVIDERS listához.
+// A customProviders.ts modulból csak a listázó segédfüggvényt importáljuk —
+// a CRUD műveletek a ModelManager-ben történnek; itt csak megjelenítés céljából
+// olvassuk a custom provider-eket.
+import { getCustomProviders } from '../services/ai/customProviders';
 
 interface GlobalAIMenuProps {
     isOpen: boolean;
@@ -15,7 +24,15 @@ interface GlobalAIMenuProps {
     setProviderSettings: (s: ProviderSettings) => void;
 }
 
-const PROVIDERS: { id: GlobalAIProvider, name: string, url?: string, keyField?: keyof ProviderSettings }[] = [
+// TASK-5: A PROVIDERS tömböt kibővítjük a dinamikusan betöltött custom
+// provider-ekkel. A custom provider-ek id-ja "custom-<timestamp>" formátumú,
+// ami NEM szerepel a GlobalAIProvider union típusban — ezért a tömb id
+// mezőjének típusát `string`-re állítjuk (a GlobalAIProvider típust csak a
+// state-ben lévő activeTab-hoz használjuk, a tömbhöz nem). A keyField
+// opcionális marad, mivel a custom provider-eknél nem hagyományos
+// providerSettings-mezőt használunk (az API kulcs a custom_providers
+// localStorage-ban van).
+const PROVIDERS: { id: string, name: string, url?: string, keyField?: keyof ProviderSettings }[] = [
     { id: 'google', name: 'Google (Gemini)', url: 'https://aistudio.google.com/', keyField: 'googleApiKey' },
     { id: 'openai', name: 'OpenAI', url: 'https://platform.openai.com/', keyField: 'openaiApiKey' },
     { id: 'deepseek', name: 'DeepSeek', url: 'https://platform.deepseek.com/', keyField: 'deepseekApiKey' },
@@ -24,6 +41,28 @@ const PROVIDERS: { id: GlobalAIProvider, name: string, url?: string, keyField?: 
     { id: 'huggingface', name: 'HuggingFace', url: 'https://huggingface.co', keyField: 'huggingFaceToken' },
     { id: 'pollinations', name: 'Pollinations.ai', url: 'https://pollinations.ai' },
     { id: 'puter', name: 'Puter.js', url: 'https://puter.com', keyField: 'puterApiKey' },
+    { id: 'together', name: 'Together AI', url: 'https://api.together.xyz/settings/api-keys', keyField: 'togetherApiKey' },
+    // TASK-5: Dinamikusan hozzáadott egyéni szolgáltatók (custom-<id>).
+    // Itt a modul betöltésekor kell elvégezni a kiterjesztést, mert a
+    // PROVIDERS egy module-scope const — később nem módosítható. A
+    // custom provider-ek mindegyike "🔧 Név" formátumú megjelenítéssel
+    // jelenik meg a sidebar-ban. (Ha a felhasználó a futás közben ad hozzá
+    // új custom providert, a SettingsModule-on keresztül, az új providert
+    // csak a GlobalAIMenu újbóli megnyitása után látja — de ez megfelelő
+    // a használati esetnek, mert a globális AI menü ritkán nyílik meg.)
+    ...(() => {
+        try {
+            return getCustomProviders().map(cp => ({
+                id: cp.id,
+                name: `🔧 ${cp.name}`,
+                url: '',
+                keyField: undefined
+            }));
+        } catch {
+            // Ha a localStorage nem elérhető (pl. SSR), ne omoljon össze.
+            return [];
+        }
+    })(),
 ];
 
 const CATEGORIES = [
@@ -40,7 +79,14 @@ const CATEGORIES = [
 // Removed MOCK_MODELS as they are now centralized in aiBase.ts
 
 export const GlobalAIMenu: React.FC<GlobalAIMenuProps> = ({ isOpen, onClose, providerSettings, setProviderSettings }) => {
-    const [activeTab, setActiveTab] = useState<GlobalAIProvider>(providerSettings.globalAIProvider || 'google');
+    // TASK-5: Az activeTab típusát `string`-re változtatjuk, hogy a dinamikus
+    // custom provider id-k (formátum: "custom-<timestamp>") is tárolhatók
+    // legyenek. A GlobalAIProvider union nem tartalmazza a custom id-ket,
+    // így ha az activeTab GlobalAIProvider típusú maradt volna, a
+    // `setActiveTab(p.id)` hívás nem fordult volna le. A string típus nem
+    // változtatja meg a viselést — az összehasonlítások (activeTab === 'google'
+    // stb.) továbbra is működnek.
+    const [activeTab, setActiveTab] = useState<string>(providerSettings.globalAIProvider || 'google');
     const [fetchedModels, setFetchedModels] = useState<ModelCapability[]>([]);
     const [isFetching, setIsFetching] = useState(false);
     const [testResult, setTestResult] = useState<{ id: string; success: boolean; message: string; loading: boolean } | null>(null);
@@ -209,7 +255,14 @@ export const GlobalAIMenu: React.FC<GlobalAIMenuProps> = ({ isOpen, onClose, pro
                                 key={p.id}
                                 onClick={() => {
                                     setActiveTab(p.id);
-                                    const newSettings = { ...providerSettings, globalAIProvider: p.id };
+                                    // TASK-5: A p.id most már `string` típusú lehet
+                                    // (custom-<id> formátum is), de a ProviderSettings
+                                    // globalAIProvider mezője GlobalAIProvider union
+                                    // típusú. A statikus provider-ek id-i eleve GlobalAIProvider
+                                    // típusúak, a custom-<id> stringeket pedig `as any`
+                                    // casttal engedjük át — a hagyományos működés nem
+                                    // változik, de a custom provider-ek is beállíthatóak.
+                                    const newSettings = { ...providerSettings, globalAIProvider: p.id as any };
                                     setProviderSettings(newSettings);
                                     // USER REQUEST: Mentsük el azonnal a localStorage-ba is
                                     localStorage.setItem('provider_settings', JSON.stringify(newSettings));
@@ -409,6 +462,42 @@ export const GlobalAIMenu: React.FC<GlobalAIMenuProps> = ({ isOpen, onClose, pro
                                             onChange={(v) => setProviderSettings({ ...providerSettings, modelResponseTimeout: v })}
                                             min={30} max={300} step={10}
                                         />
+                                    </div>
+                                    {/* ═══ Task L1 (2026-11-06): HELYI MODELL VÁRAKOZÁS + AZONNALI FOLYTATÁS ═══
+                                        A helyi modellek (Ollama / LM Studio / GPT4All) gyenge gépen lassúak —
+                                        a válaszvárakozás akár 1 ÓRÁIG állítható (3600 mp). A "Sikeres válasz
+                                        után azonnali folytatás" kapcsolóval a sikeres válasz feldolgozása után
+                                        a rendszer NEM várja le a beállított szünetet, hanem azonnal küldi a
+                                        következő feladatot (sikertelen válasz után továbbra is vár). */}
+                                    <div className="space-y-2">
+                                        <div className="flex items-center gap-2">
+                                            <label className="text-[10px] font-black text-zinc-500 uppercase">Helyi modell Timeout (mp)</label>
+                                            <SmartTooltip content="Helyi modellek (Ollama / LM Studio / GPT4All) válaszvárakozása. Lassú gépen akár 1 ÓRA (3600 mp) is lehet — addig vár a rendszer a válaszra, mielőtt hibát dobna. Alapértelmezés: 300 mp.">
+                                                <div className="w-3.5 h-3.5 bg-zinc-200 dark:bg-zinc-700 rounded-full flex items-center justify-center text-[8px] cursor-help font-normal">?</div>
+                                            </SmartTooltip>
+                                        </div>
+                                        <CounterInput
+                                            value={providerSettings.localLLMResponseTimeout ?? 300}
+                                            onChange={(v) => setProviderSettings({ ...providerSettings, localLLMResponseTimeout: v })}
+                                            min={30} max={3600} step={30}
+                                        />
+                                    </div>
+                                    <div className="flex items-center justify-between bg-zinc-100 dark:bg-zinc-800/50 p-4 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-sm">
+                                        <div>
+                                            <div className="flex items-center gap-2">
+                                                <h4 className="text-sm font-black text-zinc-800 dark:text-white uppercase tracking-tight">Azonnali folytatás</h4>
+                                                <SmartTooltip content="Helyi modelleknél: sikeres válasz esetén a rendszer NEM várja le a beállított szünetet (a modell 'Pause' / késleltetés), hanem a válasz feldolgozása után AZONNAL elküldi a következő feladatot. Sikertelen válasz után továbbra is érvényes a szünet.">
+                                                    <div className="w-4 h-4 bg-zinc-200 dark:bg-zinc-700 rounded-full flex items-center justify-center text-[10px] cursor-help font-normal">?</div>
+                                                </SmartTooltip>
+                                            </div>
+                                            <p className="text-[10px] text-zinc-500 font-medium">Sikeres válasz után nincs szünet (helyi modellek)</p>
+                                        </div>
+                                        <button
+                                            onClick={() => setProviderSettings({ ...providerSettings, localLLMFastForward: !(providerSettings.localLLMFastForward === true) })}
+                                            className={`w-12 h-6 rounded-full transition-all relative ${providerSettings.localLLMFastForward === true ? 'bg-emerald-600' : 'bg-zinc-300 dark:bg-zinc-700'}`}
+                                        >
+                                            <div className={`absolute top-1 w-4 h-4 rounded-full bg-white shadow-sm transition-all ${providerSettings.localLLMFastForward === true ? 'left-7' : 'left-1'}`} />
+                                        </button>
                                     </div>
                                     <div className="space-y-2">
                                         <div className="flex items-center gap-2">

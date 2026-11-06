@@ -3,6 +3,7 @@ import {
     getProviderSettings, getAvailableModels,
     getBestModelForTask, inferProviderFromModelId, getRawApiKey
 } from './aiBase';
+import { isPollinationsFreeLimit402, isPollinationsTokenLimit400 } from './aiConstants';
 import type { LocalLLMModel } from '../../types';
 
 // --- Session-szintű feketelista TTL-lel (Map alapú, 5 perc) ---------------------
@@ -107,7 +108,7 @@ export const runWithFallback = async <T>(
     // és a text.pollinations.ai/openai/v1/chat/completions végponttal működnek.
     // Ha van API kulcs, eredeti logika (a felhasználó által választott modell elsőként).
     const POLLINATIONS_STATIC_TEXT_MODELS = ['openai', 'mistral', 'llama'];
-    const API_KEY_PROVIDERS = ['google', 'openrouter', 'openai', 'deepseek', 'mistral', 'grok'];
+    const API_KEY_PROVIDERS = ['google', 'openrouter', 'openai', 'deepseek', 'mistral', 'grok', 'together'];
     let hasAnyApiKey = false;
     try {
         hasAnyApiKey = API_KEY_PROVIDERS.some(p => {
@@ -183,9 +184,13 @@ export const runWithFallback = async <T>(
 
         // TASK 12: ÖSSZES elérhető modell (nincs provider-szűrés).
         // A képi/video modelleket (isVeo, isImagen) kihagyjuk — ezek nem szöveg-modellek.
+        // JAVÍTÁS (2026-11-05): a TTS modelleket (isTTS) is kihagyjuk — ezek hang-
+        // generáló modellek (pl. vieneu-tts-v2), nem tudnak szöveges választ adni a
+        // chat/completions végponton (400 Bad Request). Csak a hangoskönyv modul
+        // használhatja őket, a szöveges szerkesztő AI segédek nem.
         const available = getAvailableModels();
         available.forEach(m => {
-            if (!modelsToTry.includes(m.id) && !m.isVeo && !m.isImagen) {
+            if (!modelsToTry.includes(m.id) && !m.isVeo && !m.isImagen && !m.isTTS) {
                 modelsToTry.push(m.id);
             }
         });
@@ -295,16 +300,34 @@ export const runWithFallback = async <T>(
                 }
 
                 // Fatális hibák egységesítve a Normal mode-dal:
-                const isFatal = errorMsg.includes("401")
-                    || errorMsg.includes("402")
+                // JAVÍTÁS (2026-11-02, Pollinations 402-es paradoxon): A Pollinations
+                // 402-es "Free limit reached: 1 reply every 45 seconds per IP" üzenet
+                // NEM valódi 402 (fizetés szükséges) — ez egy rate limit! A 400-as
+                // "exhausted its output token limit" sem fatális — reasoning modell
+                // kifogyott a tokenekből. Ezeket rate limit-ként kezeljük, nem
+                // fatális hibaként, így a Night Shift modellt vált vagy backoff-ol.
+                const isPollinationsRateLimit402NS = errorMsg.includes("402")
+                    && isPollinationsFreeLimit402(errorMsg);
+                const isPollinationsTokenLimitNS = errorMsg.includes("400")
+                    && isPollinationsTokenLimit400(errorMsg);
+                const isFatal = (
+                    errorMsg.includes("401")
+                    || (errorMsg.includes("402") && !isPollinationsRateLimit402NS)
                     || errorMsg.includes("403")
                     || errorMsg.includes("404")
                     || errorMsg.includes("Unauthorized")
-                    || errorMsg.includes("Insufficient credits");
+                    || errorMsg.includes("Insufficient credits")
+                ) && !isPollinationsTokenLimitNS;
 
                 if (isFatal) {
                     logger.warn(`[NIGHT SHIFT] Fatális hiba (${activeModelId}): ${errorMsg}. Modell váltás kényszerítve.`, "Fallback");
                     consecutiveErrorCount = nsFallbackThreshold; // Azonnali váltás kiváltása
+                } else if (isPollinationsRateLimit402NS || isPollinationsTokenLimitNS) {
+                    // JAVÍTÁS (2026-11-02): Pollinations 402/400 rate limit — nem
+                    // fatális, de modellt váltunk (a backoff schedule majd várakozik).
+                    logger.warn(`[NIGHT SHIFT] Pollinations rate limit (${activeModelId}): ${errorMsg.substring(0, 100)}. Modell váltás.`, "Fallback");
+                    consecutiveErrorCount = nsFallbackThreshold; // Modell váltás
+                    sessionFailedModels.add(activeModelId);
                 } else {
                     consecutiveErrorCount++;
                     retryCount++;
@@ -527,24 +550,75 @@ export const runWithFallback = async <T>(
                 // azt jelenti, hogy "még nincs betöltve, próbáld újra". A kód
                 // ezért retry-t csinál, nem leáll.
                 const isLocalModel = modelId.startsWith('local:');
+                // JAVÍTÁS (2026-11-02, Pollinations 402-es paradoxon): A Pollinations
+                // az ingyenes tier rate limitet (1 kérés / 45 másodperc IP-alapon)
+                // HTTP 402-es státusszal jelzi: "Free limit reached: 1 reply every
+                // 45 seconds per IP". Ez NEM valódi 402 (fizetés szükséges) — ez
+                // egy rate limit! A korábbi kód a 402-t fatálisnak tekintette és
+                // leállt, ahelyett, hogy modellt váltott volna. MOST: a Pollinations
+                // 402-es "Free limit" üzenetet rate limit-ként kezeljük (modell
+                // feketelista + backoff + következő modell).
+                // Ugyanígy a 400-as "exhausted its output token limit" hiba sem
+                // fatális — a reasoning modell kifogyott a tokenekből, retry-jelzés.
+                const isPollinationsRateLimit402 = errStr.includes("402")
+                    && isPollinationsFreeLimit402(errStr);
+                const isPollinationsTokenLimit = errStr.includes("400")
+                    && isPollinationsTokenLimit400(errStr);
                 const isFatal = !isLocalModel && (
                     errStr.includes("401")
-                    || errStr.includes("402")
+                    || (errStr.includes("402") && !isPollinationsRateLimit402)
                     || errStr.includes("403")
                     || errStr.includes("404")
                     || errStr.includes("Unauthorized")
                     || errStr.includes("Insufficient credits")
-                );
+                ) && !isPollinationsTokenLimit;
                 if (isFatal) {
                     logger.error(`[AIBase] Fatális hiba (${modelId}): ${errStr}. Leállás.`, "Fallback");
                     throw error;
                 }
 
-                if (errStr.includes("429") || errStr.includes("quota")) {
+                // JAVÍTÁS (2026-11-05, helyi TTS modellek 400 hiba): Ha a modell
+                // egy TTS modell (modelId tartalmazza a 'tts', 'speech', 'voice',
+                // 'audio', 'vieneu', 'bark', 'whisper' mintát) és 400 Bad Request
+                // hibát kap, azonnal váltson modellt — a TTS modellek sosem fognak
+                // működni szöveges feladatoknál (a chat/completions végpont nem
+                // támogatja őket). Ne 5x próbálkozzon, elég 1x.
+                const lowerModelId = (modelId || '').toLowerCase();
+                const isTtsModelId = lowerModelId.includes('tts') ||
+                    lowerModelId.includes('speech') ||
+                    lowerModelId.includes('voice') ||
+                    lowerModelId.includes('audio') ||
+                    lowerModelId.includes('vieneu') ||
+                    lowerModelId.includes('bark') ||
+                    lowerModelId.includes('whisper');
+                if (isTtsModelId && errStr.includes('400')) {
+                    logger.warn(`[AIBase] TTS modell (${modelId}) 400 hiba — a chat/completions végpont nem támogatja. Modell session feketelistára, váltás a következő modellre.`, "Fallback");
                     sessionFailedModels.add(modelId);
-                    // 429 esetén hosszabb várakozás
+                    modelFailed = true;
+                    break; // kilép a per-modell retry loop-ból → következő modell
+                }
+
+                // JAVÍTÁS (2026-11-02): A Pollinations 402-es "Free limit" rate
+                // limitet és a 400-as token limitet rate limit-ként kezeljük
+                // (nem fatális). A 429/400-as token limit esetén a modellt session
+                // feketelistára tesszük és backoff-olunk. De a Pollinations 402-es
+                // rate limit esetén NEM tesszük feketelistára — a 45mp-es limit
+                // után újra elérhető lesz, és a 46mp-es várakozás után újra-
+                // próbálkozhatunk ugyanazzal a modellel (ha csak ez az egy modell
+                // van a listában, a feketelista miatt feladná, ami rossz).
+                if (isPollinationsTokenLimit
+                    || errStr.includes("429") || errStr.includes("quota")) {
+                    sessionFailedModels.add(modelId);
+                    // Rate limit esetén hosszabb várakozás
                     const waitTime = Math.max(computeBackoffMs(retryIntervalMs, modelRetryCount), 10000);
                     logger.warn(`[Normal] Rate limit (${modelId}), várakozás: ${waitTime / 1000}mp...`, "Fallback");
+                    await new Promise(resolve => setTimeout(resolve, waitTime));
+                } else if (isPollinationsRateLimit402) {
+                    // Pollinations 402-es "Free limit" — NEM feketelistázzuk a modellt,
+                    // mert 45mp múlva újra elérhető. Csak várakozunk 46mp-et, és
+                    // újrapróbálkozunk ugyanazzal a modellel.
+                    const waitTime = 46000; // 46mp (45mp limit + 1mp biztonság)
+                    logger.warn(`[Normal] Pollinations 45mp ingyenes limit (${modelId}), várakozás: ${waitTime / 1000}mp (modell NEM feketelistázva)...`, "Fallback");
                     await new Promise(resolve => setTimeout(resolve, waitTime));
                 } else {
                     // Normál hiba — exponenciális backoff

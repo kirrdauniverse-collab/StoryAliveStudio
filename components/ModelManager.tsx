@@ -1,12 +1,20 @@
 import { TOOLTIPS } from './tooltips';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Bot, Check, Play, ChevronDown, ChevronUp, X, Loader2, Search, Settings, Star, LogIn } from './Icons.tsx';
-import { getAvailableModels, testConnection, saveApiKey, fetchProviderModels, refreshAvailableModels, exportAIConfigToFile, importAIConfigFromFile, generateVisionTestImage, generateOCRTestImage, getTestPromptForTask, refreshLocalLLMModels, getProviderSettings, CODE_TEST_TASKS, TEXT_TEST_PROMPTS, IMAGE_TEST_PROMPTS, VIDEO_TEST_PROMPTS, AUDIO_TEST_PROMPTS } from '../services/ai/aiBase.ts';
+import { getAvailableModels, testConnection, saveApiKey, fetchProviderModels, refreshAvailableModels, exportAIConfigToFile, importAIConfigFromFile, generateVisionTestImage, generateOCRTestImage, getTestPromptForTask, refreshLocalLLMModels, getProviderSettings, registerModelProvider, CODE_TEST_TASKS, TEXT_TEST_PROMPTS, IMAGE_TEST_PROMPTS, VIDEO_TEST_PROMPTS, AUDIO_TEST_PROMPTS } from '../services/ai/aiBase.ts';
 import { puter } from '@heyputer/puter.js';
 import { ModelCapability, ProviderSettings } from '../types.ts';
 import { Download, Upload } from './Icons.tsx';
 import { t as translate } from '../services/i18n';
 import { logger } from '../services/loggerService';
+// TASK-5: Egyéni szolgáltatók (custom OpenAI-kompatibilis végpontok) kezelése.
+// A customProviders.ts modul tartalmazza a localStorage olvasást/írást és a
+// CRUD segédfüggvényeket (addCustomProvider, removeCustomProvider, stb.).
+import {
+    getCustomProviders,
+    addCustomProvider as addCustomProviderFn,
+    removeCustomProvider as removeCustomProviderFn
+} from '../services/ai/customProviders.ts';
 
 interface ModelManagerProps {
     selectedModelId: string;
@@ -27,6 +35,7 @@ const PROVIDERS = [
     { id: 'glm', name: 'GLM (Zhipu)', url: 'https://open.bigmodel.cn/' },
     { id: 'kimi', name: 'Kimi (Moonshot)', url: 'https://platform.moonshot.cn/' },
     { id: 'ernie', name: 'Ernie (Baidu)', url: 'https://console.bce.baidu.com/' },
+    { id: 'together', name: 'Together AI', url: 'https://api.together.xyz/settings/api-keys' },
     { id: 'puter', name: 'Puter.js', url: 'https://puter.com/' },
     { id: 'openrouter', name: 'OpenRouter', url: 'https://openrouter.ai/keys' },
     { id: 'pollinations', name: 'Pollinations.ai', url: 'https://pollinations.ai/' },
@@ -198,6 +207,24 @@ export const ModelManager: React.FC<ModelManagerProps> = ({ selectedModelId, onS
     const [selectedVisionImageId, setSelectedVisionImageId] = useState<VisionTestImageId>('canvas');
     const [visionImagePreviews, setVisionImagePreviews] = useState<Record<string, string>>({});
 
+    // ── TASK-5: Egyéni szolgáltató (Custom Provider) UI állapot ────────────
+    // A `addingCustomProvider` flag vezérli az "Új szolgáltató hozzáadása"
+    // modal megjelenítését. A modalban a felhasználó megadja a nevet,
+    // baseUrl-t, API kulcsot (opcionális) és a modellek listáját.
+    // A `customProvidersVersion` egy számláló, ami akkor növekszik, amikor
+    // a felhasználó hozzáad / töröl egy custom providert — így a React
+    // újra-rendereli a PROVIDERS listát és a modell listát is, ami
+    // érzékeli a localStorage-ban történt változást (a PROVIDERS most már
+    // dinamikusan tartalmazza a custom provider-eket is).
+    const [addingCustomProvider, setAddingCustomProvider] = useState(false);
+    const [customProvidersVersion, setCustomProvidersVersion] = useState(0);
+    // Modal űrlap mezői — csak a modal megnyitásakor élnek.
+    const [newProviderName, setNewProviderName] = useState('');
+    const [newProviderBaseUrl, setNewProviderBaseUrl] = useState('');
+    const [newProviderApiKey, setNewProviderApiKey] = useState('');
+    const [newProviderModels, setNewProviderModels] = useState('');
+    const [newProviderError, setNewProviderError] = useState<string | null>(null);
+
     useEffect(() => {
     const saved = localStorage.getItem('ai_model_settings');
     if (saved) setModelSettings(JSON.parse(saved));
@@ -235,23 +262,60 @@ useEffect(() => {
                 { id: 'local-not-connected', displayName: 'Nem elérhető', description: 'A helyi modell szerver nem fut. Indítsd el a Bionic/Ollama szervert és kapcsold be a Beállítások "Helyi modellek" szekciójában.', isPro: false, isThinking: false, isFast: false, isImagen: false, isVeo: false, isTTS: false, contextWindow: 0, usageSnippet: '', bestFor: 'Helyi modell', type: '🖥️', cost: '🆓', testTask: 'text', providerId: 'local' }
             ];
         }
-        // Egyéni szolgáltató (custom-provider)
+        // TASK-5: Egyéni szolgáltatók (custom-provider) placeholder ág.
+        // Ez akkor aktív, amikor a felhasználó a "➕ Új szolgáltató" placeholder
+        // bejegyzésre kattint a sidebar-ban. Két eset:
+        //   (1) Nincs egyetlen custom provider sem — visszaadjuk a
+        //       `custom-add-new` kártyát, amire kattintva a modal megnyílik.
+        //   (2) Vannak custom provider-ek — visszaadjuk az ÖSSZES custom
+        //       provider modelljeit egyesített listaként, hogy a felhasználó
+        //       itt is lássa őket. Ezen felül a "Kezelés" UI panel is meg
+        //       jelenik a jobb oldali oszlop tetején (az effectiveModels
+        //       felett), ahol a custom provider-eket lehet törölni / hozzáadni.
         if (providerId === 'custom-provider') {
-            try {
-                const custom = JSON.parse(localStorage.getItem('custom_providers') || '[]');
-                if (custom.length > 0) {
-                    return custom.map((cp: any) => ({
-                        id: cp.id, displayName: cp.name, description: cp.url,
-                        isPro: false, isThinking: false, isFast: true, isImagen: false, isVeo: false, isTTS: false,
-                        contextWindow: 8000, usageSnippet: '', bestFor: cp.modelId || 'default',
-                        type: '🔗', cost: '🆓', testTask: 'text', providerId: 'custom-provider'
-                    }));
+            const customProviders = getCustomProviders();
+            if (customProviders.length === 0) {
+                // Üres állapot — csak a "hozzáadás" kártyát mutatjuk.
+                return [
+                    { id: 'custom-add-new', displayName: 'Új szolgáltató hozzáadása', description: 'Kattints ide egy új OpenAI-kompatibilis szolgáltató hozzáadásához (URL + modell ID + API kulcs).', isPro: false, isThinking: false, isFast: false, isImagen: false, isVeo: false, isTTS: false, contextWindow: 0, usageSnippet: '', bestFor: 'Egyéni szolgáltató', type: '➕', cost: '🆓', testTask: 'text', providerId: 'custom-provider' }
+                ];
+            }
+            // Vannak custom provider-ek — visszaadjuk az összes modelljüket
+            // egyesítve. A providerId-t minden modellnél a SAJÁT customProvider
+            // id-jára állítjuk (nem 'custom-provider'-re), hogy az onSelect
+            // hívás a megfelelő custom providerhez rendelje a modellt, és
+            // a getRawApiKey / getCustomProviderBaseUrl jól működjön.
+            const allCustomModels: ModelCapability[] = [];
+            for (const cp of customProviders) {
+                for (const modelId of cp.models) {
+                    if (!modelId || typeof modelId !== 'string') continue;
+                    allCustomModels.push({
+                        id: modelId,
+                        displayName: modelId,
+                        description: `${cp.name} egyéni modell`,
+                        isPro: false,
+                        isThinking: false,
+                        isFast: true,
+                        isImagen: false,
+                        isVeo: false,
+                        isTTS: false,
+                        contextWindow: 0,
+                        usageSnippet: '',
+                        bestFor: 'Egyéni',
+                        type: '📝',
+                        cost: '🔑',
+                        testTask: 'text',
+                        providerId: cp.id
+                    });
                 }
-            } catch { /* ignore */ }
-            return [
-                { id: 'custom-add-new', displayName: 'Új szolgáltató hozzáadása', description: 'Kattints ide egy új OpenAI-kompatibilis szolgáltató hozzáadásához (URL + modell ID + API kulcs).', isPro: false, isThinking: false, isFast: false, isImagen: false, isVeo: false, isTTS: false, contextWindow: 0, usageSnippet: '', bestFor: 'Egyéni szolgáltató', type: '➕', cost: '🆓', testTask: 'text', providerId: 'custom-provider' }
-            ];
+            }
+            return allCustomModels;
         }
+
+        // TASK-5: Egy specifikus custom provider (custom-<id>) esetén a
+        // getAvailableModels már regisztrálja a modelleket a megfelelő
+        // providerId-val, így a `filtered` ág lent automatikusan megtalálja
+        // őket. Nincs szükség külön ágra — a standard logika kezeli.
 
         const filtered = allAvailableModels.filter(m => m.providerId === providerId);
         if (filtered.length > 0) return filtered;
@@ -262,8 +326,12 @@ useEffect(() => {
     };
 
     const hasKey = (pId: string) => {
-        // A 'local' és 'custom-provider' nem igényel API kulcsot
-        if (pId === 'pollinations' || pId === 'puter' || pId === 'local' || pId === 'custom-provider') return true;
+        // A 'local', 'custom-provider' placeholder és a tényleges custom-<id>
+        // provider-ek nem igényelnek API kulcsot a sidebar megjelenítéséhez
+        // (a customProvider baseUrl + apiKey-ját a localStorage.custom_providers
+        // tömb tárolja, nem a hagyományos api_key_<id> mechanizmus).
+        if (pId === 'pollinations' || pId === 'puter' || pId === 'local' ||
+            pId === 'custom-provider' || pId.startsWith('custom-')) return true;
         return !!apiKeys[pId];
     };
 
@@ -388,6 +456,14 @@ useEffect(() => {
 
         // HIBA #1/#4 javítás: A testTask-ot átadjuk a testConnection-nek.
         // HIBA JAVÍTÁS (2026-10-22): A codeTask és promptId-ot is átadjuk.
+        // HIBA JAVÍTÁS (2026-11-01, PROVIDER REGISZTRÁCIÓ): A tesztelt modell →
+        // provider összerendelést AZONNALIUL regisztráljuk, hogy a szerkesztő
+        // AI (getAIEditSuggestions) is pontosan tudja, melyik providerhez
+        // tartozik. Ez megelőzi a "teszten működik, de munkát nem végez" hibát
+        // (ismeretlen provider → /undefined/chat/completions 404).
+        if (model.providerId) {
+            registerModelProvider(model.id, model.providerId);
+        }
         const result = await testConnection(
             model.providerId || activeProvider,
             model.id,
@@ -431,7 +507,27 @@ useEffect(() => {
         setTestingModelId(null);
     };
 
-    const models = (realModels[activeProvider] || getModelsForProvider(activeProvider, getAvailableModels()))
+    // JAVÍTÁS (2026-11-01, Pollinations modell nem marad meg): A realModels[activeProvider]
+    // || getModelsForProvider short-circuit miatt, ha realModels truthy (de nem tartalmazza
+    // a statikus modelleket), a statikus modellek eltűnnek. MOST: egyesítjük a dinamikus
+    // és statikus listát (deduplikálással ID alapján), így mindkét forrás modelljei meg-
+    // jelennek. Ez biztosítja, hogy a statikus Pollinations modellek (openai, mistral, llama)
+    // is láthatók legyenek a jobb oldali panelen.
+    const _dynamicModels = realModels[activeProvider];
+    const _staticModels = getModelsForProvider(activeProvider, getAvailableModels());
+    const models = (() => {
+        if (!_dynamicModels || _dynamicModels.length === 0) return _staticModels;
+        // Deduplikálás ID alapján — a statikus modellek előnyben (ha ütközés van).
+        const seen = new Set<string>();
+        const merged: ModelCapability[] = [];
+        for (const m of _staticModels) {
+            if (!seen.has(m.id)) { seen.add(m.id); merged.push(m); }
+        }
+        for (const m of _dynamicModels) {
+            if (!seen.has(m.id)) { seen.add(m.id); merged.push(m); }
+        }
+        return merged;
+    })()
         .map(m => ({ ...m, ...modelSettings[`${activeProvider}:${m.id}`] }))
         .filter(m => !m.blacklisted)
         .sort((a, b) => (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0));
@@ -538,10 +634,44 @@ useEffect(() => {
 
 
     // To find the currently selected model across all providers to display on the button
+    // JAVÍTÁS (2026-11-01, Pollinations modell nem marad meg): A realModels[provider.id]
+    // lehet, hogy NEM tartalmazza a kiválasztott modellt (pl. Pollinations dinamikus lista
+    // nem tartalmazza a statikus 'openai' ID-t). Korábban a `||` short-circuit miatt a
+    // getModelsForProvider nem futott le, ha realModels truthy volt. MOST: először
+    // realModels-ben keresünk, HA nem találjuk, getModelsForProvider-ben is keresünk
+    // (ami a statikus + dinamikus listát egyesíti a getAvailableModels-on keresztül).
+
+    // TASK-5: A `allProviders` a statikus PROVIDERS lista + dinamikusan betöltött
+    // custom provider-ek egyesített listája. A customProvider-ek mindegyike
+    // saját bejegyzésként jelenik meg a bal oldali sidebar-ban ("🔧 Név"),
+    // így a felhasználó közvetlenül rá tud kattintani, hogy a modellek listáját lássa.
+    // A `customProvidersVersion` state függőségben van, tehát ha hozzáadunk/törlünk
+    // egy custom providert, a useMemo újra lefut és frissíti a listát.
+    const allProviders = useMemo(() => {
+        const customs = getCustomProviders();
+        // A custom provider-eket a statikus PROVIDERS UTÁN fűzzük hozzá,
+        // megegyező { id, name, url } struktúrával, hogy a meglévő UI renderelés
+        // (activeProvider összehasonlítás, hasKey, stb.) változatlanul működjön.
+        const customEntries = customs.map(cp => ({
+            id: cp.id,
+            name: `🔧 ${cp.name}`,
+            url: ''
+        }));
+        return [...PROVIDERS, ...customEntries];
+        // A customProvidersVersion-et kifejezetten a függőségbe tesszük, hogy
+        // amikor a felhasználó hozzáad/töröl egy custom providert, a lista frissüljön.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [customProvidersVersion]);
+
     let selectedModel: ModelCapability | undefined;
-    for (const provider of PROVIDERS) {
-        const providerModels = realModels[provider.id] || getModelsForProvider(provider.id, getAvailableModels());
-        const found = providerModels.find(m => m.id === selectedModelId);
+    for (const provider of allProviders) {
+        const dynamicModels = realModels[provider.id];
+        const staticModels = getModelsForProvider(provider.id, getAvailableModels());
+        // Először a dinamikus listában keresünk, HA nem találjuk, a statikus+egyesített
+        // listában keresünk. Ez biztosítja, hogy a statikus Pollinations modellek (openai,
+        // mistral, llama) is megtalálhatók legyenek, ha a dinamikus lista nem tartalmazza őket.
+        const found = (dynamicModels && dynamicModels.find(m => m.id === selectedModelId))
+            || staticModels.find(m => m.id === selectedModelId);
         if (found) {
             selectedModel = found;
             break;
@@ -659,9 +789,21 @@ useEffect(() => {
                                         <Star className="w-4 h-4 fill-current" />
                                     </div>
                                 )}
-                                {PROVIDERS.map(provider => {
+                                {/* TASK-5: A PROVIDERS.map helyett allProviders.map — így
+                                    a dinamikusan hozzáadott custom provider-ek is megjelennek
+                                    a sidebar-ban ("🔧 Név" formátumban). A custom provider-ek
+                                    API kulcsát a localStorage.custom_providers tömb tárolja,
+                                    így a hasKey() függvény true-t ad vissza (a customProvider
+                                    ágban a hasKey true-t ad, lásd fentebb). */}
+                                {allProviders.map(provider => {
                                     const keyExists = hasKey(provider.id);
-                                    const needsKeyButMissing = provider.id !== 'pollinations' && provider.id !== 'google' && provider.id !== 'puter' && !keyExists;
+                                    // A custom-provider placeholder + a tényleges custom
+                                    // provider-ek (custom-<id>) nem igényelnek API kulcsot
+                                    // a sidebar megjelenítéséhez (a customProvider baseUrl-jét
+                                    // és apiKey-ját a custom_providers localStorage tárolja).
+                                    const isCustomLike = provider.id === 'custom-provider' || provider.id.startsWith('custom-');
+                                    const needsKeyButMissing = !isCustomLike &&
+                                        provider.id !== 'pollinations' && provider.id !== 'google' && provider.id !== 'puter' && !keyExists;
 
                                     return (
                                         <div
@@ -700,6 +842,35 @@ useEffect(() => {
                                                     onClick={(e) => {
                                                         e.stopPropagation();
                                                         e.preventDefault();
+                                                        // TASK-5: Ha a kattintott provider egy custom-<id> vagy
+                                                        // a `custom-provider` placeholder, akkor NEM az API kulcs
+                                                        // modal-t nyitjuk (az API kulcs a localStorage.custom_providers
+                                                        // tömbben van), hanem az egyéni szolgáltatók kezelő
+                                                        // paneljére ugrunk és megnyitjuk a hozzáadás modal-t,
+                                                        // ha a placeholder-re kattintottak.
+                                                        if (provider.id === 'custom-provider') {
+                                                            setActiveProvider('custom-provider');
+                                                            setTestResult(null);
+                                                            setExpandedModelId(null);
+                                                            // Modal megnyitása egy új egyéni szolgáltatóhoz.
+                                                            setNewProviderName('');
+                                                            setNewProviderBaseUrl('');
+                                                            setNewProviderApiKey('');
+                                                            setNewProviderModels('');
+                                                            setNewProviderError(null);
+                                                            setAddingCustomProvider(true);
+                                                            return;
+                                                        }
+                                                        if (provider.id.startsWith('custom-')) {
+                                                            // Egy specifikus custom provider-re kattintva a
+                                                            // gear ikon nem nyit API kulcs modal-t — csak
+                                                            // kattintsunk a manage panel-re (a jobb oldalon
+                                                            // megjelenik a listából, és onnan lehet törölni).
+                                                            setActiveProvider('custom-provider');
+                                                            setTestResult(null);
+                                                            setExpandedModelId(null);
+                                                            return;
+                                                        }
                                                         setConfiguringProvider(provider);
                                                         setTempKey(apiKeys[provider.id] || '');
                                                         // HIBA JAVÍTÁS (2026-10-03): Modal megnyitásakor
@@ -774,6 +945,125 @@ useEffect(() => {
 
                             {/* Right Column: Model List */}
                             <div className="w-2/3 overflow-y-auto p-4 space-y-3 bg-[var(--ui-bg)]">
+                                {/* TASK-5: Egyéni szolgáltatók kezelő UI panel.
+                                    Ez a panel CSAK akkor jelenik meg, amikor a
+                                    `custom-provider` placeholder az aktív szolgáltató.
+                                    Ha vannak custom provider-ek, listázza őket (név,
+                                    baseUrl, modellszám, törlés gomb), és legfelül egy
+                                    "Új hozzáadása" gombot. Ha nincs egyetlen custom
+                                    provider sem, egy üres állapotot mutat, ami szintén
+                                    egy gombbal nyitja meg a hozzáadás modal-t. */}
+                                {activeProvider === 'custom-provider' && (
+                                    <div className="mb-4 p-4 bg-violet-50 dark:bg-violet-900/10 border border-violet-200 dark:border-violet-800/50 rounded-xl">
+                                        <div className="flex items-center justify-between mb-3">
+                                            <h3 className="text-sm font-black text-violet-700 dark:text-violet-300">
+                                                🔧 Egyéni szolgáltatók kezelése
+                                            </h3>
+                                            <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.preventDefault();
+                                                    // Modal megnyitása — alapértelmezett
+                                                    // értékekkel a form mezőkben.
+                                                    setNewProviderName('');
+                                                    setNewProviderBaseUrl('');
+                                                    setNewProviderApiKey('');
+                                                    setNewProviderModels('');
+                                                    setNewProviderError(null);
+                                                    setAddingCustomProvider(true);
+                                                }}
+                                                className="px-3 py-1.5 bg-violet-600 hover:bg-violet-700 text-white rounded-lg text-xs font-bold transition-all shadow-sm"
+                                            >
+                                                ➕ Új hozzáadása
+                                            </button>
+                                        </div>
+                                        {(() => {
+                                            const customs = getCustomProviders();
+                                            if (customs.length === 0) {
+                                                return (
+                                                    <div className="text-center py-6 px-4 bg-white dark:bg-slate-900 rounded-lg border border-dashed border-violet-300 dark:border-violet-700">
+                                                        <div className="text-3xl mb-2">📋</div>
+                                                        <p className="text-sm text-slate-600 dark:text-slate-400 mb-3">
+                                                            Még nincs egyetlen egyéni szolgáltató sem.
+                                                            Adj hozzá egy OpenAI-kompatibilis végpontot
+                                                            (pl. saját szerver, helyi LLM, vagy proxy),
+                                                            hogy a Story Alive innen is tudjon modelleket hívni.
+                                                        </p>
+                                                        <button
+                                                            type="button"
+                                                            onClick={(e) => {
+                                                                e.preventDefault();
+                                                                setNewProviderName('');
+                                                                setNewProviderBaseUrl('');
+                                                                setNewProviderApiKey('');
+                                                                setNewProviderModels('');
+                                                                setNewProviderError(null);
+                                                                setAddingCustomProvider(true);
+                                                            }}
+                                                            className="px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white rounded-lg text-sm font-bold transition-all shadow-sm"
+                                                        >
+                                                            ➕ Új szolgáltató hozzáadása
+                                                        </button>
+                                                    </div>
+                                                );
+                                            }
+                                            return (
+                                                <div className="space-y-2 max-h-60 overflow-y-auto">
+                                                    {customs.map(cp => (
+                                                        <div
+                                                            key={cp.id}
+                                                            className="flex items-center justify-between p-3 bg-white dark:bg-slate-900 rounded-lg border border-violet-100 dark:border-violet-800/30 hover:border-violet-300 dark:hover:border-violet-700 transition-all"
+                                                        >
+                                                            <div className="flex-1 min-w-0 mr-3">
+                                                                <div className="flex items-center gap-2 mb-0.5">
+                                                                    <span className="text-sm font-bold text-[var(--text-color)] truncate">
+                                                                        🔧 {cp.name}
+                                                                    </span>
+                                                                    <span className="px-1.5 py-0.5 bg-violet-100 dark:bg-violet-900/40 text-violet-700 dark:text-violet-300 rounded text-[10px] font-bold whitespace-nowrap">
+                                                                        {cp.models.length} modell
+                                                                    </span>
+                                                                </div>
+                                                                <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate" title={cp.baseUrl}>
+                                                                    {cp.baseUrl}
+                                                                </div>
+                                                                {cp.models.length > 0 && (
+                                                                    <div className="text-[10px] text-slate-400 dark:text-slate-500 truncate mt-0.5">
+                                                                        Modellek: {cp.models.slice(0, 3).join(', ')}{cp.models.length > 3 ? ', …' : ''}
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                            <button
+                                                                type="button"
+                                                                onClick={(e) => {
+                                                                    e.preventDefault();
+                                                                    if (window.confirm(`Biztosan törlöd a "${cp.name}" egyéni szolgáltatót?`)) {
+                                                                        removeCustomProviderFn(cp.id);
+                                                                        // State frissítés → React újra-rendereli a listát
+                                                                        // és a modell listát is (a customProvidersVersion
+                                                                        // függőség miatt a useMemo újra lefut).
+                                                                        setCustomProvidersVersion(v => v + 1);
+                                                                        // Ha épp a törölt custom provider volt aktív,
+                                                                        // váltson vissza a placeholder-re.
+                                                                        if (activeProvider === cp.id) {
+                                                                            setActiveProvider('custom-provider');
+                                                                        }
+                                                                        // Modell lista frissítése, hogy a getAvailableModels
+                                                                        // újra lefusson és a törölt custom modelleket
+                                                                        // eltávolítsa a térképből.
+                                                                        setGoogleModels(getAvailableModels());
+                                                                    }
+                                                                }}
+                                                                className="px-2.5 py-1 bg-red-50 dark:bg-red-900/20 hover:bg-red-100 dark:hover:bg-red-900/40 text-red-600 dark:text-red-400 rounded text-xs font-bold border border-red-200 dark:border-red-800/50 transition-all whitespace-nowrap"
+                                                            >
+                                                                🗑 Törlés
+                                                            </button>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            );
+                                        })()}
+                                    </div>
+                                )}
                                 <div className="flex flex-wrap items-center gap-2 mb-4 p-2 bg-slate-50 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800">
                                     {/* HIBA JAVÍTÁS (2026-10-04): Az "ingyenes" már nem
                                         külön fül, hanem egy PIPA, ami bármely kategóriára
@@ -976,6 +1266,29 @@ useEffect(() => {
                                                         onClick={(e) => {
                                                             e.stopPropagation();
                                                             e.preventDefault();
+                                                            // TASK-5: A `custom-add-new` placeholder kártya
+                                                            // NEM egy igazi modell — ha a felhasználó rákattint
+                                                            // az "Add" gombra, nyissuk meg az "Új szolgáltató
+                                                            // hozzáadása" modal-t ahelyett, hogy az onSelect
+                                                            // hívást végrehajtanánk (aminek nincs értelme ezen
+                                                            // a kártyán, mert model.id = 'custom-add-new').
+                                                            if (model.id === 'custom-add-new') {
+                                                                setNewProviderName('');
+                                                                setNewProviderBaseUrl('');
+                                                                setNewProviderApiKey('');
+                                                                setNewProviderModels('');
+                                                                setNewProviderError(null);
+                                                                setAddingCustomProvider(true);
+                                                                return;
+                                                            }
+                                                            // HIBA JAVÍTÁS (2026-11-01, PROVIDER REGISZTRÁCIÓ):
+                                                            // Modell kiválasztáskor AZONNALIUL regisztráljuk a
+                                                            // modell → provider összerendelést — így a szerkesztő
+                                                            // AI mindig pontosan tudja a providert (megelőzi az
+                                                            // "ismeretlen provider" → /undefined 404 hibát).
+                                                            if (model.providerId) {
+                                                                registerModelProvider(model.id, model.providerId);
+                                                            }
                                                             onSelect(model);
                                                             // USER REQUEST (2026-10-03): Ha a felhasználó a
                                                             // Tartalék (fallback) slot-ról nyitotta meg a
@@ -1162,12 +1475,34 @@ useEffect(() => {
                                                             </div>
                                                             <div>
                                                                 <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">{translate('common.pause')} (s)</label>
-                                                                <input 
+                                                                <input
                                                                     type="number" step="0.1"
-                                                                    value={model.delay ?? 0.5} 
+                                                                    value={model.delay ?? 0.5}
                                                                     onChange={e => saveModelSetting(model.id, { delay: e.target.value === "" ? undefined : parseFloat(e.target.value) }, model.providerId)}
                                                                     className="w-full px-2 py-1 bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded text-xs outline-none focus:ring-1 focus:ring-indigo-500"
                                                                 />
+                                                            </div>
+                                                            {/* ═══ Task C1 (2026-11-06): VÁZLAT-KONTEXTUS NAGY MUNKÁKHOZ ═══ */}
+                                                            <div className="col-span-2 flex items-start justify-between gap-3 bg-indigo-50/60 dark:bg-indigo-900/20 p-3 rounded-lg border border-indigo-200/50 dark:border-indigo-800/50">
+                                                                <div>
+                                                                    <div className="flex items-center gap-1.5">
+                                                                        <label className="text-[10px] font-black text-indigo-700 dark:text-indigo-300 uppercase tracking-wide">Vázlat-kontextus</label>
+                                                                        <span className="text-[9px] text-slate-400">({translate('common.success')}: nagy munkákhoz)</span>
+                                                                    </div>
+                                                                    <p className="text-[9px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                                                                        Nagy munkáknál (teljes elemzés, formázás, teljes könyv) a rendszer elkészíti a történet
+                                                                        VÁZLATÁT, és minden kisebb csomag elé odaadja kontextusként — az eddigi eredmények
+                                                                        rövid kivonatával együtt. Így a kismodellek is megtartják a nagy munka szálát.
+                                                                        A vázlat egyszer készül, gyorsítótárban tárolódik.
+                                                                    </p>
+                                                                </div>
+                                                                <button
+                                                                    onClick={() => saveModelSetting(model.id, { contextOutline: !(model.contextOutline === true) }, model.providerId)}
+                                                                    className={`w-10 h-5 rounded-full transition-all relative flex-shrink-0 mt-1 ${model.contextOutline === true ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-700'}`}
+                                                                    title="Vázlat-kontextus be/ki nagy munkákhoz"
+                                                                >
+                                                                    <div className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow-sm transition-all ${model.contextOutline === true ? 'left-5' : 'left-0.5'}`} />
+                                                                </button>
                                                             </div>
                                                             <div className="col-span-2">
                                                                 <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">{translate('common.reset')} Stop Sequences</label>
@@ -1821,6 +2156,207 @@ useEffect(() => {
                                     {translate('common.save')}
                                 </button>
                             </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+            {/* TASK-5: "Új egyéni szolgáltató hozzáadása" modal.
+                A formmezők: név (kötelező), baseUrl (kötelező), API kulcs
+                (opcionális — nyílt szervernél üresen hagyható), és a modellek
+                listája (kötelező — soronként egy modell ID). A mentés gomb
+                validálja a kötelező mezőket, majd meghívja az
+                addCustomProvider() segédfüggvényt, ami létrehozza a bejegyzést
+                a localStorage.custom_providers tömbben. A modal a
+                configuringProvider modal-hoz hasonló stílust használ (z-[…]
+                overlay, max-w-md, fade-in animáció, azonos színséma). */}
+            {addingCustomProvider && (
+                <div className="fixed inset-0 z-[1000000000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+                    <div className="bg-[var(--ui-bg)] rounded-2xl shadow-2xl w-full max-w-md p-6 border border-[var(--ui-border)] animate-fade-in max-h-[90vh] overflow-y-auto">
+                        <div className="flex justify-between items-center mb-4">
+                            <h3 className="text-lg font-bold text-[var(--text-color)]">
+                                ➕ Új egyéni szolgáltató
+                            </h3>
+                            <button
+                                type="button"
+                                onClick={(e) => {
+                                    e.preventDefault();
+                                    setAddingCustomProvider(false);
+                                    setNewProviderError(null);
+                                }}
+                                className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full"
+                            >
+                                <X className="w-5 h-5 text-slate-500" />
+                            </button>
+                        </div>
+                        <p className="text-sm text-slate-600 dark:text-slate-400 mb-4">
+                            Adj hozzá egy OpenAI-kompatibilis API végpontot. A Story Alive
+                            ezután a megadott baseUrl/ chat/completions végponton fog
+                            modelleket hívni Bearer hitelesítéssel.
+                        </p>
+
+                        {/* Kötelező: Név */}
+                        <div className="mb-4">
+                            <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">
+                                Név <span className="text-red-500">*</span>
+                            </label>
+                            <input
+                                type="text"
+                                value={newProviderName}
+                                onChange={(e) => setNewProviderName(e.target.value)}
+                                placeholder="pl. Saját szerver"
+                                className="w-full px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm focus:ring-2 focus:ring-violet-500 outline-none"
+                            />
+                        </div>
+
+                        {/* Kötelező: Base URL */}
+                        <div className="mb-4">
+                            <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">
+                                Base URL <span className="text-red-500">*</span>
+                            </label>
+                            <input
+                                type="text"
+                                value={newProviderBaseUrl}
+                                onChange={(e) => setNewProviderBaseUrl(e.target.value)}
+                                placeholder="https://api.example.com/v1"
+                                className="w-full px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm focus:ring-2 focus:ring-violet-500 outline-none font-mono"
+                            />
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                                OpenAI-kompatibilis végpont (a <code className="font-mono">/chat/completions</code> végpontnak elérhetőnek kell lennie).
+                            </p>
+                        </div>
+
+                        {/* Opcionális: API kulcs */}
+                        <div className="mb-4">
+                            <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">
+                                API kulcs <span className="text-slate-400 font-normal">(opcionális)</span>
+                            </label>
+                            <input
+                                type={showApiKey ? 'text' : 'password'}
+                                value={newProviderApiKey}
+                                onChange={(e) => setNewProviderApiKey(e.target.value)}
+                                placeholder="Bearer token (opcionális nyílt szervernél)"
+                                className="w-full px-4 py-2 pr-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm focus:ring-2 focus:ring-violet-500 outline-none font-mono"
+                            />
+                            <button
+                                type="button"
+                                onClick={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    setShowApiKey(!showApiKey);
+                                }}
+                                className="mt-1 text-[11px] text-violet-600 dark:text-violet-400 hover:underline"
+                            >
+                                {showApiKey ? '🔒 Kulcs elrejtése' : '👁 Kulcs megtekintése'}
+                            </button>
+                        </div>
+
+                        {/* Kötelező: Modellek listája */}
+                        <div className="mb-4">
+                            <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">
+                                Modellek <span className="text-red-500">*</span>
+                            </label>
+                            <textarea
+                                value={newProviderModels}
+                                onChange={(e) => setNewProviderModels(e.target.value)}
+                                placeholder={'gpt-4o\nmy-model-7b\nqwen-2.5'}
+                                rows={5}
+                                className="w-full px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm focus:ring-2 focus:ring-violet-500 outline-none font-mono resize-y"
+                            />
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                                Soronként egy modell ID. Ezek lesznek a kiválasztható modellek ehhez a szolgáltatóhoz.
+                            </p>
+                        </div>
+
+                        {/* Hibaüzenet, ha validáció elbukik */}
+                        {newProviderError && (
+                            <div className="mb-4 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
+                                <p className="text-sm text-red-700 dark:text-red-300 font-bold">
+                                    ⚠ {newProviderError}
+                                </p>
+                            </div>
+                        )}
+
+                        {/* Gombok: Mégse / Mentés */}
+                        <div className="flex justify-end gap-2">
+                            <button
+                                type="button"
+                                onClick={(e) => {
+                                    e.preventDefault();
+                                    setAddingCustomProvider(false);
+                                    setNewProviderError(null);
+                                }}
+                                className="px-4 py-2 rounded-xl text-sm font-bold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 transition-colors"
+                            >
+                                {translate('common.cancel') || 'Mégse'}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={(e) => {
+                                    e.preventDefault();
+                                    // Validáció: kötelező mezők ellenőrzése.
+                                    const name = newProviderName.trim();
+                                    const baseUrl = newProviderBaseUrl.trim();
+                                    const models = newProviderModels
+                                        .split('\n')
+                                        .map(s => s.trim())
+                                        .filter(s => s.length > 0);
+
+                                    if (!name) {
+                                        setNewProviderError('A név megadása kötelező.');
+                                        return;
+                                    }
+                                    if (!baseUrl) {
+                                        setNewProviderError('A Base URL megadása kötelező.');
+                                        return;
+                                    }
+                                    // URL formátum ellenőrzés (laza — elfogadunk http/https
+                                    // URL-t, de akár localhost-t is).
+                                    try {
+                                        const u = new URL(baseUrl);
+                                        if (!['http:', 'https:'].includes(u.protocol)) {
+                                            setNewProviderError('A Base URL csak http:// vagy https:// protokollt támogat.');
+                                            return;
+                                        }
+                                    } catch {
+                                        setNewProviderError('A Base URL formátuma érvénytelen (pl. "https://api.example.com/v1").');
+                                        return;
+                                    }
+                                    if (models.length === 0) {
+                                        setNewProviderError('Legalább egy modell ID-t meg kell adni (soronként egyet).');
+                                        return;
+                                    }
+
+                                    // Mentés — az addCustomProvider generálja az ID-t és
+                                    // a createdAt időbélyeget, és frissíti a localStorage-t.
+                                    addCustomProviderFn({
+                                        name,
+                                        baseUrl,
+                                        apiKey: newProviderApiKey.trim(),
+                                        models
+                                    });
+
+                                    // Modal bezárása és űrlap mezőinek visszaállítása.
+                                    setAddingCustomProvider(false);
+                                    setNewProviderName('');
+                                    setNewProviderBaseUrl('');
+                                    setNewProviderApiKey('');
+                                    setNewProviderModels('');
+                                    setNewProviderError(null);
+
+                                    // State frissítés, hogy a PROVIDERS lista és a
+                                    // modell lista újra-renderelődjön (a customProvidersVersion
+                                    // függőség miatt a useMemo újra lefut).
+                                    setCustomProvidersVersion(v => v + 1);
+                                    // Modell lista frissítése, hogy a getAvailableModels
+                                    // regisztrálja az új custom provider modelljeit.
+                                    setGoogleModels(getAvailableModels());
+
+                                    logger.info(`[TASK-5] Új egyéni szolgáltató hozzáadva: "${name}" (${baseUrl}, ${models.length} modell)`, 'ModelManager');
+                                }}
+                                className="px-4 py-2 rounded-xl text-sm font-bold bg-violet-600 text-white hover:bg-violet-700 transition-colors"
+                            >
+                                {translate('common.save') || 'Mentés'}
+                            </button>
                         </div>
                     </div>
                 </div>

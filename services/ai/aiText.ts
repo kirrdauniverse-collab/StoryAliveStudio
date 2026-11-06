@@ -18,10 +18,21 @@ import {
     stripProviderPrefix
 } from "./aiBase";
 import { runWithFallback, sessionFailedModels } from "./aiFallback";
-import { PROMPT_STRATEGIES, PROVIDER_BASE_URLS } from "./aiConstants";
+// Task C1 (2026-11-06): vázlat-kontextus nagy munkákhoz (teljes elemzés,
+// formázás, teljes könyv) — a történet vázlata + eddigi eredmények kivonata
+// minden kisebb csomag elé, hogy a kismodellek megőrizzék a kontextust.
+import { ensureStoryOutline, buildContextPreamble, hashContent, StoryOutline } from './aiOutline';
+import { PROMPT_STRATEGIES, PROVIDER_BASE_URLS, isPollinationsRateLimitText, isPollinationsRateLimitStrict, callPollinations, fetchPollinationsModels } from "./aiConstants";
+// TASK-5: Egyéni szolgáltatók baseUrl kikeresése a getAIResponse "else" ágában.
+// Az aiBase.ts már importálja, de az aiText.ts külön modul, így ide is be kell
+// hozni — amikor a providerId "custom-..." formátumú, a PROVIDER_BASE_URLS
+// térkép nem tartalmazza az URL-t, így a customProviders.ts-ből kell kikeresni.
+import { getCustomProviderBaseUrl } from './customProviders';
 import {
     stripHtml, simplifyHtmlForAI, normalizeInput, splitIntoParagraphChunks,
-    extractJson, protectImages, restoreImages, applySafiRule, getUnsafeSettings
+    extractJson, protectImages, restoreImages, applySafiRule, getUnsafeSettings,
+    cleanRawTextSnippet, isTechnicalArtifact, formatContinuationSnippet,
+    replaceNonTextWithPlaceholders, htmlToCleanText
 } from "./aiUtils";
 import { generateOpenRouterText } from '../externalAPIs';
 
@@ -31,12 +42,16 @@ import { generateOpenRouterText } from '../externalAPIs';
  * a fetch megszakítódik. A timeout a settings.modelResponseTimeout-ból jön
  * (alapértelmezett 60 mp, a felhasználó 30-120 sec közötti intervallumot kért).
  *
- * Ez oldja meg azt, hogy "nem volt semmi válasz, ennek ellenére nem történt
- * stratégia és modell váltás" — a fetch korábban timeout nélkül lógott,
- * sosem dobott hibát, így a catch blokk sosem futott le.
+ * JAVÍTÁS (2026-11-05, helyi modellek és éjjeli műszak timeout): A helyi
+ * modellek (local: prefix) és az éjjeli műszak (nightShiftEnabled) lassabbak,
+ * mint a felhős modellek. A felhasználó kérése: 5 perc (300mp) timeout az
+ * éjjeli műszak esetén. MOST: ha a modell helyi (local:) VAGY az éjjeli
+ * műszak be van kapcsolva, a timeout 300mp (5 perc), különben a beállított
+ * modelResponseTimeout (alapértelmezett 60mp).
  */
 const createSignalWithTimeout = (externalSignal?: AbortSignal, timeoutSeconds?: number): AbortSignal | undefined => {
-    const timeoutMs = (timeoutSeconds || 60) * 1000;
+    const effectiveTimeout = timeoutSeconds || 60;
+    const timeoutMs = effectiveTimeout * 1000;
     // Ha nincs külső signal, csak timeout-ot használunk.
     if (!externalSignal) {
         return AbortSignal.timeout(timeoutMs);
@@ -143,7 +158,20 @@ RULES:
 `;
 
     if (mode === 'STORY') {
-        userPromptBase = `TASK: Generate a story. GENRE: ${params.genre}. STYLE: ${params.style}. TOPIC: "${params.prompt || 'Freestyle'}".${customInstructionText}`;
+        // JAVÍTÁS (2026-11-02, Prompt mód opció): A useEditorAsBasis határozza meg,
+        // hogy a szerkesztő tartalom (params.contextText) bekerül-e a promptba.
+        // - Ha params.contextText jelen van (szerkesztő-alapú mód): az AI a
+        //   meglévő tartalmat folytatja/bővíti. A contextText-et lecsökkentjük
+        //   az utolsó 8000 karakterre, hogy ne lépje túl a context window-t.
+        // - Ha params.contextText undefined (izolált mód): az AI csak a megadott
+        //   prompt alapján generál nulláról.
+        const editorContext = params.contextText && typeof params.contextText === 'string' && params.contextText.trim().length > 0
+            ? params.contextText.trim().substring(Math.max(0, params.contextText.length - 8000))
+            : '';
+        const contextBlock = editorContext
+            ? `\n\nFOLYTATÁS/BŐVÍTÉS ALAPJA (a szerkesztőben lévő tartalom utolsó része):\n"""${editorContext}"""\n\nA fenti szöveg alapján folytasd vagy bővítsd a tartalmat a megadott témával/stílussal. Őrizd meg a hangnemet, stílust és a szereplőket.`
+            : '';
+        userPromptBase = `TASK: Generate a story. GENRE: ${params.genre}. STYLE: ${params.style}. TOPIC: "${params.prompt || 'Freestyle'}".${contextBlock}${customInstructionText}`;
     } else if (mode === 'TRANSLATION') {
         userPromptBase = `TASK: Translate the following text to ${params.targetLanguage}. Input: "${contextText}". Preserve style.${customInstructionText}`;
     } else {
@@ -187,91 +215,86 @@ RULES:
             const resp = await puter.ai.chat(`${currentContext}\n\n${userPromptBase}`, { model: stripProviderPrefix(modelId) });
             accumulatedContent = typeof resp === 'string' ? resp : (resp as any)?.message?.content || '';
         } else if (providerId === 'pollinations') {
-            const apiKey = getRawApiKey('pollinations');
-            if (apiKey) {
-                // Use v1 OpenAI compatible
-                const res = await fetch(`${PROVIDER_BASE_URLS.pollinations}/chat/completions`, {
-                    method: 'POST',
-                    headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        model: stripProviderPrefix(modelId),
-                        messages: [{ role: 'system', content: currentContext }, { role: 'user', content: userPromptBase }],
-                        temperature: strategy.temperature
-                    }),
-                    signal
-                });
-                const data = await res.json();
-                accumulatedContent = data.choices?.[0]?.message?.content || "";
-            } else {
-                // TASK 17 JAVÍTÁS (KRITIKUS "Cannot POST" hiba):
-                // Korábban itt a GET végpontot használtuk: https://text.pollinations.ai/${encodedPrompt}
-                // Ez NEM támogatja a system promptot, URL hosszkorlátja van, és
-                // "Cannot POST" hibát okozott. MOSTANTÓL MINDIG az OpenAI-kompatibilis
-                // POST végpontot használjuk: https://text.pollinations.ai/openai/v1/chat/completions
-                // Ez támogatja: system prompt (role: 'system'), hosszabb tartalom, és az
-                // API kulcs nem kötelező. Ha a POST 429/500-at ad, fallback-ként a GET
-                // végpontot használjuk RÖVID (1500 karakter) prompttal.
-                try {
-                    const polliRes = await fetch(`https://text.pollinations.ai/openai/v1/chat/completions`, {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            // JAVÍTÁS: A Pollinations POST végpont Referer header nélkül
-                            // üres `{}` választ ad. A böngésző küld egy Referer-t (az iframe
-                            // URL-jét), de explicit megadva garantáljuk a működést.
-                            'Referer': typeof window !== 'undefined' ? (window.location.origin || 'https://storyalive.app') : 'https://storyalive.app'
-                        },
-                        body: JSON.stringify({
-                            model: stripProviderPrefix(modelId),
-                            messages: [
-                                { role: 'system', content: currentContext },
-                                { role: 'user', content: userPromptBase }
-                            ],
-                            temperature: strategy.temperature
-                        }),
-                        signal
-                    });
-                    if (polliRes.ok) {
-                        const data = await polliRes.json();
-                        accumulatedContent = data.choices?.[0]?.message?.content || "";
-                        // JAVÍTÁS: Ha a válasz `{}` (üres objektum, nincs choices),
-                        // az accumulatedContent "" lesz. Ez nem valódi eredmény —
-                        // kezeljük hibaként, hogy a runWithFallback a következő
-                        // modellt próbálja (pl. Mistral, ami működik).
-                        if (!accumulatedContent && (!data || !data.choices || data.choices.length === 0)) {
-                            throw new Error(`Pollinations POST üres válasz ({}) — modell: ${modelId}`);
-                        }
-                    } else if (polliRes.status === 429 || polliRes.status >= 500) {
-                        // 429 (rate limit) vagy 5xx (szerver hiba) → GET fallback RÖVID prompttal.
-                        logger.warn(`[Pollinations] POST ${polliRes.status} hiba, fallback GET rövid (1500 kar) prompttal.`, "AIText");
-                        const encodedPrompt = encodeURIComponent(`${currentContext}\n\n${userPromptBase}`.substring(0, 1500));
-                        const fallbackRes = await fetch(`https://text.pollinations.ai/${encodedPrompt}`, { signal });
-                        accumulatedContent = await fallbackRes.text();
-                    } else {
-                        // Egyéb HTTP hiba (pl. 400, 401, 404) — nem fallback-elünk.
-                        throw new Error(`Pollinations API hiba: ${polliRes.status}`);
-                    }
-                } catch (e: any) {
-                    // Ha a fetch maga hibázik (pl. hálózati hiba, "Cannot POST"), és a
-                    // hibaüzenet 429/500-as szerver hibára utal, még próbálkozzunk a GET
-                    // fallback-el. Különben továbbdobjuk a hibát, hogy a runWithFallback
-                    // kezelje (modell váltás, stb.).
-                    const errMsg = String(e?.message || e);
-                    if (errMsg.includes('429') || errMsg.includes('500') ||
-                        errMsg.includes('502') || errMsg.includes('503') ||
-                        errMsg.includes('Cannot POST') || errMsg.includes('Failed to fetch')) {
-                        logger.warn(`[Pollinations] POST kivétel (${errMsg}), fallback GET rövid (1500 kar) prompttal.`, "AIText");
-                        const encodedPrompt = encodeURIComponent(`${currentContext}\n\n${userPromptBase}`.substring(0, 1500));
-                        const fallbackRes = await fetch(`https://text.pollinations.ai/${encodedPrompt}`, { signal });
-                        accumulatedContent = await fallbackRes.text();
-                    } else {
-                        throw e;
-                    }
+            // JAVÍTÁS (2026-11-01, Pollinations nem működik): A korábbi kód KÉT
+            // különböző végpontot használt (text.pollinations.ai/openai/v1/...
+            // és gen.pollinations.ai/v1/...), és OpenAI JSON választ várt
+            // (choices[0].message.content). A Pollinations API azonban a Gemini
+            // változat specifikációja szerint:
+            //   - Végpont: POST https://text.pollinations.ai/  (NEM /openai/v1/...)
+            //   - Válasz: NYERS SZÖVEG (res.text()), NEM OpenAI JSON
+            //   - seed paraméter a cache-busting-hoz
+            // MOSTANTÓL az egységes callPollinations() helper-t használjuk, ami
+            // a megfelelő végpontot hívja és nyers szövegként adja vissza a választ.
+            const polliKey = getRawApiKey('pollinations');
+            const polliResult = await callPollinations({
+                model: stripProviderPrefix(modelId),
+                messages: [
+                    { role: 'system', content: currentContext },
+                    { role: 'user', content: userPromptBase }
+                ],
+                temperature: strategy.temperature,
+                apiKey: polliKey,
+                signal,
+            });
+            // Hibakezelés: ha a hívás nem sikerült (429/4xx/5xx), 429 vagy más
+            // hibát dobunk, hogy a runWithFallback modellt váltson vagy backoff-oljon.
+            if (!polliResult.ok) {
+                const errText = polliResult.errorText || polliResult.text || '';
+                if (polliResult.status === 429 || isPollinationsRateLimitText(errText) || errText.toLowerCase().includes('rate limit')) {
+                    throw new Error(`429 Pollinations rate limit (POST ${polliResult.status}): ${errText.substring(0, 150)}`);
                 }
+                throw new Error(`Pollinations API hiba (${polliResult.status}): ${errText.substring(0, 150)}`);
+            }
+            accumulatedContent = polliResult.text || "";
+            // JAVÍTÁS (2026-11-01, "várj 45mp" hiba): a Pollinations "soft rate
+            // limit" esetén HTTP 200-at ad, de a válasz tartalma maga a rate
+            // limit üzenet. Ha accumulatedContent rate limit üzenet, 429 hibát dobunk.
+            if (isPollinationsRateLimitStrict(accumulatedContent) || isPollinationsRateLimitText(accumulatedContent)) {
+                logger.warn(`[Pollinations] Soft rate limit érzékelve (HTTP 200, de content = rate limit üzenet): "${accumulatedContent.substring(0, 150)}"`, "AIText");
+                throw new Error(`429 Pollinations rate limit (soft, HTTP 200 content): ${accumulatedContent.substring(0, 120)}`);
+            }
+            // Ha a válasz JSON formátumban jön (egyes Pollinations végpontok így
+            // adnak választ), kinyerjük a content mezőt. Ha nyers szöveg, úgy hagyjuk.
+            const trimmed = accumulatedContent.trim();
+            if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+                try {
+                    const jsonData = JSON.parse(trimmed);
+                    const choice = jsonData.choices?.[0];
+                    const contentText = choice?.message?.content || "";
+                    const reasoningText = choice?.message?.reasoning || "";
+                    if (contentText) {
+                        accumulatedContent = contentText;
+                    } else if (reasoningText) {
+                        accumulatedContent = reasoningText;
+                    }
+                } catch { /* nem JSON — nyers szövegként hagyjuk */ }
             }
         } else {
-            const apiKey = getRawApiKey(providerId);
-            const baseUrl = PROVIDER_BASE_URLS[providerId];
+            // HIBA JAVÍTÁS (2026-11-01, /undefined URL): ugyanaz a védelem, mint a
+            // getAIEditSuggestions-ben — ha a provider 'unknown', a baseUrl undefined
+            // lenne, és a fetch "undefined/chat/completions"-re menne → 404.
+            let genProviderId = providerId;
+            let baseUrl = PROVIDER_BASE_URLS[providerId];
+            if (!baseUrl) {
+                // TASK-5: Egyéni szolgáltatók (custom-<id>) baseUrl-jének kikeresése.
+                // Ha a providerId "custom-..." formátumú, a PROVIDER_BASE_URLS nem
+                // tartalmazza az URL-t — próbáljuk meg a localStorage.custom_providers
+                // tömbből kikeresni a getCustomProviderBaseUrl segédfüggvénnyel.
+                // Ha találunk egyéni baseUrl-t, azt használjuk (az OpenAI-kompatibilis
+                // hívás ugyanúgy ${baseUrl}/chat/completions lesz).
+                const customBaseUrl = getCustomProviderBaseUrl(providerId);
+                if (customBaseUrl) {
+                    baseUrl = customBaseUrl;
+                } else if (modelId.includes('/')) {
+                    // "gyártó/modell" formátum → OpenRouter
+                    genProviderId = 'openrouter';
+                    baseUrl = PROVIDER_BASE_URLS.openrouter;
+                    logger.warn(`[AIText] Ismeretlen provider ("${providerId}") a "${modelId}" modellhez — OpenRouterként kezeljük.`, "AIText");
+                } else {
+                    throw new Error(`ISMERETLEN SZOLGÁLTATÓ: A "${modelId}" modell provider-e nem határozható meg. Frissítsd a modelllistát vagy válassz másik modellt.`);
+                }
+            }
+            const apiKey = getRawApiKey(genProviderId);
             const res = await fetch(`${baseUrl}/chat/completions`, {
                 method: "POST",
                 headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
@@ -282,8 +305,39 @@ RULES:
                 }),
                 signal
             });
+            // HIBA JAVÍTÁS (2026-11-01): res.ok ellenőrzés — korábban res.json()
+            // futott hibás válaszon is, ami értelmezhetetlen "üres válasz" hibát
+            // adott. Most a HTTP hibakód és a szerver hibaüzenete kerül a logba.
+            if (!res.ok) {
+                const errData = await res.json().catch(() => ({}));
+                const errMsg = errData?.error?.message || res.statusText || 'ismeretlen hiba';
+                throw new Error(`API hiba (${res.status}) [${genProviderId}/${stripProviderPrefix(modelId)}]: ${errMsg}`);
+            }
             const data = await res.json();
             accumulatedContent = data.choices?.[0]?.message?.content || "";
+            // HIBA JAVÍTÁS (2026-11-01): reasoning modelleknél a content lehet null,
+            // a válasz a reasoning mezőben — biztonsági kinyerés.
+            if (!accumulatedContent && data.choices?.[0]?.message?.reasoning) {
+                accumulatedContent = data.choices[0].message.reasoning;
+            }
+        }
+
+        // --- POLLINATIONS RATE LIMIT DETECTION (2026-11-01, "várj 45mp" hiba) ---
+        // HIBA: A Pollinations API néha HTTP 200-at ad vissza, de a `content`
+        // mező a rate limit üzenetet tartalmazza (pl. "Rate limit exceeded.
+        // Please wait 45 seconds before your next request."). Ez a "soft rate
+        // limit" minta — az API elfogadja a kérést (200), de a válasz tartalma
+        // maga a hibaüzenet. Korábban ez "sikeres" válaszként jutott el a
+        // felhasználóhoz, aki folyton a "várj 45 másodpercet" üzenetet látta.
+        //
+        // MOST: ha az accumulatedContent rate limit üzenet, 429 hibát dobunk,
+        // amit a runWithFallback 429-ként kezel (modell váltás + backoff).
+        // A strict ellenőrzés (regex) specifikusabb — a "Rate limit exceeded.
+        // Please wait N seconds" mintát keresi. A laza ellenőrzés általánosabb
+        // mintákat is felismer (rövid szövegek esetén).
+        if (isPollinationsRateLimitStrict(accumulatedContent) || isPollinationsRateLimitText(accumulatedContent)) {
+            logger.warn(`[Pollinations] Soft rate limit érzékelve (HTTP 200, de content = rate limit üzenet): "${accumulatedContent.substring(0, 150)}"`, "AIText");
+            throw new Error(`429 Pollinations rate limit (soft, HTTP 200 content): ${accumulatedContent.substring(0, 120)}`);
         }
 
         // --- REFUSAL DETECTION ---
@@ -343,41 +397,152 @@ export const getAIEditSuggestions = async (
 
     try {
         const { protectedHtml, imageMap } = protectImages(textOrHtml);
-        const normalizedInput = normalizeInput(simplifyHtmlForAI(protectedHtml));
+        // JAVÍTÁS (2026-11-01, Gemini specifikáció): A nehéz média tartalmat
+        // (SVG, audio, video, iframe, Base64) könnyű leíró címkékre cseréljük,
+        // mielőtt a szöveg az AI-hoz kerül. A protectImages már kezeli a képeket,
+        // de a replaceNonTextWithPlaceholders kiegészíti a többi média típussal.
+        // Ez csökkenti a token fogyasztást és megakadályozza, hogy a modell a
+        // média tartalmat próbálja értelmezni.
+        const mediaPlaceholdered = replaceNonTextWithPlaceholders(protectedHtml);
+
+        // JAVÍTÁS (2026-11-04, formázó színezés/képek engedélyezése): A format
+        // és proofread módoknál a HTML formázást (style, span, b, i, img, stb.)
+        // MEG KELL TARTANI, mert a formázó célja pont a HTML módosítása — ha a
+        // felhasználó színezést vagy képet kér, a formázónak látnia kell a
+        // meglévő HTML struktúrát, és módosítania kell tudnia. A simplifyHtmlForAI
+        // túl agresszív (kicsomagolja a span/b/i tageket, eltávolítja a style
+        // attribútumot) — a format/proofread módoknál ez NEM jó.
+        //
+        // MEGOLDÁS: format és proofread módoknál CSAK a HTML megjegyzéseket és
+        // script/style tageket távolítjuk el (ezek valóban zavaróak), de a
+        // többi HTML-t MEGTARTJUK (style, span, b, i, img, class, stb.). Így a
+        // formázó látja a meglévő formázást és módosíthatja — beleértve a
+        // színezést és a képeket, ha a felhasználó egyedi utasításban kéri.
+        //
+        // A fix/expand/continue módoknál továbbra is a simplifyHtmlForAI-t
+        // használjuk (ott a modell csak a szöveget módosítja, a HTML formázás
+        // nem lényeges).
+        let normalizedInput: string;
+        if (mode === 'format' || mode === 'proofread') {
+            // Format/proofread: HTML megjegyzések + script/style eltávolítása,
+            // de a formázó HTML megtartása.
+            const tempDiv = document.createElement('div');
+            tempDiv.innerHTML = mediaPlaceholdered;
+            // HTML megjegyzések eltávolítása (TreeWalker).
+            try {
+                const walker = document.createTreeWalker(tempDiv, NodeFilter.SHOW_COMMENT);
+                const commentNodes: Comment[] = [];
+                while (walker.nextNode()) commentNodes.push(walker.currentNode as Comment);
+                commentNodes.forEach(c => c.remove());
+            } catch {}
+            // Script/style/noscript tagek eltávolítása.
+            tempDiv.querySelectorAll('script, style, noscript').forEach(el => el.remove());
+            normalizedInput = normalizeInput(tempDiv.innerHTML);
+        } else {
+            // fix/expand/continue: teljes simplifyHtmlForAI (HTML tagek kicsomagolva).
+            normalizedInput = normalizeInput(simplifyHtmlForAI(mediaPlaceholdered));
+        }
         const targetModelId = resolveModel(settings?.forcedModel, (mode === 'proofread' || mode === 'format') ? 'simple' : 'complex');
         const modelConfig = getModelConfig(targetModelId);
 
-        // HIBA 1 JAVÍTÁS: Az autoChunkSize=true mód a modell context window-jához alkalmazkodjon.
-        // Ha ismert a context window, annak 50%-át használjuk chunk méretként (a többi a rendszerprompt
-        // és a kimenet számára), de legfeljebb 30 000 karakter (minőség és válaszidő miatt).
-        // Ha nem ismert a context window, a modelConfig.chunkSize alapértelmezettre esünk vissza.
+        // ═══ Task L1 + C1 (2026-11-06) ═════════════════════════════════
+        // L1: helyi modell azonnali folytatása sikeres válasz után.
+        // C1: vázlat-kontextus a kisebb csomagoknak (ha a modellnél be van
+        // kapcsolva a "Vázlat-kontextus" a Modell Kezelőben).
+        const isLocalTargetModel = targetModelId.startsWith('local:') || modelConfig.providerId === 'local';
+        let storyOutline: StoryOutline | null = null;
+        if (modelConfig.contextOutline) {
+            try {
+                // A vázlat gyorsítótárazott (tartalom-hash alapján) — csak az első
+                // futásnál készül EGY extra hívással, utána ingyen újrahasznosítható.
+                storyOutline = await ensureStoryOutline(
+                    'content:' + hashContent(textOrHtml),
+                    textOrHtml,
+                    targetModelId,
+                    signal
+                );
+            } catch (e: any) {
+                logger.warn(`[AIText] Vázlat-kontextus generálás sikertelen (${e?.message || e}) — a munka vázlat NÉLKÜL fut`, "AIText");
+            }
+        }
+        // Az eddigi (sikeres) csomagok eredményeinek rövid kivonatai —
+        // a következő csomagok kontextusához (C1).
+        const chunkDigests: string[] = [];
+
+        // JAVÍTÁS (2026-11-01, Pollinations 30mp hiba): A Pollinations rate
+        // limit IP-alapú (~5 kérés/perc). Ha a felhasználó Pollinations modellt
+        // használ (pl. 'openai', 'mistral', 'llama', 'pollinations:*'), a
+        // párhuzamos csomagok azonnal 429-et kapnak. Ezért Pollinations esetén:
+        // (1) a párhuzamosságot 1-re csökkentjük (soros feldolgozás);
+        // (2) minimális 2 másodperc várakozás a batch-ek között.
+        const targetProviderId = inferProviderFromModelId(targetModelId);
+        const isPollinationsProvider = targetProviderId === 'pollinations';
+
+        // HIBA JAVÍTÁS (2026-11-01, CSOMAGMÉRET): A felhasználó panasza:
+        // "a formázás esetében bármekkora csomagot állítok be, akkor is másként
+        // darabolja". OKA: (1) a format mód KÉNYSZERŰEN 3000-re vágta le a
+        // csomagméretet (Math.min(chunkSize, 3000)), figyelmen kívül hagyva a
+        // felhasználó beállítását; (2) az 50-csomagos limit ÚJRADARABOLTA a
+        // szöveget nagyobb csomagokra — szintén a beállítás felülírásával.
+        //
+        // ÚJ LOGIKA:
+        // - KÉZI mód (autoChunkSize = ki): a felhasználó által beállított
+        //   csomagméret SZENT ÉS SÉRTHETETLEN — sem format cap, sem újradarabolás
+        //   NEM módosíthatja. A rugalmas mondathatár-logika (splitIntoParagraphChunks)
+        //   természetesen érvényesül (rövid mondat áthúzása a határon), de a
+        //   beállított méret a kiindulópont.
+        // - AUTO mód (autoChunkSize = be): intelligens méretezés a modell context
+        //   window-jához (legfeljebb 30 000 kar.), format módban a fele (a HTML
+        //   kimenet nagyobb, mint a bemenet), és az 50-csomagos limit itt érvényes.
+        const isManualChunkMode = globalSettings.autoChunkSize === false;
         let chunkSize: number;
-        if (globalSettings.autoChunkSize !== false) {
-            // Auto mód
+        if (isManualChunkMode) {
+            // KÉZI mód: a felhasználó beállítása pontosan így érvényesül.
+            chunkSize = globalSettings.aiChunkSize || modelConfig.chunkSize;
+        } else {
+            // AUTO mód: a modell context window-jához alkalmazkodunk
+            // (legfeljebb 30 000 karakter — minőség és válaszidő miatt).
             if (modelConfig.contextWindowChars > 0) {
                 chunkSize = Math.min(modelConfig.contextWindowChars, 30000);
             } else {
                 chunkSize = modelConfig.chunkSize;
             }
-        } else {
-            // Manuális mód
-            chunkSize = globalSettings.aiChunkSize || modelConfig.chunkSize;
+            // Format módban (AUTO módban) a csomagméret fele — a formázott HTML
+            // kimenet jóval nagyobb a bemenetnél, a kimenet csonkolásának elkerülésére.
+            // (Kézi módban EZ NEM ÉRVÉNYESÜL — a felhasználó dönt!)
+            if (mode === 'format') chunkSize = Math.max(Math.floor(chunkSize / 2), 2000);
         }
-
-        // Safety: Formatting mode returns a lot of HTML, so we use smaller chunks to avoid output truncation
-        if (mode === 'format') chunkSize = Math.min(chunkSize, 3000);
 
         const chunks = splitIntoParagraphChunks(normalizedInput, chunkSize);
 
-        // LIMIT: Max 50 csomag a túl hosszú szövegeknél
+        // LIMIT: Max 50 csomag a túl hosszú szövegeknél — CSAK AUTO módban!
+        // Kézi módban a felhasználó beállítása felülír minden limitet
+        // (maximum figyelmeztetünk a naplóban, de NEM darabolunk újra).
         let finalChunks = chunks;
-        if (chunks.length > 50) {
+        if (!isManualChunkMode && chunks.length > 50) {
             const newChunkSize = Math.ceil(normalizedInput.length / 48); // Kicsit kevesebb mint 50-re vesszük
             finalChunks = splitIntoParagraphChunks(normalizedInput, newChunkSize);
             logger.warn(`[AIText] Túl sok csomag (${chunks.length}). Újraméretezés: ${newChunkSize} kar. Új csomagszám: ${finalChunks.length}`, "AIText");
+        } else if (isManualChunkMode && chunks.length > 50) {
+            logger.warn(`[AIText] FIGYELMEZTETÉS: ${chunks.length} csomag készült a kézi csomagmérettel (${chunkSize} kar.). Ez sok API hívást jelenthet, de a beállításod tiszteletben tartva. (Auto mód bekapcsolásával a rendszer optimalizálhat.)`, "AIText");
         }
 
-        logger.info(`[AIText] Bemenet: ${textOrHtml.length} kar (normalizálva: ${normalizedInput.length} kar). Modell: ${targetModelId}. Csomagok: ${finalChunks.length} | Chunk: ${chunkSize} | Szálak: ${modelConfig.concurrency} | CtxWindow: ${modelConfig.contextWindowTokens || 'ismeretlen'} tok.`, "AIText");
+        logger.info(`[AIText] Bemenet: ${textOrHtml.length} kar (normalizálva: ${normalizedInput.length} kar). Modell: ${targetModelId}. Csomagok: ${finalChunks.length} | Chunk: ${chunkSize} kar. (${isManualChunkMode ? `KÉZI: ${globalSettings.aiChunkSize}` : 'AUTO'}) | Szálak: ${modelConfig.concurrency} | CtxWindow: ${modelConfig.contextWindowTokens || 'ismeretlen'} tok.`, "AIText");
+
+        // JAVÍTÁS (2026-11-04, teljes tartalom feldolgozásának ellenőrzése):
+        // A felhasználó panasza szerint "csak a tartalom fele lett feldolgozva".
+        // Ez lehet, ha a splitIntoParagraphChunks túl kevés csomagot hoz létre,
+        // vagy ha csomagok tartalma csonka. MOST: ellenőrizzük, hogy a csomagok
+        // összhossza megközelítőleg megegyezik-e a normalizedInput hosszával.
+        // Ha jelentős eltérés van, figyelmeztetjük a felhasználót és logoljuk
+        // a részleteket — ez segít diagnosztizálni a csomagbontási hibákat.
+        const totalChunksLength = finalChunks.reduce((sum, c) => sum + c.length, 0);
+        const coveragePct = normalizedInput.length > 0 ? Math.round((totalChunksLength / normalizedInput.length) * 100) : 100;
+        if (coveragePct < 90) {
+            logger.warn(`[AIText] FIGYELMEZTETÉS: A csomagok összhossza (${totalChunksLength} kar.) csak ${coveragePct}%-a a normalizált bemenetnek (${normalizedInput.length} kar.). Lehet, hogy a csomagbontás tartalmat veszít! Csomagok: ${finalChunks.length}, első csomag hossza: ${finalChunks[0]?.length || 0} kar., utolsó: ${finalChunks[finalChunks.length - 1]?.length || 0} kar.`, "AIText");
+        } else {
+            logger.debug(`[AIText] Csomagolás ellenőrzés: ${finalChunks.length} csomag, összhossz ${totalChunksLength} kar. (bemenet: ${normalizedInput.length} kar., fedezet: ${coveragePct}%).`, "AIText");
+        }
 
         // HIBA JAVÍTÁS (2026-10-22): Ha a csomagszám aránytalanul magas a
         // bemenethez képest, figyelmeztetjük a felhasználót. Ez segít
@@ -412,7 +577,7 @@ export const getAIEditSuggestions = async (
             logger.info(`[RESUME] Folytatás a ${completedCount}. csomagtól...`, "AIText");
         }
 
-        const concurrencyLimit = modelConfig.concurrency || 1;
+        const concurrencyLimit = isPollinationsProvider ? 1 : (modelConfig.concurrency || 1);
 
         for (let i = 0; i < finalChunks.length; i += concurrencyLimit) {
             if (signal?.aborted) break;
@@ -432,7 +597,23 @@ export const getAIEditSuggestions = async (
                 try {
                     const result = await runWithFallback(async (modelId, rc) => {
                         if (signal?.aborted) throw new Error("ABORTED");
-                        const providerId = inferProviderFromModelId(modelId);
+                        // HIBA JAVÍTÁS (2026-11-01, PROVIDER FELISMERÉS): A korábbi
+                        // kód CSAK az inferProviderFromModelId-t használta, ami a
+                        // nem regisztrált modell ID-knál 'unknown'-t adott vissza —
+                        // így a PROVIDER_BASE_URLS['unknown'] === undefined miatt
+                        // "POST /undefined/chat/completions 404" hiba keletkezett!
+                        // EZ volt a "teszten működik, de munkát nem végez" hiba
+                        // gyökere: a teszt a ModelManager-ből a model.providerId-t
+                        // kapja közvetlenül, a szerkesztő AI viszont csak találgatott.
+                        //
+                        // MOST: először a modell listában keressük (ott a providerId
+                        // mindig pontos — ugyanaz a minta, mint a generateBlurb-ben),
+                        // és csak utána fut az inferProviderFromModelId fallback.
+                        const modelInfo = getAvailableModels().find(m => m.id === modelId);
+                        const providerId = modelInfo?.providerId || inferProviderFromModelId(modelId);
+                        if (providerId === 'unknown') {
+                            logger.warn(`[AIText] Ismeretlen provider a "${modelId}" modellhez! A modell nem található a listában és a minták sem illeszkednek. Próbáld meg frissíteni a modelllistát (Modell Kezelő → Frissítés).`, "AIText");
+                        }
 
                         // HIBA 3 JAVÍTÁS: Modell váltás naplózása.
                         // A runWithFallback akkor hívja újra az operation-t más
@@ -494,30 +675,100 @@ export const getAIEditSuggestions = async (
                             logger.system(`[18+ ROTATION] Új stratégia alkalmazása: ${strategy.name}`, "AIText");
                         }
 
-                    // HIBA 2 JAVÍTÁS: A feladat típusa (mode) egyértelműen meghatározza,
-                    // hogy MIT szabad csinálni a modellnek. A feladat-specifikus prompt
-                    // KIZÁRÓLAG a kért feladatot engedélyezi — nincs átjárás más módok között.
-                    // HIBA 6 JAVÍTÁS: A prompt egyértelműen JSON formátumot kér.
-                    // HIBA 5 JAVÍTÁS: A [IMAGE: ...] helyőrzőket meg kell őrizni.
+                    // JAVÍTÁS (2026-11-01, Gemini változat specifikációja): A korábbi
+                    // angol, egyszerű promptok helyett magyar, strukturáltabb promptokat
+                    // használunk, amelyek specifikus szabályokat tartalmaznak (pl. "TILOS
+                    // HTML címkéket javasolni", gondolatjeles párbeszéd szabály). Ezek a
+                    // promptok jobban illeszkednek a magyar irodalmi szövegekhez és csökkentik
+                    // a modell "vádolódását" (prompt instrukciók keverése a válaszba).
                     let taskDescription = "";
                     let strictModeRules = "";
                     let schema = EDIT_SUGGESTION_SCHEMA;
 
                     if (mode === 'fix') {
-                        taskDescription = "TASK: PROOFREAD AND FIX (Javítás). Find and correct spelling, grammar, stylistic and logical errors. Suggest improvements to clarity and flow. Return each correction as a separate suggestion object.";
-                        strictModeRules = `- You are in FIX mode. Do NOT reformat the document, do NOT add H1/H2 headers unless they are missing for clarity, do NOT change paragraph structure.\n- ONLY fix actual errors or clearly awkward phrasing. If a sentence is correct, leave it alone.\n- Each suggestion must target a specific span of text (originalSnippet) and provide the corrected version (suggestedSnippet).`;
+                        // JAVÍTÓ SEGÉD (Gemini specifikáció): magyar, strukturált prompt
+                        // a helyesírás, nyelvtan, szóismétlések és stílus javítására.
+                        taskDescription = `JAVÍTÁS (Fix). KIZÁRÓLAG a magyar szöveg tartalmát és mondatait vizsgáld az alábbi szempontok szerint:
+1. Helyesírás és elütések (elgépelések, egybe-különírás, j/ly, központozási hibák).
+2. Nyelvtan és ragozás (vonzathibák, hibás egyeztetés, hibás alakok).
+3. Szóismétlések (közeli mondatokban indokolatlanul ismétlődő azonos szavak cseréje szinonimára).
+4. Stilisztika (gyenge igék, nehézkes vagy pongyola megfogalmazás javítása).
+5. Logikai vagy mondatszerkezeti zavarok.
+
+KRITIKUS SZABÁLY: Csak a TENYLEGES hibákat javítsd! Ha egy szövegrész helyes, NE javaslatként add vissza. A 'suggestedSnippet' mezőnek MINDIG tartalmaznia kell tényleges változtatást az 'originalSnippet'-hez képest — ha a két mező megegyezik, a javaslat felesleges, és NE kerüljön a válaszba. A "Nyelvtanilag helyes", "Nincs szükség módosításra", "A szöveg már jó" típusú megjegyzések TILOSak — ezeket NE add javaslatként!`;
+                        strictModeRules = `SZIGORÚ SZABÁLYOK ÉS TILALMAK:
+- TILOS HTML címkéket (<p>, <div>, <span> stb.) vagy azok attribútumait javasolni vagy javítani!
+- TILOS JSON vagy technikai formátumjeleket javítani!
+- TILOS a helyőrzőket (pl. [KÉP: ...], [IMAGE: ...]) módosítani vagy törölni!
+- TILOS olyan javaslatot adni, ahol a 'suggestedSnippet' megegyezik az 'originalSnippet'-tel (nincs tényleges változás)!
+- TILOS "helyes", "nincs hiba", "nyelvtanilag correct" típusú megjegyzéseket javaslatként visszaadni!
+- Az 'originalSnippet' KIZÁRÓLAG a hibás magyar szövegrészlet (szó, kifejezés vagy mondat) legyen, pontosan úgy, ahogy az alábbi szövegben szerepel!
+- A 'suggestedSnippet' KIZÁRÓLAG a javított magyar szövegrészlet legyen, ami TENYLEGESEN különbözik az originalSnippet-től!
+- Az 'explanation' mezőbe tömör magyar magyarázatot adj — mi a hiba és mit javítottál.
+- A 'type' mező értéke a következők egyike legyen: 'Helyesírás', 'Nyelvtan', 'Stílus', 'Ismétlés', 'Logika'.`;
                     } else if (mode === 'proofread') {
-                        taskDescription = "TASK: PROOFREAD ONLY (Korrektúra). Fix only obvious typos, spelling mistakes and immediate grammar errors. Do not change style, vocabulary or sentence structure.";
-                        strictModeRules = `- You are in PROOFREAD mode. Do NOT make stylistic changes, do NOT reformat, do NOT change paragraph structure.\n- ONLY fix actual typos, spelling mistakes and clear grammar errors. If a sentence is correct, leave it alone.\n- Each suggestion must target a specific span of text and provide the corrected version.`;
+                        taskDescription = `KORREKTÚRA (Proofread). KIZÁRÓLAG a nyilvánvaló elütéseket, helyesírási hibákat és azonnali nyelvtani hibákat javítsd. Ne változtass stílust, szókincset vagy mondatszerkezetet.
+
+KRITIKUS SZABÁLY: Csak a TENYLEGES hibákat javítsd! Ha egy szövegrész helyes, NE javaslatként add vissza. A 'suggestedSnippet' mezőnek MINDIG tartalmaznia kell tényleges változtatást az 'originalSnippet'-hez képest. A "Nyelvtanilag helyes", "Nincs szükség módosításra" típusú megjegyzések TILOSak — ezeket NE add javaslatként!`;
+                        strictModeRules = `SZIGORÚ SZABÁLYOK:
+- TILOS stilisztikai változtatás, TILOS formázás változtatás, TILOS bekezdésszerkezet módosítása!
+- CSAK tényleges elütéseket, helyesírási hibákat és egyértelmű nyelvtani hibákat javíts!
+- TILOS olyan javaslatot adni, ahol a 'suggestedSnippet' megegyezik az 'originalSnippet'-tel (nincs tényleges változás)!
+- TILOS "helyes", "nincs hiba", "nyelvtanilag correct" típusú megjegyzéseket javaslatként visszaadni!
+- Ha egy mondat helyes, hagyd úgy — NE adj javaslatot hozzá!
+- Minden javaslat egy specifikus szövegrészletre vonatkozzon (originalSnippet) és a javított verziót adja meg (suggestedSnippet), ami TENYLEGESEN különbözik az originalSnippet-től.`;
                     } else if (mode === 'expand') {
-                        taskDescription = "TASK: EXPAND TEXT (Bővítés). Add descriptive details, atmosphere and sensory information. Maintain the author's voice, style and tone.";
-                        strictModeRules = `- You are in EXPAND mode. ADD content (descriptions, atmosphere, sensory details). Do NOT fix unrelated errors unless they block readability.\n- Preserve the original narrative direction. Do not introduce new plot points or characters.\n- Each suggestion must be an expansion of a specific span of text.`;
+                        // BŐVÍTŐ SEGÉD (Gemini specifikáció): magyar, strukturált prompt
+                        // a színhelyek, érzetek, hangulatok és karakterek mélyítésére.
+                        taskDescription = `BŐVÍTÉS (Expand). A megadott magyar szöveg részleteinek gazdagítása, kibontása. KÖVETELMÉNYEK:
+1. Magyar párbeszéd szabály: használd a gondolatjelet (–) a megszólalásokhoz!
+2. Ne írd újra az egész szöveget egyben; mondat- vagy kifejezésszinten tegyél javaslatokat!
+3. TILOS HTML vagy technikai kódjeleket javítani. Csak tiszta emberi szöveget adj vissza.
+4. Az 'originalSnippet' a bővítendő szövegrészlet legyen a megadott szövegből.
+5. A 'suggestedSnippet' az új, kibővített változat legyen.
+6. Típus: 'Bővítés'.`;
+                        strictModeRules = `- Csak tartalmat ADJ hozzá (leírások, atmoszféra, érzeti részletek). NE javíts ki kapcsolat nélküli hibákat, hacsak nem akadályozzák az olvashatóságot.
+- Őrizd meg az eredeti narratív irányt. Ne vezess be új cselekménypontokat vagy karaktereket.
+- Minden javaslat egy specifikus szövegrészlet kibővítése legyen.`;
                     } else if (mode === 'continue') {
-                        taskDescription = "TASK: CONTINUE STORY (Folytatás). Write a continuation of the input text. Maintain the same tone, style, narrative direction and POV.";
-                        strictModeRules = `- You are in CONTINUE mode. Produce a single suggestion whose suggestedSnippet is a continuation of the input (NOT a replacement).\n- The originalSnippet should be the last few sentences of the input (to provide context for the replacement).\n- Do NOT change the existing text — only add new content after it.`;
+                        // TÖRTÉNET FOLYTATÓ SEGÉD (Gemini specifikáció): magyar, strukturált prompt
+                        // A legfontosabb javítás: a modell gyakran a prompt instrukciókat keverte a
+                        // válaszba és záró megjegyzést fűzött ("ezuttal a formázó AI...").
+                        taskDescription = `FOLYTATÁS (Continue). Feladatod a megkezdett magyar történet befejezésének vagy következő fejezetének megírása az eddigi események alapján.
+
+KÖVETELMÉNYEK:
+1. Folytasd a történetet közvetlenül a legutolsó gondolattól, hűen az előzmények hangulatához, stílusához és szereplőihez!
+2. Tervezett terjedelem: kb. 300-500 szó (több kerek, kidolgozott bekezdés).
+3. Magyar párbeszéd szabály: használd a gondolatjelet (–) a megszólalásokhoz!
+4. A folytatás szövegét formázd HTML bekezdésekkel: <p data-type="normal">Bekezdés szövege...</p>
+5. TILOS a szöveg elé vagy végére felesleges vezérlő karaktereket, megjegyzéseket vagy magyarázó szöveget fűzni!
+6. TILOS a prompt instrukciókat a válaszba keverni!
+7. Válaszolj KIZÁRÓLAG egy érvényes JSON tömbbel pontosan 1 elemmel az alábbi formátumban:
+[
+  {
+    "id": "folytatas-1",
+    "originalSnippet": "[az utolsó mondat a szövegből, mint horgony]",
+    "suggestedSnippet": "<p data-type=\\"normal\\">A folytatás első bekezdése...</p><p data-type=\\"normal\\">A folytatás második bekezdése...</p>",
+    "explanation": "A történet folytatása az előzmények alapján.",
+    "type": "Folytatás"
+  }
+]`;
+                        strictModeRules = `- A suggestedSnippet CSAK a folytatás legyen (új tartalom), nem a meglévő szöveg cseréje.
+- Az originalSnippet a szöveg utolsó néhány mondata legyen (horgony a folytatáshoz).
+- NE változtasd a meglévő szöveget — CSAK új tartalmat adj hozzá utána!
+- NE tegyél bevezető szöveget ("Íme a folytatás:") vagy záró megjegyzést ("Remélem tetszett!")!`;
                     } else if (mode === 'format') {
-                        taskDescription = "TASK: FORMATTING ONLY (Formázás). Adjust ONLY typography, H1/H2 headers, paragraphing, and dialogue dashes (– instead of -). DO NOT change ANY words, spelling, grammar or style.";
-                        strictModeRules = `- You are STRICTLY in FORMAT mode. This is a TYPOGRAPHY task, not a writing task.\n- FORBIDDEN: changing any word, fixing spelling, fixing grammar, changing vocabulary, changing style, adding/removing content.\n- ALLOWED: paragraph breaks, H1/H2 header tags, dialogue dashes (–), quotation marks ("" "), em-dashes.\n- PRESERVE all [IMAGE: ...] placeholders EXACTLY as they appear in the input (do not modify, move, or remove them).\n- You MUST return EXACTLY ONE suggestion object whose 'originalSnippet' is the ENTIRE input text and 'suggestedSnippet' is the fully formatted version with the SAME words.`;
+                        taskDescription = `FORMÁZÁS (Format). Tipográfia, H1/H2 címek, bekezdéstördelés, párbeszéd gondolatjelek (–) rendezése. NE változtass SEMMILYEN szót, helyesírást vagy nyelvtant! VISZONT a felhasználó egyedi utasításában kérhet színezést, képek beillesztését, vagy más HTML formázást — ezeket VÉGRE KELL HAJTANI.`;
+                        strictModeRules = `- FORMÁZÁSI mód. Ez TIPOGRÁFIAI feladat, nem írási feladat.
+- TILOS: bármilyen szó változtatása, helyesírás javítása, nyelvtan javítása, szókincs változtatása, stílus változtatása (kivéve ha az egyedi utasítás kéri).
+- ENGEDELYEZETT: bekezdés törések, H1/H2/H3 cím tagek, párbeszéd gondolatjelek (–), idézőjelek ("" "), em-dash-ek, bekezdésbehúzás, üres bekezdések jelenetváltásoknál.
+- SZÍNEZÉS ÉS KÉPEK (ha a felhasználó egyedi utasításában kéri):
+  - Színezett szöveg: <span style="color: #RRGGBB">szöveg</span> vagy <span style="background-color: #RRGGBB">szöveg</span>
+  - Kép beillesztése: <img alt="leírás" src="[IMAGE: fájlnév]"> vagy [IMAGE: fájlnév] helyőrző
+  - Egyéb HTML formázás: <b>, <i>, <strong>, <em>, <u>, <mark>, <blockquote> stb.
+  - Ezeket az elemeket a suggestedSnippet-ben VÉGRE KELL HAJTANI, ha az egyedi utasítás kéri!
+- MINDEN [IMAGE: ...] helyőrzőt PONTOSAN úgy őrzünk meg, ahogy a bemenetben szerepel (nem módosítjuk, mozgatjuk vagy töröljük) — KIVÉVE ha az egyedi utasítás kéri.
+- PONTOSAN EGY javaslat objektumot adj vissza, aminek 'originalSnippet'-je a TELJES bemeneti szöveg és 'suggestedSnippet'-je a teljesen formázott verzió UGYANAZOKKAL a szavakkal (kivéve az egyedi utasítás által kért formázást).`;
                     }
 
                     // HIBA 2 JAVÍTÁS: A hőmérséklet a feladat típusához igazodik.
@@ -529,33 +780,81 @@ export const getAIEditSuggestions = async (
                         strategy.temperature;
 
                     const fullSystemInstruction = `
-ROLE: Professional Editor and Text Processing Engine.
+SZEREP: Profi magyar szerkesztő és szövegfeldolgozó motor.
 ${taskDescription}
-UI_LANGUAGE: ${uiLang} (Explanations MUST be in this language).
-CONTENT_LANGUAGE: ${contentLang} (The 'suggestedSnippet' MUST be in this language, unless translation is explicitly requested).
+UI_NYELV: ${uiLang} (A magyarázatok EBEN a nyelven legyenek).
+TARTALMI_NYELV: ${contentLang} (A 'suggestedSnippet' EBEN a nyelven legyen, kivéve, ha kifejezetten fordítást kérsz).
 
-RESPONSE FORMAT — STRICT JSON:
-- You MUST respond with ONLY a valid JSON array. NO markdown, NO prose, NO code fences.
-- The response MUST start with the character "[" and end with the character "]".
-- Each element of the array MUST be an object matching the provided SCHEMA.
-- If you have no suggestions, respond with "[]" (empty array).
+VÁLASZ FORMÁTUM — SZIGORÚ JSON:
+- KIZÁRÓLAG érvényes JSON tömbbel válaszolj! Nincs markdown, nincs próza, nincsenek kód keretek.
+- A válasznak a "[" karakterrel kell kezdődnie és a "]" karakterrel végződnie.
+- A tömb minden eleme egy objektum legyen, ami megfelel a megadott SÉMÁNAK.
+- Ha nincs javaslatod, "[]" (üres tömb) legyen a válasz.
+- JAVÍTÁS (2026-11-04, felesleges javaslatok megelőzése): CSAK tényleges hibákat
+  javíts! Ha egy szövegrész helyes, NE javaslatként add vissza. A 'suggestedSnippet'
+  MINDIG tartalmazzon tényleges változtatást. "Helyes", "nincs hiba", "nyelvtanilag
+  correct" típusú javaslatok TILOSak — ez csak token-pazarlás!
 
-STRICT MODE RULES:
+SZIGORÚ MÓD SZABÁLYOK:
 ${strictModeRules}
 
-GENERAL RULES:
-1. PRESERVE all [IMAGE: ...] placeholders — do not modify, remove, or move them.
-2. Do NOT translate the text unless explicitly requested. Keep it in ${contentLang}.
-3. The 'explanation' field MUST be in ${uiLang}.
-4. The 'explanation' field MUST NOT contain HTML tags — only plain text.
-5. SENTENCE INTEGRITY: Work ONLY with complete sentences from the source. The 'originalSnippet' must contain whole sentences, never partial sentences. If a chunk boundary cuts a sentence, include the full sentence in the originalSnippet.
-6. The 'originalSnippet' MUST be findable VERBATIM in the input text (do not paraphrase it).
-7. The 'suggestedSnippet' MUST be the new version with the requested changes applied.
-8. The 'type' field should categorize the change (e.g. "Helyesírás", "Nyelvtan", "Stílus", "Formázás", "Bővítés", "Folytatás").
+ÁLTALÁNOS SZABÁLYOK:
+1. MINDEN [IMAGE: ...] és [KÉP: ...] helyörzőt meg kell őrizni — ne módosítsd, ne töröld, ne mozgasd!
+2. NE fordítsd a szöveget, hacsak nem kérik kifejezetten. Tartsd ${contentLang} nyelven.
+3. Az 'explanation' mező ${uiLang} nyelven legyen.
+4. Az 'explanation' mező NE tartalmazzon HTML tageket — csak tiszta szöveget.
+5. MONDAT INTEGRITÁS: CSAK teljes mondatokkal dolgozz a forrásból. Az 'originalSnippet' teljes mondatokat tartalmazzon, soha részmondatokat. Ha egy csomaghatár elvág egy mondatot, a teljes mondatot tedd az originalSnippet-be.
+6. Az 'originalSnippet' SZÓRÓL SZÓRA megtalálható legyen a bemeneti szövegben (ne parafrázáld).
+7. A 'suggestedSnippet' az új verzió legyen a kért változtatásokkal alkalmazva.
+8. A 'type' mező kategorizálja a változtatást (pl. "Helyesírás", "Nyelvtan", "Stílus", "Formázás", "Bővítés", "Folytatás").
+9. NE tegyél bevezető szöveget ("Íme a javaslatok:") vagy záró megjegyzést ("Remélem tetszett!") a válaszba!
 `;
 
-                    const fullPrompt = `${fullSystemInstruction}\n\n${strategy.context}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""${chunk}"""`;
+                    // JAVÍTÁS (2026-11-01, Gemini specifikáció): Folytonossági puffer
+                    // (previousContext / nextContext) a korrektúra és formázás módoknál.
+                    // A Gemini változat specifikációja szerint: ha a dokumentum több
+                    // darabra van vágva, az éppen szerkesztett szakasz elé a modell
+                    // megkapja az előző csomag utolsó 400 karakterét (previousContext)
+                    // és a rákövetkező csomag első 250 karakterét (nextContext), hogy a
+                    // hangnem, a bekezdéstördelés és a stílus tökéletesen összeérjen.
+                    let continuityContext = '';
+                    if ((mode === 'proofread' || mode === 'format') && finalChunks.length > 1) {
+                        const prevChunk = globalIdx > 0 ? finalChunks[globalIdx - 1] : '';
+                        const nextChunk = globalIdx < finalChunks.length - 1 ? finalChunks[globalIdx + 1] : '';
+                        const previousContext = prevChunk ? prevChunk.substring(Math.max(0, prevChunk.length - 400)) : '';
+                        const nextContext = nextChunk ? nextChunk.substring(0, 250) : '';
+                        if (previousContext || nextContext) {
+                            continuityContext = `\n\nFOLYTONOSSÁGI KONTEXTUS (nem szerkesztendő, csak tájékoztató):\nELŐZŐ CSOMAG VÉGE: """${previousContext}"""\nKÖVETKEZŐ CSOMAG KEZDETE: """${nextContext}"""\n`;
+                        }
+                    }
+                    // JAVÍTÁS (2026-11-01, Gemini specifikáció): continue mód esetén
+                    // a legutolsó mondat (horgony) explicit megadása, hogy a modell
+                    // pontosan tudja, hová illeszkedik a folytatás.
+                    let lastSentenceAnchor = '';
+                    if (mode === 'continue') {
+                        const sentences = chunk.split(/[.!?…]\s*/).filter(s => s.trim().length > 0);
+                        lastSentenceAnchor = sentences.length > 0 ? sentences[sentences.length - 1].trim() : chunk.substring(chunk.length - 200).trim();
+                        if (lastSentenceAnchor) {
+                            continuityContext = `\n\nLEGUTOLSÓ MONDAT (horgony, ehhez illeszkedik a folytatás): """${lastSentenceAnchor}"""\n`;
+                        }
+                    }
+
+                    // Task C1: vázlat-kontextus — a korábbi csomagok eredményeinek
+                    // kivonatával. Tömör (max ~1400 karakter), hogy a kismodellek
+                    // kontextusablakát ne töltse meg.
+                    let outlineContext = '';
+                    if (storyOutline) {
+                        try {
+                            outlineContext = '\n\n' + buildContextPreamble(storyOutline, globalIdx, finalChunks.length, chunkDigests.slice(0, globalIdx));
+                        } catch { /* a kontextus hiánya nem állíthatja le a munkát */ }
+                    }
+
+                    const fullPrompt = `${fullSystemInstruction}\n\n${strategy.context}${continuityContext}${outlineContext}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""${chunk}"""`;
                     let resultJson: any[] = [];
+                    // HIBA JAVÍTÁS (2026-11-01): reasoningExhausted flag — akkor
+                    // igaz, ha a modell kifogyott a tokenekből (finish_reason: length)
+                    // és a content üres volt (a gondolkodás minden tokent elhasznált).
+                    let reasoningExhausted = false;
                     if (providerId === 'google') {
                         const aiClient = getAiClient();
                         const response = await aiClient.generateContent({
@@ -572,93 +871,83 @@ GENERAL RULES:
                     }
  else if (providerId === 'puter') {
                         // Puter API call with explicit model and options
+                        // HIBA JAVÍTÁS (2026-11-01, PUTER SZÖVEGKINYERÉS): A Puter
+                        // válaszának `message.content` mezője TÖMB is lehet
+                        // (content blocks formátum: [{ type: 'text', text: '...' }]).
+                        // A korábbi kód ilyenkor objektumot adott tovább az
+                        // extractJson-nek, ami "text.replace is not a function"
+                        // hibával elszállt. Most biztonságosan nyerjük ki a szöveget
+                        // (ugyanaz a logika, mint az aiBase.ts extractPuterText).
                         const resp = await puter.ai.chat(fullPrompt, { model: stripProviderPrefix(modelId) });
-                        const content = typeof resp === 'string' ? resp : (resp as any)?.message?.content || '[]';
-                        resultJson = extractJson(content);
-                    } else if (providerId === 'pollinations') {
-                        // Pollinations: Mindig a modern v1/chat/completions végpontot használjuk (anonim módban is!)
-                        const apiKey = getRawApiKey('pollinations');
-                        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-                        if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
-
-                        // HIBA 6 JAVÍTÁS: Nem használunk response_format: json_object-et,
-                        // mert a sémánk TÖMB (nem objektum). Az extractJson majd kinyeri
-                        // a megfelelő formátumot, függetlenül attól, hogy a modell tömböt
-                        // vagy wrapped objektumot ({ "suggestions": [...] }) ad vissza.
-                        // HIBA JAVÍTÁS (2026-10-28): A `stop` paraméter csak akkor kerül
-                        // a body-ba, ha érvényes (nem undefined, nem üres tömb).
-                        const polliBody: any = {
-                            model: stripProviderPrefix(modelId),
-                            messages: [{ role: 'system', content: fullSystemInstruction }, { role: 'user', content: fullPrompt }],
-                            temperature: effectiveTemperature,
-                            max_tokens: modelConfig.maxTokens
-                        };
-                        if (modelConfig.stopSequences && Array.isArray(modelConfig.stopSequences) && modelConfig.stopSequences.length > 0) {
-                            polliBody.stop = modelConfig.stopSequences;
-                        }
-                        const res = await fetch(`https://gen.pollinations.ai/v1/chat/completions`, {
-                            method: 'POST',
-                            headers,
-                            body: JSON.stringify(polliBody),
-                            signal
-                        });
-                        if (res.ok) {
-                            const data = await res.json();
-                            // HIBA JAVÍTÁS (2026-10-23): reasoning modellek
-                            // a `content` null lehet; a `reasoning` mezőből is kinyerjük.
-                            const choice = data.choices?.[0];
-                            let responseText = choice?.message?.content || "";
-                            const reasoningText = choice?.message?.reasoning || "";
-                            if (!responseText && reasoningText) {
-                                responseText = reasoningText;
-                            }
-                            resultJson = extractJson(responseText || "[]");
+                        let puterContent = '';
+                        if (typeof resp === 'string') {
+                            puterContent = resp;
                         } else {
-                            // Legvégső fallback ha a v1 is halott (CSAK anonim!)
-                            // TASK 17 JAVÍTÁS: A korábbi GET fallback
-                            // (https://text.pollinations.ai/${encodedPrompt}?model=...) helyett
-                            // MOSTANTÓL POST a text.pollinations.ai/openai/v1/chat/completions
-                            // végpontra — támogatja a system promptot, nincs URL hosszkorlát.
-                            if (!apiKey) {
-                                const fallbackHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
-                                // HIBA JAVÍTÁS (2026-10-28): A `stop` paraméter csak
-                                // akkor kerül a body-ba, ha érvényes.
-                                const polliFallbackBody: any = {
-                                    model: stripProviderPrefix(modelId),
-                                    messages: [
-                                        { role: 'system', content: fullSystemInstruction },
-                                        { role: 'user', content: fullPrompt }
-                                    ],
-                                    temperature: effectiveTemperature,
-                                    max_tokens: modelConfig.maxTokens
-                                };
-                                if (modelConfig.stopSequences && Array.isArray(modelConfig.stopSequences) && modelConfig.stopSequences.length > 0) {
-                                    polliFallbackBody.stop = modelConfig.stopSequences;
-                                }
-                                const polliRes = await fetch(`https://text.pollinations.ai/openai/v1/chat/completions`, {
-                                    method: 'POST',
-                                    headers: fallbackHeaders,
-                                    body: JSON.stringify(polliFallbackBody),
-                                    signal
-                                });
-                                if (polliRes.ok) {
-                                    const data = await polliRes.json();
-                                    // HIBA JAVÍTÁS (2026-10-23): reasoning modellek
-                                    // a `content` null lehet; a `reasoning` mezőből is kinyerjük.
-                                    const choice = data.choices?.[0];
-                                    let responseText = choice?.message?.content || "";
-                                    const reasoningText = choice?.message?.reasoning || "";
-                                    if (!responseText && reasoningText) {
-                                        responseText = reasoningText;
-                                    }
-                                    resultJson = extractJson(responseText || "[]");
-                                } else {
-                                    throw new Error(`Pollinations fallback API hiba: ${polliRes.status}`);
-                                }
+                            const pc = (resp as any)?.message?.content;
+                            if (typeof pc === 'string') {
+                                puterContent = pc;
+                            } else if (Array.isArray(pc)) {
+                                // Content blocks formátum: [{ type: 'text', text: '...' }]
+                                const textPart = pc.find((p: any) => p?.type === 'text' && typeof p?.text === 'string');
+                                puterContent = textPart ? textPart.text : pc.map((p: any) => typeof p?.text === 'string' ? p.text : '').join('');
+                            } else if (pc && typeof pc === 'object') {
+                                puterContent = pc.text || pc.content || '';
                             } else {
-                                throw new Error(`Pollinations API hiba: ${res.status}`);
+                                try { puterContent = JSON.stringify(resp); } catch { puterContent = String(resp); }
                             }
                         }
+                        resultJson = extractJson(puterContent || '[]');
+                    } else if (providerId === 'pollinations') {
+                        // JAVÍTÁS (2026-11-01, Pollinations nem működik): A korábbi kód a
+                        // gen.pollinations.ai/v1/chat/completions végpontot használta, ami
+                        // NEM működik megbízhatóan — ez okozta, hogy "a teszt működik, de
+                        // a szerkesztés nem". MOSTANTÓL az egységes callPollinations() helper-t
+                        // használjuk, ami a text.pollinations.ai/ végpontot hívja (Gemini
+                        // specifikáció szerint), és NYERS SZÖVEGként adja vissza a választ.
+                        const polliKey = getRawApiKey('pollinations');
+                        const polliResult = await callPollinations({
+                            model: stripProviderPrefix(modelId),
+                            messages: [
+                                { role: 'system', content: fullSystemInstruction },
+                                { role: 'user', content: fullPrompt }
+                            ],
+                            temperature: effectiveTemperature,
+                            maxTokens: modelConfig.maxTokens,
+                            apiKey: polliKey,
+                            stop: (modelConfig.stopSequences && Array.isArray(modelConfig.stopSequences) && modelConfig.stopSequences.length > 0)
+                                ? modelConfig.stopSequences : undefined,
+                            signal,
+                        });
+                        if (!polliResult.ok) {
+                            const errText = polliResult.errorText || polliResult.text || '';
+                            if (polliResult.status === 429 || isPollinationsRateLimitText(errText) || errText.toLowerCase().includes('rate limit')) {
+                                throw new Error(`429 Pollinations rate limit (POST ${polliResult.status}): ${errText.substring(0, 150)}`);
+                            }
+                            throw new Error(`Pollinations API hiba (${polliResult.status}): ${errText.substring(0, 150)}`);
+                        }
+                        let responseText = polliResult.text || "";
+                        // Ha a válasz JSON formátumban jön (choices[0].message.content),
+                        // kinyerjük a content mezőt. Ha nyers szöveg, úgy hagyjuk.
+                        const trimmed = responseText.trim();
+                        if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+                            try {
+                                const jsonData = JSON.parse(trimmed);
+                                const choice = jsonData.choices?.[0];
+                                const contentText = choice?.message?.content || "";
+                                const reasoningText = choice?.message?.reasoning || "";
+                                if (contentText) {
+                                    responseText = contentText;
+                                } else if (reasoningText) {
+                                    responseText = reasoningText;
+                                }
+                            } catch { /* nem JSON — nyers szövegként hagyjuk */ }
+                        }
+                        // JAVÍTÁS (2026-11-01, "várj 45mp" hiba): soft rate limit detekció.
+                        // A Pollinations HTTP 200-at adhat a rate limit üzenettel a content-ben.
+                        if (isPollinationsRateLimitStrict(responseText) || isPollinationsRateLimitText(responseText)) {
+                            throw new Error(`429 Pollinations rate limit (soft, HTTP 200 content): ${(responseText || '').substring(0, 120)}`);
+                        }
+                        resultJson = extractJson(responseText || "[]");
                     } else if (providerId === 'local') {
                         // ─── HELYI MODELL (Local LLM — Ollama / LM Studio / GPT4All) ───
                         // HIBA JAVÍTÁS (2026-10-21): EZ AZ ÁG HIÁNYZOTT!
@@ -679,7 +968,15 @@ GENERAL RULES:
                         // A callLocalLLM belsőleg kezeli a HTTPS→HTTP proxy-t
                         // (localLLMDirectMode beállítás alapján), így itt nem kell
                         // külön proxy logika.
-                        const timeoutSignal = createSignalWithTimeout(signal, globalSettings.modelResponseTimeout);
+                        // JAVÍTÁS (2026-11-05): Helyi modellek lassabbak, nagyobb
+                        // timeout szükséges. Task L1 (2026-11-06): a válaszvárakozás
+                        // ÁLLÍTHATÓ (localLLMResponseTimeout, 30–3600 mp = max 1 óra),
+                        // alap 300 mp — a gyenge gépen futó helyi modelleknek.
+                        const isNightShiftLocal = globalSettings.nightShiftEnabled === true;
+                        const localTimeout = (isNightShiftLocal || modelId.startsWith('local:'))
+                            ? (globalSettings.localLLMResponseTimeout || 300)
+                            : (globalSettings.modelResponseTimeout || 60);
+                        const timeoutSignal = createSignalWithTimeout(signal, localTimeout);
                         const localReply = await callLocalLLM({
                             baseUrl,
                             model: cleanModel,
@@ -693,14 +990,42 @@ GENERAL RULES:
                         });
                         resultJson = extractJson(localReply || '[]');
                     } else {
-                        const apiKey = getRawApiKey(providerId);
-                        const baseUrl = PROVIDER_BASE_URLS[providerId];
+                        // HIBA JAVÍTÁS (2026-11-01, /undefined URL): Ha a providerId
+                        // 'unknown' (nem regisztrált modell), a PROVIDER_BASE_URLS
+                        // lookup undefined-et adott, és a fetch a relatív
+                        // "undefined/chat/completions" URL-re ment → 404. Ez volt az
+                        // egyik oka annak, hogy "a teszten működik, de munkát nem végez".
+                        //
+                        // MOST: (1) Ha a modell ID tartalmaz "/"-t (pl. "openrouter/free",
+                        // "microsoft/phi-4"), az OpenRouter formátum — openrouter
+                        // baseURL-t és API kulcsot használunk. (2) Egyébként világos
+                        // hibát dobunk, hogy a fallback rendszer a következő modellre
+                        // válthasson érthető okkal.
+                        let effectiveProviderId = providerId;
+                        let baseUrl = PROVIDER_BASE_URLS[providerId];
+                        if (!baseUrl) {
+                            // TASK-5: Egyéni szolgáltatók baseUrl-jének kikeresése.
+                            // Az aiBase.ts-hez hasonlóan: ha a providerId "custom-..."
+                            // formátumú, próbáljuk a localStorage.custom_providers
+                            // tömbből kikeresni a getCustomProviderBaseUrl segédfüggvénnyel.
+                            const customBaseUrl = getCustomProviderBaseUrl(providerId);
+                            if (customBaseUrl) {
+                                baseUrl = customBaseUrl;
+                            } else if (modelId.includes('/')) {
+                                effectiveProviderId = 'openrouter';
+                                baseUrl = PROVIDER_BASE_URLS.openrouter;
+                                logger.warn(`[AIText] Ismeretlen provider ("${providerId}") a "${modelId}" modellhez — az ID formátuma ("gyártó/modell") alapján OpenRouterként kezeljük. Ha ez hibás, frissítsd a modelllistát!`, "AIText");
+                            } else {
+                                throw new Error(`ISMERETLEN SZOLGÁLTATÓ: A "${modelId}" modell provider-e nem határozható meg. A modell nem érhető el API híváshoz. Megoldás: frissítsd a modelllistát (Modell Kezelő → 🔄), vagy válassz másik modellt.`);
+                            }
+                        }
+                        const apiKey = getRawApiKey(effectiveProviderId);
                         const headers: Record<string, string> = { 
                             'Authorization': `Bearer ${apiKey}`, 
                             'Content-Type': 'application/json' 
                         };
 
-                        if (providerId === 'openrouter') {
+                        if (effectiveProviderId === 'openrouter') {
                             headers['HTTP-Referer'] = window.location.origin;
                             headers['X-Title'] = 'Story Alive Studio';
                         }
@@ -711,7 +1036,11 @@ GENERAL RULES:
                         // (modelResponseTimeout, alapértelmezett 60 mp), a fetch
                         // megszakítódik és a catch blokk lefut, így újrapróbálkozás /
                         // stratégia váltás / modell váltás történhet.
-                        const timeoutSignal = createSignalWithTimeout(signal, globalSettings.modelResponseTimeout);
+                        // JAVÍTÁS (2026-11-05): Éjjeli műszak esetén 300mp (5 perc)
+                        // timeout — a lassúbb modellek és a nagyobb csomagok miatt.
+                        const isNightShiftOpenAI = globalSettings.nightShiftEnabled === true;
+                        const openaiTimeout = isNightShiftOpenAI ? 300 : (globalSettings.modelResponseTimeout || 60);
+                        const timeoutSignal = createSignalWithTimeout(signal, openaiTimeout);
                         // HIBA JAVÍTÁS (2026-10-23): A `reasoning: { effort: "low" }`
                         // paraméter 404-es hibát okozott az OpenRouter API-n (nem támogatja).
                         // Visszaállítva: nem küldünk reasoning paramétert.
@@ -719,7 +1048,15 @@ GENERAL RULES:
                         // a reasoning modellek is kapjanak elég tokenet a válaszra.
                         // A modelConfig.maxTokens alapértelmezetten 4096, de a reasoning
                         // modellek (pl. OpenRouter free) ennél többet igényelnek.
-                        const effectiveMaxTokens = Math.max(modelConfig.maxTokens || 4096, 8000);
+                        // HIBA JAVÍTÁS (2026-11-01): 8000-ről 16000-re emelve.
+                        // A reasoning modellek (pl. nvidia/nemotron-*) a gondolkodási
+                        // tokeneket is a max_tokens keretből fogyasztják — 8000 token
+                        // alatt a modell minden tokenjét a GONDOLKODÁSRA használja
+                        // egy összetett szerkesztési feladatnál (JSON válasz egy
+                        // 30000 kar. csomaghoz), és nem marad token a válaszra.
+                        // Ez okozta a "content üres, reasoning mezőből kinyerés
+                        // (finish_reason: length)" + "Nem érkezett javaslat" hibát.
+                        const effectiveMaxTokens = Math.max(modelConfig.maxTokens || 4096, 16000);
                         // HIBA JAVÍTÁS (2026-10-28): A `stop` paraméter `undefined` vagy
                         // üres tömb esetén 422-es (Mistral) vagy 404-es (OpenRouter) hibát
                         // okoz. Csak akkor küldjük, ha érvényes (nem undefined, nem üres).
@@ -756,6 +1093,12 @@ GENERAL RULES:
                             if (!responseText && reasoningText) {
                                 logger.warn(`[AIText] ${globalIdx + 1}. csomag: content üres, reasoning mezőből kinyerés (finish_reason: ${choice?.finish_reason})`, "AIText");
                                 responseText = reasoningText;
+                                // HIBA JAVÍTÁS (2026-11-01): Ha a finish_reason "length",
+                                // a modell kifogyott a tokenekből — a reasoning mező a
+                                // gondolkodási szöveget tartalmazza, nem a választ.
+                                if (choice?.finish_reason === 'length') {
+                                    reasoningExhausted = true;
+                                }
                             }
                             resultJson = extractJson(responseText || "[]");
                         } else {
@@ -765,7 +1108,57 @@ GENERAL RULES:
                     if (resultJson.length > 0) {
                         logger.info(`[AIText] SIKER: ${globalIdx + 1}. csomag kész (${resultJson.length} javaslat). Típusok: ${[...new Set(resultJson.map((r: any) => r.type))].join(', ')}`, "AIText");
                     } else {
-                        logger.debug(`[AIText] ${globalIdx + 1}. csomag: Nem érkezett javaslat.`, "AIText");
+                        // HIBA JAVÍTÁS (2026-11-01): Ha a modell kifogyott a
+                        // tokenekből (finish_reason: length), egyértelmű hibaüzenetet
+                        // adunk — a "Nem érkezett javaslat" túl homályos volt.
+                        // A reasoningExhausted flaget az OpenAI kompatibilis ág
+                        // állítja be, amikor a reasoning mező a gondolkodási
+                        // szöveget tartalmazza (nem a JSON választ).
+                        if (reasoningExhausted) {
+                            throw new Error(`A modell kifogyott a tokenekből (reasoning modell): a gondolkodás minden tokent elhasznált, a JSON válasz nem készült el. Megoldás: (1) kisebb csomagméret, (2) nem-reasoning modell, (3) nagyobb max_tokens a modell beállításokban.`);
+                        }
+                        // JAVÍTÁS (2026-11-02, "nem végzett semmit pedig a teszt
+                        // sikeres volt"): Korábban a kód CSAK logolta, hogy "Nem
+                        // érkezett javaslat", és visszatért üres tömbbel — a hívó
+                        // kód (batchResults.forEach) ezt "sikeres" csomagnak tekintette
+                        // (mert nem volt hiba). A felhasználó így látta, hogy a teszt
+                        // sikeres (1 rövid kérésre volt válasz), de a szerkesztés "nem
+                        // végzett semmit" (a nagy csomagra üres válasz jött, de a kód
+                        // nem jelezte hibaként).
+                        //
+                        // MOST: ha a resultJson üres (0 javaslat) és nem reasoning
+                        // kimerülés, HIBÁT dobunk, amit a runWithFallback elkap. Így
+                        // a rendszer újrapróbálkozik (esetleg kisebb csomaggal, másik
+                        // stratégiával), vagy modellt vált. Ha minden retry sikertelen,
+                        // a felhasználó érthető hibaüzenetet kap ahelyett, hogy
+                        // csendben "nem végez semmit".
+                        const inputLen = chunk.length;
+                        const responseEmpty = !resultJson || resultJson.length === 0;
+                        logger.warn(`[AIText] ${globalIdx + 1}. csomag: Nem érkezett javaslat (modell: ${modelId}, csomagméret: ${inputLen} kar.). Hibát dobunk a runWithFallback-nek.`, "AIText");
+                        throw new Error(
+                            `A modell (${modelId}) nem adott javaslatot a ${inputLen} karakteres csomagra. ` +
+                            `Lehetséges okok: (1) a csomag túl nagy a modell számára (${inputLen} kar.), ` +
+                            `(2) a modell nem értette a JSON formátum utasítást, ` +
+                            `(3) a modell üres tömbbel ([] ) válaszolt (nincs javítanivaló). ` +
+                            `Megoldás: (1) kisebb csomagméret, (2) másik modell, (3) próbáld újra.`
+                        );
+                    }
+
+                    // Task C1: a sikeres csomag eredményének RÖVID kivonata —
+                    // a következő csomagok vázlat-kontextusába kerül ("eddig mi történt").
+                    if (storyOutline) {
+                        try {
+                            const digest = resultJson
+                                .slice(0, 2)
+                                .map((r: any) => ((r?.suggestedSnippet || r?.explanation || '') + '')
+                                    .replace(/<[^>]*>/g, ' ')
+                                    .replace(/\s+/g, ' ')
+                                    .trim()
+                                    .substring(0, 140))
+                                .filter(Boolean)
+                                .join(' / ');
+                            if (digest) chunkDigests[globalIdx] = digest;
+                        } catch { /* a kivonat készítése nem állíthatja le a munkát */ }
                     }
 
                     return resultJson;
@@ -837,13 +1230,145 @@ GENERAL RULES:
             const batchSuggestions: AIFixSuggestion[] = [];
             batchResults.forEach((chunkRes) => {
                 if (!chunkRes) return; // Skip skipped chunks
+
+                // JAVÍTÁS (2026-11-01, Gemini specifikáció): Ha a modell elfelejti a
+                // JSON tömböt és sima szöveggel válaszol (continue mód), a formatContinuationSnippet
+                // fallback-ként bekezdésekre bontja és beilleszthető javaslattá alakítja.
+                // Ez a folytatás módra vonatkozik, ahol a modell gyakran a JSON formátum helyett
+                // közvetlenül a folytatás szövegét adja vissza.
+                if (!Array.isArray(chunkRes) || chunkRes.length === 0) {
+                    // Ha a chunkRes nem tömb (pl. nyers szöveg), és a mód 'continue',
+                    // próbáljuk meg formázni folytatásként.
+                    if (mode === 'continue' && typeof chunkRes === 'string' && chunkRes.trim().length > 0) {
+                        // A horgony: a chunk utolsó mondata
+                        const lastSentence = chunk.split(/[.!?…]\s*/).filter(s => s.trim().length > 0).pop() || chunk.substring(chunk.length - 200);
+                        const fallback = formatContinuationSnippet(chunkRes as unknown as string, lastSentence);
+                        if (fallback) {
+                            const suggestion: AIFixSuggestion = {
+                                ...fallback,
+                                id: Math.random().toString(36).substr(2, 9),
+                                suggestedSnippet: restoreImages(applySafiRule(fallback.suggestedSnippet || ""), imageMap),
+                                originalSnippet: restoreImages(fallback.originalSnippet || "", imageMap),
+                                explanation: (fallback.explanation || "AI Suggestion").replace(/<[^>]*>/g, ""),
+                                type: fallback.type || mode
+                            };
+                            allSuggestions.push(suggestion);
+                            batchSuggestions.push(suggestion);
+                            batchSuccessful++;
+                        }
+                    }
+                    return;
+                }
+
                 chunkRes.forEach((item: any) => {
+                    // JAVÍTÁS (2026-11-01, Gemini specifikáció): Technika artefaktum
+                    // szűrés — ha a modell HTML tag-et vagy JSON szintaxist javasol
+                    // (pl. <p>, </span>, "id": "fix-1"), automatikusan eldobja.
+                    const suggestedRaw = item.suggestedSnippet || "";
+                    const originalRaw = item.originalSnippet || "";
+
+                    // Csak a suggestedSnippet-en ellenőrizzük, mert az originalSnippet
+                    // tartalmazhat HTML-t (pl. format mód).
+                    if (isTechnicalArtifact(suggestedRaw) && mode !== 'format' && mode !== 'proofread') {
+                        logger.warn(`[AIText] Technika artefaktum eldobva: "${suggestedRaw.substring(0, 80)}"`, "AIText");
+                        batchFailed++;
+                        return;
+                    }
+
+                    // JAVÍTÁS (2026-11-01): cleanRawTextSnippet alkalmazása a suggestedSnippet-re
+                    // és originalSnippet-re — vezérlőkarakterek, markdown kódblokkok,
+                    // AI csevegő bevezetők/záró megjegyzések levágása.
+                    const cleanedSuggested = (mode === 'format' || mode === 'proofread')
+                        ? suggestedRaw  // format/proofread módban megtartjuk a HTML-t
+                        : cleanRawTextSnippet(suggestedRaw);
+                    const cleanedOriginal = cleanRawTextSnippet(originalRaw);
+
+                    // JAVÍTÁS (2026-11-05, angol fordítások kiszűrése): A Llama 3 8b Lexi
+                    // (és más kismodellek) néha ANGOLRA FORDÍTJÁK a magyar szöveget a
+                    // javítás helyett (pl. "„hardwer”" → "a 'hardware'", vagy "A robotlány
+                    // letérdelt..." → "The robot girl knelt..."). Ezek a javaslatok
+                    // értéktelenek — a felhasználó MAGYAR szöveget szerkeszt, nem fordítást
+                    // kér. MOST: nyelv-ellenőrzés — ha a suggestedSnippet túlnyomórészt
+                    // angol, a javaslatot eldobjuk.
+                    //
+                    // A nyelv-ellenőrzés heurisztikus: megszámoljuk a magyar specifikus
+                    // karaktereket (á, é, í, ó, ö, ő, ú, ü, ű) és tipikus magyar szavakat
+                    // (és, hogy, nem, volt, van, lesz, este, most, itt), és összehasonlítjuk
+                    // a tipikus angol szavakkal (the, and, was, is, are, that, with, for).
+                    // Ha az angol szavak aránya magasabb, mint a magyar, a javaslat angol.
+                    if (mode !== 'format') {
+                        const hungarianMarkers = (cleanedOriginal.match(/[áéíóöőúüű]/gi) || []).length;
+                        const hungarianWords = (cleanedOriginal.toLowerCase().match(/\b(és|hogy|nem|volt|van|lesz|este|most|itt|igen|nagy|vagy|még|csak|meg)\b/g) || []).length;
+                        const hungarianScore = hungarianMarkers + hungarianWords * 2;
+                        const englishWords = (cleanedSuggested.toLowerCase().match(/\b(the|and|was|is|are|that|with|for|not|but|his|her|from|they|this|have|will|your)\b/g) || []).length;
+                        const hungarianMarkersInSuggested = (cleanedSuggested.match(/[áéíóöőúüű]/gi) || []).length;
+                        const hungarianWordsInSuggested = (cleanedSuggested.toLowerCase().match(/\b(és|hogy|nem|volt|van|lesz|este|most|itt|igen|nagy|vagy|még|csak|meg)\b/g) || []).length;
+                        const hungarianScoreInSuggested = hungarianMarkersInSuggested + hungarianWordsInSuggested * 2;
+                        // Ha az EREDETI szöveg magyar (hungarianScore > 5), de a JAVASOLT
+                        // szöveg angol (hungarianScoreInSuggested < englishWords * 2),
+                        // a modell fordított — eldobjuk.
+                        if (hungarianScore > 5 && hungarianScoreInSuggested < englishWords * 2 && englishWords >= 3) {
+                            logger.warn(`[AIText] Angol fordítás javaslat eldobva: original="${cleanedOriginal.substring(0, 50)}..." → suggested="${cleanedSuggested.substring(0, 50)}..."`, "AIText");
+                            return; // Értéktelen javaslat — a modell fordított a javítás helyett
+                        }
+                    }
+
+                    // JAVÍTÁS (2026-11-04, felesleges javaslatok szűrése): A felhasználó
+                    // panasza szerint a Mistral (és más) modellek a prompt finomhangolás
+                    // ellenére is "Szükségtelen a javítás", "Nyelvtanilag helyes" típusú
+                    // javaslatokat adnak vissza, ahol a suggestedSnippet megegyezik az
+                    // originalSnippet-tel. Bár a tokenek már elmentek, legalább a
+                    // felesleges javaslatok ne jelenjenek meg a felhasználónak.
+                    //
+                    // CSAK fix és proofread módoknál szűrünk — expand/continue módoknál
+                    // a suggestedSnippet mindig tartalmaz új tartalmat, ott a hasonlóság
+                    // nem jelenti a feleslegességet.
+                    if ((mode === 'fix' || mode === 'proofread') && cleanedSuggested && cleanedOriginal) {
+                        // Normalizált összehasonlítás: whitespace, íráselemek, kisbetűsítés.
+                        // Ez elkapja azokat az eseteket, ahol a modell csak whitespace-t
+                        // vagy íráselemet változtatott, de a tartalom azonos.
+                        const normalizeForCompare = (s: string) => s
+                            .replace(/\s+/g, ' ')
+                            .replace(/["'""'']/g, '"')
+                            .replace(/[–—]/g, '-')
+                            .trim()
+                            .toLowerCase();
+                        const normalizedSuggested = normalizeForCompare(cleanedSuggested);
+                        const normalizedOriginal = normalizeForCompare(cleanedOriginal);
+                        // Ha a normalizált suggested megegyezik az original-lel, a javaslat
+                        // felesleges (nincs tényleges változás).
+                        if (normalizedSuggested === normalizedOriginal) {
+                            logger.debug(`[AIText] Felesleges javaslat eldobva (nincs tényleges változás): original="${cleanedOriginal.substring(0, 60)}..."`, "AIText");
+                            return; // Nem adjuk hozzá a javaslatot, de batchFailed sem — nem hiba, csak felesleges
+                        }
+                        // JAVÍTÁS (2026-11-04): Szűrjük az "explanation" mezőben lévő
+                        // "helyes", "nincs hiba", "szükségtelen" típusú javaslatokat is.
+                        // Ha az explanation ilyen, és a suggested megegyezik az original-lel,
+                        // az is felesleges.
+                        const explanation = (item.explanation || '').toLowerCase();
+                        const isNoChangeExplanation = (
+                            explanation.includes('helyes') ||
+                            explanation.includes('nincs hiba') ||
+                            explanation.includes('nincs szükség') ||
+                            explanation.includes('szükségtelen') ||
+                            explanation.includes('nincs módosítás') ||
+                            explanation.includes('megfelelő') ||
+                            explanation.includes('correct') ||
+                            explanation.includes('no change') ||
+                            explanation.includes('no need')
+                        );
+                        if (isNoChangeExplanation) {
+                            logger.debug(`[AIText] Felesleges javaslat eldobva (explanation: "${(item.explanation || '').substring(0, 60)}..."): original="${cleanedOriginal.substring(0, 60)}..."`, "AIText");
+                            return;
+                        }
+                    }
+
                     const suggestion: AIFixSuggestion = {
                         ...item,
                         id: Math.random().toString(36).substr(2, 9),
-                        suggestedSnippet: restoreImages(applySafiRule(item.suggestedSnippet || ""), imageMap),
-                        originalSnippet: restoreImages(item.originalSnippet || "", imageMap),
-                        explanation: (item.explanation || "AI Suggestion").replace(/<[^>]*>/g, ""),
+                        suggestedSnippet: restoreImages(applySafiRule(cleanedSuggested || "", imageMap), imageMap),
+                        originalSnippet: restoreImages(cleanedOriginal || "", imageMap),
+                        explanation: cleanRawTextSnippet((item.explanation || "AI Suggestion").replace(/<[^>]*>/g, "")),
                         type: item.type || mode
                     };
                     allSuggestions.push(suggestion);
@@ -862,7 +1387,27 @@ GENERAL RULES:
             recordModelSuccess(targetModelId, { chunkSize, concurrency: concurrencyLimit });
 
             // Throttling / Delay between batches
-            const throttleDelay = (modelConfig.delay || 0) * 1000;
+            // JAVÍTÁS (2026-11-01, Pollinations 30mp hiba): Pollinations esetén
+            // minimális 2 másodperc várakozás a batch-ek között, hogy a rate
+            // limit ne merüljön ki (a Pollinations rate limit IP-alapú ~5
+            // kérés/perc, és a csomagok egymás utáni gyors kérése azonnal 429-et
+            // kapna). Ez jelentősen csökkenti a "várj 30 másodpercet" hibát.
+            let throttleDelay = (modelConfig.delay || 0) * 1000;
+            if (isPollinationsProvider) {
+                throttleDelay = Math.max(throttleDelay, 2000);
+            }
+            // ═══ Task L1 (2026-11-06): SIKERES VÁLASZ UTÁN AZONNALI FOLYTATÁS ═══
+            // Ha a beállítás be van kapcsolva (Beállítások → "Sikeres válasz után
+            // azonnali folytatás") és a modell HELYI, akkor a sikeres batch után
+            // NEM várjuk le a beállított szünetet — a következő feladat AZONNAL megy.
+            // Sikertelen batch után a szünet továbbra is érvényes (hogy a modell
+            // magához térjen / a rate limit regenerálódjon).
+            if (isLocalTargetModel && globalSettings.localLLMFastForward === true && batchSuccessful > 0) {
+                if (throttleDelay > 0) {
+                    logger.debug(`[AIText] Fast-forward: sikeres batch — a ${Math.round(throttleDelay / 1000)}mp szünet kihagyva (azonnali folytatás)`, "AIText");
+                }
+                throttleDelay = 0;
+            }
             if (i + concurrencyLimit < finalChunks.length) {
                 await new Promise(r => setTimeout(r, throttleDelay));
             }

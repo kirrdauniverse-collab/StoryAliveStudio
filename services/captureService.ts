@@ -31,8 +31,12 @@ export const EDITOR_CONTENT_CSS = `
 .editor-content img { max-width: 100%; height: auto; display: block; }
 .editor-content .author { font-style: italic; color: #4b5563; font-size: 0.9em; margin-top: 0.5em; margin-bottom: 0.5em; }
 .editor-content .note { font-size: 0.85em; color: #6b7280; background-color: #f3f4f6; padding: 0.5em; border-left: 3px solid #d1d5db; margin-top: 0.5em; margin-bottom: 0.5em; }
-.editor-content .instruction-highlight { background-color: #fef08a; box-shadow: inset 0 -2px 0 #eab308; cursor: pointer; }
-.editor-content .instruction-video { background-color: #c7d2fe; box-shadow: inset 0 -2px 0 #6366f1; cursor: pointer; }
+/* BELÍV-SZABÁLY (Task B2): az AI-utasítás jelölések (.instruction-highlight sárga,
+   .instruction-video lila) SZÍNEZÉSE TILOS a belívben/PDF-ben — kizárólag a
+   szerkesztőben szolgálják a rögzített utasítások átláthatóságát. A szövegük
+   megmarad (cleanContentForExport kibontja a spaneket), és IDEGIROLAG sem
+   definiálunk színszabályt: ha bármilyen jelölő-span mégis becsúszna, annak
+   semmilyen színe nem renderelődik a kivágásban. */
 .editor-content.hyphenate { hyphens: auto !important; -webkit-hyphens: auto !important; }
 .editor-content.book { text-align: justify; }
 .editor-content.screenplay { text-align: left; }

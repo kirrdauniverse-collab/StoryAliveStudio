@@ -50,32 +50,45 @@ export async function createFullBackup(): Promise<FullBackup> {
 
     // 1. localStorage mentése
     const localStorageData: Record<string, string> = {};
-    for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (key) {
-            localStorageData[key] = localStorage.getItem(key) || '';
+    try {
+        for (let i = 0; i < localStorage.length; i++) {
+            const key = localStorage.key(i);
+            if (key) {
+                localStorageData[key] = localStorage.getItem(key) || '';
+            }
         }
+    } catch (e: any) {
+        logger.warn(`localStorage olvasás hiba: ${e?.message}`, 'BackupService');
     }
 
     // 2. sessionStorage mentése
     const sessionStorageData: Record<string, string> = {};
-    for (let i = 0; i < sessionStorage.length; i++) {
-        const key = sessionStorage.key(i);
-        if (key) {
-            sessionStorageData[key] = sessionStorage.getItem(key) || '';
+    try {
+        for (let i = 0; i < sessionStorage.length; i++) {
+            const key = sessionStorage.key(i);
+            if (key) {
+                sessionStorageData[key] = sessionStorage.getItem(key) || '';
+            }
         }
+    } catch (e: any) {
+        logger.warn(`sessionStorage olvasás hiba: ${e?.message}`, 'BackupService');
     }
 
     // 3. IndexedDB (localforage) mentése
     const indexedDBData: Record<string, any> = {};
-    const keys = await localforage.keys();
     let projectCount = 0;
-    for (const key of keys) {
-        const value = await localforage.getItem(key);
-        indexedDBData[key] = value;
-        if (key === 'current_project' || key.startsWith('backup_')) {
-            projectCount++;
+    let keys: string[] = [];
+    try {
+        keys = await localforage.keys();
+        for (const key of keys) {
+            const value = await localforage.getItem(key);
+            indexedDBData[key] = value;
+            if (key === 'current_project' || key.startsWith('backup_')) {
+                projectCount++;
+            }
         }
+    } catch (e: any) {
+        logger.warn(`localforage (IndexedDB) olvasás hiba: ${e?.message}`, 'BackupService');
     }
 
     // 4. Ellenőrizzük, vannak-e API kulcsok
@@ -108,23 +121,29 @@ export async function createFullBackup(): Promise<FullBackup> {
  * @param filename Opcionális fájlnév (alapértelmezett: storyalive-backup-YYYY-MM-DD-HH-MM-SS.json)
  */
 export async function downloadFullBackup(filename?: string): Promise<void> {
-    const backup = await createFullBackup();
-    const json = JSON.stringify(backup, null, 2);
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
+    try {
+        const backup = await createFullBackup();
+        const json = JSON.stringify(backup, null, 2);
+        const blob = new Blob([json], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
 
-    const dateStr = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const fname = filename || `storyalive-backup-${dateStr}.json`;
+        const dateStr = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const fname = filename || `storyalive-backup-${dateStr}.json`;
 
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fname;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fname;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
 
-    logger.info(`Biztonsági mentés letöltve: ${fname}`, 'BackupService');
+        logger.info(`Biztonsági mentés letöltve: ${fname}`, 'BackupService');
+    } catch (e: any) {
+        logger.error(`Biztonsági mentés hiba: ${e?.message}`, 'BackupService');
+        alert('Biztonsági mentés sikertelen: ' + (e?.message || 'Ismeretlen hiba'));
+        throw e;
+    }
 }
 
 /**

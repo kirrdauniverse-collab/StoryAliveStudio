@@ -51,6 +51,34 @@ export interface LayoutDimensions {
     indentFirstLine?: boolean;
 }
 
+// ═══════════════════════════════════════════════════════════════════
+// BELÍV-JAVÍTÁS (Task B2, 2026-11-06) — EGYETLEN KEREKÍTETT RÁCS
+// ---------------------------------------------------------------------
+// A hiba gyökere: a motor belül Math.round()-ol (pageH=794), de a dims
+// konstruktorok (TextEditor, BookBinderPreview, mediaExport) TÖRTES
+// értékeket adtak tovább (A5: 210mm×3.7795 = 793.70 px). A belív/PDF
+// kivágási ablakai a TÖRTES cycleHeight-tel (873.70) tolták a flow-t,
+// miközben a tartalom a KEREKÍTETT rácsra (874) került → oldalanként
+// ~0.3 px csúszás → a 10+. oldalon a sorok fele az alsó margó alá
+// csúszott és a kivágás félbevágta a betűket.
+//
+// EZ a függvény az EGYETLEN hely, ahol a mm→px átváltást kerekítjük.
+// MINDEN dims-konstruktornak (szerkesztő, belív előnézet, PDF/fotó
+// export) ezen keresztül KELL legyártania a dims objektumot — így a
+// szerkesztő, a belív és a nyomdai PDF PONTOSAN ugyanazon az egész-
+// pixeles rácson ül, oldalankénti drift nélkül. (WYSIWYG garancia.)
+// ═══════════════════════════════════════════════════════════════════
+export const roundLayoutDimensions = (d: LayoutDimensions): LayoutDimensions => ({
+    ...d,
+    pageWidthPx: Math.round(d.pageWidthPx),
+    pageHeightPx: Math.round(d.pageHeightPx),
+    mTop: Math.round(d.mTop),
+    mBottom: Math.round(d.mBottom),
+    mLeft: Math.round(d.mLeft),
+    mRight: Math.round(d.mRight),
+    gutter: Math.round(d.gutter),
+});
+
 // Helper: Find the DOM text node and offset for a character position within an element
 const findNodeAndOffset = (root: Node, target: number): { node: Node; offset: number } | null => {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -548,7 +576,7 @@ export const executeLayout = (
                     }
 
                     if (splitPoint > 0 && splitPoint < text.length) {
-                        const nextPageContentTop = (pageIndex + 1) * cycleHeight + mTop;
+                        const nextPageContentTop = (pageIndex + 1) * cycleHeight + mTopR;
                         const newNode = splitElementAt(child, splitPoint, dims, nextPageContentTop);
                         void child.offsetHeight; // force reflow
                         const childBottom = child.offsetTop + child.offsetHeight;
@@ -573,7 +601,7 @@ export const executeLayout = (
                     // Already at the top, too big to fit, and cannot be split.
                     overflowPushed = true;
                 } else {
-                    const nextPageContentTop = (pageIndex + 1) * cycleHeight + mTop;
+                    const nextPageContentTop = (pageIndex + 1) * cycleHeight + mTopR;
                     const newMT = computeRequiredMarginTop(child, nextPageContentTop);
                     if (newMT > (parseFloat(child.style.marginTop) || 0) + TOL) {
                         child.style.marginTop = `${newMT}px`;
@@ -596,12 +624,12 @@ export const executeLayout = (
             let targetTop = -1;
             
             // Check if it's in the top margin of the current page
-            if (relativeTop < mTop - TOL) {
-                targetTop = curPageIdx * cycleHeight + mTop;
+            if (relativeTop < mTopR - TOL) {
+                targetTop = curPageIdx * cycleHeight + mTopR;
             } 
             // Check if it's in the bottom margin or gap after the current page
-            else if (relativeTop > pageHeightPx - mBottom + TOL) {
-                targetTop = (curPageIdx + 1) * cycleHeight + mTop;
+            else if (relativeTop > pageH - mBottom + TOL) {
+                targetTop = (curPageIdx + 1) * cycleHeight + mTopR;
             }
 
             if (targetTop !== -1) {
@@ -642,15 +670,17 @@ export const executeLayout = (
                 safetyReason = 'top-margin';
             } else if (rBot > pEnd + TOL && child.getAttribute('data-layout-fits') !== 'true') {
                 const isAtPageTop = Math.abs(rTop - (pIdx * cycleHeight + mTopR)) <= TOL;
-                const isSplitPart = child.getAttribute('data-layout-split') === 'true';
                 if (!isAtPageTop) {
-                    // Tolerate minor overflow for split parts to prevent layout thrashing and huge empty gaps
-                    if (isSplitPart && (rBot - pEnd) < 25) {
-                        // ignore
-                    } else {
-                        needsPushTo = (pIdx + 1) * cycleHeight + mTopR;
-                        safetyReason = 'overflow';
-                    }
+                    // FIX (BELIV-FIX): Do NOT tolerate overflow for split parts.
+                    // Previously, split parts overflowing by < 25px were left in the
+                    // bottom margin area. This caused the split part's first line to
+                    // straddle the bottom margin boundary, so letters got cut in half
+                    // — visible in the editor (text overflows into the page gap) and
+                    // clipped in the PDF export (the per-page clip cuts at the margin).
+                    // Now ANY element that overflows the content area is pushed to the
+                    // next page, so no letter straddles the margin boundary.
+                    needsPushTo = (pIdx + 1) * cycleHeight + mTopR;
+                    safetyReason = 'overflow';
                 }
             }
 
@@ -759,7 +789,7 @@ export const executeLayout = (
                     }
                 }
 
-                const bottomGapStart = pageHeightPx - mBottom + 2;
+                const bottomGapStart = pageH - mBottom + 2;
                 if (relativeTop > bottomGapStart && relativeTop < cycleHeight - 2) {
                     const desired = (pIdx + 1) * cycleHeight + mTopR;
                     const newMT = computeRequiredMarginTop(child, desired);

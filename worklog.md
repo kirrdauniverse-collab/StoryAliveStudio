@@ -1,0 +1,137 @@
+# STORY ALIVE — MUNKA NAPLÓ (worklog.md)
+
+> A konténer-újraindítás után ezt a fájlt, a MODOSITASI_NAPLO.md-t és a legutóbbi
+> TELJES MENTÉS TXT-t kell együtt olvasni a folytonossághoz.
+
+---
+
+## Task ID: R1v2 — ÚJRAÉPÍTÉS sandbox-törlés után (2026-11-06)
+
+**Esemény:** a sandbox `/home/z/my-project` tartalma törlődött (friss scaffold maradt).
+A korábbi R1/R2/B1 munkák (beleértve a korábbi belív-javítást is) ELVESZTEK.
+
+**Helyreállítás:**
+1. `scripts/extract_files.py` (SOROK-alapú) → 127/127 blokk a
+   `storyalive/`-ba; záró-newline javítás (MÉRET-paritás), a
+   `config/ai_config.json (SABLON)` → `config/ai_config.json`.
+2. nextjs-wrapper fájlok a projektgyökérbe (11 fájl).
+3. Hiányzó scaffold-darabok pótolva: `src/components/ui/{toast.tsx,toaster.tsx,
+   use-toast.ts}`, `src/hooks/use-toast.ts`, `src/lib/utils.ts`,
+   `postcss.config.mjs`, `components.json`, `next-env.d.ts`, `public/`, `db/`.
+4. `bun install` (gyökér 842 csomag + storyalive 398 + body-parser),
+   `vite build`, `patch_assets.py` (3 fájl), szerverek: start-servers.py.
+
+**Indítási hiba javítás (S1, 2026-11-05):** a `server.ts` dev-ága
+(`NODE_ENV !== "production"` → Vite middleware) csupasz `bun server.ts`
+indításnál dev módba kapcsolt — a gateway nem tudja útvonalazni a
+dev modul-kéréseket → 404 → React sosem tölt be. FIX: dev mód CSAK
+explicit `SA_DEV=1` esetén; alapértelmezés a production dist/.
+
+---
+
+## Task ID: B2 — BELÍV-JAVÍTÁS (mély, gyökeres): félbevágott betűk a margóknál (2026-11-06)
+
+**Felhasználói jelzés:** „a belívben továbbra is ketté vannak vágva némelyik
+sorok az alsó margónál, néhány oldalon" — a korábbi B1 (elveszett) javítás
+után is fennállt. Követelmény: a belív PONTOSAN azt mutassa, amit a
+szerkesztő (kivétel: margó/vágóvonalak; AI-utasítás SZÍNEZÉS TILOS a belívben).
+
+**A TÉNYLEGES gyökérok (a korábbi B1 nem ezt találta meg):**
+- A tördelőmotor belül KEREKÍT (`pageH = Math.round(793.70) = 794`), a rács:
+  `cycleHeight = 794 + 80 = 874`.
+- De a dims-KONSTRUKTOROK (TextEditor.tsx:109, BookBinderPreview.tsx:60,
+  mediaExport.ts:168) TÖRTES értékeket adtak tovább (A5: 793.70 px,
+  margók: 75.59 px), és a belív/PDF kivágási ablakai a TÖRTES
+  `cycleHeight = 793.70 + 80 = 873.70`-vel tolták a klónozott flow-t.
+- Eredmény: az N. oldalon a kivágási ablak N×0.30 px-rel feljebb van,
+  mint a motor rácsa → a 10+. oldalon 3–7 px → a sor alsó fele a kivágás
+  alá esik → FÉLBEVÁGOTT BETŰK. (Ez magyarázza, miért „néhány oldalon",
+  főleg a későbbi oldalaknál jelentkezik.)
+
+**Javítás (EGYETLEN KEREKÍTETT RÁCS):**
+| Fájl | Változás |
+|---|---|
+| `components/editor/EditorLayoutEngine.ts` | ÚJ EXPORT: `roundLayoutDimensions()` — az EGYETLEN hely, ahol mm→px kerekítés történik (minden px-mező Math.round). A motor belső nyers értékek (mTop/pageHeightPx) a kerekített lokálokra cserélve (mTopR/pageH). |
+| `components/TextEditor.tsx` | dims useMemo → `roundLayoutDimensions({...})`. Az oldaldobozok és margóvonalak mostantól PONTOSAN a motor rácsán ülnek. |
+| `components/BookBinderPreview.tsx` | dims → roundLayoutDimensions; container/wrapper/mérő szélességek a kerekített dims értékeket használják. |
+| `services/mediaExport.ts` | dims → roundLayoutDimensions; pwPx/phPx a dims-ből (duplikátum törölve). |
+| `services/captureService.ts` | AZ `.instruction-highlight` / `.instruction-video` SZÍNSZABÁLYOK ELTÁVOLÍTVA az EDITOR_CONTENT_CSS-ből — ha bármi jelölő-span becsúszna, a belívben/PDF-ben NEM renderelődik szín (a szöveg megmarad). |
+
+**Verifikáció (valódi böngésző, agent-browser, a valós appban):**
+- 220 bekezdés (~44 oldal A5, 23mm margók 3mm kifutóval, 1.15 sorköz) +
+  2 db AI-utasítás-jelölés (1 sárga + 1 lila).
+- GEOMETRIA: minden elem teljesen a saját oldal tartalmi területén
+  (0 alsó átfedés, 0 felső átfedés, 40 oldal).
+- RENDERELT belív: 37–38. oldalak — teljes sorok, tiszta alsó margó;
+  a szerkesztőben látszó 2 jelölő-span → a belívben 0 (eltűntek a színek).
+- FOTÓ MÓD (= a nyomdai PDF ugyanazon buildPageNode/captureNode útja):
+  pixel-szintű tintavizsgálat az alsó margó sávjában (content-alja alatti
+  sáv): oldal 1, 2, 19, 20, 37, 38, 43, 44 → **MINDENHOL 0 tintapixel**.
+- Az AI-jelölések színe: szerkesztőben látszik (2 span), belívben 0 span. ✅
+
+---
+
+## Task ID: L1 — Sikeres válasz utáni AZONNALI FOLYTATÁS + 1 órás válaszvárakozás (2026-11-06)
+
+**Felhasználói kérés:** „opcionális kapcsoló a beállításokba a helyi modellek
+várakoztatásához, hogy sikeres válasz esetén ne várakozzon az előre beállított
+hosszú perceket, hanem a válasz feldolgozása után azonnal küldheti a
+következő feladatot" (+ a korábbi 1 órás várakozás kérése).
+
+**Új beállítások (ProviderSettings — types.ts):**
+- `localLLMResponseTimeout` — 30–3600 mp (1 ÓRA), alap 300. A helyi modell
+  válaszvárakozása (a korábbi beégetett 300 mp helyett).
+- `localLLMFastForward` — kapcsoló: sikeres válasz után NINCS szünet a
+  feladatok között (a modell „Szünet"/delay átlépése); SIKERTELEN válasz
+  után a szünet továbbra is érvényes.
+
+**Kód:**
+- `aiText.ts` local ág: timeout a beállításból; batch-throttle: sikeres
+  batch után fastForward → delay = 0 (log: „Fast-forward").
+- `aiBase.ts` getAIResponse local ág: állítható timeout (AbortSignal.any —
+  korábban itt NEM volt timeout, egy nem válaszoló szerver örökre akasztott).
+- defaults: `localLLMResponseTimeout: 300, localLLMFastForward: false`.
+
+**UI:** `SettingsModule.tsx` (Beállítások → Külső Eszközök → Helyi modellek):
+„Válaszvárakozás (mp — max 1 óra)" számbevitel + „Sikeres válasz után
+azonnali folytatás" kapcsoló. (`GlobalAIMenu.tsx`-be is bekerült ugyanez —
+megjegyzés: a GlobalAIMenu e verzióban nincs bekötve, a SettingsModule a valós
+beállítófelület.) Böngészőben ellenőrizve: mindkét vezérlő látszik. ✅
+
+---
+
+## Task ID: C1 — VÁZLAT-KONTEXTUS nagy munkákhoz a modellválasztóban (2026-11-06)
+
+**Felhasználói kérés:** „az olyan nagy mértékű munkákhoz, mint például a
+teljes elemzés, vagy épp a formázás, esetleg a teljes könyv írása kellene
+egy vázlat készítés ami igazodna a történethez és kisebb csomagok esetén is
+adna egy alap vázat a modellnek a korábbi tartalomról, vagy eredményeiről…
+Ezt a modell választóba kellene illeszteni."
+
+**Új modul:** `services/ai/aiOutline.ts`
+- `ensureStoryOutline()` — a történet vázlatának elkészítése EGY hívással
+  (a munkát végző modelllel!), tartalom-hash alapján gyorsítótárazva
+  (localStorage: `sa_story_outline_<kulcs>`); a tartalom változásakor újraépül.
+  Kimenet: logline, téma/hangnem, stílus, karakterek, cselekménypontok,
+  fejezet-összefoglalók — kompakt JSON.
+- `buildContextPreamble()` — csomagonkénti TÖMÖR bevezető (max ~1400 kar.):
+  a vázlat + az EDDIGI EREDMÉNYEK rövid kivonata (utolsó 3 csomag, csomagonként
+  max 140 kar.) + „EZ AZ N/RÉSZ" tájékoztató. A kismodellek kontextusablakát kíméli.
+
+**Integráció:**
+- `aiText.ts getAIEditSuggestions` (javítás/bővítés/folytatás/korrektúra/
+  formázás — a teljes elemzés és formázás csomagolt feldolgozása): ha a
+  modellnél be van kapcsolva a `contextOutline`, a csomagciklus ELŐTT vázlat
+  (cache vagy 1 extra hívás), minden csomag promptjába a preamble, minden
+  sikeres csomag után digest-rögzítés.
+- `storyAnalyzer.ts analyzeStoryForBible` (teljes elemzés): a gyorsítótárazott
+  vázlat (ha van) kontextusként a promptba — NEM kér új hívást.
+- `types.ts ModelConfig.contextOutline?: boolean`.
+
+**UI:** `ModelManager.tsx` (Modell Menedzser → modell sor kibontva):
+„Vázlat-kontextus" kapcsoló magyarázó szöveggel. Böngészőben ellenőrizve:
+a kapcsoló látszik, a beállítás a `ai_model_settings`-be mentődik
+(`google:gemini-1.5-flash-latest: contextOutline=true`). ✅
+
+**Build/telepítés:** vite build OK (3× patch_assets), szerver újraindítva,
+`:3001/` == dist checksum, gateway-lánc OK.

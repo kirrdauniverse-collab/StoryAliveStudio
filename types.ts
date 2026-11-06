@@ -14,7 +14,7 @@ export type AudioProvider = 'GOOGLE_TTS' | 'WEB_SPEECH_API' | 'HUGGING_FACE_MMS'
 export type ImageProvider = 'GOOGLE_IMAGEN' | 'HUGGING_FACE_SDXL' | 'HUGGING_FACE_REALISTIC' | 'OPENAI_DALLE' | 'GEMINI_NANO_BANANA';
 export type GameModel = 'GEMINI_3_PRO' | 'GEMINI_3_FLASH' | 'GEMINI_2_5_FLASH' | 'GEMINI_1_5_FLASH' | 'DEEPSEEK_CODER_V2';
 
-export type GlobalAIProvider = 'google' | 'openai' | 'deepseek' | 'grok' | 'mistral' | 'openrouter' | 'huggingface' | 'pollinations' | 'puter' | 'qwen' | 'glm' | 'kimi' | 'ernie' | 'system' | 'local';
+export type GlobalAIProvider = 'google' | 'openai' | 'deepseek' | 'grok' | 'mistral' | 'openrouter' | 'huggingface' | 'pollinations' | 'puter' | 'qwen' | 'glm' | 'kimi' | 'ernie' | 'together' | 'system' | 'local';
 
 // ════════════════════════════════════════════════════════════════════════
 // HELYI MODELL TÍPUSOK (Local LLM — Ollama, LM Studio, GPT4All, Custom)
@@ -74,6 +74,7 @@ export interface ProviderSettings {
   glmApiKey?: string;
   kimiApiKey?: string;
   ernieApiKey?: string;
+  togetherApiKey?: string;  // Together AI (api.together.xyz)
   
   // New Global AI Settings
   globalAIProvider?: GlobalAIProvider;
@@ -131,6 +132,13 @@ export interface ProviderSettings {
   autoBackupEnabled?: boolean;
   autoBackupInterval?: number;
   autoChunkSize?: boolean;
+  // JAVÍTÁS (2026-11-04): AI beállítások automatikus szinkronizálása a backend-del.
+  // Ha bekapcsolva (alapértelmezett), az automatikus mentés mellé az AI beállítások
+  // (modellválasztó, kedvencek, teszt eredmények, megjegyzések, fallback csomagméret,
+  // éjjeli műszak beállítások) is szinkronizálódnak a szerverre, és konténer újraindulás
+  // után visszatöltődnek. Kikapcsolható, ha a felhasználó nem akarja, hogy az AI
+  // beállítások a szerverre kerüljenek.
+  autoSyncAIConfig?: boolean;
   
   // API Throttling
   apiRetryInterval?: number;
@@ -189,6 +197,21 @@ export interface ProviderSettings {
   /** Utolsó ismert állapot — 'online' / 'offline' / 'unknown'.
    *  A UI mutatja, hogy éppen elérhető-e a helyi szerver. */
   localLLMStatus?: 'online' | 'offline' | 'unknown';
+
+  // ════════════════════════════════════════════════════════════════════
+  // HELYI MODELL VÁRAKOZÁS / AZONNALI FOLYTATÁS (Task L1, 2026-11-06)
+  // ════════════════════════════════════════════════════════════════════
+  /** Helyi modell válaszvárakozás MÁSODPERCBEN. A helyi gépek (gyenge
+   *  hardver) lassúak — akár 1 ÓRÁIG (3600 mp) is várhatunk egy válaszra.
+   *  Alapértelmezés: 300 mp (5 perc). Tartomány: 30–3600 mp. */
+  localLLMResponseTimeout?: number;
+  /** SIKERES VÁLASZ UTÁN AZONNALI FOLYTATÁS (opcionális kapcsoló).
+   *  Ha be van kapcsolva: a helyi modell SIKERES válasza után a rendszer
+   *  NEM várja le a beállított szünetet (modell Pause / throttle delay),
+   *  hanem a válasz feldolgozása után AZONNAL elküldi a következő feladatot.
+   *  Sikertelen válasz után továbbra is érvényes a szünet/újrapróbálkozás.
+   *  Alapértelmezés: false (kikapcsolva — a megszokott várakozás). */
+  localLLMFastForward?: boolean;
 }
 
 export interface TextStyleConfig {
@@ -232,6 +255,14 @@ export interface ModelCapability {
     stopSequences?: string;
     temperature?: number;
     topP?: number;
+    /** Task C1 (2026-11-06): VÁZLAT-KONTEXTUS nagy munkákhoz.
+     *  Ha true, a batch/feladat feldolgozás előtt a rendszer elkészíti
+     *  (vagy betölti a gyorsítótárból) a TÖRTÉNET VÁZLATÁT, és minden
+     *  kisebb csomag elé odaadja a modellnek tömör kontextusként:
+     *  a vázlat + az eddigi eredmények rövid kivonatát. Így a kismodellek
+     *  jobban megőrzik a nagy munka (teljes elemzés, formázás, teljes
+     *  könyv írás) kontextusát. */
+    contextOutline?: boolean;
     /** Belső használatra — az utolsó sikeres hívás ideje (timestamp).
      *  Nem minden modellnél van kitöltve, csak a recordModelSuccess() hívás után. */
     _lastSuccess?: number;
@@ -578,6 +609,14 @@ export interface Project {
   suggestions?: AIFixSuggestion[];
   storyBible?: StoryBible;
   lastModified: number;
+  // JAVÍTÁS (2026-11-04, feladat-specifikus modellválasztás): Projekt-specifikus
+  // modellválasztások minden AI funkcióhoz. A kulcs a feladat típusa (fix, expand,
+  // continue, proofread, format, story, translation, analysis, image, video, audio,
+  // code, vision, ocr), az érték a modell ID. A globális provider_settings nem
+  // íródik felül — a felhasználó itt, az AI segédben választott modell csak az
+  // aktuális projektre érvényes. Ha nincs beállítva, a globális alapértelmezett
+  // modell használata.
+  aiModels?: Record<string, string>;
 }
 
 export interface StorySettings {

@@ -474,3 +474,4 @@ export const generatePlaceholderImage = (text: string, width: number = 1024, hei
         return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
     }
 };
+

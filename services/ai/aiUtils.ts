@@ -33,6 +33,23 @@ export const simplifyHtmlForAI = (html: string): string => {
     const tempDiv = document.createElement('div');
     tempDiv.innerHTML = html;
 
+    // JAVÍTÁS (2026-11-04, zavaró elemek eltávolítása): HTML megjegyzések
+    // (<!-- -->), script és style tagek, és a data-instruction attribútumok
+    // tartalmának eltávolítása — ezek zavarhatják a modelleket. A megjegyzések
+    // különösen problémásak, mert a modell megpróbálhatja értelmezni őket
+    // (pl. <!--[if IE]> feltételes megjegyzések), és felesleges tokeneket
+    // fogyasztanak. A script/style tagek tartalma szintén felesleges az
+    // irodalmi szövegfeldolgozásnál.
+    const walker = document.createTreeWalker(tempDiv, NodeFilter.SHOW_COMMENT);
+    const commentNodes: Comment[] = [];
+    while (walker.nextNode()) {
+        commentNodes.push(walker.currentNode as Comment);
+    }
+    commentNodes.forEach(c => c.remove());
+
+    // Script és style tagek eltávolítása (tartalmukkal együtt).
+    tempDiv.querySelectorAll('script, style, noscript').forEach(el => el.remove());
+
     // HIBA JAVÍTÁS (2026-10-28): Korábban az ÖSSZES HTML attribútumot
     // megtartottuk (style, class, data-*, src, stb.), ami hatalmas szöveg-
     // növekedést okozott (pl. 18870 kar. → 332092 kar.). A felhasználó
@@ -182,40 +199,38 @@ export function splitIntoParagraphChunks(text: string, maxLength = 4000): string
         const tokenTooLong = token.text.length > maxLength;
 
         if (!tokenTooLong && prospectiveLength > maxLength && currentChunk.length > 0) {
-            // HIBA JAVÍTÁS (2026-10-22): RUGALMAS csomagméret — a felhasználó
-            // kérése: "Ha a 10000. karakternél épp még 3 szó van a megkezdett
-            // mondatba, akkor ne vágja le szigorúan a mondatot! Ha túl sok van
-            // hátra a mondatból, akkor viszont vágja vissza az előző mondat
-            // végéig. Tehát legyen egy kicsit rugalmas a beállított karakterszám."
+            // HIBA JAVÍTÁS (2026-11-01, VÉGTELEN TÚLLÉPÉS): A korábbi "rugalmasság"
+            // logika HIBÁS volt: ha a következő mondat rövid (< 100 kar. VAGY < 15 szó),
+            // MINDIG hozzáadta — még akkor is, ha a csomag már régen túllépte a
+            // maxLength-et. Rövid mondatokból álló prózánál (tipikus magyar mondat:
+            // 60-100 kar.) ez azt jelentette, hogy a TELJES SZÖVEG egyetlen csomagba
+            // került, bármekkora volt is a beállított csomagméret!
+            // ("bármekkora csomagot állítok be, akkor is másként darabolja")
             //
-            // Új logika: a maxLength elérésekor a KÖVETKEZŐ mondat hosszát
-            // nézzük (nem a jelenlegi csomag hosszát, mint a régi logika):
-            // - Ha a következő mondat RÖVID (pár szó, < 100 karakter vagy
-            //   < 15 szó), hozzáadjuk (kicsit túllépve a maxLength-et). Ez a
-            //   "pár szó hátra" eset — a csomag mérete rugalmasan túllép.
-            // - Ha a következő mondat HOSSZÚ (sok hátra van), nem adjuk hozzá —
-            //   flush, új csomag a következő mondattal. Ez a "túl sok hátra"
-            //   eset — a jelenlegi csomag a jelenlegi mondatokkal zárul.
+            // HELYES LOGIKA: a rugalmasság (a mondat áthúzása a határon) csak
+            // KORLÁTOZOTT túllépésig érvényes: legfeljebb a beállított méret +5%-áig
+            // (de legalább +120 karakterig — kb. egy mondat). Ezen túl már új
+            // csomag kezdődik a következő mondattal.
             //
-            // A régi logika (currentChunk.length < maxLength * 0.25) a csomag
-            // hosszát nézte — ha a csomag rövid, hozzáadjuk a következő mondatot.
-            // De ez hibás volt: ha a csomag már majdnem tele, és a következő
-            // mondat rövid, a régi logika nem adta hozzá. Az új logika a
-            // következő mondat hosszát nézi, ami ésszerűbb.
+            // Példa (10000 kar. beállítás): a csomag 9950 kar. a következő mondat
+            // 87 kar. → túllépés 37 kar. ≤ 500 (5%) → áthúzzuk a mondatot → kész.
+            // De: a csomag 10400 kar. (már túlmentünk) és jön még egy mondat →
+            // túllépés > 500 → új csomag!
             const tokenWordCount = token.text.trim().split(/\s+/).filter(Boolean).length;
             const tokenCharCount = token.text.length;
-            // "Rövid" mondat: < 100 karakter VAGY < 15 szó.
-            // Ez a "pár szó hátra" küszöb — a csomag mérete rugalmasan túlléphet.
-            const isShortSentence = tokenCharCount < 100 || tokenWordCount < 15;
+            // Maximális engedélyezett túllépés: a maxLength 5%-a, de minimum
+            // 120 karakter (kb. egy mondat — a "pár szó hátra" eset).
+            const maxOvershoot = Math.max(Math.ceil(maxLength * 0.05), 120);
+            const overshoot = prospectiveLength - maxLength;
+            const isShortSentence = (tokenCharCount < 100 || tokenWordCount < 15) && overshoot <= maxOvershoot;
 
             if (isShortSentence) {
-                // A következő mondat rövid — hozzáadjuk, kicsit túllépve.
-                // Ez a "3 szó hátra" eset — a csomag mérete rugalmas.
+                // A következő mondat rövid ÉS a túllépés mérsékelt — hozzáadjuk.
+                // Ez a "pár szó hátra" eset — a csomag mérete rugalmasan túllép.
                 currentChunk += token.text;
             } else {
-                // A következő mondat hosszú — flush, új csomag a következő
-                // mondattal. Ez a "túl sok hátra" eset — a jelenlegi csomag
-                // a jelenlegi mondatokkal zárul.
+                // A következő mondat hosszú VAGY már túl sokat léptünk túl —
+                // flush, új csomag a következő mondattal.
                 flush();
                 currentChunk = token.text;
             }
@@ -227,10 +242,16 @@ export function splitIntoParagraphChunks(text: string, maxLength = 4000): string
 
     // 3. Ha az utolsó chunk túl rövid (< 15% maxLength), fűzzük az előzőhöz.
     // Ez biztosítja, hogy ne maradjon egy apró "maradék" chunk a végén.
+    // HIBA JAVÍTÁS (2026-11-01): csak akkor fűzzük, ha az eredmény is a
+    // tűréshatáron belül marad (maxLength +5% / min. 120 kar.) — különben
+    // a beolvasztás a határ túllépéséhez vezetne.
     if (chunks.length >= 2) {
         const lastChunk = chunks[chunks.length - 1];
-        if (lastChunk.length < maxLength * 0.15) {
-            chunks[chunks.length - 2] = (chunks[chunks.length - 2] + '\n\n' + lastChunk).trim();
+        const prevChunk = chunks[chunks.length - 2];
+        const mergedLength = prevChunk.length + 2 + lastChunk.length; // +2: '\n\n'
+        const mergeLimit = maxLength + Math.max(Math.ceil(maxLength * 0.05), 120);
+        if (lastChunk.length < maxLength * 0.15 && mergedLength <= mergeLimit) {
+            chunks[chunks.length - 2] = (prevChunk + '\n\n' + lastChunk).trim();
             chunks.pop();
         }
     }
@@ -238,19 +259,57 @@ export function splitIntoParagraphChunks(text: string, maxLength = 4000): string
     // HIBA JAVÍTÁS (2026-10-22): FALLBACK — ha a mondat-alapú vágás túl sok
     // apró csomagot hoz létre (a várt szám többszörösét), az azt jelenti, hogy
     // a szöveg HTML/CSS pontokat tartalmaz, amiket a regex nem tudott megfelelően
-    // kezelni. Ilyenkor egyszerű karakter-alapú vágást használunk, ami garantáltan
-    // maxLength körüli csomagokat hoz létre (mondatok közepén is vághat, de ez
-    // jobb, mint 27 apró csomag 10000 karakteres beállításnál).
+    // kezelni. Ilyenkor karakter-alapú vágást használunk, ami garantáltan
+    // maxLength körüli csomagokat hoz létre.
     //
-    // A "várható csomagszám" = ceil(textLength / maxLength). Ha a tényleges
-    // csomagszám > várható * 2 (és a várható > 2), használjuk a fallback-et.
-    // A 2× küszöb (nem 3×) konzervatívabb — elég egy kis túllépés is.
+    // JAVÍTÁS (2026-11-04, csonka mondatok elkerülése): A korábbi fallback
+    // mondat KÖZEPÉN vágott (substring(i, i+maxLength)), ami csonka mondatokat
+    // eredményezett. MOST: a fallback is mondat-határokon kerekít — ha a vágási
+    // pont mondat közepén van, kiterjesztjük a következő mondat végéig (ha a
+    // túllépés mérsékelt) VAGY visszavágjuk az előző mondat végéig. Ez biztosítja,
+    // hogy SOHA ne kerüljön csonka mondat a kérésekbe.
     const expectedChunks = Math.ceil(text.length / maxLength);
     if (expectedChunks > 2 && chunks.length > expectedChunks * 2) {
-        console.warn(`[AIText] Csomagolási hiba észlelve: ${chunks.length} csomag (várható: ~${expectedChunks}). HTML/CSS pontok miatt túl sok apró csomag. Fallback: karakter-alapú vágás.`);
+        console.warn(`[AIText] Csomagolási hiba észlelve: ${chunks.length} csomag (várható: ~${expectedChunks}). HTML/CSS pontok miatt túl sok apró csomag. Fallback: karakter-alapú vágás mondat-határokon.`);
         const fallbackChunks: string[] = [];
-        for (let i = 0; i < text.length; i += maxLength) {
-            fallbackChunks.push(text.substring(i, i + maxLength));
+        let pos = 0;
+        while (pos < text.length) {
+            let end = pos + maxLength;
+            if (end >= text.length) {
+                // Utolsó csomag — a maradék teljes egésze (még ha hosszabb is).
+                fallbackChunks.push(text.substring(pos));
+                break;
+            }
+            // Keresünk egy mondatvég-pontot az end körül (előtte vagy utána).
+            // Először próbálunk visszavágni (az end előtti utolsó mondatvég),
+            // hogy a csomag ne lépje túl a maxLength-t túl sokkal.
+            // A mondatvég: . ! ? … következő szóköz/újsor.
+            const lookBackRange = text.substring(Math.max(pos, end - 300), end);
+            const lookBackMatch = lookBackRange.match(/[.!?…]["'""'')\]]*\s/g);
+            if (lookBackMatch && lookBackMatch.length > 0) {
+                // Visszavágunk az utolsó mondatvégig a lookBackRange-ben.
+                const lastMatch = lookBackMatch[lookBackMatch.length - 1];
+                const lastMatchIdx = lookBackRange.lastIndexOf(lastMatch);
+                end = Math.max(pos, end - 300) + lastMatchIdx + lastMatch.length;
+            } else {
+                // Ha nincs mondatvég előtte, keressünk utána (kiterjesztés).
+                // Legfeljebb 200 karakterig kiterjesztjük — ha azon túl is nincs
+                // mondatvég, akkor a maxLength-nél vágunk (a tartalom biztosan
+                // elküldésre kerül, még ha csonka mondat is — ez jobb, mint
+                // a tartalom fele elveszni).
+                const lookForwardRange = text.substring(end, Math.min(text.length, end + 200));
+                const lookForwardMatch = lookForwardRange.match(/[.!?…]["'""'')\]]*\s/g);
+                if (lookForwardMatch && lookForwardMatch.length > 0) {
+                    const firstMatch = lookForwardMatch[0];
+                    const firstMatchIdx = lookForwardRange.indexOf(firstMatch);
+                    end = end + firstMatchIdx + firstMatch.length;
+                }
+                // Ha nincs mondatvég se előtte, se utána (pl. egyetlen hosszú
+                // szó/URL/kód), akkor a maxLength-nél vágunk — nincs más választás.
+            }
+            const chunk = text.substring(pos, end).trim();
+            if (chunk) fallbackChunks.push(chunk);
+            pos = end;
         }
         return fallbackChunks.filter(val => val.trim().length > 0);
     }
@@ -425,3 +484,275 @@ export const getUnsafeSettings = (): SafetySetting[] => [
     { category: HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT, threshold: HarmBlockThreshold.BLOCK_NONE },
     { category: HarmCategory.HARM_CATEGORY_CIVIC_INTEGRITY, threshold: HarmBlockThreshold.BLOCK_NONE },
 ];
+
+// ============================================================================
+// VÁLASZTISZTÍTÓ SEGÉDFÜGGVÉNYEK (2026-11-01, Gemini változat specifikációja)
+// ----------------------------------------------------------------------------
+// A Gemini változat a modell válaszokra több tisztító szűrőt alkalmaz, hogy a
+// technikai hibákat (vezérlőkarakterek, markdown kódblokkok, AI csevegő
+// bevezetők/záró megjegyzések, HTML/JSON artefakták) elkerülje. Ezek a szűrők
+// mostantól a Story Alive-ban is elérhetők.
+// ============================================================================
+
+/**
+ * cleanRawTextSnippet — vezérlőkarakter-mentesítés, markdown kódblokk levágás,
+ * AI csevegő bevezetők/záró megjegyzések levágása, felesleges idézőjelek
+ * levágása. A Gemini változat specifikációja szerint.
+ *
+ * A modell válasza néha tartalmaz:
+ * - nem látható vezérlőkaraktereket (\u0000-\u001F, zero-width space-ek)
+ * - markdown kódblokkokat (```json ... ```)
+ * - AI csevegő bevezetőket ("Íme a folytatás:", "A folytatás a következő:")
+ * - záró megjegyzéseket ("Remélem tetszett!", "Megjegyzés: ... ")
+ * - felesleges külső idézőjeleket és határoló karaktereket
+ *
+ * Ez a függvény ezeket mind eltávolítja, így a tiszta tartalom marad.
+ */
+export const cleanRawTextSnippet = (text: string): string => {
+    if (!text || typeof text !== 'string') return text || "";
+
+    let cleaned = text;
+
+    // 1. Nem látható vezérlőkarakterek eltávolítása (\u0000-\u001F, kivéve \t \n \r)
+    // + zero-width space-ek (\u200B, \u200C, \u200D, \uFEFF)
+    cleaned = cleaned.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200D\uFEFF]/g, '');
+
+    // 2. Markdown kódblokkok levágása (```json ... ``` vagy ``` ... ```)
+    // A kódblokk jelölőket eltávolítjuk, a tartalmat megtartjuk.
+    cleaned = cleaned.replace(/```(?:json|html|text)?\s*/gi, '');
+
+    // 3. AI csevegő bevezetők levágása (a szöveg elején)
+    // Pl. "Íme a folytatás:", "A folytatás a következő:", "Itt van a javaslat:"
+    const introPatterns = [
+        /^(Íme|Tessék|Így|Tehát)[\s:,]/i,
+        /^(A folytatás|A javaslat|A javítás|A bővítés|A korrektúra)[\s:,]/i,
+        /^(Here is|Here's|Sure|Certainly|Of course)[\s,!]/i,
+        /^(The continuation|The suggestion|The correction)[\s:,]/i,
+    ];
+    for (const p of introPatterns) {
+        if (p.test(cleaned.trim())) {
+            cleaned = cleaned.trim().replace(p, '').trim();
+            break;
+        }
+    }
+
+    // 4. Záró megjegyzések levágása (a szöveg végén)
+    // Pl. "Remélem tetszett!", "Megjegyzés: ... ", "Ez volt a javaslat."
+    const outroPatterns = [
+        /\s*(Remélem|Megjegyzés|Jegyzet|Szerintem|Véleményem)[\s:].{0,200}$/,
+        /\s*(I hope|Note|Comment|This was|That was)[\s:].{0,200}$/i,
+    ];
+    for (const p of outroPatterns) {
+        cleaned = cleaned.replace(p, '').trim();
+    }
+
+    // 5. Felesleges külső idézőjelek és határoló karakterek levágása
+    // Ha a teljes szöveg idézőjelben van (pl. "..."), eltávolítjuk.
+    const trimmed = cleaned.trim();
+    if ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+        (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
+        cleaned = trimmed.slice(1, -1);
+    }
+
+    return cleaned.trim();
+};
+
+/**
+ * isTechnicalArtifact — ellenőrzi, hogy egy javasolt szövegrészlet technikai
+ * artefaktum-e (HTML tag, JSON szintaxis, kódrészlet), amit a modell
+ * tévesen javasolt. A Gemini változat specifikációja szerint.
+ *
+ * Ha a modell egy javító/bővítő/folytató javaslatban HTML tag-et (pl. <p>, </span>)
+ * vagy JSON szintaxist (pl. "id": "fix-1") javasol, azt a rendszer automatikusan
+ * eldobja, így a felhasználóhoz kizárólag valós magyar szövegjavítások jutnak el.
+ *
+ * @returns true ha a szöveg technikai artefaktum (el kell dobni)
+ */
+export const isTechnicalArtifact = (text: string): boolean => {
+    if (!text || typeof text !== 'string') return false;
+
+    // 1. Ha a szöveg CSAK HTML tag-eket tartalmaz (pl. "<p>", "</span>")
+    // és nincs valódi szöveg, technikai artefaktum.
+    const onlyHtmlTags = text.replace(/<\/?[a-zA-Z][^>]*>/g, '').trim();
+    if (onlyHtmlTags.length === 0) return true;
+
+    // 2. Ha a szöveg JSON szintaxist tartalmaz (pl. "id": "fix-1", "originalSnippet":)
+    // és a valódi tartalom rövid, technikai artefaktum.
+    const jsonPatterns = [
+        /^\s*"[a-zA-Z_]+"\s*:\s*"/,  // "key": "value" formátum
+        /"originalSnippet"\s*:/,
+        /"suggestedSnippet"\s*:/,
+        /"explanation"\s*:/,
+        /"id"\s*:\s*"(fix|bővítés|folytatás|korrektúra)/i,
+    ];
+    for (const p of jsonPatterns) {
+        if (p.test(text)) {
+            // Ha van JSON szintaxis, de a valódi tartalom hosszú (> 100 kar),
+            // lehet, hogy a modell a tartalom mellé JSON-t is írt — ilyenkor
+            // nem dobjuk el (a cleanRawTextSnippet majd levágja a JSON-t).
+            const realContent = text.replace(/"[a-zA-Z_]+"\s*:\s*"/g, '').replace(/"\s*,?\s*}/g, '').trim();
+            if (realContent.length < 100) return true;
+        }
+    }
+
+    // 3. Ha a szöveg CSAK kódblokk jelölőkből áll (pl. "```json", "```")
+    if (/^```[a-zA-Z]*\s*```$/.test(text.trim())) return true;
+
+    return false;
+};
+
+/**
+ * formatContinuationSnippet — ha a modell elfelejti a JSON tömböt és sima
+ * szöveggel válaszol, a rendszer nem dob hibát: a nyers választ bekezdésekre
+ * (<p data-type="normal">) bontja, ráfuttatja a gondolatjeles Safi-szabályt,
+ * és automatikusan beilleszthető javaslattá alakítja.
+ *
+ * A Gemini változat specifikációja szerint.
+ *
+ * @param rawText A modell nyers válasza (nem JSON formátumban)
+ * @param lastSentenceAnchor A legutolsó mondat (horgony), amihez a folytatás
+ *   illeszkedik. Ez lesz az originalSnippet.
+ * @returns Egy AIFixSuggestion-szerű objektum, amit a caller beilleszthet a
+ *   javaslatok listájába.
+ */
+export const formatContinuationSnippet = (rawText: string, lastSentenceAnchor: string): {
+    id: string;
+    originalSnippet: string;
+    suggestedSnippet: string;
+    explanation: string;
+    type: string;
+} | null => {
+    if (!rawText || typeof rawText !== 'string' || rawText.trim().length === 0) return null;
+
+    // Tisztítás: vezérlőkarakterek, kódblokkok, bevezetők/záró megjegyzések
+    let cleaned = cleanRawTextSnippet(rawText);
+
+    // Ha a tisztított szöveg üres, nincs mit formázni
+    if (cleaned.trim().length === 0) return null;
+
+    // Ha a szöveg már HTML bekezdéseket tartalmaz, megtartjuk őket
+    if (/<p[\s>]/i.test(cleaned)) {
+        // Már HTML formátumban van — alkalmazzuk a Safi szabályt
+        const safe = applySafiRule(cleaned);
+        return {
+            id: 'folytatas-fallback-' + Date.now(),
+            originalSnippet: lastSentenceAnchor,
+            suggestedSnippet: safe,
+            explanation: 'A történet folytatása az előzmények alapján.',
+            type: 'Folytatás',
+        };
+    }
+
+    // Sima szöveg: bekezdésekre bontjuk üres sorok vagy dupla sortörések alapján
+    // Ezután minden bekezdést <p data-type="normal"> tag-be csomagolunk.
+    const paragraphs = cleaned
+        .split(/\n\s*\n/)
+        .map(p => p.trim())
+        .filter(p => p.length > 0);
+
+    if (paragraphs.length === 0) return null;
+
+    const htmlParagraphs = paragraphs
+        .map(p => `<p data-type="normal">${p.replace(/\n/g, '<br>')}</p>`)
+        .join('\n');
+
+    // Safi szabály alkalmazása (gondolatjeles párbeszéd)
+    const safe = applySafiRule(htmlParagraphs);
+
+    return {
+        id: 'folytatas-fallback-' + Date.now(),
+        originalSnippet: lastSentenceAnchor,
+        suggestedSnippet: safe,
+        explanation: 'A történet folytatása az előzmények alapján.',
+        type: 'Folytatás',
+    };
+};
+
+/**
+ * replaceNonTextWithPlaceholders — a nehéz média tartalmat (képek, SVG, audio,
+ * Base64 kódok) könnyű leíró címkékre cseréli, mielőtt a szöveg az AI-hoz kerül.
+ *
+ * A Gemini változat specifikációja szerint:
+ *   <img alt="Vár a dombtetőn"> → [KÉP: Vár a dombtetőn]
+ *   <svg>...</svg> → [GRAFIKA]
+ *   <audio>...</audio> → [HANGFELVÉTEL]
+ *   <video>...</video> → [VIDEÓ]
+ *
+ * Ez a függvény a simplifyHtmlForAI KIEGÉSZÍTÉSE — a simplifyHtmlForAI a
+ * strukturális tageket kezeli, ez a függvény a nehéz média tartalmat.
+ */
+export const replaceNonTextWithPlaceholders = (html: string): string => {
+    if (!html || typeof html !== 'string') return html || "";
+
+    let result = html;
+
+    // 1. Képek: <img alt="..."> → [KÉP: alt szöveg], vagy [KÉP] ha nincs alt
+    result = result.replace(/<img[^>]*\salt\s*=\s*["']([^"']*)["'][^>]*>/gi, (_m, alt) =>
+        `[KÉP: ${alt || 'névtelen kép'}]`
+    );
+    result = result.replace(/<img[^>]*>/gi, '[KÉP]');
+
+    // 2. SVG: <svg>...</svg> → [GRAFIKA]
+    result = result.replace(/<svg[\s\S]*?<\/svg>/gi, '[GRAFIKA]');
+
+    // 3. Audio: <audio>...</audio> → [HANGFELVÉTEL]
+    result = result.replace(/<audio[\s\S]*?<\/audio>/gi, '[HANGFELVÉTEL]');
+
+    // 4. Video: <video>...</video> → [VIDEÓ]
+    result = result.replace(/<video[\s\S]*?<\/video>/gi, '[VIDEÓ]');
+
+    // 5. Base64 adat URL-ek (hosszú): src="data:image/...;base64,..." → [KÉP: base64]
+    result = result.replace(/src\s*=\s*["']data:image\/[^"']*["']/gi, 'src="[KÉP: base64]"');
+
+    // 6. iframe: <iframe>...</iframe> → [BEÁGYAZOTT TARTALOM]
+    result = result.replace(/<iframe[\s\S]*?<\/iframe>/gi, '[BEÁGYAZOTT TARTALOM]');
+
+    return result;
+};
+
+/**
+ * htmlToCleanText — a HTML-t tiszta szöveggé konvertálja a Gemini változat
+ * specifikációja szerint:
+ *   - <p>, <div>, <h2> tageket dupla újsorrá alakítja
+ *   - minden HTML taget eltávolít
+ *   - feloldja a karakteres entitásokat (&nbsp;, &amp;, &shy;)
+ *
+ * Ez a függvény a stripHtml KIEGÉSZÍTÉSE — a stripHtml csak a textContent-ot
+ * adja vissza, ez a függvény a bekezdéshatárokat is megőrzi.
+ */
+export const htmlToCleanText = (html: string): string => {
+    if (!html || typeof html !== 'string') return html || "";
+
+    let result = html;
+
+    // 1. Bekezdés/cím tageket dupla újsorrá alakít
+    result = result.replace(/<\/(?:p|div|h[1-6]|li|tr|blockquote)>/gi, '\n\n');
+    result = result.replace(/<(?:p|div|h[1-6]|li|tr|blockquote)[^>]*>/gi, '\n\n');
+    // <br> tageket újsorrá
+    result = result.replace(/<br\s*\/?>/gi, '\n');
+
+    // 2. Minden HTML taget eltávolít
+    result = result.replace(/<[^>]+>/g, '');
+
+    // 3. Karakteres entitások feloldása
+    result = result.replace(/&nbsp;/g, ' ');
+    result = result.replace(/&shy;/g, '');
+    result = result.replace(/&amp;/g, '&');
+    result = result.replace(/&lt;/g, '<');
+    result = result.replace(/&gt;/g, '>');
+    result = result.replace(/&quot;/g, '"');
+    result = result.replace(/&#39;/g, "'");
+    result = result.replace(/&hellip;/g, '…');
+    result = result.replace(/&mdash;/g, '—');
+    result = result.replace(/&ndash;/g, '–');
+
+    // 4. Több szóközt egybevon
+    result = result.replace(/[ \t]+/g, ' ');
+    // 3+ újsort 2-re
+    result = result.replace(/\n{3,}/g, '\n\n');
+
+    // 5. Minden sor trim
+    result = result.split('\n').map(l => l.trim()).join('\n');
+
+    return result.trim();
+};

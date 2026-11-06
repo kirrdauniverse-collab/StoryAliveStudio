@@ -5,11 +5,12 @@ import { SmartInfo } from './SmartInfo';
 import { CounterInput } from './CounterInput';
 import { PROOFREAD_FORMATS } from './EditorConstants';
 import { AIEditSettings, ProviderSettings, Project } from '../types';
-import { getProviderSettings, getAvailableModels, refreshAvailableModels, saveProviderSettings, testConnection, getModelFetchStatus, resetSessionBlacklist } from '../services/ai/aiBase';
+import { getProviderSettings, getAvailableModels, refreshAvailableModels, saveProviderSettings, testConnection, getModelFetchStatus, resetSessionBlacklist, registerModelProvider } from '../services/ai/aiBase';
 import { t as translate } from '../services/i18n';
 
 interface TextEditorAIConfigProps {
     project: Project;
+    updateProject: (p: Project) => void;
     aiConfigMode: 'fix' | 'expand' | 'continue' | 'proofread' | 'format' | null;
     setAiConfigMode: (mode: 'fix' | 'expand' | 'continue' | 'proofread' | 'format' | null) => void;
     aiSettings: AIEditSettings;
@@ -21,7 +22,7 @@ interface TextEditorAIConfigProps {
 }
 
 export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
-    project, aiConfigMode, setAiConfigMode, aiSettings, setAiSettings, handleAIAction, markProofreadManual, providerSettings, setProviderSettings
+    project, updateProject, aiConfigMode, setAiConfigMode, aiSettings, setAiSettings, handleAIAction, markProofreadManual, providerSettings, setProviderSettings
 }) => {
     const [availableModels, setAvailableModels] = useState<any[]>([]);
     const [refreshing, setRefreshing] = useState(false);
@@ -34,15 +35,12 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
     useEffect(() => {
         // Csak betöltjük a meglévőket, nem kényszerítünk teljes hálózati frissítést minden megnyitáskor
         loadModels();
-        // HIBA JAVÍTÁS (2026-10-04, KULCSFIX): Az aiSettings.forcedModel
-        // értékét 'auto'-ra állítjuk, amikor a popup megnyílik. Ez biztosítja,
-        // hogy a rendszer MINDIG a SettingsModule-ben beállított fő modellt
-        // (textModel) használja — nem egy régi, elavult forcedModel értéket.
-        // Korábban a forcedModel egy korábbi AI popup választásból maradt ott,
-        // és "idegen modell szerepelt főmodellként" a popup-ban.
-        if (aiSettings.forcedModel && aiSettings.forcedModel !== 'auto') {
-            setAiSettings({ ...aiSettings, forcedModel: 'auto' });
-        }
+        // JAVÍTÁS (2026-11-04, feladat-specifikus modellválasztás): ELTÁVOLÍTVA a
+        // forcedModel reset useEffect — korábban minden popup nyitáskor a forcedModel
+        // visszaállt 'auto'-ra, így a felhasználó modellválasztása elveszett. MOSTANTÓL
+        // a forcedModel megmarad, és a felhasználó által választott modell projekt-
+        // specifikusan (project.aiModels[mode]) tárolódik — nem a globális beállításokat
+        // írja felül.
     }, [aiConfigMode]);
 
     const handleSettingChange = (key: keyof ProviderSettings, val: any) => {
@@ -148,32 +146,38 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                             // után visszaállítja 'auto'-ra, így a rendszer mindig a
                             // SettingsModule-ben beállított fő modellt használja.
                             selectedModelId={
-                                aiConfigMode === 'fix' ? (providerSettings.coderModel || providerSettings.textModel || 'gemini-2.0-flash-001') :
-                                (providerSettings.textModel || providerSettings.defaultTextModel || 'gemini-2.0-flash-001')
+                                (project.aiModels && aiConfigMode && project.aiModels[aiConfigMode])
+                                ? project.aiModels[aiConfigMode]
+                                : (aiConfigMode === 'fix' ? (providerSettings.coderModel || providerSettings.textModel || 'gemini-2.0-flash-001') :
+                                   (providerSettings.textModel || providerSettings.defaultTextModel || 'gemini-2.0-flash-001'))
                             }
                             onSelect={(m) => {
-                                // HIBA JAVÍTÁS (2026-10-03, KULCSFIX):
-                                // A felhasználó panasza szerint "eggyel fentebb teszi
-                                // a fő modell és tartalékmodell rendszerben" — ez azért
-                                // történt, mert az onSelect handler nemcsak az
-                                // aiSettings.forcedModel-t frissítette, hanem a
-                                // providerSettings.textModel, defaultTextModel,
-                                // activeModelId mezőket is FELÜLÍRta. Ez az AI popup-ban
-                                // történő modell választás hatással volt a SettingsModule-ben
-                                // beállított fő modellre és a tartalékokra is.
-                                //
-                                // MEGOLDÁS: CSAK az aiSettings.forcedModel-t frissítjük.
-                                // A `resolveModel()` (aiText.ts) elsőként a `settings.forcedModel`-t
-                                // használja — tehát ha ez be van állítva (nem 'auto'), a modell
-                                // választás azonnal életbe lép az AI hívásnál. A
-                                // providerSettings mezőket (textModel, defaultTextModel,
-                                // activeModelId) nem módosítjuk — ezeket a SettingsModule-ben
-                                // kell beállítani, az AI popup nem írhatja felül.
+                                // JAVÍTÁS (2026-11-04, feladat-specifikus modellválasztás):
+                                // A felhasználó által választott modellt a PROJEKT-SPECIFIKUS
+                                // aiModels mezőbe mentjük (project.aiModels[aiConfigMode]),
+                                // NEM a globális providerSettings-be. Így:
+                                // 1. A globális alapértelmezett modell (SettingsModule) nem változik
+                                // 2. Minden AI funkció külön modellt használhat (fix → mistral,
+                                //    format → gemini, stb.)
+                                // 3. A választás projekt-specifikus — másik projektben más modell
+                                //    lehet az alapértelmezett
+                                if (aiConfigMode) {
+                                    const newAiModels = { ...(project.aiModels || {}), [aiConfigMode]: m.id };
+                                    updateProject({ ...project, aiModels: newAiModels, lastModified: Date.now() });
+                                }
+                                // A forcedModel-t is frissítjük, hogy a useTextEditorAI azonnal
+                                // használja az új modellt (a resolveModel a settings.forcedModel-t
+                                // nézi először).
                                 setAiSettings({ ...aiSettings, forcedModel: m.id });
-                                // Azonnali perzisztencia — ne várjuk meg a useEffect-et.
-                                try {
-                                    localStorage.setItem('selected_model_id', m.id);
-                                } catch {}
+                                // HIBA JAVÍTÁS (2026-11-01, PROVIDER REGISZTRÁCIÓ): A modell
+                                // → provider összerendelést AZONNALIUL regisztráljuk, hogy a
+                                // szerkesztő AI (getAIEditSuggestions) is pontosan tudja,
+                                // melyik provider-hez tartozik a kiválasztott modell. Ez
+                                // megelőzi a "teszten működik, de munkát nem végez" hibát
+                                // (ismeretlen provider → /undefined/chat/completions 404).
+                                if (m.providerId) {
+                                    registerModelProvider(m.id, m.providerId);
+                                }
                             }}
                             providerSettings={providerSettings}
                             setProviderSettings={setProviderSettings}
@@ -384,20 +388,24 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                                             />
                                             <span className="text-[10px] text-zinc-500 font-bold uppercase">Automatikus</span>
                                         </label>
-                                        <SmartInfo text="Mekkora szövegrészt küldjünk egyszerre az AI-nak. Nagyobb méret = kevesebb API hívás, de nagyobb esély a megszakadásra." />
+                                        <SmartInfo text="Mekkora szövegrészt küldjünk egyszerre az AI-nak. KÉZI módban a beállított méretet a rendszer PONTOSAN tiszteletben tartja minden műveletnél (Javítás, Formázás, stb.) — semmilyen korlát nem írja felül. Nagyobb méret = kevesebb API hívás, de nagyobb esély a megszakadásra. AUTO módban a rendszer a modell context ablakához igazodik." />
                                     </div>
                                     <span className={`text-xs font-mono ${providerSettings.autoChunkSize !== false ? 'text-zinc-400' : 'text-indigo-500'}`}>
-                                        {providerSettings.autoChunkSize !== false ? 'Dinamikus' : `${providerSettings.aiChunkSize || 1200} kar.`}
+                                        {providerSettings.autoChunkSize !== false ? 'Dinamikus (modellhez igazodva)' : `${providerSettings.aiChunkSize || 4000} kar. (pontosan)`}
                                     </span>
                                 </div>
                                 <input 
-                                    type="range" min="500" max="50000" step="500" 
+                                    type="range" min="500" max="150000" step="500" 
                                     disabled={providerSettings.autoChunkSize !== false}
-                                    value={providerSettings.aiChunkSize || 1200} 
+                                    value={providerSettings.aiChunkSize || 4000} 
                                     onChange={(e) => handleSettingChange('aiChunkSize', parseInt(e.target.value))} 
                                     className={`w-full h-2 rounded-lg appearance-none cursor-pointer ${providerSettings.autoChunkSize !== false ? 'bg-zinc-100 dark:bg-zinc-800 accent-zinc-400 cursor-not-allowed' : 'bg-zinc-200 dark:bg-zinc-700 accent-indigo-600 cursor-pointer'}`} 
                                 />
-                                <p className="text-[10px] text-zinc-500 mt-1">Nagyobb méret = kevesebb API hívás, de nagyobb esély a megszakadásra.</p>
+                                <p className="text-[10px] text-zinc-500 mt-1">
+                                    {providerSettings.autoChunkSize !== false 
+                                        ? 'AUTO mód: a csomagméret a modell context ablakához igazodik (max. 30 000 kar.).'
+                                        : 'KÉZI mód: a beállított méret pontosan érvényesül minden műveletnél — a rugalmas mondathatár-logika miatt a tényleges csomag kicsit nagyobb lehet (a mondatot nem vágja el), de sosem kisebb-határig újradarabolt.'}
+                                </p>
                             </div>
 
                             <div>

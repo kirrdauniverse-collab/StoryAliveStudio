@@ -13,6 +13,12 @@ import {
     getRawApiKey
 } from '../services/ai/aiBase';
 import { PROVIDER_BASE_URLS } from '../services/ai/aiConstants';
+// TASK-5: Egyéni szolgáltatók hozzáadása a Provider Health Check listához.
+// A custom provider-ek dinamikusan kerülnek a health check-hez, így a
+// felhasználó ellenőrizni tudja, hogy a saját egyéni végpontjai is
+// elérhetők-e. A customProviders.ts modulból importáljuk a listázó
+// segédfüggvényt és a CustomProvider típust.
+import { getCustomProviders, type CustomProvider } from '../services/ai/customProviders';
 
 interface SettingsModuleProps {
     debugMode: boolean;
@@ -22,7 +28,7 @@ interface SettingsModuleProps {
 }
 
 const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode, providerSettings, setProviderSettings }) => {
-    const [activeTab, setActiveTab] = useState<'system' | 'integrations'>('integrations');
+    const [activeTab, setActiveTab] = useState<'system' | 'integrations'>('system');
     const [logs, setLogs] = useState<LogEntry[]>([]);
     const [filter, setFilter] = useState<LogLevel | 'all'>('all');
 
@@ -56,6 +62,7 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
         { id: 'deepseek', name: 'DeepSeek', status: 'unknown', detail: '' },
         { id: 'huggingface', name: 'HuggingFace', status: 'unknown', detail: '' },
         { id: 'grok', name: 'xAI Grok', status: 'unknown', detail: '' },
+        { id: 'together', name: 'Together AI', status: 'unknown', detail: '' },
     ]);
     const [healthChecking, setHealthChecking] = useState(false);
     const [healthCheckedAt, setHealthCheckedAt] = useState<number | null>(null);
@@ -83,7 +90,14 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
             const raw = localStorage.getItem(HEALTH_STORAGE_KEY);
             if (raw) {
                 const data = JSON.parse(raw);
-                if (data?.results && Array.isArray(data.results) && data.results.length === 8) {
+                // TASK-5: A perzisztált lista hossza korábban fix 8 volt (a 9
+                // statikus providerből). Most, hogy a custom provider-ek is
+                // dinamikusan hozzáadódnak, a hossz változhat. Elfogadjuk a
+                // legalább 8 elemű listát — ha kevesebb (régi verzió), nem
+                // töltjük be, mert a state-et nem akarjuk keverni az új
+                // (kibővített) listával. Ha több (custom provider-ekkel
+                // bővített), az is rendben van.
+                if (data?.results && Array.isArray(data.results) && data.results.length >= 8) {
                     setProviderHealth(data.results);
                     setHealthCheckedAt(data.checkedAt || null);
                 }
@@ -105,10 +119,25 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
      */
     const runProviderHealthCheck = async () => {
         setHealthChecking(true);
-        // Kezdetben mindenkit 'checking'-re állítunk
-        setProviderHealth(prev => prev.map(p => ({ ...p, status: 'checking' as ProviderHealthStatus, detail: '', latencyMs: undefined })));
 
-        const providers: { id: string; name: string }[] = [
+        // TASK-5: Dinamikusan hozzáadjuk a custom provider-eket is a health
+        // check listához, így a felhasználó látja, hogy a saját egyéni
+        // végpontjai (pl. saját szerver, helyi LLM proxy) elérhetők-e.
+        // A custom provider-ek ID-ja "custom-<timestamp>" formátumú, a
+        // getRawApiKey() és a baseUrl kikeresését a standard ágak végzik
+        // (a getRawApiKey már kezeli a custom-<id> prefixet; a baseUrl-t
+        // a lentebbi `else` ágban a PROVIDER_BASE_URLS + getCustomProviderBaseUrl
+        // kombinációjával keressük — de itt egyszerűen a `cp.baseUrl`
+        // mezőt használjuk, mert a customProvider struktúrában direktben
+        // benne van).
+        const customProviders = getCustomProviders();
+        const customEntries: { id: string; name: string; baseUrl?: string }[] = customProviders.map((cp: CustomProvider) => ({
+            id: cp.id,
+            name: `🔧 ${cp.name}`,
+            baseUrl: cp.baseUrl
+        }));
+
+        const providers: { id: string; name: string; baseUrl?: string }[] = [
             { id: 'google', name: 'Google Gemini' },
             { id: 'mistral', name: 'Mistral AI' },
             { id: 'openrouter', name: 'OpenRouter' },
@@ -117,11 +146,33 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
             { id: 'deepseek', name: 'DeepSeek' },
             { id: 'huggingface', name: 'HuggingFace' },
             { id: 'grok', name: 'xAI Grok' },
+            { id: 'together', name: 'Together AI' },
+            // TASK-5: egyéni szolgáltatók hozzáadása dinamikusan.
+            ...customEntries
         ];
+
+        // Kezdetben mindenkit 'checking'-ra állítunk. Ha custom provider-ek
+        // is vannak, kiterjesztjük a providerHealth state-et is, hogy a UI
+        // helyesen jelenjen meg.
+        setProviderHealth(prev => {
+            // A korábban perzisztált lista fix 9 elemű — a custom provider-ek
+            // esetlegesen bővítik. Mindig az aktuális providers listára
+            // szinkronizálunk, megőrizve a korábbi eredményeket, ahol lehetséges.
+            const base = providers.map(p => {
+                const existing = prev.find(x => x.id === p.id);
+                return existing
+                    ? { ...existing, status: 'checking' as ProviderHealthStatus, detail: '', latencyMs: undefined }
+                    : { id: p.id, name: p.name, status: 'checking' as ProviderHealthStatus, detail: '', latencyMs: undefined };
+            });
+            return base;
+        });
 
         // Párhuzamosan teszteljük az összes providert (gyorsabb)
         const results = await Promise.all(providers.map(async (p) => {
             const key = getRawApiKey(p.id);
+            // A custom provider-ek esetén a getRawApiKey dummy értéket ad vissza,
+            // tehát a `!key` ág SOHA nem fut le náluk. A pollinations is
+            // mentesül a kulcs-ellenőrzéstől.
             if (!key && p.id !== 'pollinations') {
                 return { ...p, status: 'no-key' as ProviderHealthStatus, detail: 'Nincs API kulcs konfigurálva', latencyMs: undefined };
             }
@@ -150,7 +201,10 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                     }
                 } else {
                     // OpenAI-kompatibilis provider-ek: GET /models
-                    const baseUrl = PROVIDER_BASE_URLS[p.id];
+                    // TASK-5: A custom provider-ek baseUrl-je a p.baseUrl
+                    // mezőből jön (a fenti customEntries map-ből), ami ugyanaz,
+                    // mint amit a getCustomProviderBaseUrl() visszaadna.
+                    const baseUrl = p.baseUrl || PROVIDER_BASE_URLS[p.id];
                     if (!baseUrl) {
                         return { ...p, status: 'error' as ProviderHealthStatus, detail: 'Ismeretlen baseUrl', latencyMs: undefined };
                     }
@@ -267,15 +321,27 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
         setImageHealthChecking(false);
     };
 
-    // Auto-refresh: ha bekapcsolt, 30 másodpercenként frissíti a text ÉS image
-    // provider státuszokat (cron-review #5: kiterjesztve az image provider-ekre is)
+    // Auto-refresh: ha bekapcsolt, 2 percenként frissíti a text provider
+    // státuszokat.
+    // JAVÍTÁS (2026-11-01, Pollinations 30mp hiba): Korábban 30 másodpercenként
+    // futott, és a Pollinations text ÉS image health check-eket is indította.
+    // A Pollinations rate limit IP-alapú (~5 kérés/perc), és a 30mp-es ciklus
+    // (2 Pollinations kérés / 30mp = 4 kérés/perc) szinte teljesen felélte a
+    // rate limitet — emiatt a felhasználó szerkesztései (csomagonként 1 Pollinations
+    // kérés) folyamatosan 429-et kaptak, és "várj 30 másodpercet" hibaüzenetet.
+    //
+    // MOST: (1) az időköz 2 percre nőtt (ritkább terhelés); (2) a képgenerálási
+    // health check (ami egy TELJES képgenerálást végez 64x64-re) KIVÉVE az
+    // auto-refresh-ből — csak a gombnyomásra fusson. A text health check
+    // (GET /models) továbbra is fut, de ritkábban.
     useEffect(() => {
         if (!autoRefresh) return;
         const interval = setInterval(() => {
             runProviderHealthCheck();
-            // Image provider-ek frissítése is (cron-review #5 kiterjesztés)
-            runImageProviderHealthCheck();
-        }, 30000);
+            // JAVÍTÁS (2026-11-01): Image health check ELTÁVOLÍTVA az auto-refresh-ből.
+            // Csak a gombnyomásra fusson, mert drága (teljes képgenerálás) és
+            // terheli a Pollinations rate limitet.
+        }, 120000); // 2 perc (korábban 30mp)
         return () => clearInterval(interval);
     }, [autoRefresh]);
 
@@ -735,6 +801,57 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                                 {providerSettings.localLLMAutoConnect ? translate('common.enabled') : translate('common.disabled')}
                                             </span>
                                         </label>
+                                    </div>
+
+                                    {/* ═══ Task L1 (2026-11-06): VÁRAKOZÁS + AZONNALI FOLYTATÁS ═══
+                                        Helyi modelleknél a válaszvárakozás akár 1 ÓRÁIG állítható (lassú
+                                        gépen a nagy modell is legyen képes válaszolni), és a "Sikeres válasz
+                                        után azonnali folytatás" kapcsolóval a sikeres válasz után a rendszer
+                                        NEM várja le a beállított szünetet — azonnal küldi a következő feladatot. */}
+                                    <div className="border-t border-slate-100 dark:border-slate-700 pt-5 space-y-4">
+                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
+                                            <div>
+                                                <label className="block text-xs font-black text-slate-500 uppercase tracking-widest mb-2">
+                                                    Válaszvárakozás (mp — max 1 óra)
+                                                </label>
+                                                <input
+                                                    type="number"
+                                                    min={30}
+                                                    max={3600}
+                                                    step={30}
+                                                    value={providerSettings.localLLMResponseTimeout ?? 300}
+                                                    onChange={(e) => {
+                                                        const v = parseInt(e.target.value, 10);
+                                                        if (!isNaN(v)) handleChange('localLLMResponseTimeout', Math.min(3600, Math.max(30, v)));
+                                                    }}
+                                                    className="w-full p-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-white text-sm font-mono focus:ring-2 focus:ring-emerald-500 outline-none"
+                                                />
+                                                <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1.5">
+                                                    Meddig várjon a rendszer a helyi modell válaszára, mielőtt hibát dobna. Lassú gépen akár 3600 mp (1 óra) is lehet.
+                                                </p>
+                                            </div>
+                                            <div className="flex items-center justify-between bg-slate-50 dark:bg-slate-900/50 p-3 rounded-xl border dark:border-slate-700">
+                                                <div>
+                                                    <h3 className="text-sm font-bold dark:text-slate-200">
+                                                        Sikeres válasz után azonnali folytatás
+                                                    </h3>
+                                                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md">
+                                                        Sikeres válasz esetén NEM várja le a beállított szünetet (a modell „Szünet" beállítását), hanem a válasz feldolgozása után AZONNAL küldi a következő feladatot. Sikertelen válasz után továbbra is vár.
+                                                    </p>
+                                                </div>
+                                                <label className="flex items-center gap-3 cursor-pointer flex-shrink-0 ml-3">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={providerSettings.localLLMFastForward ?? false}
+                                                        onChange={(e) => handleChange('localLLMFastForward', e.target.checked)}
+                                                        className="w-5 h-5 accent-emerald-500 rounded"
+                                                    />
+                                                    <span className={`text-sm font-bold uppercase ${(providerSettings.localLLMFastForward ?? false) ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`}>
+                                                        {(providerSettings.localLLMFastForward ?? false) ? 'Be' : 'Ki'}
+                                                    </span>
+                                                </label>
+                                            </div>
+                                        </div>
                                     </div>
 
                                     {/* KÖZVETLEN MÓD kapcsoló (fejlesztés): ha be van
@@ -1357,6 +1474,41 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                             </div>
                         </div>
 
+                        {/* ─── AI BEÁLLÍTASOK AUTOMATIKUS SZINKRONIZÁLÁSA (2026-11-04) ───
+                            A felhasználó kérése: az automatikus mentés és a projekt
+                            mentés tartalmazza az AI modellek beállításait (típusok,
+                            kedvencek, teszt eredmények, megjegyzések, fallback
+                            csomagméret, éjjeli műszak beállítások). Ez a kapcsoló
+                            bekapcsolva (alapértelmezett) szinkronizálja ezeket a
+                            backend-del minden automatikus mentésnél — konténer
+                            újraindulás után a loadFromBackend visszatölti őket. */}
+                        <div className="bg-emerald-50 dark:bg-emerald-900/10 rounded-2xl shadow-xl border border-emerald-200 dark:border-emerald-900/30 p-6">
+                            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                                <div>
+                                    <h2 className="text-xl font-bold text-emerald-800 dark:text-emerald-400 flex items-center gap-2">
+                                        <Settings className="w-5 h-5" />
+                                        AI beállítások automatikus mentése
+                                    </h2>
+                                    <p className="text-emerald-700/70 dark:text-emerald-300/70 mt-1 text-sm max-w-2xl">
+                                        Ha bekapcsolod, az automatikus mentés mellé az AI beállítások (modellválasztó, kedvencek, teszt eredmények, megjegyzések, fallback csomagméret, éjjeli műszak beállítások) is szinkronizálódnak a szerverre. Konténer újraindulás után ezek automatikusan visszatöltődnek — nem kell újra tesztelni és beállítani mindent. <strong>Alapértelmezett: bekapcsolva.</strong>
+                                    </p>
+                                </div>
+                                <div className="flex flex-col items-end gap-3">
+                                    <div className="flex items-center gap-3 bg-slate-100 dark:bg-slate-900 p-2 rounded-lg border dark:border-slate-700">
+                                        <span className={`text-sm font-bold uppercase ${(providerSettings.autoSyncAIConfig !== false) ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`}>
+                                            {(providerSettings.autoSyncAIConfig !== false) ? 'BEKAPCSOLVA' : 'KIKAPCSOLVA'}
+                                        </span>
+                                        <button
+                                            onClick={() => handleChange('autoSyncAIConfig', providerSettings.autoSyncAIConfig === false ? true : false)}
+                                            className={`relative w-14 h-7 rounded-full transition-colors duration-300 focus:outline-none ${(providerSettings.autoSyncAIConfig !== false) ? 'bg-emerald-500' : 'bg-slate-400'}`}
+                                        >
+                                            <div className={`absolute top-1 w-5 h-5 bg-white rounded-full shadow-md transform transition-transform duration-300 ${(providerSettings.autoSyncAIConfig !== false) ? 'left-8' : 'left-1'}`} />
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
                         {/* Full Project Export Section */}
                         <div className="bg-indigo-50 dark:bg-indigo-900/10 rounded-2xl shadow-xl border border-indigo-200 dark:border-indigo-900/30 p-6">
                             <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
@@ -1370,7 +1522,7 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                     </p>
                                 </div>
                                 <button
-                                    onClick={() => window.open('/api/export-zip', '_blank')}
+                                    onClick={() => window.open('/api/export-zip?XTransformPort=3001', '_blank')}
                                     className="px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-xl shadow-lg shadow-indigo-600/20 transition-all uppercase tracking-wider text-sm flex items-center gap-2"
                                 >
                                     <Download className="w-5 h-5" /> {translate('common.download')}
@@ -1412,6 +1564,7 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                                 logger.info('Teljes biztonsági mentés letöltve.', 'Settings');
                                             } catch (e: any) {
                                                 logger.error(`Biztonsági mentés hiba: ${e.message}`, 'Settings');
+                                                alert('Biztonsági mentés hiba: ' + (e?.message || 'Ismeretlen hiba') + '\n\nPróbáld meg a ZIP vagy TXT mentést alternatívaként.');
                                             }
                                         }}
                                         className="px-6 py-3 bg-amber-600 hover:bg-amber-700 text-white font-black rounded-xl shadow-lg shadow-amber-600/20 transition-all uppercase tracking-wider text-sm flex items-center gap-2"

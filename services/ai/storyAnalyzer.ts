@@ -1,6 +1,10 @@
 import { getAiClient, runWithFallback, extractJson } from './aiBase';
 import { StoryBible, MovieScene } from '../../types';
 import { logger } from '../loggerService';
+// Task C1 (2026-11-06): ha már van gyorsítótárazott történet-vázlat a tartalomhoz
+// (a nagy munkák "Vázlat-kontextus" funkciója), a teljes elemzés is ezt kapja
+// kontextusként — a kismodellek így konzisztensebb Story Bible-t készítenek.
+import { getCachedOutline, hashContent } from './aiOutline';
 
 /**
  * Analyzes the text and extracts characters, locations, and plot points to build a StoryBible.
@@ -8,7 +12,19 @@ import { logger } from '../loggerService';
 export const analyzeStoryForBible = async (text: string, currentBible?: StoryBible, customInstruction?: string): Promise<StoryBible> => {
     const ai = getAiClient();
     const existingData = currentBible ? `Már létező adatok (ne ismételd, csak bővítsd): ${JSON.stringify(currentBible)}` : '';
-    
+
+    // Task C1: gyorsítótárazott vázlat (ha van) kontextusként — NINCS extra hívás,
+    // csak az már meglévő vázlatot adjuk oda (a vázlat a batch-munkák során készül).
+    const cachedOutline = getCachedOutline('content:' + hashContent(text), text);
+    const outlineContext = cachedOutline
+        ? `\nISMERT VÁZLAT A MŰRŐL (kontextus — ehhez igazítsd az elemzést!):\n${[
+              cachedOutline.logline ? 'MŰ: ' + cachedOutline.logline : '',
+              cachedOutline.theme ? 'TÉMA: ' + cachedOutline.theme : '',
+              cachedOutline.characters.length ? 'KARAKTEREK: ' + cachedOutline.characters.join(' | ') : '',
+              cachedOutline.plotPoints.length ? 'CSELEKMÉNY: ' + cachedOutline.plotPoints.join(' | ') : ''
+          ].filter(Boolean).join('\n')}\n`
+        : '';
+
     const prompt = `Elemezd a következő történetet és nyerd ki belőle a karaktereket, helyszíneket és főbb cselekménypontokat.
 JSON formátumban válaszolj, amely pontosan megfelel a következő struktúrának:
 {
@@ -17,7 +33,7 @@ JSON formátumban válaszolj, amely pontosan megfelel a következő struktúrán
   "plotPoints": [{ "id": "uuid", "description": "Esemény", "status": "happened"|"planned" }]
 }
 
-${existingData}
+${outlineContext}${existingData}
 ${customInstruction ? `Különleges instrukció: ${customInstruction}` : ''}
 
 TÖRTÉNET:

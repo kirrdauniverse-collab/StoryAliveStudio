@@ -48,8 +48,8 @@ function gatewayProxyPlugin() {
     // React plugin és a Vite saját transzformációi után). Ez szükséges a
     // generateBundle hook-hoz, hogy a bundle már elkészült állapotban
     // módosíthassuk a dynamic import hivatkozásokat.
-    enforce: 'post',
-    apply: 'build',
+    enforce: 'post' as const,
+    apply: 'build' as const,
     // A build során a HTML-ben lévő src/href attribútumokat módosítja.
     transformIndexHtml(html: string) {
       // src="..." és href="..." attribútumok, amik / -val kezdődnek.
@@ -171,16 +171,3 @@ export default defineConfig(({ mode }) => {
     },
   };
 });
-
-
-
-================================================================================
-ÚJRAÉPÍTÉSI INSTRUKCIÓK
-================================================================================
-1. cd /home/z/my-project/storyalive && bun install
-2. cd /home/z/my-project/storyalive && bun run build
-3. cd /home/z/my-project && bun install
-4. python3 /home/z/my-project/start-servers.py restart
-
-================================================================================
-EXPORT VÉGE

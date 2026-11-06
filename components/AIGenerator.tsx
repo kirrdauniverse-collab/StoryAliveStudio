@@ -21,6 +21,11 @@ type GenerationMode = 'STORY' | 'TRANSLATION' | 'ANALYSIS' | 'BIBLE';
 
 const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGenerate, showToast, providerSettings, setProviderSettings }) => {
     const [mode, setMode] = useState<GenerationMode>('STORY');
+    // JAVÍTÁS (2026-11-02): Prompt mód — szerkesztő tartalom alapján (alapértelmezett)
+    // vagy teljesen izolált (csak a megadott prompt). STORY módban ez határozza meg,
+    // hogy az AI a szerkesztőben lévő tartalmat folytatja/bővíti (true), vagy a
+    // megadott promptból nulláról generál (false).
+    const [useEditorAsBasis, setUseEditorAsBasis] = useState<boolean>(true);
     const [settings, setSettings] = useState<StorySettings>({
         genre: GENRES[0],
         mood: MOODS[0],
@@ -165,12 +170,22 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
         const effectivePrompt = promptOverride !== undefined ? promptOverride : settings.prompt;
 
         const isContextBased = mode === 'TRANSLATION' || mode === 'ANALYSIS';
-        if (!effectivePrompt && !project.content && isContextBased && !settings.referenceImage) {
-            showToast('Adj meg egy témát!', 'error');
+        // JAVÍTÁS (2026-11-02): Izolált STORY módban kötelező a prompt, mert
+        // a szerkesztő tartalom nem kerül elküldésre — csak a prompt alapján
+        // generál az AI. Szerkesztő-alapú módban a prompt opcionális (az AI
+        // a meglévő tartalmat folytathatja).
+        const requiresPrompt = (mode === 'STORY' && !useEditorAsBasis) || isContextBased;
+        const hasContext = isContextBased ? !!project.content : (useEditorAsBasis && !!project.content);
+        if (!effectivePrompt && !hasContext && requiresPrompt && !settings.referenceImage) {
+            showToast(useEditorAsBasis ? 'Adj meg egy témát vagy használj szerkesztő tartalmat!' : 'Adj meg egy témát (izolált módban kötelező)!', 'error');
+            return;
+        }
+        if (!effectivePrompt && mode === 'STORY' && !useEditorAsBasis && !settings.referenceImage) {
+            showToast('Izolált módban kötelező megadni egy témát/leírást!', 'error');
             return;
         }
 
-        logger.info(`AI Generálás Kérés: Mód=${mode}, Műfaj=${settings.genre}, Stílus=${settings.style}, Hossz=${settings.customWordCount}`, "AIGenerator");
+        logger.info(`AI Generálás Kérés: Mód=${mode}, Műfaj=${settings.genre}, Stílus=${settings.style}, Hossz=${settings.customWordCount}, PromptMód=${useEditorAsBasis ? 'szerkesztő-alapú' : 'izolált'}`, "AIGenerator");
 
         // Check for mature content permission
         if (settings.genre === 'Erotikus (18+)') {
@@ -201,7 +216,10 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
                 genre: settings.genre,
                 mood: settings.mood,
                 style: settings.style,
-                contextText: project.content,
+                // JAVÍTÁS (2026-11-02): STORY módban a useEditorAsBasis határozza meg,
+                // hogy a szerkesztő tartalom (project.content) elküldésre kerül-e.
+                // TRANSLATION/ANALYSIS módok mindig a szerkesztő tartalmat használják.
+                contextText: (mode === 'STORY' && !useEditorAsBasis) ? undefined : project.content,
                 targetLanguage: extraParams.targetLanguage,
                 transStyle: extraParams.transStyle,
                 analysisType: extraParams.analysisType,
@@ -570,16 +588,81 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
                                     <label className="block text-sm font-bold text-slate-700 dark:text-slate-300">Téma / Leírás / Szöveg</label>
                                     <div className="flex items-center gap-2">
                                         <span className="text-xs text-slate-500 dark:text-slate-400">Modell:</span>
-                                        <ModelManager 
-                                            selectedModelId={selectedModel}
-                                            onSelect={(m) => setSelectedModel(m.id)} 
+                                        <ModelManager
+                                            // JAVÍTÁS (2026-11-04, feladat-specifikus modellválasztás):
+                                            // A selectedModelId a projekt-specifikus modellből jön
+                                            // (project.aiModels[mode]), ha van. Különben a globális
+                                            // selectedModel state-ből.
+                                            selectedModelId={
+                                                (project.aiModels && project.aiModels[mode.toLowerCase()])
+                                                ? project.aiModels[mode.toLowerCase()]
+                                                : selectedModel
+                                            }
+                                            onSelect={(m) => {
+                                                // JAVÍTÁS (2026-11-04): A választott modellt a
+                                                // projekt-specifikus aiModels mezőbe mentjük (az AI
+                                                // Író módja alapján: story, translation, analysis),
+                                                // NEM a globális providerSettings-be. Így minden AI
+                                                // Író funkció külön modellt használhat, és a globális
+                                                // alapértelmezett modell nem változik.
+                                                const modeKey = mode.toLowerCase();
+                                                const newAiModels = { ...(project.aiModels || {}), [modeKey]: m.id };
+                                                updateProject({ ...project, aiModels: newAiModels });
+                                                setSelectedModel(m.id);
+                                            }}
                                             providerSettings={providerSettings}
                                             setProviderSettings={setProviderSettings}
                                             taskType="text"
                                         />
                                     </div>
                                 </div>
-                                <textarea className="w-full p-4 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 dark:text-white h-48 resize-none focus:ring-2 focus:ring-indigo-500 outline-none mb-4" placeholder={translate('ai.prompt.placeholder')} value={settings.prompt} onChange={(e) => setSettings({ ...settings, prompt: e.target.value })} />
+
+                            {/* ══════════════════════════════════════════════════════════
+                                JAVÍTÁS (2026-11-02): Prompt mód választó —
+                                "Szerkesztő tartalom alapján" vs "Teljesen izolált".
+                                STORY módban ez határozza meg, hogy az AI a szerkesztőben
+                                lévő tartalmat folytatja/bővíti (alapértelmezett), vagy
+                                a megadott promptból nulláról generál.
+                                TRANSLATION/ANALYSIS módok már a szerkesztő tartalmat
+                                használják bemenetként, ott ez a kapcsoló nem jelenik meg.
+                                ══════════════════════════════════════════════════════════ */}
+                            {mode === 'STORY' && (
+                                <div className="mb-3">
+                                    <div className="flex gap-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                                        <button
+                                            type="button"
+                                            onClick={() => setUseEditorAsBasis(true)}
+                                            className={`flex-1 px-3 py-2 rounded-md text-xs font-bold border-2 transition-all flex items-center justify-center gap-1.5 ${
+                                                useEditorAsBasis
+                                                    ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300'
+                                                    : 'border-transparent text-slate-500 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-700'
+                                            }`}
+                                            title={translate('ai.promptMode.editorBased')}
+                                        >
+                                            📝 <span>{translate('ai.promptMode.editorBased')}</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setUseEditorAsBasis(false)}
+                                            className={`flex-1 px-3 py-2 rounded-md text-xs font-bold border-2 transition-all flex items-center justify-center gap-1.5 ${
+                                                !useEditorAsBasis
+                                                    ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300'
+                                                    : 'border-transparent text-slate-500 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-700'
+                                            }`}
+                                            title={translate('ai.promptMode.isolated')}
+                                        >
+                                            🚀 <span>{translate('ai.promptMode.isolated')}</span>
+                                        </button>
+                                    </div>
+                                    <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1 px-1 leading-tight">
+                                        {useEditorAsBasis
+                                            ? translate('ai.promptMode.editorBased.desc')
+                                            : translate('ai.promptMode.isolated.desc')}
+                                    </p>
+                                </div>
+                            )}
+
+                            <textarea className="w-full p-4 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 dark:text-white h-48 resize-none focus:ring-2 focus:ring-indigo-500 outline-none mb-4" placeholder={translate('ai.prompt.placeholder')} value={settings.prompt} onChange={(e) => setSettings({ ...settings, prompt: e.target.value })} />
 
                                 {/* ══════════════════════════════════════════════════════════
                                     Task 3: Szószám & Becsült Olvasási Idő — élő statisztika

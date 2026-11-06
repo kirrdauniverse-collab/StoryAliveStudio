@@ -25,7 +25,7 @@ import { SmartInfo } from './SmartInfo.tsx';
 import { PROJECT_TEMPLATES, getTemplateById } from './ProjectTemplates.ts';
 import { EditorRuler } from './EditorRuler.tsx';
 import { TextEditorSidebar } from './TextEditorSidebar.tsx';
-import { executeLayout, applyBlockMirrorMargin, LayoutDimensions } from './editor/EditorLayoutEngine.ts';
+import { executeLayout, applyBlockMirrorMargin, roundLayoutDimensions, LayoutDimensions } from './editor/EditorLayoutEngine.ts';
 import { sanitizeContent, cleanPasteHtml, wrapRangeWithInstruction } from './editor/ContentSanitizer.ts';
 import { executeSearch, executeReplace, clearSearchHighlights, persistSearchHighlightStyles, getSearchMatches, scrollToMatch, smartReplace, markSuggestionsInDom, replaceByMarker, SearchMatchInfo } from './editor/SearchManager.ts';
 import { ProviderSettings, BookConfiguration, Project, AIFixSuggestion } from '../types.ts';
@@ -104,7 +104,13 @@ const TextEditor: React.FC<TextEditorProps> = ({
         ? { w: config.customWidthMm || 210, h: config.customHeightMm || 297, value: 'custom' }
         : (PAPER_SIZES.find(s => s.value === config.size) || PAPER_SIZES[2]), [config.size, config.customWidthMm, config.customHeightMm]);
 
-    const dims: LayoutDimensions = useMemo(() => ({
+    // BELÍV-JAVÍTÁS (Task B2): roundLayoutDimensions — a mm→px átváltás itt,
+    // EGY helyen kerekítve. Korábban törtes értékek (A5: 793.70 px) mentek
+    // át, amiket a motor belül kerekített (794) — a belív/PDF viszont a
+    // törtes értékkel vágott → oldalankénti drift, félbevágott betűk.
+    // Mostantól a szerkesztő, a belív és a PDF ugyanazt az egész-pixeles
+    // dims objektumot használja → pixel-pontos WYSIWYG egyezés.
+    const dims: LayoutDimensions = useMemo(() => roundLayoutDimensions({
         pageWidthPx: sizeDef.w * MM_TO_PX,
         pageHeightPx: sizeDef.h * MM_TO_PX,
         mTop: ((config.marginTopMm ?? 20) + (config.bleedMm || 0)) * MM_TO_PX,
@@ -3857,6 +3863,7 @@ const TextEditor: React.FC<TextEditorProps> = ({
 
             <TextEditorAIConfig 
                 project={project} 
+                updateProject={updateProject}
                 aiConfigMode={aiConfigMode} 
                 setAiConfigMode={setAiConfigMode} 
                 aiSettings={aiSettings} 

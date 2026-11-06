@@ -1,0 +1,24 @@
+{
+  "savedAt": "2026-11-06T08:16:22.330Z",
+  "providerSettings": {
+    "videoProvider": "HUGGING_FACE",
+    "audioProvider": "GOOGLE_TTS",
+    "imageProvider": "GEMINI_NANO_BANANA",
+    "gameModel": "GEMINI_3_PRO",
+    "allowMatureContent": false,
+    "aiChunkSize": 150000,
+    "autoBackupEnabled": true,
+    "autoBackupInterval": 5,
+    "apiCallFrequency": 5,
+    "textGenerationDelay": 2,
+    "imageGenerationDelay": 5,
+    "analysisDelay": 3,
+    "maxConcurrentThreads": 2,
+    "useStrictJsonSchema": true,
+    "uiTheme": "solid"
+  },
+  "apiKeys": {},
+  "modelSettings": {},
+  "selectedModelId": "",
+  "lastModels": {}
+}

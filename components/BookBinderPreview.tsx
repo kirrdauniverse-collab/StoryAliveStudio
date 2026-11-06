@@ -3,7 +3,7 @@ import { t as translate } from '../services/i18n';
 import { Project, BookConfiguration, formatPageNumber } from '../types';
 import { Loader2, BookOpen, RefreshCw, FileText, ArrowRight, AlertTriangle, ZoomIn, X } from './Icons';
 import { SIZES, MM_TO_PX, PAPER_COLORS, GAP_SIZE } from './BookBinderConstants';
-import { executeLayout, LayoutDimensions } from './editor/EditorLayoutEngine';
+import { executeLayout, roundLayoutDimensions, LayoutDimensions } from './editor/EditorLayoutEngine';
 import { PrintExportDialog } from './PrintExportDialog';
 import { buildPageNode, captureNode } from '../services/captureService';
 import { cleanContentForExport } from '../components/editor/ContentSanitizer';
@@ -46,16 +46,20 @@ export const BookBinderPreview: React.FC<BookBinderPreviewProps> = ({ project, c
             const m = paginationMeasureRef.current;
             m.innerHTML = '';
             
-            // 1. CALCULATE CORE DIMENSIONS — PONTOSAN a TextEditor.tsx dims useMemo képlete:
-            //    kerekítés NÉLKÜL és ugyanazok a fallbackek (?? 20). Ez volt az egyik oka
-            //    annak, hogy a belív „néhány sorral” elcsúszott a szerkesztőhöz képest.
+            // 1. CALCULATE CORE DIMENSIONS — PONTOSAN a TextEditor.tsx dims useMemo képlete,
+            //    a roundLayoutDimensions KÖZÖS kerekítőn keresztül (Task B2).
+            //    KORÁBBAN: kerekítés nélküli törtes értékek (A5: 793.70 px) mentek át,
+            //    amivel a kivágási ablakok törtes rácsra (873.70) ültek, miközben a
+            //    motor 874-es rácson helyezte el a sorokat → oldalankénti drift,
+            //    félbevágott betűk az alsó margónál. Most a szerkesztővel BIZTOSAN
+            //    ugyanaz az egész-pixeles geometria él.
             const sde = config.size === 'custom'
                 ? { w: config.customWidthMm || 210, h: config.customHeightMm || 297 }
                 : SIZES[config.size as keyof typeof SIZES] || SIZES['a5'];
             const pw = sde.w * MM_TO_PX;
             const ph = sde.h * MM_TO_PX;
 
-            const dims: LayoutDimensions = {
+            const dims: LayoutDimensions = roundLayoutDimensions({
                 pageWidthPx: pw,
                 pageHeightPx: ph,
                 mTop: ((config.marginTopMm ?? 20) + (config.bleedMm || 0)) * MM_TO_PX,
@@ -72,7 +76,7 @@ export const BookBinderPreview: React.FC<BookBinderPreviewProps> = ({ project, c
                 indentFirstLine: config.indentFirstLine,
                 pageBreakStrictness: config.pageBreakStrictness,
                 lineBreakStrictness: config.lineBreakStrictness
-            };
+            });
 
             setLayoutDims(dims);
 
@@ -85,7 +89,7 @@ const paperColor = config.paperColor || '#ffffff';
             const baseTextColor = isDarkPaper ? '#dddddd' : '#000000';
 
             const container = document.createElement('div');
-            container.style.cssText = `width:${pw}px; position:absolute; top:0; left:0;`;
+            container.style.cssText = `width:${dims.pageWidthPx}px; position:absolute; top:0; left:0;`;
             
             // JAVÍTÁS: Belív előnézetben ne jelenjenek meg az AI-utasítás jelölések (színezés)
             // - Hangoskönyv (audio) utasítás: szöveg marad, jelölés nélkül
@@ -101,7 +105,7 @@ const paperColor = config.paperColor || '#ffffff';
             const pubType = (config.publicationType || 'book').toLowerCase();
             const wrapper = document.createElement('div');
             wrapper.className = `content-wrapper editor-content ${pubType}${config.hyphenation ? ' hyphenate' : ''}`;
-            wrapper.style.cssText = `width:${pw}px; box-sizing:border-box; font-family:${commonFontFamily}; font-size:${commonFontSize}pt; line-height:${commonLineHeight};`;
+            wrapper.style.cssText = `width:${dims.pageWidthPx}px; box-sizing:border-box; font-family:${commonFontFamily}; font-size:${commonFontSize}pt; line-height:${commonLineHeight};`;
             wrapper.style.setProperty('--editor-text-color', baseTextColor);
             wrapper.innerHTML = sanitized;
             container.appendChild(wrapper);
@@ -118,8 +122,8 @@ const paperColor = config.paperColor || '#ffffff';
             m.style.position = 'fixed';
             m.style.top = '0';
             m.style.left = '-10000px';
-            m.style.width = `${pw}px`;
-            m.style.height = `${ph}px`;
+            m.style.width = `${dims.pageWidthPx}px`;
+            m.style.height = `${dims.pageHeightPx}px`;
             m.style.overflow = 'hidden';
             
             m.appendChild(container);

@@ -6,9 +6,18 @@
 import { ALL_STATIC_MODELS } from './staticRegistry';
 import { ProviderSettings, ModelCapability, LocalLLMType, LocalLLMModel, LocalLLMTestResult } from "../../types";
 import { logger } from '../loggerService';
-import { PROVIDER_BASE_URLS, formatModelName } from './aiConstants.ts';
+import { PROVIDER_BASE_URLS, formatModelName, isPollinationsRateLimitText, isPollinationsRateLimitStrict, callPollinations, fetchPollinationsModels } from './aiConstants.ts';
 import { puter } from '@heyputer/puter.js';
 import { runWithFallback, sessionFailedModels } from './aiFallback.ts';
+// TASK-5: Egyéni szolgáltatók (custom OpenAI-kompatibilis végpontok) támogatása.
+// A customProviders.ts modul tartalmazza a localStorage olvasást/írást és a
+// baseUrl / apiKey / models kikeresését egy custom-<id> alapján.
+import {
+    getCustomProviders,
+    getCustomProviderById,
+    getCustomProviderBaseUrl,
+    getCustomProviderApiKey
+} from './customProviders.ts';
 
 // --- Provider inference: modell ID alapján meghatározza a szolgáltatót ---
 export const inferProviderFromModelId = (modelId: string): string => {
@@ -21,6 +30,24 @@ export const inferProviderFromModelId = (modelId: string): string => {
     // 2. Dinamikusan regisztrált modellek (fetchProviderModels eredménye)
     const dynamic = dynamicModels.find(m => m.id === modelId);
     if (dynamic?.providerId) return dynamic.providerId;
+
+    // TASK-5: Egyéni szolgáltatók (custom-<id>) ellenőrzése.
+    // Két esetet kell lefedni:
+    //   (a) A modell ID tartalmaz "custom-<id>:" prefixet, pl. "custom-1793:gpt-4o".
+    //       Ilyenkor a prefix (":" előtti rész) maga a custom-provider ID.
+    //   (b) A modell ID megegyezik egy custom-provider "models" tömbjének valamely
+    //       elemével — ekkor azt a szolgáltatót adjuk vissza.
+    // Ezt MIELŐTT a pattern-matching ágakhoz érünk végezzük el, hogy a custom
+    // modellek ne essenek bele az "openai" / "google" stb. mintákba.
+    if (modelId.startsWith('custom-') && modelId.includes(':')) {
+        // (a) prefix alapján
+        const customId = modelId.split(':')[0];
+        if (getCustomProviderById(customId)) return customId;
+    }
+    // (b) models tömb alapján — végignézzük az összes custom providert.
+    for (const cp of getCustomProviders()) {
+        if (cp.models.includes(modelId)) return cp.id;
+    }
 
     // 3. localStorage-ból az utoljára mentett provider modell hozzárendelés
     try {
@@ -109,6 +136,16 @@ export const inferProviderFromModelId = (modelId: string): string => {
         // Ismeretlen prefix — próbáljuk a teljes ID-t a fenti minták alapján
     }
 
+    // HIBA JAVÍTÁS (2026-11-01): A "gyártó/modell" formátumú ID-k (pl. "openrouter/free",
+    // "microsoft/phi-4", "meta-llama/llama-3.1-8b") az OpenRouter névkonvencióját
+    // követik. Ha egy ilyen ID sem a statikus listában, sem a dinamikus listában,
+    // sem a localStorage térképen nincs, az OpenRouter a legvalószínűbb provider.
+    // Korábban ezek 'unknown'-t kaptak, ami a "/undefined/chat/completions" 404
+    // hibához vezetett ("a teszten működik, de munkát nem végez").
+    if (modelId.includes('/') && !modelId.startsWith('local:')) {
+        return 'openrouter';
+    }
+
     // Alapértelmezett: unknown (NE 'google', mert akkor a fallback Gemini-t hív, ha ismeretlen a külső modell)
     return 'unknown';
 };
@@ -138,6 +175,13 @@ export const stripProviderPrefix = (modelId: string): string => {
     if (!modelId) return modelId;
     // Eltávolítjuk a "models/" prefixet (ha van)
     let result = modelId.replace(/^models\//, '');
+    // TASK-5: Egyéni szolgáltató prefix (custom-<id>:modelId) eltávolítása.
+    // Pl. "custom-1793000000000:gpt-4o" → "gpt-4o".
+    // Ezt még az ismert provider prefixek ELŐTT végezzük, mert a custom ID-k
+    // nem szerepelnek a fix PROVIDER_PREFIXES listában.
+    if (result.toLowerCase().startsWith('custom-') && result.includes(':')) {
+        result = result.substring(result.indexOf(':') + 1);
+    }
     // Eltávolítjuk a provider prefixet (ha van)
     // Ismert provider prefixek: openrouter:, mistral:, puter:, pollinations:,
     // google:, deepseek:, grok:, openai:, huggingface:
@@ -317,6 +361,46 @@ export const getAvailableModels = (): ModelCapability[] => {
         .forEach(addModelToMap);
     dynamicModels.forEach(addModelToMap);
 
+    // TASK-5: Egyéni szolgáltatók (custom providers) modelljeinek regisztrálása.
+    // Minden custom provider "models" tömbjében szereplő modell ID-t felvesszük
+    // a modell-térképbe, és regisztráljuk a model_provider_map-ben, hogy az
+    // inferProviderFromModelId később megtalálja őket.
+    try {
+        for (const cp of getCustomProviders()) {
+            for (const modelId of cp.models) {
+                if (!modelId || typeof modelId !== 'string') continue;
+                const normalizedId = modelId.replace(/^models\//, '').trim();
+                if (!normalizedId) continue;
+                const cap: ModelCapability = {
+                    id: normalizedId,
+                    displayName: normalizedId,
+                    description: 'Egyéni szolgáltató modell',
+                    providerId: cp.id,
+                    isPro: false,
+                    isThinking: false,
+                    isFast: true,
+                    isImagen: false,
+                    isVeo: false,
+                    isTTS: false,
+                    type: '📝',
+                    cost: '🔑',
+                    testTask: 'text',
+                    contextWindow: 0,
+                    usageSnippet: '',
+                    bestFor: 'Egyéni'
+                };
+                addModelToMap(cap);
+                // Regisztráljuk a model_provider_map-ben is, hogy a későbbi
+                // inferProviderFromModelId hívások (a localStorage map ágból)
+                // is megtalálják a custom providerhez tartozó modellt.
+                registerModelProvider(normalizedId, cp.id);
+            }
+        }
+    } catch (e) {
+        // Ha a custom providers olvasása elbukik, ne omoljon össze a lista.
+        logger.warn(`[getAvailableModels] Egyéni szolgáltatók betöltése sikertelen: ${(e as any)?.message || e}`, "AIBase");
+    }
+
     // HIBA #6 javítás: Ha a `freeModelsOnly` be van kapcsolva, csak az
     // ingyenes modelleket (cost === '🆓') adjuk vissza.
     let result = Array.from(modelMap.values());
@@ -359,7 +443,7 @@ export const getRawApiKey = (providerId: string = 'google'): string | null => {
                 google: 'googleApiKey', openai: 'openaiApiKey', deepseek: 'deepseekApiKey',
                 grok: 'grokApiKey', mistral: 'mistralApiKey', openrouter: 'openRouterApiKey',
                 huggingface: 'huggingFaceToken', puter: 'puterApiKey', qwen: 'qwenApiKey',
-                glm: 'glmApiKey', kimi: 'kimiApiKey'
+                glm: 'glmApiKey', kimi: 'kimiApiKey', together: 'togetherApiKey'
             };
             const field = fieldMapping[providerId];
             if (field && settings[field] && settings[field].trim().length > 0) {
@@ -367,6 +451,29 @@ export const getRawApiKey = (providerId: string = 'google'): string | null => {
                 source = "provider_settings";
             }
         } catch (e) { }
+    }
+
+    // TASK-5: Egyéni szolgáltatók (custom-<id>) API kulcsának kikeresése.
+    // A custom provider-ek nem szerepelnek a fenti fieldMapping-ben, és a
+    // localStorage.api_key_custom-... kulcsot sem használjuk — helyette a
+    // localStorage.custom_providers tömbben van eltárolva az apiKey mező.
+    // Ha a providerId "custom-..." formátumú, megpróbáljuk onnan kikeresni.
+    // Megjegyzés: egy nyílt szervernél lehet, hogy nincs apiKey — ebben az
+    // esetben visszaadunk egy dummy értéket, hogy a testConnection-ben lévő
+    // "if (!key)" ellenőrzés NE bukjon el feleslegesen (a hitelesítés nélküli
+    // végpontok elfogadják a Bearer <dummy> headert is, vagy figyelmen kívül
+    // hagyják).
+    if (!key && providerId.startsWith('custom-')) {
+        const customKey = getCustomProviderApiKey(providerId);
+        if (customKey) {
+            key = customKey;
+            source = "custom_providers";
+        } else {
+            // Nyílt szerver (nincs API kulcs) — dummy érték, hogy a testConnection
+            // "if (!key) return 'Hiányzó API kulcs'" ág NE fusson le.
+            key = 'custom-no-key-required';
+            source = "custom_providers (nyílt szerver)";
+        }
     }
 
     if (!key && typeof process !== 'undefined' && process.env) {
@@ -605,7 +712,11 @@ export const getProviderSettings = (): ProviderSettings => {
         localLLMType: 'ollama' as LocalLLMType,
         localLLMUrl: 'http://localhost:11434/v1',
         localLLMAutoConnect: false,
-        localLLMStatus: 'unknown' as 'online' | 'offline' | 'unknown'
+        localLLMStatus: 'unknown' as 'online' | 'offline' | 'unknown',
+        // Task L1 (2026-11-06): helyi modell válaszvárakozás (30–3600 mp = max 1 óra)
+        // és sikeres válasz utáni azonnali folytatás (nincs szünet a feladatok között).
+        localLLMResponseTimeout: 300,
+        localLLMFastForward: false
     };
     try {
         const saved = localStorage.getItem('provider_settings');
@@ -628,7 +739,7 @@ export const getBestModelForTask = (taskType: 'creative' | 'code' | 'fast' | 'th
     // nélkül a text.pollinations.ai/openai/v1/chat/completions végponttal.
     // A dinamikus Pollinations lista főleg image/video modelleket ("community/...")
     // tartalmaz, amik NEM működnek a text.pollinations.ai API-val.
-    const API_KEY_PROVIDERS = ['google', 'openrouter', 'openai', 'deepseek', 'mistral', 'grok'];
+    const API_KEY_PROVIDERS = ['google', 'openrouter', 'openai', 'deepseek', 'mistral', 'grok', 'together'];
     let hasAnyApiKey = false;
     try {
         hasAnyApiKey = API_KEY_PROVIDERS.some(p => {
@@ -677,7 +788,7 @@ const REFRESH_COOLDOWN = 30000; // 30 seconds cooldown for model list refresh
  * OpenAI-kompatibilis szolgáltatók, amelyek a `/v1/models` végpontot használják.
  * Mindegyik Bearer token authentikációt vár.
  */
-const OPENAI_COMPATIBLE_PROVIDERS = ['openai', 'deepseek', 'mistral', 'kimi', 'glm', 'qwen', 'openrouter', 'grok'];
+const OPENAI_COMPATIBLE_PROVIDERS = ['openai', 'deepseek', 'mistral', 'kimi', 'glm', 'qwen', 'openrouter', 'grok', 'together'];
 
 /**
  * Frissíti a dinamikus modell listát az összes KONFIGURÁLT szolgáltatótól.
@@ -841,26 +952,34 @@ export async function refreshAvailableModels(silent: boolean = false) {
     }
 
     // ─── 3. Pollinations (nincs kulcs, ingyenes) ───────────────────────
-    // A Pollinations API publikus, nem igényel authentikációt.
+    // JAVÍTÁS (2026-11-01): A gen.pollinations.ai/v1/models végpont NEM
+    // működik megbízhatóan. A Gemini specifikáció szerint a megfelelő végpont:
+    // GET https://text.pollinations.ai/models. Az új fetchPollinationsModels
+    // helper-t használjuk, ami egységesíti a hívást.
+    // JAVÍTÁS (2026-11-01, Pollinations modell nem marad meg): A text.pollinations.ai/models
+    // API 'name' mezőt ad vissza (pl. {name: "openai", ...}), NEM 'id'-t. Korábban a kód
+    // CSAK m.id-et használt, ami undefined volt → a Pollinations modellek nem jelentek meg
+    // a dinamikus listában → a ModelManager UI nem találta a kiválasztott modellt → a gomb
+    // a Google modellt mutatta (fallback). MOST: m.id || m.name, konzisztensen az
+    // OpenAI-kompatibilis ág logikájával (aiBase.ts:811, 816).
     try {
-        const res = await fetch('https://gen.pollinations.ai/v1/models', {
-            method: 'GET',
-            signal: AbortSignal.timeout(30000)
-        });
-        if (res.ok) {
-            const data = await res.json();
-            const modelList = Array.isArray(data) ? data : (data.data || []);
-            const polliModels: ModelCapability[] = modelList.map((m: any) => ({
-                id: m.id,
-                displayName: `${m.id} (Pollinations)`,
-                description: m.description || 'Pollinations AI modell',
-                providerId: 'pollinations',
-                isFast: !m.reasoning,
-                isThinking: !!m.reasoning,
-                type: '📝',
-                cost: '🆓',
-                testTask: 'text'
-            })).filter((m: ModelCapability) => m.id);
+        const polliKey = getRawApiKey('pollinations');
+        const modelList = await fetchPollinationsModels(polliKey);
+        if (modelList.length > 0) {
+            const polliModels: ModelCapability[] = modelList.map((m: any) => {
+                const rawId = (m.id || m.name || '').toString();
+                return {
+                    id: rawId,
+                    displayName: `${rawId} (Pollinations)`,
+                    description: m.description || 'Pollinations AI modell',
+                    providerId: 'pollinations',
+                    isFast: !m.reasoning,
+                    isThinking: !!m.reasoning,
+                    type: '📝',
+                    cost: '🆓',
+                    testTask: 'text'
+                } as ModelCapability;
+            }).filter((m: ModelCapability) => m.id);
 
             collected.push(...polliModels);
             anySuccess = true;
@@ -916,7 +1035,7 @@ export const exportAIConfigToFile = async (options?: {
         // API kulcsok: csak ha a felhasználó kéri
         const apiKeys: Record<string, string> = {};
         if (includeApiKeys) {
-            const KEY_PROVIDERS = ['google', 'openai', 'deepseek', 'mistral', 'openrouter', 'pollinations', 'huggingface', 'grok', 'qwen', 'glm', 'kimi', 'ernie', 'puter'];
+            const KEY_PROVIDERS = ['google', 'openai', 'deepseek', 'mistral', 'openrouter', 'pollinations', 'huggingface', 'grok', 'qwen', 'glm', 'kimi', 'ernie', 'puter', 'together'];
             KEY_PROVIDERS.forEach(p => {
                 const k = getRawApiKey(p);
                 if (k && k.trim().length > 0 && k !== 'local-no-key-required') apiKeys[p] = k;
@@ -1042,7 +1161,11 @@ export async function getAIResponse(
     const { modelId = 'auto', systemPrompt, signal, temperature, maxTokens } = options;
     
     return await runWithFallback(async (activeModelId) => {
-        const providerId = inferProviderFromModelId(activeModelId);
+        // HIBA JAVÍTÁS (2026-11-01): Először a modell listában keresünk (pontos
+        // providerId), csak utána az inferProviderFromModelId fallback — ez
+        // megelőzi a 'unknown' provider → "/undefined/chat/completions" hibát.
+        const modelInfo = getAvailableModels().find(m => m.id === activeModelId);
+        const providerId = modelInfo?.providerId || inferProviderFromModelId(activeModelId);
         const apiKey = getRawApiKey(providerId);
         
         if (providerId === 'google') {
@@ -1097,13 +1220,28 @@ export async function getAIResponse(
             if (systemPrompt) messages.push({ role: 'system', content: systemPrompt });
             messages.push({ role: 'user', content: prompt });
 
+            // Task L1 (2026-11-06): a helyi modellek lassúak — állítható válaszvárakozás
+            // (localLLMResponseTimeout, max 1 óra = 3600 mp), alap 300 mp. Korábban
+            // itt NEM volt timeout: egy nem válaszoló helyi szerver örökre felakasztotta
+            // a hívást. A timeout signal kombinálva van a külső (Stop gomb) signallal.
+            const localResponseTimeoutSec = (settings.localLLMResponseTimeout && settings.localLLMResponseTimeout >= 30)
+                ? settings.localLLMResponseTimeout : 300;
+            let localSignal = signal;
+            try {
+                const timeoutSignal = AbortSignal.timeout(localResponseTimeoutSec * 1000);
+                localSignal = (signal
+                    && typeof (AbortSignal as any).any === 'function')
+                    ? (AbortSignal as any).any([signal, timeoutSignal])
+                    : (timeoutSignal as AbortSignal);
+            } catch { /* régi böngésző: marad a külső signal */ }
+
             const result = await callLocalLLM({
                 baseUrl,
                 model: cleanModel,
                 messages,
                 temperature: temperature ?? settings.temperature ?? 0.7,
                 maxTokens: maxTokens ?? settings.maxTokens ?? 4096,
-                signal
+                signal: localSignal
             });
 
             if (result.includes("I cannot") || result.includes("Nem áll módomban") || result.includes("As an AI language model")) {
@@ -1112,20 +1250,36 @@ export async function getAIResponse(
             return result;
         } else {
             // OpenAI kompatibilis (Mistral, DeepSeek, OpenRouter, etc.)
-            const baseUrl = PROVIDER_BASE_URLS[providerId];
-            if (!baseUrl) throw new Error(`Ismeretlen szolgáltató: ${providerId}`);
+            // HIBA JAVÍTÁS (2026-11-01): (1) Ha a provider 'unknown', a modell ID
+            // "gyártó/modell" formátumú → OpenRouterként próbáljuk. (2) A modell
+            // ID-ból ELTÁVOLÍTJUK a provider prefixet (stripProviderPrefix) —
+            // korábban "openrouter:openrouter/free" formában ment el, ami 404-et
+            // adott. (3) Reasoning modelleknél a content null lehet — a reasoning
+            // mezőből nyerjük ki a választ.
+            let effectiveProviderId = providerId;
+            let baseUrl = PROVIDER_BASE_URLS[providerId];
+            if (!baseUrl) {
+                if (activeModelId.includes('/')) {
+                    effectiveProviderId = 'openrouter';
+                    baseUrl = PROVIDER_BASE_URLS.openrouter;
+                    logger.warn(`[getAIResponse] Ismeretlen provider ("${providerId}") a "${activeModelId}" modellhez — OpenRouterként kezeljük.`, "GeminiBase");
+                } else {
+                    throw new Error(`ISMERETLEN SZOLGÁLTATÓ: A "${activeModelId}" modell provider-e nem határozható meg. Frissítsd a modelllistát vagy válassz másik modellt.`);
+                }
+            }
             
             const messages = [];
             if (systemPrompt) messages.push({ role: 'system', content: systemPrompt });
             messages.push({ role: 'user', content: prompt });
             
             const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-            if (apiKey && providerId !== 'pollinations') {
-                headers['Authorization'] = `Bearer ${apiKey}`;
+            const effectiveApiKey = getRawApiKey(effectiveProviderId);
+            if (effectiveApiKey && effectiveProviderId !== 'pollinations') {
+                headers['Authorization'] = `Bearer ${effectiveApiKey}`;
             }
 
             // OpenRouter specifikus fejlécek (kötelezőek egyes modelleknél)
-            if (providerId === 'openrouter') {
+            if (effectiveProviderId === 'openrouter') {
                 headers['HTTP-Referer'] = window.location.origin;
                 headers['X-Title'] = 'Story Alive Studio';
             }
@@ -1134,7 +1288,7 @@ export async function getAIResponse(
                 method: "POST",
                 headers,
                 body: JSON.stringify({
-                    model: activeModelId,
+                    model: stripProviderPrefix(activeModelId),
                     messages,
                     temperature: temperature ?? 0.7,
                     max_tokens: maxTokens ?? 4096
@@ -1144,11 +1298,15 @@ export async function getAIResponse(
             
             if (!res.ok) {
                 const errData = await res.json().catch(() => ({}));
-                throw new Error(errData.error?.message || `API hiba: ${res.status}`);
+                throw new Error(errData.error?.message || `API hiba: ${res.status} [${effectiveProviderId}]`);
             }
             
             const data = await res.json();
-            const result = data.choices?.[0]?.message?.content || "";
+            let result = data.choices?.[0]?.message?.content || "";
+            // Reasoning modellek: content null + válasz a reasoning mezőben
+            if (!result && data.choices?.[0]?.message?.reasoning) {
+                result = data.choices[0].message.reasoning;
+            }
             if (result.includes("I cannot") || result.includes("Nem áll módomban") || result.includes("As an AI language model")) {
                 throw new Error(`AI_REFUSAL: ${result}`);
             }
@@ -1175,23 +1333,27 @@ export const saveProviderSettings = (settings: ProviderSettings) => {
 function stripSensitiveSettings(settings: any): any {
     if (!settings || typeof settings !== 'object') return settings;
     const clean = { ...settings };
-    // HIBA JAVÍTÁS (2026-10-03, ROBUSZTUS FIX): Korábban csak az API kulcsok
-    // és az activeModelId lettek strippelve. De a textModel, imageModel,
-    // fallbackModel1/2/3, stb. mezőket NEM — így a syncConfigToBackend
-    // elmentette őket a szerverre, és újraindítás után a loadFromBackend
-    // (még a freeze guard ellenére is) felülírhatta a helyi adatokat egy
-    // régebbi szerver verzióval. Ez okozta a MODELL FELCSERÉLŐDÉST.
+    // VISSZAÁLLÍTVA (2026-11-04, modell választó hiba): A korábbi módosítás
+    // (amely megtartotta a modellválasztó mezőket) azt okozta, hogy a loadFromBackend
+    // betöltéskor a szerverről visszatöltött modellválasztó mezők felülírták a
+    // felhasználó frissen beállított modelljeit. A felhasználó panasza szerint
+    // "hiába választok egy modellt, másikat tesz be alapértelmezettnek".
     //
-    // MEGOLDÁS: MOSTANTÓL AZ ÖSSZES modellválasztó mezőt strippeljük —
-    // a szerver SOHA nem tárolja őket. A modellválasztás KIZÁRÓLAG a
-    // localStorage-ban van (böngésző-specifikus). Ha a felhasználó másik
-    // böngészőre vált, használja az Export/Import funkciót.
+    // MEGOLDÁS: A modellválasztó mezőket SOHA nem mentjük a provider_settings-be
+    // (a szerverre). Ehelyett a syncConfigToBackend KÜLÖN menti őket a
+    // 'ai_model_preferences' localStorage kulcsba, és a loadFromBackend
+    // KÜLÖN tölti vissza őket — de CSAK akkor, ha a helyi provider_settings
+    // üres (új böngésző). Ha a helyi adat már létezik, a helyi marad.
+    //
+    // Ez biztosítja, hogy a felhasználó által helyben beállított modellválasztás
+    // SOHA ne íródjon felül a szerverről betöltött adatokkal.
     const sensitiveKeys = [
         // API kulcsok
         'googleApiKey', 'openaiApiKey', 'deepseekApiKey', 'grokApiKey',
         'mistralApiKey', 'qwenApiKey', 'glmApiKey', 'kimiApiKey', 'ernieApiKey',
+        'togetherApiKey',
         'puterApiKey', 'openRouterApiKey', 'huggingFaceToken',
-        // Modellválasztó mezők — SOHA ne mentjük a szerverre
+        // Modellválasztó mezők — SOHA ne mentjük a provider_settings-be (szerverre)
         'activeModelId',
         'textModel', 'defaultTextModel',
         'imageModel', 'defaultImageModel',
@@ -1207,14 +1369,88 @@ function stripSensitiveSettings(settings: any): any {
     ];
     for (const key of sensitiveKeys) {
         if (key in clean) {
-            // A modellválasztó mezőket teljesen TÖRÖLJÜK (nem '[STRIPPED]'
-            // placeholder, hanem undefined), hogy a loadFromBackend merge
-            // során ne írják felül a helyi adatokat.
             delete clean[key];
         }
     }
     return clean;
 }
+
+/**
+ * JAVÍTÁS (2026-11-04, AI beállítások mentése — KÜLÖN kulcs): A modellválasztó
+ * és éjjeli műszak beállításokat KÜLÖN localStorage kulcsba ('ai_model_preferences')
+ * mentjük, NEM a provider_settings-be. Így a loadFromBackend SOHA nem írja
+ * felül a helyi modellválasztó mezőket — a szerverről csak a nem-érzékeny
+ * beállítások töltődnek be. A 'ai_model_preferences' a loadModelPreferences()
+ * függvénnyel töltődik vissza, ami CSAK akkor írja felül a helyi adatokat,
+ * ha azok üresek (új böngésző első indítása).
+ *
+ * Ez a megoldás biztosítja, hogy:
+ * 1. A felhasználó által beállított modellválasztás SOHA nem íródik felül
+ * 2. Konténer újraindulás után (ha a localStorage kiürül) a beállítások
+ *    visszatöltődnek a szerverről (a syncConfigToBackend mentette őket)
+ * 3. A loadFromBackend (provider_settings betöltés) nem érinti a modellválasztót
+ */
+export const MODEL_PREFERENCE_FIELDS = [
+    'activeModelId',
+    'textModel', 'defaultTextModel',
+    'imageModel', 'defaultImageModel',
+    'videoModel', 'defaultVideoModel',
+    'audioModel', 'defaultAudioModel',
+    'coderModel', 'defaultCoderModel',
+    'fallbackModel1', 'fallbackModel2', 'fallbackModel3',
+    'nightShiftFallbackModels', 'nightShiftFallbackThreshold',
+    'nightShiftEnabled', 'nightShiftMaxAttempts', 'nightShiftRetryDelay',
+    'nightShiftHardRetry', 'nightShiftSkipThreshold',
+    'enableAutoFallback',
+    'globalAIProvider'
+];
+
+/**
+ * Kinyeri a modellválasztó mezőket a provider_settings-ből, és egy külön
+ * objektumot ad vissza. Ez a 'ai_model_preferences' localStorage kulcsba
+ * kerül mentésre, és a szerverre is szinkronizálódik.
+ */
+export const extractModelPreferences = (settings: any): Record<string, any> => {
+    if (!settings || typeof settings !== 'object') return {};
+    const prefs: Record<string, any> = {};
+    for (const key of MODEL_PREFERENCE_FIELDS) {
+        if (key in settings && settings[key] !== undefined && settings[key] !== null) {
+            prefs[key] = settings[key];
+        }
+    }
+    return prefs;
+};
+
+/**
+ * Betölti a modellválasztó beállításokat a 'ai_model_preferences' localStorage
+ * kulcsból, és alkalmazza őket a provider_settings-re — DE CSAK akkor, ha a
+ * provider_settings-ben az adott mező NINCS beállítva (nem ír felül helyi adatot).
+ * Ez biztosítja, hogy a felhasználó által helyben beállított modellválasztás
+ * megmaradjon, de konténer újraindulás után (üres localStorage) visszatöltődjön.
+ */
+export const applyModelPreferences = (settings: any): any => {
+    if (!settings || typeof settings !== 'object') return settings;
+    try {
+        const stored = JSON.parse(localStorage.getItem('ai_model_preferences') || '{}');
+        if (!stored || typeof stored !== 'object' || Object.keys(stored).length === 0) {
+            return settings;
+        }
+        const merged = { ...settings };
+        for (const key of MODEL_PREFERENCE_FIELDS) {
+            // CSAK akkor írjuk felül, ha a helyi settings-ben NINCS beállítva.
+            // Ha a helyi adat már tartalmazza (pl. a felhasználó épp beállította),
+            // a helyi érték marad — ez a kulcsfontosságú védelem.
+            if (!(key in merged) || merged[key] === undefined || merged[key] === null || merged[key] === '') {
+                if (key in stored && stored[key] !== undefined && stored[key] !== null) {
+                    merged[key] = stored[key];
+                }
+            }
+        }
+        return merged;
+    } catch {
+        return settings;
+    }
+};
 
 export const syncConfigToBackend = async (settings: ProviderSettings) => {
     try {
@@ -1222,13 +1458,15 @@ export const syncConfigToBackend = async (settings: ProviderSettings) => {
         const sanitizedSettings = stripSensitiveSettings(settings);
 
         const modelSettings = JSON.parse(localStorage.getItem('ai_model_settings') || '{}');
-        // JAVÍTÁS (felhasználói kérés): a `note` (megjegyzés) mezőt is MEGTARTJUK,
-        // mert a felhasználó sok időt töltött a modellek tesztelésével és
-        // megjegyzések írásával — ezeknek újraindítás után is meg kell maradniuk.
-        // Korábban a note és blacklisted mezőket töröltük, de ez adatvesztést
-        // okozott. MOSTANTÓL: minden mezőt megtartunk (favorite, note, isFallback,
-        // isDefault, lastTestResult, blacklisted), kivéve a sensitive adatokat.
-        // A `blacklisted` is marad — a felhasználó által kézzel beállított.
+        // JAVÍTÁS (2026-11-04, AI beállítások mentése — KÜLÖN kulcs): A modellválasztó
+        // és éjjeli műszak beállításokat KÜLÖN mentjük a 'ai_model_preferences'
+        // localStorage kulcsba, és a szerver payload-jába is külön mezőként.
+        // Így a loadFromBackend (provider_settings betöltés) SOHA nem érinti
+        // ezeket — a loadFromBackend külön kezeli a modelPreferences mezőt, és
+        // CSAK akkor írja be a helyi provider_settings-be, ha az üres.
+        const modelPreferences = extractModelPreferences(settings);
+        localStorage.setItem('ai_model_preferences', JSON.stringify(modelPreferences));
+
         const selectedModelId = localStorage.getItem('selected_model_id') || '';
 
         // JAVÍTÁS (felhasználói kérés): az API kulcsok mostantól MENTŐDNEK a
@@ -1237,7 +1475,7 @@ export const syncConfigToBackend = async (settings: ProviderSettings) => {
         // üresen mentettük (apiKeys: {}), ami azt okozta, hogy a konténer
         // újraindulás után az API kulcsok elvesztek.
         const apiKeysForServer: Record<string, string> = {};
-        const KEY_PROVIDERS = ['google', 'openai', 'deepseek', 'mistral', 'openrouter', 'pollinations', 'huggingface', 'grok', 'qwen', 'glm', 'kimi', 'ernie', 'puter'];
+        const KEY_PROVIDERS = ['google', 'openai', 'deepseek', 'mistral', 'openrouter', 'pollinations', 'huggingface', 'grok', 'qwen', 'glm', 'kimi', 'ernie', 'puter', 'together'];
         KEY_PROVIDERS.forEach(p => {
             const k = getRawApiKey(p);
             if (k && k.trim().length > 0 && k !== 'local-no-key-required') apiKeysForServer[p] = k;
@@ -1247,6 +1485,7 @@ export const syncConfigToBackend = async (settings: ProviderSettings) => {
             providerSettings: sanitizedSettings,
             apiKeys: apiKeysForServer, // MOSTANTÓL az API kulcsok is mentődik a szerverre
             modelSettings, // a teljes modelSettings mentődik (incl. note, favorite, stb.)
+            modelPreferences, // JAVÍTÁS (2026-11-04): modellválasztó + éjjeli műszak (külön)
             selectedModelId,
             lastModels: {} // NEM mentünk használati adatokat
         };
@@ -1293,7 +1532,7 @@ export const loadFromBackend = async (): Promise<boolean> => {
         const result = await res.json();
         if (!result.success || !result.exists || !result.data) return false;
 
-        const { providerSettings: serverSettings, apiKeys, modelSettings, selectedModelId, lastModels } = result.data;
+        const { providerSettings: serverSettings, apiKeys, modelSettings, selectedModelId, lastModels, modelPreferences } = result.data;
 
         // HIBA JAVÍTÁS (2026-10-03): A modellválasztó mezőket SOHA nem
         // írjuk felül a szerverről. Ezek a felhasználó saját preferenciái,
@@ -1368,6 +1607,34 @@ export const loadFromBackend = async (): Promise<boolean> => {
                 localStorage.setItem('ai_model_settings', JSON.stringify(modelSettings));
             }
         }
+        // HIBA JAVÍTÁS (2026-11-04, modellválasztó KÜLÖN kulcsba): A
+        // modelPreferences (modellválasztó + éjjeli műszak + fallback) mezőket
+        // KÜLÖN localStorage kulcsba ('ai_model_preferences') töltjük, és a
+        // provider_settings-be CSAK akkor írjuk be, ha a helyi mező üres.
+        // Ez biztosítja, hogy a felhasználó által helyben beállított modell-
+        // választás SOHA ne íródjon felül a szerverről betöltött adatokkal.
+        if (modelPreferences && typeof modelPreferences === 'object' && Object.keys(modelPreferences).length > 0) {
+            try {
+                // 1. Mentjük a 'ai_model_preferences' kulcsba (mindig felülírjuk,
+                //    ez csak a szerver verzió, nem a helyi modellválasztás).
+                localStorage.setItem('ai_model_preferences', JSON.stringify(modelPreferences));
+
+                // 2. Alkalmazzuk a provider_settings-re — de CSAK akkor, ha a
+                //    helyi mező üres (applyModelPreferences függvény).
+                const existingSettings = (() => {
+                    try { return JSON.parse(localStorage.getItem('provider_settings') || '{}'); }
+                    catch { return {}; }
+                })();
+                const mergedSettings = applyModelPreferences(existingSettings);
+                if (Object.keys(mergedSettings).length > 0) {
+                    localStorage.setItem('provider_settings', JSON.stringify(mergedSettings));
+                }
+                logger.info(`[loadFromBackend] Modellválasztó beállítások betöltve a szerverről (${Object.keys(modelPreferences).length} mező). A helyi beállítások elsőbbséget élveznek.`, "GeminiBase");
+            } catch (e) {
+                logger.warn(`[loadFromBackend] modelPreferences betöltés hiba: ${e}`, "GeminiBase");
+            }
+        }
+
         // HIBA JAVÍTÁS (2026-10-03, ROBUSZTUS FIX): A selectedModelId és
         // lastModels mezőket SOHA nem írjuk felül a szerverről — ezek is
         // modellválasztással kapcsolatosak, és felülírásuk modell
@@ -1773,11 +2040,29 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
         // meg tudja mutatni a felhasználónak, milyen prompttal teszteltünk.
         const testPrompt = getTestPromptForTask(effectiveTestTask, options?.codeTask, options?.promptId);
 
-        // HIBA #2 javítás: Ha 429 (Too Many Requests / Rate Limit / kvóta
-        // kimerült) hiba történik, ezt a segédfüggvényt hívjuk meg, hogy
-        // egyértelmű, felhasználóbarát üzenetet kapjunk.
+        // HIBA JAVÍTÁS (2026-11-01, KREDIT/KVÓTA FÉLREÉRTÉS): A felhasználó panasza:
+        // "Van kreditem, mégis azt írja a teszt hogy nincs kredit!". OKA: minden 429-es
+        // hibára ugyanaz a üzenet futott ("A modell ingyenes kvótája kimerült"),
+        // pedig a 429 TÖBBFÉLE lehet:
+        //   (a) RATE LIMIT — túl sok kérés/perc: NEM kredit kérdés, magától visszaáll!
+        //   (b) NAPI INGYENES LIMIT — pl. OpenRouter "free-models-per-day": holnap újra működik
+        //   (c) VALÓDI KVÓTA/KREDIT — pl. Google "resource_exhausted" vagy elégtelen kredit
+        // MOST: a hibaüzenet szövege alapján MEGKÜLÖNBÖZTETJÜK a három esetet,
+        // így a felhasználó pontosan tudja, mi a teendő.
         const handleQuotaError = (errMsg: string): string => {
-            return `A modell ingyenes kvótája kimerült. Próbáld később vagy használj másik modellt. (Részlet: ${errMsg})`;
+            const m = (errMsg || '').toLowerCase();
+            // (a) RATE LIMIT — perc-alapú korlát, NEM kredit probléma!
+            if (m.includes('rate limit') || m.includes('rate_limit') || m.includes('too many requests') ||
+                m.includes('requests per') || m.includes('per minute') || m.includes('per second') ||
+                m.includes('rpm')) {
+                return `⏱️ RATE LIMIT (429): Túl sok kérés rövid idő alatt — ez NEM kredit/kvóta probléma! A korlát néhány perc múlva magától visszaáll. Várj 1-2 percet, majd próbáld újra. (Részlet: ${errMsg})`;
+            }
+            // (b) NAPI INGYENES LIMIT
+            if (m.includes('free-models-per-day') || m.includes('daily') || m.includes('per day')) {
+                return `📅 NAPI INGYENES LIMIT (429): Az ingyenes modellek napi kerete kimerült — EZ NEM a kreditedet érinti! Holnap automatikusan visszaáll, VAGY használj most fizetős modellt. (Részlet: ${errMsg})`;
+            }
+            // (c) VALÓDI KVÓTA / KREDIT kérdés
+            return `💳 KVÓTA/KORLÁT (429): A szolgáltató korlátozta a hozzáférést. FONTOS: ez nem feltétlenül a kreditedet jelenti — lehet a modell ingyenes kerete vagy a fiók ideiglenes korlátja. Ha biztos van kredited, próbáld később vagy másik modellel. (Részlet: ${errMsg})`;
         };
         // Segédfüggvény: exception üzenet alapján is felismerjük a 429-es
         // kvóta hibát (Google SDK és más szolgáltatók is dobhatnak 429-es
@@ -1832,22 +2117,68 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
             }
 
             if (isVideoModel) {
+                // JAVÍTÁS (2026-11-02, hang és videó teszt nem működik): A korábbi kód
+                // ai.generateContent-et használt (szöveg generáló!) — ezért a videó teszt
+                // mindig szöveges választ adott vissza ("Videó modell elérhető. Válasz: ...").
+                // MOST: a Google Veo videógeneráló végpontot (ai.models.generateVideos)
+                // használjuk, ami a valódi videógenerálást indítja el. Mivel a teljes
+                // generálás 1-3 percet vesz igénybe, a tesztnél csak elindítjuk a műveletet
+                // (ha nem dob hibát, a modell elérhető és működik), és maximum 30 másodpercig
+                // várunk az első eredményre. Ha elkészül, visszaadjuk a videó URL-t; ha
+                // timeout, sikeresnek tekintjük (a modell elérhető, csak lassú).
                 try {
-                    // HIBA #4 javítás: a video teszt a képességnek megfelelő
-                    // promptot használja (rövid, egyszerű scene).
-                    const response = await ai.generateContent({
+                    const op = await ai.models.generateVideos({
                         model: targetModel,
-                        contents: [{ role: 'user', parts: [{ text: testPrompt }] }]
+                        prompt: testPrompt,
+                        config: {
+                            numberOfVideos: 1,
+                            resolution: '720p',
+                            aspectRatio: '16:9'
+                        }
                     });
-                    const text = response.text || "OK";
-                    return { success: true, message: `Videó modell elérhető. [${targetModel}] Válasz: "${text}"` };
+                    // Ha a művelet azonnal elkészült (nem gyakori), kinyerjük a videó URL-t.
+                    if (op?.done && op.response?.generatedVideos?.[0]?.video?.uri) {
+                        const uri = op.response.generatedVideos[0].video.uri;
+                        const key = getRawApiKey('google') || "";
+                        try {
+                            const videoRes = await fetch(`${uri}&key=${key}`);
+                            if (videoRes.ok) {
+                                const blob = await videoRes.blob();
+                                const videoUrl = URL.createObjectURL(blob);
+                                return { success: true, message: `Sikeres videógenerálás [${targetModel}].`, videoUrl, testPrompt, testTask: 'video' };
+                            }
+                        } catch { /* fallback üzenet */ }
+                        return { success: true, message: `A videó modell [${targetModel}] elérhető és a generálás elkészült, de a videó letöltése sikertelen.`, testPrompt, testTask: 'video' };
+                    }
+                    // A művelet elindult, de nem készült el azonnal — max 30mp várunk.
+                    let operation = op;
+                    const deadline = Date.now() + 30000;
+                    while (!operation.done && Date.now() < deadline) {
+                        await new Promise(r => setTimeout(r, 5000));
+                        operation = await ai.operations.getVideosOperation({ operation });
+                    }
+                    if (operation?.done && operation.response?.generatedVideos?.[0]?.video?.uri) {
+                        const uri = operation.response.generatedVideos[0].video.uri;
+                        const key = getRawApiKey('google') || "";
+                        try {
+                            const videoRes = await fetch(`${uri}&key=${key}`);
+                            if (videoRes.ok) {
+                                const blob = await videoRes.blob();
+                                const videoUrl = URL.createObjectURL(blob);
+                                return { success: true, message: `Sikeres videógenerálás [${targetModel}].`, videoUrl, testPrompt, testTask: 'video' };
+                            }
+                        } catch { /* fallback üzenet */ }
+                        return { success: true, message: `A videó modell [${targetModel}] elérhető és a generálás elkészült, de a videó letöltése sikertelen.`, testPrompt, testTask: 'video' };
+                    }
+                    // 30mp alatt nem készült el — a modell elérhető, csak lassú.
+                    return { success: true, message: `A videó modell [${targetModel}] elérhető és a generálás elindult, de 30mp alatt nem készült el (a videógenerálás 1-3 percet vesz igénybe). A teszt sikeres — a modell működik.`, testPrompt, testTask: 'video' };
                 } catch (e: any) {
                     const errMsg = e?.message || String(e);
                     // HIBA #2 javítás: 429 — kvóta kimerült specifikus üzenet.
                     if (isQuotaError(errMsg)) {
                         return { success: false, message: handleQuotaError(errMsg) };
                     }
-                    return { success: true, message: `A videó modell (VEO/Video) elérhető, de a teljes generálás túl lassú lenne a gyors teszthez. (Hiba a lekérdezéskor: ${errMsg})` };
+                    return { success: false, message: `Videógenerálás hiba [${targetModel}]: ${errMsg}`, testPrompt, testTask: 'video' };
                 }
             }
 
@@ -1875,12 +2206,12 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                 try {
                     const response = await ai.generateContent({
                         model: targetModel,
-                        contents: [{ 
-                            role: 'user', 
+                        contents: [{
+                            role: 'user',
                             parts: [
                                 { text: testPrompt },
                                 { inlineData: { mimeType: "image/png", data: TEST_IMAGE_B64 } }
-                            ] 
+                            ]
                         }]
                     });
                     const text = response.text || "OK";
@@ -1892,6 +2223,59 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                         return { success: false, message: handleQuotaError(errMsg), imageUrl: `data:image/png;base64,${TEST_IMAGE_B64}` };
                     }
                     return { success: false, message: `Vizuális elemzés hiba: ${errMsg}`, imageUrl: `data:image/png;base64,${TEST_IMAGE_B64}` };
+                }
+            }
+
+            // JAVÍTÁS (2026-11-02, hang és videó teszt nem működik): A Google TTS
+            // modellek (pl. gemini-3.1-flash-tts-preview) a generateContent végpontot
+            // használják speechConfig beállítással. A válasz inlineData mezőjében
+            // adják vissza az audiót (base64 PCM/L16). A korábbi kód nem kezelte ezt
+            // — a TTS modell az általános szöveg generáló ágba esett, ami szöveges
+            // választ adott vissza. MOST: a speechConfig beállítással hívjuk, és
+            // az inlineData-ból kinyerjük az audiót, ami lejátszható audioUrl-ként.
+            if (isAudioModel) {
+                try {
+                    const response = await ai.generateContent({
+                        model: targetModel,
+                        contents: [{ role: 'user', parts: [{ text: testPrompt }] }],
+                        config: {
+                            responseModalities: ['AUDIO'],
+                            speechConfig: {
+                                voiceConfig: {
+                                    prebuiltVoiceConfig: { voiceName: 'Puck' }
+                                }
+                            }
+                        } as any
+                    });
+                    // A válasz parts-jában keressük az inlineData-t (base64 audio)
+                    const candidates = response.candidates || [];
+                    const parts = candidates[0]?.content?.parts || [];
+                    const audioPart = parts.find((p: any) => p.inlineData?.data);
+                    if (audioPart?.inlineData?.data) {
+                        const mimeType = audioPart.inlineData.mimeType || 'audio/L16';
+                        // Az audioUrl lejátszható formátumba konvertálása: a Google
+                        // TTS audio/L16 (raw PCM) formátumban adja vissza, amit a
+                        // böngésző nem tud közvetlenül lejátszani. Egyszerűség kedvéért
+                        // a base64 data URL-t adjuk vissza, amit a ModelManager
+                        // <audio> elemmel próbál meg lejátszani (ha a formátum nem
+                        // támogatott, a felhasználó legalább látja, hogy jött válasz).
+                        const audioUrl = `data:${mimeType};base64,${audioPart.inlineData.data}`;
+                        return { success: true, message: `Sikeres hanggenerálás (Google TTS [${targetModel}]).`, audioUrl, testPrompt, testTask: 'audio' };
+                    }
+                    // Ha nincs inlineData, de van szöveges válasz, a modell valószínűleg
+                    // nem TTS modell (tévesen került ide) — szöveges választ adunk vissza.
+                    const text = response.text || "";
+                    if (text) {
+                        return { success: true, message: `[${targetModel}] A modell szöveges választ adott (nem TTS modell?). Válasz: "${text.substring(0, 150)}"`, testPrompt, testTask: 'audio' };
+                    }
+                    return { success: false, message: `A TTS modell [${targetModel}] nem adott vissza hangadatot. Lehet, hogy a modell nem támogatja a hanggenerálást.`, testPrompt, testTask: 'audio' };
+                } catch (e: any) {
+                    const errMsg = e?.message || String(e);
+                    // HIBA #2 javítás: 429 — kvóta kimerült specifikus üzenet.
+                    if (isQuotaError(errMsg)) {
+                        return { success: false, message: handleQuotaError(errMsg) };
+                    }
+                    return { success: false, message: `Google TTS hiba [${targetModel}]: ${errMsg}`, testPrompt, testTask: 'audio' };
                 }
             }
 
@@ -2010,64 +2394,65 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                     const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(testPrompt)}?model=${targetModel}&nologo=true&seed=${seed}&width=1024&height=1024&referrer=storyalive`;
                     return { success: true, message: "Sikeres Pollinations képgenerálás. (Ha a kép nem jelenik meg azonnal, a Pollinations szerver éppen generálja — várj 30 másodpercet, vagy próbáld újra.)", imageUrl: url, testPrompt, testTask: 'image' };
                 }
-                // OpenAI kompatibilis végpont használata a Pollinations-nél is
-                const res = await fetch(`https://text.pollinations.ai/openai/v1/chat/completions`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        model: targetModel,
-                        messages: [{ role: 'user', content: testPrompt }],
-                        max_tokens: isCodeModel ? 8000 : 1000
-                    })
+                // JAVÍTÁS (2026-11-01, Pollinations nem működik): A korábbi kód az
+                // OpenAI-kompatibilis végpontot (text.pollinations.ai/openai/v1/chat/completions)
+                // használta. A Gemini változat specifikációja szerint a Pollinations API:
+                //   - Végpont: POST https://text.pollinations.ai/  (NEM /openai/v1/...)
+                //   - Válasz: NYERS SZÖVEG (res.text()), NEM OpenAI JSON
+                // MOSTANTÓL az egységes callPollinations() helper-t használjuk.
+                const polliKey = getRawApiKey('pollinations');
+                const polliResult = await callPollinations({
+                    model: targetModel,
+                    messages: [{ role: 'user', content: testPrompt }],
+                    maxTokens: isCodeModel ? 8000 : 1000,
+                    apiKey: polliKey,
                 });
-                if (res.ok) {
-                    const data = await res.json();
-                    const choice = data.choices?.[0];
-                    let text = choice?.message?.content || "";
-                    const finishReason = choice?.finish_reason;
-                    const reasoningText = choice?.message?.reasoning || "";
-                    // HIBA JAVÍTÁS (2026-10-22): reasoning modellek: ha content
-                    // üres, a reasoning mezőből is kinyerjük.
-                    if (!text && reasoningText) {
-                        text = reasoningText;
+                if (!polliResult.ok) {
+                    const errText = polliResult.errorText || polliResult.text || '';
+                    if (polliResult.status === 429 || isPollinationsRateLimitText(errText) || isQuotaError(errText)) {
+                        return { success: false, message: handleQuotaError(errText || polliResult.errorText || '') };
                     }
-                    // HIBA JAVÍTÁS (2026-10-22): Kódolás teszt — code mező visszaadása.
-                    if (isCodeModel) {
-                        if (text && !text.match(/<html[\s\S]*<\/html>/i) && reasoningText.match(/<html[\s\S]*<\/html>/i)) {
+                    return { success: false, message: `Pollinations API hiba (${polliResult.status}): ${errText.substring(0, 150)}` };
+                }
+                let text = polliResult.text || "";
+                // Ha a válasz JSON formátumban jön (choices[0].message.content),
+                // kinyerjük a content mezőt. Ha nyers szöveg, úgy hagyjuk.
+                const trimmed = text.trim();
+                let finishReason: string | undefined;
+                if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+                    try {
+                        const jsonData = JSON.parse(trimmed);
+                        const choice = jsonData.choices?.[0];
+                        finishReason = choice?.finish_reason;
+                        const contentText = choice?.message?.content || "";
+                        const reasoningText = choice?.message?.reasoning || "";
+                        if (contentText) {
+                            text = contentText;
+                        } else if (reasoningText) {
                             text = reasoningText;
                         }
-                        const codeMatch = text.match(/<html[\s\S]*<\/html>/i) || text.match(/```html([\s\S]*?)```/i) || [null, text];
-                        const code = codeMatch[1] || codeMatch[0] || text;
-                        if (!code || code.trim() === '') {
-                            return {
-                                success: false,
-                                message: `A modell üres választ adott (${finishReason || 'ismeretlen ok'}). ${finishReason === 'length' ? 'A modell kifogyott a tokenekből (reasoning modell). Próbáld meg újra, vagy használj nem-reasoning modellt.' : 'Próbáld meg újra.'}`,
-                                testPrompt, testTask: 'code', codeTask: options?.codeTask
-                            };
-                        }
-                        return { success: true, message: `Sikeres kódgenerálás (${CODE_TEST_TASKS.find(t => t.id === options?.codeTask)?.label || 'Galaga'}).`, code, testPrompt, testTask: 'code', codeTask: options?.codeTask };
-                    }
-                    return { success: true, message: `Pollinations válasz: "${text.substring(0, 200)}"`, testPrompt, testTask: effectiveTestTask };
+                    } catch { /* nem JSON — nyers szövegként hagyjuk */ }
                 }
-                // HIBA #2 javítás: 429 — kvóta kimerült specifikus üzenet.
-                if (res.status === 429) {
-                    const err = await res.json().catch(() => ({}));
-                    return { success: false, message: handleQuotaError(err.error?.message || res.statusText) };
+                // JAVÍTÁS (2026-11-01, "várj 45mp" hiba): A Pollinations "soft rate
+                // limit" esetén HTTP 200-at ad, de a content a rate limit üzenet.
+                // Ha text rate limit üzenet, kvóta hibaként adjuk vissza (NE sikerként).
+                if (isPollinationsRateLimitStrict(text) || isPollinationsRateLimitText(text)) {
+                    return { success: false, message: handleQuotaError(text) };
                 }
-                // Végső fallback ha az OpenAI végpont sem menne
-                const textRes = await fetch(`https://text.pollinations.ai/${encodeURIComponent(testPrompt)}?model=${targetModel}`);
-                const text = await textRes.text();
-                // HIBA #2 javítás: 429 — kvóta kimerült specifikus üzenet.
-                if (textRes.status === 429) {
-                    return { success: false, message: handleQuotaError(text || textRes.statusText) };
-                }
-                // HIBA JAVÍTÁS (2026-10-22): fallback ágban is code mező kód tesztnél.
+                // HIBA JAVÍTÁS (2026-10-22): Kódolás teszt — code mező visszaadása.
                 if (isCodeModel) {
                     const codeMatch = text.match(/<html[\s\S]*<\/html>/i) || text.match(/```html([\s\S]*?)```/i) || [null, text];
                     const code = codeMatch[1] || codeMatch[0] || text;
-                    if (code) return { success: true, message: `Sikeres kódgenerálás (${CODE_TEST_TASKS.find(t => t.id === options?.codeTask)?.label || 'Galaga'}).`, code, testPrompt, testTask: 'code', codeTask: options?.codeTask };
+                    if (!code || code.trim() === '') {
+                        return {
+                            success: false,
+                            message: `A modell üres választ adott (${finishReason || 'ismeretlen ok'}). ${finishReason === 'length' ? 'A modell kifogyott a tokenekből (reasoning modell). Próbáld meg újra, vagy használj nem-reasoning modellt.' : 'Próbáld meg újra.'}`,
+                            testPrompt, testTask: 'code', codeTask: options?.codeTask
+                        };
+                    }
+                    return { success: true, message: `Sikeres kódgenerálás (${CODE_TEST_TASKS.find(t => t.id === options?.codeTask)?.label || 'Galaga'}).`, code, testPrompt, testTask: 'code', codeTask: options?.codeTask };
                 }
-                return { success: textRes.ok, message: `Pollinations válasz: "${text.substring(0, 150)}"` };
+                return { success: true, message: `Pollinations válasz: "${text.substring(0, 200)}"`, testPrompt, testTask: effectiveTestTask };
             } catch (e: any) {
                 const msg = e?.message || String(e);
                 // HIBA #2 javítás: 429 — kvóta kimerült specifikus üzenet.
@@ -2078,7 +2463,15 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
             }
         }
 
-        const baseUrl = PROVIDER_BASE_URLS[providerId];
+        // TASK-5: Egyéni szolgáltatók baseUrl-jének kikeresése.
+        // Ha a providerId "custom-..." formátumú, a PROVIDER_BASE_URLS nem
+        // tartalmazza az URL-t (az statikus fix provider-ekre vonatkozik csak).
+        // Ilyenkor a localStorage.custom_providers tömbből keressük ki a
+        // megfelelő custom provider baseUrl-jét.
+        let baseUrl: string | undefined = PROVIDER_BASE_URLS[providerId];
+        if (!baseUrl && providerId.startsWith('custom-')) {
+            baseUrl = getCustomProviderBaseUrl(providerId);
+        }
         if (!baseUrl) return { success: false, message: `Ismeretlen szolgáltató URL: ${providerId}` };
 
         // HIBA #3 javítás: a normalizált modell ID-t használjuk (eltávolított
@@ -2103,6 +2496,15 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
         }
 
         if (isAudioModel) {
+            // JAVÍTÁS (2026-11-02, hang teszt nem működik): A korábbi kód a /audio/speech
+            // végpont hibája esetén CSAK logolt és továbbment a szöveges tesztre (fallback).
+            // Így a hang teszt sosem adott hangot vissza, csak szöveges választ. MOST:
+            // ha a /audio/speech hibát ad, HIBÁT dobunk (nem csendben fallback), és a
+            // felhasználó érthető hibaüzenetet kap. A Pollinations audio modelljei
+            // (openai-audio) nem használják a /audio/speech végpontot — azokat a
+            // text.pollinations.ai/ végpont kezeli, de ott a válasz nem lejátszható
+            // audió, hanem szöveges leírás. Ezért a Pollinations audio modell tesztje
+            // sikertelen lesz (a felhasználó látja, hogy nem támogatott).
             try {
                 const res = await fetch(`${baseUrl}/audio/speech`, {
                     method: "POST",
@@ -2116,7 +2518,7 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                 if (res.ok) {
                     const blob = await res.blob();
                     const url = URL.createObjectURL(blob);
-                    return { success: true, message: "Sikeres hanggenerálás (TTS).", audioUrl: url };
+                    return { success: true, message: "Sikeres hanggenerálás (TTS).", audioUrl: url, testPrompt, testTask: 'audio' };
                 } else {
                     const err = await res.json().catch(() => ({}));
                     const errMsg = err.error?.message || res.statusText;
@@ -2124,10 +2526,14 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                     if (res.status === 429) {
                         return { success: false, message: handleQuotaError(errMsg) };
                     }
-                    return { success: false, message: `TTS hiba (${res.status}): ${errMsg}` };
+                    // JAVÍTÁS (2026-11-02): NE fallback szöveges tesztre, hanem hiba!
+                    return { success: false, message: `TTS hiba (${res.status}) [${providerId}/${testModelId}]: ${errMsg}. A /audio/speech végpont nem támogatott ennél a szolgáltatónál, vagy a modell nem TTS modell.`, testPrompt, testTask: 'audio' };
                 }
             } catch (e: any) {
-                logger.warn(`TTS végpont hiba (${providerId}), fallback szöveges tesztre...`, "GlobalAI");
+                // JAVÍTÁS (2026-11-02): Ha a fetch maga hibázik (pl. végpont nem létezik),
+                // hibát adunk vissza, NEM fallback szöveges tesztre.
+                const errMsg = e?.message || String(e);
+                return { success: false, message: `TTS végpont hiba [${providerId}/${testModelId}]: ${errMsg}. A /audio/speech végpont nem érhető el ennél a szolgáltatónál.`, testPrompt, testTask: 'audio' };
             }
         }
 
@@ -2251,6 +2657,12 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                 return { success: false, message: `Vizuális teszt hiba: ${e}`, imageUrl: `data:image/png;base64,${TEST_IMAGE_B64}` };
             }
         }
+        // HIBA JAVÍTÁS (2026-11-01): A korábbi max_tokens: 200 TÚL ALACSONY volt
+        // a reasoning modelleknek (pl. nvidia/nemotron-3.5-*)! A reasoning modellek
+        // a gondolkodási tokeneket is a max_tokens keretből fogyasztják — 200 token
+        // alatt a modell minden tokenjét a GONDOLKODÁSRA használja, és nem marad
+        // token a válaszra. Ezért jött a "Kapcsolat sikeres, de nem adott választ"
+        // hiba. Most 4000 token — elég a gondolkodáshoz ÉS a válaszhoz is.
         const res = await fetch(`${baseUrl}/chat/completions`, {
             method: "POST",
             headers,
@@ -2259,7 +2671,7 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                 messages: [
                     { role: 'user', content: testPrompt }
                 ],
-                max_tokens: 200
+                max_tokens: 4000
             })
         });
 
@@ -2298,6 +2710,19 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                 text = String(textRaw ?? "");
             }
 
+            // HIBA JAVÍTÁS (2026-11-01): Reasoning modellek (pl. nvidia/nemotron-*)
+            // a `content` mezőt null-ra állíthatják, és a válasz a `reasoning`
+            // mezőben van. Ha a content üres, a reasoning mezőből is kinyerjük
+            // a választ. Ez javítja a "Kapcsolat sikeres, de nem adott választ"
+            // hibát, ami a reasoning modellek tesztelésekor jelentkezett.
+            const testChoice = data.choices?.[0];
+            const testFinishReason = testChoice?.finish_reason;
+            const testReasoningText = testChoice?.message?.reasoning || "";
+            if (!text && testReasoningText) {
+                logger.warn(`[Test] content üres, reasoning mezőből kinyerés (finish_reason: ${testFinishReason})`, "GlobalAI");
+                text = testReasoningText;
+            }
+
             // Megpróbáljuk megkeresni a modell barátságos nevét
             const modelRegistry = getAvailableModels();
             const modelInfo = modelRegistry.find(m => m.id === testModelId || m.id === modelId);
@@ -2308,12 +2733,29 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
             }
 
             logger.info(`TESZT VÁLASZ (${providerId.toUpperCase()}): ${text.substring(0, 100)}...`, "GlobalAI");
-            
+
+            // HIBA JAVÍTÁS (2026-11-01): Ha a szöveg a reasoning mezőből jött
+            // (gondolkodási szöveg), jelzzük a felhasználónak, hogy ez nem a
+            // végleges válasz, hanem a modell gondolkodási folyamata.
+            const isReasoningFallback = !testChoice?.message?.content && !!testReasoningText;
+
             return {
-                success: text.length > 0 || !!data.id,
-                message: text 
-                    ? `[${modelDisplayName}] Válasz: "${text.substring(0, 250)}"` 
-                    : `[${modelDisplayName}] Kapcsolat sikeres, de a modell nem küldött szöveges választ (Multimodális/Kép modell?).`
+                // HIBA JAVÍTÁS (2026-11-01, "SIKERES DE NINCS VÁLASZ"): Korábban
+                // `success: text.length > 0 || !!data.id` volt — vagyis ha az API
+                // visszaadott egy response ID-t (ami már akkor is történik, ha a
+                // HTTP hívás technikailag sikeres), a teszt SIKERES-nek jelzte a
+                // modellt még akkor is, ha egyetlen karakter válasz sem jött.
+                // A felhasználó így zöld "Sikeres" jelzést látott üres válasznál.
+                // MOST: csak akkor sikeres a SZÖVEGES teszt, ha ténylegesen van
+                // válaszszöveg. Az üres válasz világos magyarázattal sikertelen.
+                success: text.length > 0,
+                message: text
+                    ? (isReasoningFallback
+                        ? `[${modelDisplayName}] Válasz (reasoning/gondolkodási szövegből): "${text.substring(0, 250)}"`
+                        : `[${modelDisplayName}] Válasz: "${text.substring(0, 250)}"`)
+                    : `[${modelDisplayName}] ${testFinishReason === 'length'
+                        ? 'A modell kifogyott a tokenekből (finish_reason: length) — reasoning modell, amely a gondolkodásra használta az összes tokent. Próbáld újra, vagy válassz nem-reasoning modellt!'
+                        : 'Kapcsolat sikeres, de a modell nem küldött szöveges választ (Multimodális/Kép modell?).'}`
             };
         } else {
             const errData = await res.json().catch(() => ({}));
@@ -2326,13 +2768,19 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
             // HIBA #3 javítás: 402 (Payment Required) specifikus hibaüzenet.
             // Ez általában azt jelenti, hogy a fióknak nincs elég kreditje
             // (OpenRouter, DeepSeek, stb.) vagy a modell fizetős.
+            // HIBA JAVÍTÁS (2026-11-01): Pontosított üzenet — a felhasználónak
+            // LEHET kredite, csak ez a konkrét modell drágább, mint amennyi
+            // rendelkezésre áll. Nem minden modell ingyenes ('.free' szuffixum)!
             if (res.status === 402) {
+                const isFreeModel = testModelId.includes(':free') || testModelId.endsWith('free');
                 if (providerId === 'openrouter') {
-                    errMsg = `OpenRouter: nincs elég kredit (402). Adj hozzá kreditet a https://openrouter.ai/credits oldalon, vagy válassz egy ':free' modellt!`;
+                    errMsg = isFreeModel
+                        ? `OpenRouter (402): Ez a 'free' modell átmenetileg nem elérhető (kvóta limitek). Próbáld később vagy másik ':free' modellel!`
+                        : `OpenRouter (402): Nincs elég kredit EZEN modellhez (fizetős modell!). Lehetőségek: (1) válassz ':free' modellt, (2) töltsd fel a kreditedet: https://openrouter.ai/credits — Ellenőrzött kredit: https://openrouter.ai/credits`;
                 } else if (providerId === 'huggingface') {
                     errMsg = `HuggingFace: nincs elég kredit / a modell fizetős (402). Ellenőrizd a https://huggingface.co/settings/billing oldalt!`;
                 } else {
-                    errMsg = `Fizetés szükséges (402): A fióknak nincs elég kreditje ehhez a modellhez, vagy a modell fizetős. (${errMsg})`;
+                    errMsg = `Fizetés szükséges (402): A fióknak nincs elég kreditje EHHEZ a modellhez, vagy a modell fizetős. (${errMsg})`;
                 }
             }
             // HIBA #3 javítás: 401/403 — auth probléma esetén egyértelmű üzenet.
@@ -2448,6 +2896,35 @@ export const compressImage = async (dataUrl: string, maxWidth: number = 640, qua
 };
 
 export const fetchProviderModels = async (providerId: string): Promise<ModelCapability[]> => {
+    // TASK-5: Egyéni szolgáltatók (custom-<id>) modell listája.
+    // A custom provider-eknél nem küldünk GET /models kérést a szervernek —
+    // a felhasználó maga adta meg a modell ID-kat a hozzáadás modalban.
+    // Ezeket a localStorage.custom_providers tömbből olvassuk ki, és
+    // visszaadjuk ModelCapability[] formában, hogy a ModelManager
+    // képes legyen megjeleníteni őket.
+    if (providerId.startsWith('custom-')) {
+        const customProvider = getCustomProviderById(providerId);
+        if (!customProvider) return [];
+        return customProvider.models.map(modelId => ({
+            id: modelId,
+            displayName: modelId,
+            description: `${customProvider.name} egyéni modell`,
+            providerId: providerId,
+            isPro: false,
+            isThinking: false,
+            isFast: true,
+            isImagen: false,
+            isVeo: false,
+            isTTS: false,
+            type: '📝',
+            cost: '🔑',
+            testTask: 'text' as const,
+            contextWindow: 0,
+            usageSnippet: '',
+            bestFor: 'Egyéni'
+        }));
+    }
+
     if (providerId === 'google') {
         await refreshAvailableModels();
         return dynamicModels;
@@ -2455,17 +2932,23 @@ export const fetchProviderModels = async (providerId: string): Promise<ModelCapa
     
     if (providerId === 'pollinations') {
         try {
-            const res = await fetch('https://gen.pollinations.ai/v1/models');
-            if (res.ok) {
-                const data = await res.json();
-                const modelList = Array.isArray(data) ? data : (data.data || []);
-                const polliModels = modelList.map((m: any) => ({
-                    id: m.id,
-                    displayName: `${m.id} (Pollinations)`,
+            // JAVÍTÁS (2026-11-01): A gen.pollinations.ai/v1/models végpont helyett
+            // a Gemini specifikáció szerinti text.pollinations.ai/models végpontot
+            // használjuk az új fetchPollinationsModels helper-rel.
+            // JAVÍTÁS (2026-11-01, Pollinations modell nem marad meg): A text.pollinations.ai/models
+            // API 'name' mezőt ad vissza, nem 'id'-t. m.id || m.name használat, konzisztensen
+            // a refreshAvailableModels ággal.
+            const polliKey = getRawApiKey('pollinations');
+            const modelList = await fetchPollinationsModels(polliKey);
+            const polliModels = modelList.map((m: any) => {
+                const rawId = (m.id || m.name || '').toString();
+                return {
+                    id: rawId,
+                    displayName: `${rawId} (Pollinations)`,
                     description: m.description || 'Pollinations AI modell',
                     providerId: 'pollinations',
                     isPro: false,
-                    isThinking: false,
+                    isThinking: !!m.reasoning,
                     isFast: !m.reasoning,
                     isImagen: false,
                     isVeo: false,
@@ -2480,11 +2963,11 @@ export const fetchProviderModels = async (providerId: string): Promise<ModelCapa
                     contextWindow: 0,
                     usageSnippet: '',
                     bestFor: 'Ingyenes (Pollinations)'
-                }));
-                // Registration
-                polliModels.forEach((m: any) => registerModelProvider(m.id, 'pollinations'));
-                return polliModels;
-            }
+                };
+            }).filter((m: any) => m.id);
+            // Registration
+            polliModels.forEach((m: any) => registerModelProvider(m.id, 'pollinations'));
+            return polliModels;
         } catch (e) {
             logger.error("Hiba a Pollinations modellek lekérésekor", "GeminiBase");
         }
@@ -3101,28 +3584,66 @@ export async function refreshLocalLLMModels(options?: {
         return [];
     }
 
+    // JAVÍTÁS (2026-11-05, helyi TTS modellek szűrése): A felhasználó panasza
+    // szerint a helyi TTS modellek (pl. vieneu-tts-v2) is megjelennek a szöveges
+    // feladatoknál, és ha választja őket, 400 Bad Request hibát kapnak — mert a
+    // TTS modellek nem tudnak szöveges választ adni a chat/completions végponton.
+    // MOST: a modell neve alapján felismerjük a TTS modelleket (tts, speech,
+    // voice, audio), és `isTTS: true`, `testTask: 'audio'` értékekkel
+    // regisztráljuk — így a szöveges feladatoknál (fix, expand, continue, format,
+    // proofread) nem jelennek meg, csak a hangoskönyv modulban.
+    const isTtsModel = (name: string): boolean => {
+        const n = (name || '').toLowerCase();
+        return n.includes('tts') ||
+               n.includes('speech') ||
+               n.includes('voice') ||
+               n.includes('audio') ||
+               n.includes('vieneu') ||
+               n.includes('bark') ||
+               n.includes('whisper');
+    };
+
+    // JAVÍTÁS (2026-11-05, embedding modellek szűrése): Az embedding modellek
+    // (pl. text-embedding-nomic-embed-text-v1.5) szövegvektorizáló modellek, nem
+    // csevegő modellek — nem tudnak chat választ adni. A modell neve alapján
+    // felismerjük (embedding, embed, nomic, vector), és kiszűrjük a szöveges
+    // feladatoknál (isTTS: true, hogy a runWithFallback is kihagyja).
+    const isEmbeddingModel = (name: string): boolean => {
+        const n = (name || '').toLowerCase();
+        return n.includes('embedding') ||
+               n.includes('embed-') ||
+               n.includes('nomic-embed') ||
+               n.includes('-embed-') ||
+               n.includes('vector');
+    };
+
     // Beregisztráljuk a dynamicModels listába — így a getAvailableModels()
     // is megtalálja őket, és a ModelManager-ben is megjelennek.
     const existingIds = new Set(dynamicModels.map(m => m.id));
     for (const model of models) {
+        const modelId = model.id || '';
+        const modelName = model.name || modelId.replace(/^local:/, '');
+        const isTTS = isTtsModel(modelId) || isTtsModel(modelName);
+        const isEmbedding = isEmbeddingModel(modelId) || isEmbeddingModel(modelName);
+        const isNonChat = isTTS || isEmbedding; // TTS és embedding modellek nem csevegők
         if (!existingIds.has(model.id)) {
             dynamicModels.push({
                 id: model.id,
-                displayName: model.name || model.id.replace(/^local:/, ''),
-                description: `Helyi modell (${type})`,
+                displayName: modelName,
+                description: `Helyi modell (${type})${isTTS ? ' — TTS/hang' : isEmbedding ? ' — embedding (nem csevegő)' : ''}`,
                 providerId: 'local',
-                isFast: true,
+                isFast: !isNonChat,
                 isPro: false,
                 isThinking: false,
                 isImagen: false,
                 isVeo: false,
-                isTTS: false,
+                isTTS: isNonChat, // TTS és embedding modellek is kiszűrve a runWithFallback-ból
                 contextWindow: 0,
                 usageSnippet: '',
-                bestFor: 'Helyi (offline) futtatás',
-                type: '💻',
+                bestFor: isTTS ? 'Hangoskönyv (TTS)' : isEmbedding ? 'Embedding (nem csevegő)' : 'Helyi (offline) futtatás',
+                type: isTTS ? '🔊' : isEmbedding ? '🔢' : '💻',
                 cost: '🆓',
-                testTask: 'text'
+                testTask: isTTS ? 'audio' : 'text'
             });
         }
         // Mentjük a localStorage-ba is, hogy az inferProviderFromModelId

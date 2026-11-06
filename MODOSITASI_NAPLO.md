@@ -1,0 +1,55 @@
+# MODOSÍTÁSI NAPLÓ (recovery dokumentum)
+
+Utolsó frissítés: 2026-11-06 — B2 BELÍV-JAVÍTÁS (mély: egyetlen kerekített rács) + L1 azonnali folytatás + C1 vázlat-kontextus (részletesen: worklog.md, Task B2/L1/C1)
+
+## Kiindulás
+- Alap: `STORY_ALIVE_TELJES_MENTES_2026-11-05.txt` (127 fájl) — teljes,
+  hibátlan kinyerés (SOROK-alapú módszer, lásd worklog R1v2).
+- FONTOS: a sandbox `/home/z/my-project` tartalma 2026-11-06 reggelén
+  TÖRLŐDÖTT. A korábbi (elveszett) módosítások: R1 újraépítés, R2 lokális
+  modell 1 órás timeout-Beállítások, B1 belív-javítás (ELSŐ verzió).
+  A B2 a B1-et VÁLTJA FEL — mélyebb, gyökeres javítással.
+
+## BELÍV-JAVÍTÁS (2026-11-06, Task B2) — „félbevágott betűk az alsó/felső margónál”
+
+**Hiba:** a belív (előnézet, fotó-mód, PDF) egyes oldalain — főleg a későbbi
+oldalakon — a margóvonal átvágta a sorokat, miközben a szerkesztőben a sorok
+teljesek voltak. A korábbi (elveszett B1) javítás után is fennállt.
+
+**Gyökérok (a B1 nem ezt találta):** a motor belül kerekít (794 px), de a
+dims-konstruktorok törtes értékeket adtak tovább (793.70 px), és a belív/PDF
+kivágási ablakai a TÖRTES ciklusmagassággal (873.70) tolták a flow-t →
+oldalanként ~0.3 px drift → a 10+. oldalon 3–7 px → félbevágott betűk.
+
+**Javítás — EGYETLEN KEREKÍTETT RÁCS:**
+| Fájl | Változás |
+|---|---|
+| `EditorLayoutEngine.ts` | ÚJ export: `roundLayoutDimensions()` (az egyetlen kerekítési pont); motor belső nyers értékek → kerekített lokálok |
+| `TextEditor.tsx` | dims → roundLayoutDimensions (oldaldobozok = motor rácsa) |
+| `BookBinderPreview.tsx` | dims → roundLayoutDimensions; szélességek a kerekített értékekből |
+| `mediaExport.ts` | dims → roundLayoutDimensions; pwPx/phPx a dims-ből |
+| `captureService.ts` | AI-utasítás SZÍNSZABÁLYOK törölve a capture CSS-ből (belívben/PDF-ben tilos a szín) |
+
+**Ellenőrzés (valódi böngésző, 44 oldalas teszttartalom):**
+- geometria: 0 alsó/felső átfedés; fotó-mód pixel-szintű tintavizsgálat
+  (oldal 1,2,19,20,37,38,43,44): MINDENHOL 0 tintapixel az alsó margón;
+- AI-jelölés színezés: szerkesztőben 2 span látszik, belívben 0. ✅
+
+## L1 — Sikeres válasz utáni azonnali folytatás (2026-11-06)
+- `localLLMResponseTimeout` (30–3600 mp, max 1 óra) + `localLLMFastForward`
+  (sikeres válasz után nincs szünet; sikertelen után van).
+- aiText: batch-throttle fast-forward; aiBase: getAIResponse local timeout
+  (AbortSignal.any).
+- UI: Beállítások → Külső Eszközök → Helyi modellek (SettingsModule). ✅
+
+## C1 — Vázlat-kontextus nagy munkákhoz (2026-11-06)
+- Új: `services/ai/aiOutline.ts` (ensureStoryOutline + buildContextPreamble;
+  tartalom-hash gyorsítótár a `sa_story_outline_<kulcs>` kulcsban).
+- Integráció: getAIEditSuggestions (minden csomag elé vázlat + eddigi
+  eredmények kivonata), analyzeStoryForBible (cache-ből, hívás nélkül).
+- UI: Modell Menedzser → modell sor → „Vázlat-kontextus" kapcsoló
+  (`ModelConfig.contextOutline`). ✅
+
+## Szerver-megjegyzés (S1)
+- `server.ts`: dev mód CSAK `SA_DEV=1` esetén; alap = production dist/.
+  Indítás: `start-servers.py` (NODE_ENV=production PORT=3001 bun server.ts).

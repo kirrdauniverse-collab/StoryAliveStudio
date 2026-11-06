@@ -3,7 +3,7 @@ import { SAMPLE_RATE, stripHtml } from './geminiService';
 import { logger } from './loggerService';
 import { buildPageNode, captureNode } from './captureService';
 import { saveFile } from './fileService';
-import { executeLayout, LayoutDimensions } from '../components/editor/EditorLayoutEngine';
+import { executeLayout, roundLayoutDimensions, LayoutDimensions } from '../components/editor/EditorLayoutEngine';
 import { GAP_SIZE } from '../components/BookBinderConstants';
 import { cleanContentForExport } from '../components/editor/ContentSanitizer';
 import { generatePrintCoverBMP, generateCoverExport, encodeCanvasToBmp } from './coverExport';
@@ -146,8 +146,6 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
     // Renderelési felbontás a DPI opció alapján (egyszerű PDF = kisebb, nyomdai = nagyobb)
     const pdfScale = opts.dpi >= 600 ? 3 : opts.dpi >= 300 ? 2 : 1.5;
     const mmToPx = 3.7795275591;
-    const pwPx = Math.round(sizeDef.w * mmToPx); 
-    const phPx = Math.round(sizeDef.h * mmToPx);
     
     const gutter = opts.exportType === 'print' ? (config.gutterMm ?? 0) : 0;
 
@@ -161,9 +159,11 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
     // (false), mert az e-könyv olvasók maguk kezelik a szóelválasztást.
     const useHyphenation = opts.exportType === 'print' ? (config.hyphenation || false) : (opts.hyphenation || false);
 
-    // PONTOSAN a TextEditor.tsx dims useMemo képlete (kerekítés nélkül, ?? 20 fallback)
-    // — ez biztosítja, hogy a PDF ugyanazokra a sorokra törjön, mint a szerkesztő/belív.
-    const dims: LayoutDimensions = {
+    // PONTOSAN a TextEditor.tsx dims useMemo képlete — a roundLayoutDimensions
+    // KÖZÖS kerekítőn keresztül (Task B2). KORÁBBAN törtes értékek mentek át,
+    // amivel a PDF kivágási ablakai törtes rácsra ültek a motor 874-es
+    // egész-rácsa helyett → oldalankénti drift, félbevágott betűk.
+    const dims: LayoutDimensions = roundLayoutDimensions({
         pageWidthPx: sizeDef.w * mmToPx,
         pageHeightPx: sizeDef.h * mmToPx,
         mTop: ((config.marginTopMm ?? 20) + (config.bleedMm || 0)) * mmToPx,
@@ -180,7 +180,12 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
         indentFirstLine: config.indentFirstLine,
         pageBreakStrictness: config.pageBreakStrictness,
         lineBreakStrictness: config.lineBreakStrictness
-    };
+    });
+
+    // A mm-alapú jsPDF oldalméret a PAPÍR mm-mérete marad (nyomdai igény),
+    // de a belső px-rács a kerekített dims-é — így a vágás pontosan illeszkedik.
+    const pwPx = dims.pageWidthPx;
+    const phPx = dims.pageHeightPx;
 
     const commonFontFamily = config.fontFamily || 'Times New Roman';
     const commonFontSize = config.fontSize || 12;
