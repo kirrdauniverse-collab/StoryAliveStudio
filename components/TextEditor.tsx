@@ -25,7 +25,7 @@ import { SmartInfo } from './SmartInfo.tsx';
 import { PROJECT_TEMPLATES, getTemplateById } from './ProjectTemplates.ts';
 import { EditorRuler } from './EditorRuler.tsx';
 import { TextEditorSidebar } from './TextEditorSidebar.tsx';
-import { executeLayout, applyBlockMirrorMargin, roundLayoutDimensions, LayoutDimensions } from './editor/EditorLayoutEngine.ts';
+import { executeLayout, applyBlockMirrorMargin, roundLayoutDimensions, emergencyAlignToGrid, LayoutDimensions } from './editor/EditorLayoutEngine.ts';
 import { sanitizeContent, cleanPasteHtml, wrapRangeWithInstruction } from './editor/ContentSanitizer.ts';
 import { executeSearch, executeReplace, clearSearchHighlights, persistSearchHighlightStyles, getSearchMatches, scrollToMatch, smartReplace, markSuggestionsInDom, replaceByMarker, SearchMatchInfo } from './editor/SearchManager.ts';
 import { ProviderSettings, BookConfiguration, Project, AIFixSuggestion } from '../types.ts';
@@ -81,6 +81,10 @@ const TextEditor: React.FC<TextEditorProps> = ({
     const lastProjectId = useRef(project.id);
     const resizeObserver = useRef<ResizeObserver | null>(null);
     const mutationObserver = useRef<MutationObserver | null>(null);
+    // M3: teljes tartalomcsere után a flow elrejtése a tördelésig — a böngésző
+    // így sosem rajzolja ki a tördelés NÉLKÜLI állapotot (lassú gépen ez
+    // másodpercekig látszott volna: "a szöveg átlépi a margót a szerkesztőben").
+    const pendingLayoutClamp = useRef(false);
     const savedRange = useRef<Range | null>(null);
     // JAVÍTÁS: Külön ref az instruction modal kijelölésének mentésére.
     // Amikor a felhasználó megnyitja az instruction modal-t, a kijelölést
@@ -129,6 +133,42 @@ const TextEditor: React.FC<TextEditorProps> = ({
         lineBreakStrictness: config.lineBreakStrictness
     }), [sizeDef, config]);
 
+    // M3 (margó-garancia + villanásmentes tördelés): minden executeLayout
+    // hívás EBBEN a burkolóban fut. Ha teljes tartalomcsere történt
+    // (pendingLayoutClamp), a flow a tördelés alatt rejtve marad — a
+    // elrejtés → tördelés → visszaállítás Egy szinkron JS blokkban történik,
+    // így a böngésző CSAK a kész, tördelt állapotot rajzolja ki (köztes,
+    // margóba lógó állapot sosem látszik). Kivétel esetén vész-igazítás
+    // (emergencyAlignToGrid) fut, hogy a szöveg akkor is a margók közé kerüljön.
+    const executeLayoutClamped = useCallback((el: HTMLDivElement, onCount?: (count: number) => void) => {
+        const hide = pendingLayoutClamp.current;
+        if (hide && el.style.visibility !== 'hidden') el.style.visibility = 'hidden';
+        try {
+            executeLayout(el, dims, onCount);
+        } catch (e) {
+            try { emergencyAlignToGrid(el, dims); } catch { /* best effort */ }
+            throw e;
+        } finally {
+            pendingLayoutClamp.current = false;
+            if (hide) el.style.visibility = '';
+        }
+    }, [dims]);
+
+    // M3: teljes tartalomcsere kezdete — AZONNAL elrejtjük a flow-t (még a
+    // debounce-olt tördelés ELŐTT), így a böngésző a tördelés nélküli,
+    // margóba lógó szöveget sosem rajzolja ki. A executeLayoutClamped
+    // visszaállítja. Biztonsági időzítő: ha a tördelés 8 mp-en belül
+    // valamiért nem futna le (pl. guard kihagyta), akkor is tárjuk fel.
+    const beginContentSwap = useCallback(() => {
+        const el = contentRef.current;
+        if (!el) return;
+        el.style.visibility = 'hidden';
+        pendingLayoutClamp.current = true;
+        window.setTimeout(() => {
+            if (el.isConnected && el.style.visibility === 'hidden') el.style.visibility = '';
+        }, 8000);
+    }, []);
+
     // 3. Callbacks that don't depend on AI hook yet
     const triggerLayout = useCallback((force: boolean = false) => {
         if (!isVisible && !force) return;
@@ -149,7 +189,7 @@ const TextEditor: React.FC<TextEditorProps> = ({
                     isProgrammaticUpdate.current = true;
                     saveSelection();
                     try {
-                        executeLayout(contentRef.current, dims, (count) => {
+                        executeLayoutClamped(contentRef.current, (count) => {
                             if (pageCountRef.current !== count) {
                                 logger.debug(`Oldalszám változás: ${pageCountRef.current} -> ${count}`, "TextEditor");
                                 pageCountRef.current = count;
@@ -373,6 +413,7 @@ const TextEditor: React.FC<TextEditorProps> = ({
             isHistoryChange.current = true;
             if (contentRef.current) {
                 contentRef.current.innerHTML = prev.content;
+                beginContentSwap();
                 const newProject = { ...project, content: prev.content };
                 if (prev.bookSettings) newProject.bookSettings = prev.bookSettings;
                 updateProject(newProject);
@@ -389,6 +430,7 @@ const TextEditor: React.FC<TextEditorProps> = ({
             isHistoryChange.current = true;
             if (contentRef.current) {
                 contentRef.current.innerHTML = next.content;
+                beginContentSwap();
                 const newProject = { ...project, content: next.content };
                 if (next.bookSettings) newProject.bookSettings = next.bookSettings;
                 updateProject(newProject);
@@ -697,8 +739,9 @@ const TextEditor: React.FC<TextEditorProps> = ({
         if (!contentRef.current) return;
         contentRef.current.innerHTML = html || '<p><br></p>';
         contentRef.current.innerHTML = sanitizeContent(contentRef.current.innerHTML);
+        beginContentSwap();
         triggerLayout(true);
-    }, [triggerLayout]);
+    }, [triggerLayout, beginContentSwap]);
 
     // 7. Effects
     // HIBA JAVÍTÁS: promptModelId és imageModelId szinkronizálása a
@@ -741,6 +784,7 @@ const TextEditor: React.FC<TextEditorProps> = ({
             contentRef.current.innerHTML = project.content || '<p><br></p>';
             contentRef.current.innerHTML = sanitizeContent(contentRef.current.innerHTML);
             initialContentSet.current = true;
+            beginContentSwap();
             triggerLayout();
             // Frissítsük a statisztikákat a betöltött tartalom alapján
             const txt = contentRef.current.innerText || "";
@@ -768,6 +812,7 @@ const TextEditor: React.FC<TextEditorProps> = ({
             isProgrammaticUpdate.current = true;
             contentRef.current.innerHTML = project.content;
             contentRef.current.innerHTML = sanitizeContent(contentRef.current.innerHTML);
+            beginContentSwap();
             isProgrammaticUpdate.current = false;
             triggerLayout(true);
         }
@@ -1008,7 +1053,7 @@ const TextEditor: React.FC<TextEditorProps> = ({
                         // timeout végén false-ra állítaná a flag-et, és a korábbi
                         // `isTrulyEmpty` is eltávolíthatta volna a képet (HIBA #3).
                         try {
-                            executeLayout(contentRef.current, dims, (count) => {
+                            executeLayoutClamped(contentRef.current, (count) => {
                                 if (pageCountRef.current !== count) {
                                     logger.debug(`Oldalszám változás (kép beillesztés): ${pageCountRef.current} -> ${count}`, "TextEditor");
                                     pageCountRef.current = count;
@@ -1412,7 +1457,7 @@ const TextEditor: React.FC<TextEditorProps> = ({
                 const idx = remaining.findIndex(x => x.id === s.id);
                 if (idx !== -1) remaining.splice(idx, 1);
                 handleInput();
-                executeLayout(contentRef.current!, dims, () => {});
+                executeLayoutClamped(contentRef.current!);
                 if (remaining.length > 0) markSuggestionsInDom(contentRef.current!, remaining);
                 await new Promise(r => setTimeout(r, 50));
             }

@@ -153,3 +153,35 @@ Füstteszt: env nélkül → dist index.html md5 egyezik; SA_DEV=1 →
 
 **Tanulság:** javítást mindig a FÁJLBA kell írni, nem csak a futó folyamat
 környezetébe — a sandbox törlése egyébként végleg elvitte volna.
+
+## Task ID: M3 — SZERKESZTŐI MARGÓ-ÁTLÉPÉS KIZÁRÁSA + VILLANÁSMENTES TÖRDELÉS (2026-11-06)
+
+**Felhasználói jelzés:** „Már a szerkesztőben is átlépi a szöveg a
+margót!!!!" — a GitHubról futtatott verzióban a szerkesztőben is margóra
+lépett a szöveg. Követelmény: belív = szerkesztő WYSIWYG (kivétel: vágó-
+/margóvonalak; AI-utasítás színezés CSAK szerkesztőben).
+
+**Gyökérok (reprodukcióval igazolva):** a projekt betöltésekor a nyers,
+tördelés NÉLKÜLI HTML megy a DOM-ba (TextEditor.tsx L784), és csak egy
+debounce-olt timer (setTimeout + rAF) után fut le az executeLayout. A két
+pont között a böngésző KIRAJZOLJA a tördeletlen szöveget — az folyamatosan
+átfolyik az oldalak közti réseken és a margókon. Gyors gépen ez egy
+villanás, a felhasználó LASSÚ gépén másodpercekig látható.
+
+**Javítás (3 réteg):**
+| Réteg | Fájl | Változás |
+|---|---|---|
+| Villanás-clamp | TextEditor.tsx | `beginContentSwap()` (AZONNALI visibility:hidden + 8mp biztonsági időzítő) minden teljes tartalomcsere után (betöltés, külső szinkron, undo/redo, fullContentReset); `executeLayoutClamped()` — elrejt → tördel → visszaállít EGY szinkron JS blokkban, így a böngésző CSAK a kész, tördelt állapotot rajzolja ki. Kivételkor emergencyAlignToGrid fut. |
+| "fits" szigorítás | EditorLayoutEngine.ts | a `data-layout-fits` jelölést CSAK akkor fogadjuk el, ha a tényleges elem-alja is a tartalomterületen belül van (a range-mérés és a valódi elem-magasság eltérhet — a belív/PDF kivágása a margónál vág) |
+| Végső margó-garancia | EditorLayoutEngine.ts | ÚJ passz a tipográfia UTÁN: bármely elem, ami >TOL-lal lóg az alsó/felső margóba, a következő oldal tartalomtetejére tolódik (max 6 iteráció, oldal-tetején álló oszthatatlan elemet kivéve — azt a kép-magasságplafon védeti). ÚJ export: `emergencyAlignToGrid()` — ha kivétel szakítja meg a tördelést, minimális igazítás akkor is fut. |
+
+**Verifikáció (valódi böngésző, a felhasználó projektjével — A5, 23mm
+margó 3mm kifutóval, tükörmargó 8mm, 1.15 sorköz, 259 blokk, 41 oldal):**
+- SZERKESZTŐ blokk-szint: 0 alsó / 0 felső margó-átlépés (max eltérés 0 px).
+- SZERKESZTŐ sáv-szint (Range-rectek): 0 átlépés mind a 4 oldalon (max
+  felső +0.31 px szubpixel).
+- BELÍV fotó mód (a felhasználó beállítása): oldalak 1, 2, 35, 36, 41
+  pixelpontos tintavizsgálata a margóvonal alatti/feletti sávokban:
+  MINDENHOL 0 tintapixel (a fejléc/lábjegyzés a margó közepén, ahol
+  tervezetten van).
+- Gépelés + undo (both beginContentSwap útvonalak): működik, 0 konzolhiba.

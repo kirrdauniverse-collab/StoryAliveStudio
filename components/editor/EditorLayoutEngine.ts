@@ -553,10 +553,18 @@ export const executeLayout = (
                 }
 
                 if (best === text.length) {
-                    // All text fits perfectly. The overflow is just subpixel/line-height/padding.
-                    // We can safely ignore this overflow.
-                    child.setAttribute('data-layout-fits', 'true');
-                    splitSuccessful = true;
+                    // M3 (margó-garancia): a "fits" jelölést CSAK akkor fogadjuk el,
+                    // ha a tényleges elem-alja (offsetTop+offsetHeight) is a
+                    // tartalomterületen belül marad. A range-mérés és az elem
+                    // valódi magassága között eltérés lehet (line-box kerekítés,
+                    // padding) — a belív/PDF kivágása PONTOSAN a margónál vág
+                    // (buildPageNode clip), ezért igazolatlan "fits" esetén a
+                    // sor betűi levágódnának. Ha nem fér, splitSuccessful
+                    // false marad → a normál push-ág a következő oldalra tolja.
+                    if (child.offsetTop + child.offsetHeight <= pageContentEnd + TOL) {
+                        child.setAttribute('data-layout-fits', 'true');
+                        splitSuccessful = true;
+                    }
                 } else if (best > 0) {
                     let splitPoint = findWordBoundary(text, best);
                     
@@ -564,7 +572,7 @@ export const executeLayout = (
                     // while avoiding Hungarian digraphs. If we're at the page top and the word
                     // still overflows, an arbitrary cut is unavoidable.
                     if (splitPoint === 0) {
-                        const isAtPageTop = Math.abs(rectTop - (pageIndex * cycleHeight + mTop)) <= TOL;
+                        const isAtPageTop = Math.abs(rectTop - (pageIndex * cycleHeight + mTopR)) <= TOL;
                         if (isAtPageTop && best > 1) {
                             // Adjust best position to avoid splitting inside a digraph
                             splitPoint = best;
@@ -596,7 +604,7 @@ export const executeLayout = (
 
             if (!splitSuccessful) {
                 // Cannot split. Push whole element to next page
-                const isAtPageTop = Math.abs(rectTop - (pageIndex * cycleHeight + mTop)) <= TOL;
+                const isAtPageTop = Math.abs(rectTop - (pageIndex * cycleHeight + mTopR)) <= TOL;
                 if (isAtPageTop) {
                     // Already at the top, too big to fit, and cannot be split.
                     overflowPushed = true;
@@ -811,6 +819,53 @@ export const executeLayout = (
     // applyTypography changes textIndent; re-run correction after it to fix any shifts
     runPositionCorrection();
 
+    // ===== 7d/2. VÉGSŐ MARGÓ-GARANCIA (M3, 2026-11-06) =====
+    // A belív/PDF kivágási ablaka PONTOSAAN a margóvonalnál vág (buildPageNode
+    // clip: top:mTop, bottom:mBottom, overflow:hidden). Ezért a VÉGSŐ állapotban
+    // egyetlen elem sem lóghat a tartalomterület alá/fölé érdemben. Ez a passz
+    // MINDEN korábbi művelet (biztonsági újraellenőrzés, tükörmargó, tipográfia,
+    // pozíció-korrekció) UTÁN fut, és a 'data-layout-fits' jelölést is figyelmen
+    // kívül hagyja — a TOL (2px) tűrés a sorköz alsó üres sávjában van, a
+    // betűtintet sosem éri el, így a belívben sem vág betűt.
+    for (let clampIter = 0; clampIter < 6; clampIter++) {
+        let clamped = false;
+        const clampChildren = Array.from(contentEl.children) as HTMLElement[];
+        for (let ci = 0; ci < clampChildren.length; ci++) {
+            const child = clampChildren[ci];
+            if (child.offsetHeight === 0) continue;
+            const rTop = child.offsetTop;
+            const rBot = rTop + child.offsetHeight;
+            const pIdx = Math.floor(rTop / cycleHeight);
+            const pEnd = pIdx * cycleHeight + pageH - mBottom;
+            const pTop = pIdx * cycleHeight + mTopR;
+            const relTop = rTop % cycleHeight;
+
+            let desired = -1;
+            if (relTop < mTopR - TOL) {
+                // felső margóba lóg → le a tartalom tetejére
+                desired = pTop;
+            } else if (rBot > pEnd + TOL) {
+                const isAtPageTop = Math.abs(rTop - pTop) <= TOL;
+                // alsó margóba lóg → következő oldal tartalomtetejére.
+                // Oldal tetején álló, szét nem bontható (túl nagy) elemet
+                // nem tudunk megjavítani — azt hagyjuk (kép-plafon véd).
+                if (!isAtPageTop) desired = (pIdx + 1) * cycleHeight + mTopR;
+            }
+
+            if (desired !== -1) {
+                const newMT = computeRequiredMarginTop(child, desired);
+                const curMT = parseFloat(child.style.marginTop) || 0;
+                if (newMT > curMT + 1) {
+                    child.style.marginTop = `${newMT}px`;
+                    applyBlockMirrorMargin(child, dims, desired);
+                    void child.offsetHeight;
+                    clamped = true;
+                }
+            }
+        }
+        if (!clamped) break;
+    }
+
     // ===== 7e. FINAL HYPHENATION ARTIFACT CLEANUP =====
     resetHyphenationArtifacts(contentEl);
 
@@ -834,4 +889,50 @@ export const executeLayout = (
     contentEl.style.minHeight = `${finalCount * cycleHeight}px`;
 
     if (onPageCountChange) onPageCountChange(finalCount);
+};
+
+// ═══════════════════════════════════════════════════════════════════
+// M3 (2026-11-06): VÉSZ-IGAZÍTÁS — ha a executeLayout kivétellel szakad
+// meg, a DOM félig tördelt állapotban marad, és a szöveg átlóg a margókon.
+// Ez a minimális, robusztus passz minden elemet a saját oldalának
+// tartalomtetejére / következő oldalra tol. A TextEditor a catch-ágban
+// hívja, közvetlenül a hiba naplózása előtt.
+// ═══════════════════════════════════════════════════════════════════
+export const emergencyAlignToGrid = (contentEl: HTMLDivElement, dims: LayoutDimensions) => {
+    try {
+        const roundPx = (v: number) => Math.round(v);
+        const pageH = roundPx(dims.pageHeightPx);
+        const mTopR = roundPx(dims.mTop);
+        const mBottom = roundPx(dims.mBottom);
+        const cycleHeight = pageH + GAP_SIZE;
+
+        for (let iter = 0; iter < 4; iter++) {
+            let moved = false;
+            const kids = Array.from(contentEl.children) as HTMLElement[];
+            for (const child of kids) {
+                if (child.offsetHeight === 0) continue;
+                const rTop = child.offsetTop;
+                const rBot = rTop + child.offsetHeight;
+                const pIdx = Math.floor(rTop / cycleHeight);
+                const pEnd = pIdx * cycleHeight + pageH - mBottom;
+                const pTop = pIdx * cycleHeight + mTopR;
+                const relTop = rTop % cycleHeight;
+
+                let desired = -1;
+                if (relTop < mTopR - 2) desired = pTop;
+                else if (rBot > pEnd + 2 && Math.abs(rTop - pTop) > 2) desired = (pIdx + 1) * cycleHeight + mTopR;
+
+                if (desired !== -1) {
+                    const newMT = computeRequiredMarginTop(child, desired);
+                    if (newMT > (parseFloat(child.style.marginTop) || 0) + 1) {
+                        child.style.marginTop = `${newMT}px`;
+                        applyBlockMirrorMargin(child, dims, desired);
+                        void child.offsetHeight;
+                        moved = true;
+                    }
+                }
+            }
+            if (!moved) break;
+        }
+    } catch { /* best effort — soha nem dobhat */ }
 };

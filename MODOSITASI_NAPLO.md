@@ -1,6 +1,6 @@
 # MODOSÍTÁSI NAPLÓ (recovery dokumentum)
 
-Utolsó frissítés: 2026-11-06 — B2 BELÍV-JAVÍTÁS (mély: egyetlen kerekített rács) + L1 azonnali folytatás + C1 vázlat-kontextus (részletesen: worklog.md, Task B2/L1/C1)
+Utolsó frissítés: 2026-11-06 — M3 SZERKESZTŐI MARGÓ-GARANCIA (villanásmentes tördelés + végső margó-clamp) + korábban ma: B2 belív-rács, L1 azonnali folytatás, C1 vázlat-kontextus (részletesen: worklog.md, Task M3/B2/L1/C1)
 
 ## Kiindulás
 - Alap: `STORY_ALIVE_TELJES_MENTES_2026-11-05.txt` (127 fájl) — teljes,
@@ -9,6 +9,21 @@ Utolsó frissítés: 2026-11-06 — B2 BELÍV-JAVÍTÁS (mély: egyetlen kerekí
   TÖRLŐDÖTT. A korábbi (elveszett) módosítások: R1 újraépítés, R2 lokális
   modell 1 órás timeout-Beállítások, B1 belív-javítás (ELSŐ verzió).
   A B2 a B1-et VÁLTJA FEL — mélyebb, gyökeres javítással.
+
+## SZERKESZTŐI MARGÓ-GARANCIA (2026-11-06, Task M3) — „a szöveg átlépi a margót a szerkesztőben"
+
+**Hiba:** a GitHubról futtatott verzióban a szerkesztőben is margóra lépett a
+szöveg (nem csak a belívben). **Gyökérok:** a betöltéskor a tördeletlen HTML
+a DOM-ba kerül, és a debounce-olt tördelés ELŐTT a böngésző kirajzolja —
+lassú gépen másodpercekig látszik, ahogy a szöveg átfolyik a margókon.
+
+**Javítás:** (1) teljes tartalomcsere után a flow azonnal rejtve marad, és a
+tördelés Egy szinkron blokkban fut (elrejt → tördel → megjelenít) — a böngésző
+csak a kész, tördelt állapotot látja; (2) a „fits" jelölés csak igazolt
+elem-magassággal fogadható el; (3) ÚJ végső margó-garancia passz a motorban +
+vészigazítás kivétel esetén. **Verifikáció:** szerkesztő 0 átlépés (blokk- és
+sáv-szinten), belív fotó mód 1/2/35/36/41. oldalakon 0 vágott-tinta-pixel,
+gépelés/undo hibátlan. Részletek: worklog.md, Task M3.
 
 ## BELÍV-JAVÍTÁS (2026-11-06, Task B2) — „félbevágott betűk az alsó/felső margónál”
 
