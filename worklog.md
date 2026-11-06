@@ -135,3 +135,21 @@ a kapcsoló látszik, a beállítás a `ai_model_settings`-be mentődik
 
 **Build/telepítés:** vite build OK (3× patch_assets), szerver újraindítva,
 `:3001/` == dist checksum, gateway-lánc OK.
+
+## GitHub szinkron + SA_DEV fájl-szintű keményítés (2026-11-06, Task G1)
+
+**GitHub:** a teljes, aktuális állapot feltöltve a
+`kirrdauniverse-collab/StoryAliveStudio` repó `main` branchére
+(16cd35f + követő commit): forrás + dist/ + nextjs-wrapper/ + config/
+(ai_config + projektek) + worklog/napló + .gitignore (node_modules,
+logok kizárva). 0 fájl törlődött a repóból (a helyi állapot szupershalmaz).
+
+**SA_DEV keményítés (S1 lezárása):** a server.ts-ben a dev-gate még a régi
+`NODE_ENV !== "production"` feltétel volt (a reggeli újjáépítéskor a javítás
+fájlba nem íródott bele — csak a futtatókörnyezet restart vitte). Most fájlba
+írva: dev mód CSAK `SA_DEV=1` esetén, alapértelmezés a production dist/.
+Füstteszt: env nélkül → dist index.html md5 egyezik; SA_DEV=1 →
+„[server] DEV mód” log + @vite/client a HTML-ben. ✅
+
+**Tanulság:** javítást mindig a FÁJLBA kell írni, nem csak a futó folyamat
+környezetébe — a sandbox törlése egyébként végleg elvitte volna.

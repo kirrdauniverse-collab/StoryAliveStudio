@@ -752,9 +752,16 @@ async function startServer() {
   });
 
   // ─── Vite middleware for development ──────────────────────────────────
-  // A HMR LE VAN VAJON KIKAPCSOLVA a vite.config.ts-ben (hmr: false).
-  // Itt is megerősítjük — a middlewareMode nem igényel HMR-t.
-  if (process.env.NODE_ENV !== "production") {
+  // HIBA JAVÍTÁS (2026-11-06, "nem indul, csak a kényszerített betöltésig", Task S1):
+  // Korábban a dev mód akkor is bekapcsolt, ha NODE_ENV nem volt production
+  // (pl. sima `bun server.ts`) — ilyenkor a Vite dev modulokat szolgálta ki,
+  // amelyek query paraméterek nélkül a gateway-en át 404-et kaptak, a React
+  // sosem töltött be, és csak a watchdog overlay maradt élő.
+  // EZÉRT: a dev mód mostantól CSAK explicit SA_DEV=1 esetén kapcsol be;
+  // alapértelmezés (minden env nélkül is) a production dist/ kiszolgálás.
+  // A tests/beliv/*.html fej nélküli tesztekhez: SA_DEV=1 bun server.ts
+  if (process.env.SA_DEV === "1") {
+    console.log("[server] DEV mód (SA_DEV=1): Vite middleware — CSAK lokális teszthez!");
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
