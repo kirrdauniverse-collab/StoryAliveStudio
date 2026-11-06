@@ -104,8 +104,10 @@ export const inferProviderFromModelId = (modelId: string): string => {
     if (modelId.toLowerCase().includes('flux') || modelId.toLowerCase().includes('turbo') || 
         modelId === 'unity' || modelId === 'midjourney') return 'pollinations';
 
-    // 16. Mistral-specifikus minták
-    if (modelId.startsWith('mistral') || modelId.startsWith('pixtral')) return 'mistral';
+    // TAKARÍTÁS (2026-11-07, kódelemzés): a korábbi "16. Mistral-specifikus
+    // minták" ág (mistral/pixtral prefix) HALOTT kód volt — az 5. ág (fentebb,
+    // a teljes mistral-család) minden esetben korábban illeszkedik rá. Törölve,
+    // hogy ne vigyen félre új provider hozzáadásakor.
 
     // HIBA JAVÍTÁS (2026-10-28): A modell ID lehet "provider:model" formátumú
     // (pl. "openrouter:openrouter/free", "openrouter:poolside/laguna-s-2.1:free").
@@ -2803,8 +2805,10 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                     errMsg = `A modell nem található vagy nem támogatja a képgenerálást (404). Ez valószínűleg egy szöveges modell, nem image modell. Próbáld text teszttel! (Modell: "${testModelId}")`;
                 } else if (effectiveTestTask === 'video') {
                     errMsg = `A modell nem található vagy nem támogatja a videogenerálást (404). Ez valószínűleg egy szöveges modell, nem video modell. Próbáld text teszttel! (Modell: "${testModelId}")`;
-                } else if (effectiveTestTask === 'audio') {
-                    errMsg = `A modell nem található vagy nem támogatja a hanggenerálást (404). Ez valószínűleg egy szöveges modell, nem TTS modell. Próbáld text teszttel! (Modell: "${testModelId}")`;
+                // TAKARÍTÁS (2026-11-07, tsc): a korábbi 'audio' ág itt elérhetetlen
+                // volt — a hangteszteket a fenti dedikált audio blokkok (Google TTS
+                // speechConfig / OpenAI audio/speech) teljesen lekezelik és return/
+                // throw időben, ezért a 404-kezelő ide már nem kaphat 'audio' értéket.
                 } else if (effectiveTestTask === 'code') {
                     errMsg = `A modell nem található vagy nem támogatja a kódgenerálást (404). Próbáld text teszttel! (Modell: "${testModelId}")`;
                 } else if (effectiveTestTask === 'vision' || effectiveTestTask === 'ocr') {

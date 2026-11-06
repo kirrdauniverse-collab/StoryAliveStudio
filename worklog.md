@@ -283,3 +283,65 @@ projektje, A5, 20mm margó + 3mm kifutó, tükörmargó 8mm gutter, 1.15 sorköz
 **Megjegyzés (teljesítmény):** a html2canvas oldalanként ~1,5-2 mp — a fotó
 előnézet/PDF generálás a réginél lassabb, cserébe a tördelés GARANTÁLTAN az
 élő szerkesztőével azonos. A natív mód továbbra is azonnali.
+
+---
+
+## Task ID: K1 — KÓDELEMZÉS-JAVÍTÁSOK: külső AI-jelentés kritikai ellenőrzése (2026-11-07)
+
+**Esemény:** a felhasználó egy másik AI (Claude) kódelemzési jelentését hozta
+(TextEditor + AI szolgáltatások, 15 megállapítás + 10 javaslat A–J). MINDEN
+állítást ellenőriztünk a tényleges, GitHubról frissen klónozott kód ellenében
+— a jelentés egy korábbi kódverziót tükrözhet, több javaslata elavult vagy
+kifejezetten káros lett volna.
+
+**Igazolt és JAVÍTOTT állítások:**
+
+| # | Állítás | Javítás |
+|---|---|---|
+| 1.1 | `inferProviderFromModelId`: duplikált mistral/pixtral ág (halott kód) | `aiBase.ts`: a 16. ág törölve (az 5. ág mindig előbb illeszkedik) |
+| 1.2 | Kettős `onAiStatusChange` useEffect | `TextEditor.tsx`: összevont effekt `isWorkActive \|\| loading` — nemcsak redundancia: ha a loading lejárt de a munka élt, a szülő HAMIS státuszt kapott (valódi hiba) |
+| 1.4 | `@google/genai` import aktív | `aiText.ts` `Type` + `aiMedia.ts` `Modality` (ezt Claude nem találta!) — mindkettő halott import, törölve; a csomag a `package.json`-ból is kikerült |
+| 2.3 | `AbortSignal.any` fallback: előre-abortált signal esetén a Stop hatástalan | `aiText.ts createSignalWithTimeout`: `externalSignal.aborted` előreellenőrzés + egyszer-biztos abort |
+| 2.6 | Vázlat-kontextus hiba csendes | `aiText.ts`: a catch-ben a meglévő `onProgress` csatornán is figyelmeztetés megy („⚠️ Vázlat-kontextus generálása sikertelen…") |
+| 2.2/rész | `resolveModel`: két azonos if-ág | Összevonva, a SZÁNDÉKOS viselkedés (⭐ alapértelmezett modell elsőbbsége, 2026-11-01-i felhasználói kérés) dokumentálva |
+
+**ELUTASÍTOTT javaslatok (indoklással):**
+- **F (NightShift max=1 kényszer):** a `0 = végtelen` DOKUMENTÁLT, szándékos
+  alapértelmezés (Éjjeli műszak lényege), a UI-ban explicit figyelmeztetés
+  szerepel rá. Async backoff-ciklus, nem fagyás — a Stop gomb (signal) működik.
+- **D (auto mód `getBestModelForTask` előnyben):** visszahozna egy régi,
+  felhasználó által jelentett hibát (a ⭐ választás nem lépett életbe).
+- **3.4/I (TreeWatcher őrfeltétel):** ELAVULT — a `!range.collapsed` őrfeltétel
+  MÁR benne van a kódban (updateToolbarState).
+- **1.3 („ komment-törmelék"):** téves — a `// Ez a flag:)` szándékos,
+  dokumentáló komment (alatta 4 pontos felsorolás).
+- **3.1/J (undo bookSettings):** a `if (prev.bookSettings)` védő KORREKT —
+  régi/importált projekteknél a snapshotban nincs bookSettings, a „mindig
+  visszaáll" rontana. Működik tervezés szerint.
+- **3.2/H (execCommand → Range API):** elhalasztva (tech-adósság) — a
+  paste-útvonal érzékeny (AI-színezés, képek), az execCommand minden élő
+  böngészőben működik.
+- **2.5 (localStorage↔IndexedDB tranzakció):** ismert, kommentekben dokumentált
+  kockázat; strukturális átírás túl nagy kockázat most.
+
+**BÓNUSZ — a tsc-ellenőrzés során talált, Claude által nem észlelt ELŐ-EXISTING
+hibák (mind javítva):**
+1. `aiText.ts` continue-fallback ág: a `chunk` változó HATÓKÖRBEN SEM VOLT
+   (ReferenceError, ha az ág valaha futott) → `batchResults.forEach((chunkRes,
+   resIdx))` + `const chunk = batch[resIdx] || ''`.
+2. `applySafiRule(cleanedSuggested, imageMap)`: a függvény 1 paraméteres,
+   a felesleges 2. argumentum törölve.
+3. `modelConfig.providerId/contextOutline`: a getModelConfig visszatérési
+   típusa nem tükrözte a Modell Kezelő által mentett extra mezőket → típusbővítés.
+4. `SettingsModule` prop: a funkcionális setState-hez a típus szűk volt → bővítve.
+5. `aiBase.ts` 404-kezelő: elérhetetlen (holt) `audio` ág törölve — a
+   hangteszteket a dedikált audio-blokkok kezelik le korábban.
+
+**Verifikáció:**
+- `tsc --noEmit`: 16 → **0** alkalmazás-hiba (csak a sandbox-only
+  `nextjs-wrapper/` marad, ami nem része a buildnek).
+- `vite build` + `patch_assets.py`: rendben; bundle 2 012 942 → 2 012 772 bájt.
+- agent-browser (valódi Chromium, production dist @ :3001): alkalmazás betölt,
+  mind a 7 modul (Szerkesztő/AI Író/Könyvkötő/Képregény/Hangoskönyv/Filmes/
+  Játéksufni) elérhető; szerkesztőbe 146 karakteres tesztszöveg beírva; AI Író
+  panel (8 sablon) és Beállítások renderel; **0 konzolhiba, 0 page error**.

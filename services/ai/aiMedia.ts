@@ -1,4 +1,6 @@
-import { Modality } from "@google/genai";
+// TAKARÍTÁS (2026-11-07, kódelemzés): a "Modality" import (@google/genai)
+// halott kód volt — a fájlban sehol nem volt használatban. Az SDK így már
+// egyetlen aktív importtal sem húzódik a bundle-be.
 import { getAiClient, getProviderSettings, runWithFallback, extractJson, getUnsafeSettings, getRawApiKey } from "./aiBase";
 import { DigitalGenre, AnalogGenre, GameModel } from "../../types";
 import { generateDeepseekCode } from '../externalAPIs';

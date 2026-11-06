@@ -1,4 +1,7 @@
-import { Type } from "@google/genai";
+// TAKARÍTÁS (2026-11-07, kódelemzés): a "Type" import (@google/genai) halott
+// kód volt — a sémák natív objektumliterálok (EDIT_SUGGESTION_SCHEMA), a Type
+// enum sehol nem volt használatban. Az SDK amúgy is ki van véve a hívási
+// útvonalból (aiBase, 2026-10) — ezzel a bundle-be sem húzódik bele többé.
 import { puter } from '@heyputer/puter.js';
 import { GeneratedContent, AIFixSuggestion, AIEditSettings } from "../../types.ts";
 import { logger } from '../loggerService';
@@ -62,12 +65,19 @@ const createSignalWithTimeout = (externalSignal?: AbortSignal, timeoutSeconds?: 
     }
     // Fallback: ha az AbortSignal.any nem támogatott (régebbi böngészők),
     // manuálisan kombináljuk.
+    // JAVÍTÁS (2026-11-07, kódelemzés): ha a külső signal MÁR aborted, amikor
+    // ideérünk, az 'abort' esemény soha nem tüzel újra → a timeout nem törlődött,
+    // és a controller soha nem abortált (a Stop gomb ezen az útvonalon hatástalan
+    // volt). Most előre ellenőrizzük az aborted állapotot, és a timeout-vezérelt
+    // abort után sem hívunk másodszor abort-ot.
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(new Error('TIMEOUT')), timeoutMs);
-    externalSignal.addEventListener('abort', () => {
+    const onExternalAbort = () => {
         clearTimeout(timeout);
-        controller.abort(externalSignal.reason);
-    }, { once: true });
+        if (!controller.signal.aborted) controller.abort(externalSignal.reason);
+    };
+    if (externalSignal.aborted) onExternalAbort();
+    else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
     return controller.signal;
 };
 
@@ -104,13 +114,16 @@ const resolveModel = (requestedId: string | undefined, taskComplexity: 'simple' 
         // így a választás sosem lépett életbe. Most sorrendben ellenőrizzük:
         // 1. textModel (közvetlenül kiválasztott modell)
         // 2. defaultTextModel (alapértelmezett modell — ⭐ gombbal beállított)
-        if (taskComplexity === 'simple' && (settings.textModel || settings.defaultTextModel)) {
+        // TAKARÍTÁS (2026-11-07, kódelemzés): a korábbi KÉT if-ág (simple és
+        // complex) teljesen azonos volt — összevonva. A viselkedés SZÁNDÉKOS:
+        // ha a felhasználó textModel/defaultTextModel-t állított be (⭐ gomb),
+        // az elsőbbséget élvezi a getBestModelForTask előtt — ez 2026-11-01-i
+        // felhasználói kérés volt (a ⭐ választás nem lépett életbe). NE módosítsd
+        // anélkül, hogy ezt a szándékot felülírnád!
+        if (settings.textModel || settings.defaultTextModel) {
             return settings.textModel || settings.defaultTextModel!;
         }
-        if (taskComplexity === 'complex' && (settings.textModel || settings.defaultTextModel)) {
-            return settings.textModel || settings.defaultTextModel!;
-        }
-        
+
         return getBestModelForTask(taskComplexity === 'simple' ? 'fast' : 'creative').id;
     }
     return forced;
@@ -443,7 +456,12 @@ export const getAIEditSuggestions = async (
             normalizedInput = normalizeInput(simplifyHtmlForAI(mediaPlaceholdered));
         }
         const targetModelId = resolveModel(settings?.forcedModel, (mode === 'proofread' || mode === 'format') ? 'simple' : 'complex');
-        const modelConfig = getModelConfig(targetModelId);
+        const modelConfig = getModelConfig(targetModelId) as ReturnType<typeof getModelConfig> & { providerId?: string; contextOutline?: boolean };
+        // TÍPUSJAVÍTÁS (2026-11-07): a getModelConfig visszatérési típusa csak a
+        // hangolási mezőket tartalmazza, de a Modell Kezelő által mentett extra
+        // mezők (providerId, contextOutline) futásidőben szintén rajta vannak az
+        // objektumon (ai_model_settings localStorage-ből terítődnek be) — a fenti
+        // típusbővítés ezt jelzi a fordítónak.
 
         // ═══ Task L1 + C1 (2026-11-06) ═════════════════════════════════
         // L1: helyi modell azonnali folytatása sikeres válasz után.
@@ -463,6 +481,14 @@ export const getAIEditSuggestions = async (
                 );
             } catch (e: any) {
                 logger.warn(`[AIText] Vázlat-kontextus generálás sikertelen (${e?.message || e}) — a munka vázlat NÉLKÜL fut`, "AIText");
+                // JAVÍTÁS (2026-11-07, kódelemzés): a hiba eddig CSAK a logba
+                // íródott — a felhasználó nem tudta, hogy a hosszú szöveg
+                // feldolgozása korlátozott kontextussal folyik. Most a meglévő
+                // progress-csatornán is jelezzük (átmeneti állapotüzenet,
+                // az első csomag üzenete felülírja).
+                if (onProgress) {
+                    onProgress(0, 0, `⚠️ Vázlat-kontextus generálása sikertelen (${e?.message || e}) — a munka korlátozott kontextussal folytatódik`);
+                }
             }
         }
         // Az eddigi (sikeres) csomagok eredményeinek rövid kivonatai —
@@ -1228,7 +1254,12 @@ ${strictModeRules}
             logger.info(`[AIText] Batch ${batchNum}/${totalBatches}: ${batchSuccessful} sikeres, ${batchFailed} sikertelen`, "AIText");
 
             const batchSuggestions: AIFixSuggestion[] = [];
-            batchResults.forEach((chunkRes) => {
+            // JAVÍTÁS (2026-11-07, kódelemzés + tsc): a batchResults.forEach-ben
+            // a 'chunk' változó NEM volt hatókörben (csak a fenti batch.map-ben
+            // létezett) → ReferenceError, ha a continue-fallback ág valaha futott.
+            // Most a forEach indexéből visszanyerjük az eredeti csomagszöveget.
+            batchResults.forEach((chunkRes, resIdx) => {
+                const chunk = batch[resIdx] || '';
                 if (!chunkRes) return; // Skip skipped chunks
 
                 // JAVÍTÁS (2026-11-01, Gemini specifikáció): Ha a modell elfelejti a
@@ -1239,7 +1270,7 @@ ${strictModeRules}
                 if (!Array.isArray(chunkRes) || chunkRes.length === 0) {
                     // Ha a chunkRes nem tömb (pl. nyers szöveg), és a mód 'continue',
                     // próbáljuk meg formázni folytatásként.
-                    if (mode === 'continue' && typeof chunkRes === 'string' && chunkRes.trim().length > 0) {
+                    if (mode === 'continue' && typeof chunkRes === 'string' && (chunkRes as string).trim().length > 0) {
                         // A horgony: a chunk utolsó mondata
                         const lastSentence = chunk.split(/[.!?…]\s*/).filter(s => s.trim().length > 0).pop() || chunk.substring(chunk.length - 200);
                         const fallback = formatContinuationSnippet(chunkRes as unknown as string, lastSentence);
@@ -1250,7 +1281,7 @@ ${strictModeRules}
                                 suggestedSnippet: restoreImages(applySafiRule(fallback.suggestedSnippet || ""), imageMap),
                                 originalSnippet: restoreImages(fallback.originalSnippet || "", imageMap),
                                 explanation: (fallback.explanation || "AI Suggestion").replace(/<[^>]*>/g, ""),
-                                type: fallback.type || mode
+                                type: (fallback.type || mode) as AIFixSuggestion['type']
                             };
                             allSuggestions.push(suggestion);
                             batchSuggestions.push(suggestion);
@@ -1366,7 +1397,7 @@ ${strictModeRules}
                     const suggestion: AIFixSuggestion = {
                         ...item,
                         id: Math.random().toString(36).substr(2, 9),
-                        suggestedSnippet: restoreImages(applySafiRule(cleanedSuggested || "", imageMap), imageMap),
+                        suggestedSnippet: restoreImages(applySafiRule(cleanedSuggested || ""), imageMap),
                         originalSnippet: restoreImages(cleanedOriginal || "", imageMap),
                         explanation: cleanRawTextSnippet((item.explanation || "AI Suggestion").replace(/<[^>]*>/g, "")),
                         type: item.type || mode

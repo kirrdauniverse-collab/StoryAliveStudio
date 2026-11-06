@@ -845,13 +845,13 @@ const TextEditor: React.FC<TextEditorProps> = ({
         }
     }, [dims, triggerLayout, isVisible]);
 
+    // TAKARÍTÁS (2026-11-07, kódelemzés): korábban KÉT külön useEffect hívta
+    // az onAiStatusChange-t (isWorkActive, majd loading külön-külön). Ez
+    // redundáns volt, és hibás is: ha a loading lejárt, de az isWorkActive
+    // még igaz, a szülő HAMIS státuszt kapott. Egyetlen, összevont effekt.
     useEffect(() => {
-        onAiStatusChange?.(isWorkActive);
-    }, [isWorkActive, onAiStatusChange]);
-
-    useEffect(() => {
-        if (onAiStatusChange) onAiStatusChange(loading);
-    }, [loading, onAiStatusChange]);
+        onAiStatusChange?.(isWorkActive || loading);
+    }, [isWorkActive, loading, onAiStatusChange]);
 
     useEffect(() => {
         if (!contentRef.current) return;

@@ -24,7 +24,10 @@ interface SettingsModuleProps {
     debugMode: boolean;
     setDebugMode: (enabled: boolean) => void;
     providerSettings: ProviderSettings;
-    setProviderSettings: (settings: ProviderSettings) => void;
+    // TÍPUSJAVÍTÁS (2026-11-07, tsc): a komponens funkcionális frissítést is használ
+    // (prev => ({...prev, ...})) — a React useState setter ezt engedi, a szűk
+    // (settings: ProviderSettings) => void prop-típus viszont nem. Bővítve.
+    setProviderSettings: (settings: ProviderSettings | ((prev: ProviderSettings) => ProviderSettings)) => void;
 }
 
 const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode, providerSettings, setProviderSettings }) => {

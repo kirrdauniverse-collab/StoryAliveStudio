@@ -1,6 +1,7 @@
 # MODOSÍTÁSI NAPLÓ (recovery dokumentum)
 
-Utolsó frissítés: 2026-11-07 — B6 FOTÓ MÓD + NYOMDAI PDF: valós méretű ÉLŐ DOM-rögzítés (html2canvas, nincs második tördelési kontextus). Korábban: B5 zoom-rutin natív belív, M3 szerkesztői margó-garancia, B2 belív-rács, L1 azonnali folytatás, C1 vázlat-kontextus (részletesen: worklog.md, Task B6/B5/M3/B2/L1/C1)
+
+Utolsó frissítés: 2026-11-07 — K1 KÓDELEMZÉS-JAVÍTÁSOK: külső AI-jelentés kritikai ellenőrzése — 5 érvényes javítás elfogadva, 3 káros/elavult elutasítva, 5 rejtett elő-existing hiba is javítva; tsc 16→0. Korábban: B6 fotó mód + nyomdai PDF valós méretű ÉLŐ DOM-rögzítés, B5 zoom-rutin natív belív, M3 szerkesztői margó-garancia, B2 belív-rács, L1 azonnali folytatás, C1 vázlat-kontextus (részletesen: worklog.md, Task K1/B6/B5/M3/B2/L1/C1)
 
 ## Kiindulás
 - Alap: `STORY_ALIVE_TELJES_MENTES_2026-11-05.txt` (127 fájl) — teljes,
@@ -9,6 +10,30 @@ Utolsó frissítés: 2026-11-07 — B6 FOTÓ MÓD + NYOMDAI PDF: valós méretű
   TÖRLŐDÖTT. A korábbi (elveszett) módosítások: R1 újraépítés, R2 lokális
   modell 1 órás timeout-Beállítások, B1 belív-javítás (ELSŐ verzió).
   A B2 a B1-et VÁLTJA FEL — mélyebb, gyökeres javítással.
+
+## KÓDELEMZÉS-JAVÍTÁSOK (2026-11-07, Task K1) — külső AI-jelentés kritikai ellenőrzése
+
+**Esemény:** a felhasználó egy másik AI (Claude) kódelemzési jelentését hozta
+(15 megállapítás + 10 javaslat). Minden állítást ellenőriztünk a valós kódban.
+
+**Elfogadva és javítva (5):** halott duplikált provider-ág (aiBase); kettős
+`onAiStatusChange` effekt (TextEditor — valódi hiba is volt: hamis státusz a
+munka közben); halott `@google/genai` importok (Type+Modality, csomag is ki
+a package.json-ból); AbortSignal-fallback előre-abortált signal javítás;
+vázlat-kontextus hiba felhasználói felülete jelezése (onProgress).
+
+**Elutasítva (indoklást a worklog K1 tartalmazza):** NightShift max=1 kényszer
+(0=∞ szándékos, UI-ban dokumentált funkció); auto mód viselkedésének
+megfordítása (régi felhasználói hibát hozna vissza); TreeWalker optimalizálás
+(már megvan a kódban — elavult állítás).
+
+**Bónusz — Claude által nem talált, általunk javított rejtett hibák (5):**
+`chunk` ReferenceError a continue-fallbackban; `applySafiRule` dupla argumentum;
+`modelConfig` típusbővítés (providerId/contextOutline); SettingsModule prop
+típus; holtszöveg audio ág a 404-kezelőben.
+
+**Verifikáció:** tsc 16→0 alkalmazás-hiba; vite build OK; agent-browser:
+mind a 7 modul + szerkesztés + AI Író + Beállítások, 0 konzolhiba.
 
 ## FOTÓ MÓD + NYOMDAI PDF JAVÍTÁS (2026-11-07, Task B6) — „a natív mód tökéletes, a fotó mód nem sajnos"
 
