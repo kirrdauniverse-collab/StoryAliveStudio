@@ -1,6 +1,6 @@
 # MODOSÍTÁSI NAPLÓ (recovery dokumentum)
 
-Utolsó frissítés: 2026-11-06 — M3 SZERKESZTŐI MARGÓ-GARANCIA (villanásmentes tördelés + végső margó-clamp) + korábban ma: B2 belív-rács, L1 azonnali folytatás, C1 vázlat-kontextus (részletesen: worklog.md, Task M3/B2/L1/C1)
+Utolsó frissítés: 2026-11-07 — B6 FOTÓ MÓD + NYOMDAI PDF: valós méretű ÉLŐ DOM-rögzítés (html2canvas, nincs második tördelési kontextus). Korábban: B5 zoom-rutin natív belív, M3 szerkesztői margó-garancia, B2 belív-rács, L1 azonnali folytatás, C1 vázlat-kontextus (részletesen: worklog.md, Task B6/B5/M3/B2/L1/C1)
 
 ## Kiindulás
 - Alap: `STORY_ALIVE_TELJES_MENTES_2026-11-05.txt` (127 fájl) — teljes,
@@ -9,6 +9,32 @@ Utolsó frissítés: 2026-11-06 — M3 SZERKESZTŐI MARGÓ-GARANCIA (villanásme
   TÖRLŐDÖTT. A korábbi (elveszett) módosítások: R1 újraépítés, R2 lokális
   modell 1 órás timeout-Beállítások, B1 belív-javítás (ELSŐ verzió).
   A B2 a B1-et VÁLTJA FEL — mélyebb, gyökeres javítással.
+
+## FOTÓ MÓD + NYOMDAI PDF JAVÍTÁS (2026-11-07, Task B6) — „a natív mód tökéletes, a fotó mód nem sajnos"
+
+**Hiba:** a belív fotó módja (és ugyanezzel a motorral a nyomdai PDF export)
+továbbra is levágta a szöveget, miközben a natív mód tökéletes volt.
+
+**Gyökérok:** a régi `captureNode` SVG `<foreignObject>`-be szerializálta az
+oldalt — képkontextusban ÚJRATÖRDELÉS történik egy részleges CSS-tükörrel, és
+a FontFace API-val regisztrált betűtípusok ott nem tölthetők be → eltérő
+sormagasságok → elcsúsztak sorok → levágott betűk.
+
+**Javítás (a felhasználó javaslata: „valós méretben készíteni a fotókat, a
+belívben pedig zsugorítani"):** `captureNode` mostantól az 1:1 oldal-DOM-ot az
+ÉLŐ dokumentumba akasztja (képernyőn kívül), és a html2canvas a VALÓDI
+layoutot rögzíti a VALÓDI betűtípusokkal — ugyanaz a tördelés, mint a
+szerkesztőben/natív belívben. A html2canvas a bundle-ből jön (CDN-script
+törölve); egyedi betűtípusok mellé `@font-face` data-URL stílustükör is kerül
+(a klónok is valós metrikákkal tördeljenek); a régi SVG-útvonal vésztartalék.
+A fotó mód MEGMARADT: motorja a nyomdai PDF exporttal közös, így a PDF-et is
+ez javítja — és a fotó előnézet a nyomtatandó oldalak pontos proofja.
+
+**Verifikáció (a felhasználó 41 oldalas projektje):** 41/41 érvényes fotóoldal;
+tinta-pixel-vizsgálat: tartalom a margósávon belül (első sor 197=mindkét mód,
+utolsó ≤2px eltérés), margó/oldalél-sávokban 0 tinta; fotó↔natív
+oszlop-profil korreláció 0,985; zoom modal működik; 0 konzolhiba.
+Részletek: worklog.md, Task B6.
 
 ## SZERKESZTŐI MARGÓ-GARANCIA (2026-11-06, Task M3) — „a szöveg átlépi a margót a szerkesztőben"
 

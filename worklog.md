@@ -227,3 +227,59 @@ A5, 20mm margó + 3mm kifutó, tükörmargó 8mm gutter, 1.15 sorköz):**
 - WYSIWYG paritás: a belív wrapper és a szerkesztő ugyanazon a motorfutáson
   alapul (azonos 259 gyermek, azonos első-elem-geometria: marginTop 874,
   marginLeft -15), 0 konzolhiba.
+
+## Task ID: B6 — FOTÓ MÓD ÉS NYOMDAI PDF: valós méretű ÉLŐ DOM-rögzítés (2026-11-07)
+
+**Felhasználói jelzés:** „A natív mód tökéletes, a fotó mód nem sajnos.
+Szerintem azt ki is vehetünk, mert a natív is ugyanazt az eredményt adja,
+ugye? Ha szerinted inkább tartsuk meg akkor viszont javítani kell! Arra
+szerintem az lenne a megoldás, hogy a szerkesztőből ideiglenesen kivenni a
+margó és vágó jeleket majd valós méretben készíteni a fotókat, a belívben
+pedig zsugorítani őket a belív méretéhez!"
+
+**Döntés: a fotó mód MEGTARTÁSA + JAVÍTÁS**, mert:
+1. A fotó mód motorja (captureNode) a NYOMDAI PDF exporttal KÖZÖS — a mód
+   eltávolítása nem szüntette volna meg a hibát, csak elrejtette volna: a
+   kinyomtatott PDF ugyanígy vágott volna. A motort mindenképp javítani kellett.
+2. A javított fotó mód a PDF oldalainak pontos előnézete (ugyanaz a kód fut),
+   plusz nagyítás (zoom) — nyomtatás előtti ellenőrzésre.
+3. A margó/vágó jelek eleve NEM kerülhetnek a fotókba: a rögzítés a rejtett
+   tördelő-másolatról készül (soha nem az élő szerkesztővászonról).
+
+**Gyökérok (miért volt hibás a fotó mód, miközben a natív tökéletes):** a
+régi captureNode az oldalt SVG <foreignObject>-be szerializálta — az egy
+KÉP-kontextus, amelyben a tartalom ÚJRATÖRDELŐDIK egy részleges CSS-tükörrel
+(EDITOR_CONTENT_CSS), és a FontFace API-val regisztrált betűtípusok ott
+NEM tölthetők be. Az eltérő sormagasságok elcsúsztatták a sorokat →
+levágott betűk. A natív mód azért tökéletes, mert ÉLŐ DOM-ban tördel.
+
+**Javítás — a felhasználó javaslatával („valós méretben készíteni a fotókat,
+a belívben pedig zsugorítani"):**
+| Fájl | Változás |
+|---|---|
+| `services/captureService.ts` | `captureNode` ÚJRAÍRVA: az oldal-DOM (buildPageNode, 1:1 oldalméret) az ÉLŐ dokumentumba akasztódik (position:absolute; left:-10000px — képernyőn kívül), 2 rajzolási kör + document.fonts.ready után a html2canvas rögzíti a VALÓDI layoutot a VALÓDI betűtípusokkal — nincs második tördelési kontextus, nincs CSS-tükör. A node saját papírszíne adja az opak alapot. A régi SVG-útvonal `captureNodeViaSvg` néven VÉSZTARTALÉK marad. |
+| `services/captureService.ts` | `import html2canvas from 'html2canvas'` — a csomag a bundle-ből jön (package.json-ban már volt), CDN-függés megszűnt. |
+| `index.html` | A felesleges html2canvas CDN <script> TÖRÖLVE (a global sehol nem volt használatban — csak a bundle-import él). |
+| `services/mediaExport.ts` | Halott `declare const html2canvas` törölve. |
+| `services/customFontService.ts` | MINDEN egyedi betűtípus mellé <style>@font-face … src:url(data:…)</style> tükör is kerül a document.head-be (`ensureFontFaceCss`, mágia-bájtos formátumfelismeréssel) — így a html2canvas iframe-klónja is a VALÓDI betűtípus-metrikákkal tördel (a FontFace-API regisztráció klónba nem másolódik át). |
+
+A belív megjelenítés változatlan: a kész PNG-t az SVG viewBox arányosan
+zsugorítja a megjelenítési méretre — pontosan a felhasználó javaslata.
+
+**Verifikáció (valódi böngésző, a felhasználó 259 blokkos / 41 oldalas
+projektje, A5, 20mm margó + 3mm kifutó, tükörmargó 8mm gutter, 1.15 sorköz):**
+- Fotó generálás: 41/41 oldal, érvényes PNG-k (~60-460 KB), ~80 mp összesen
+  (haladás-jelzővel); 0 konzolhiba, 0 oldalhiba, nincs ErrorBoundary.
+- Margó-vizsgálat (tinta-pixel analízis a PNG-ken): 21-22. oldal tartalma
+  98..702 sorok közt a [87..707] tartalom-sávban; 23-24. és 41. oldal szintén
+  tiszta; a margóvonalak melletti gyanús sávokban és az oldaléleken 0 tinta.
+- WYSIWYG paritás fotó ↔ natív (azonos 1118×1588 raszteren): az ELSŐ
+  tintasor megegyezik (197 vs 197, ill. 196 vs 197), az utolsó ≤2 page-px,
+  oszlop-profil korreláció 0,985 (shift 0), sor-profil 0,82 @ 1px shift —
+  a két mód UGYANARRA a tördelésre rajzol.
+- Zoom (nagyító) modal: kinyílik, +/- skáláz (1→3), kattintásra zár.
+- Szerkesztő a végén is ép (64 360 karakter), 0 hiba.
+
+**Megjegyzés (teljesítmény):** a html2canvas oldalanként ~1,5-2 mp — a fotó
+előnézet/PDF generálás a réginél lassabb, cserébe a tördelés GARANTÁLTAN az
+élő szerkesztőével azonos. A natív mód továbbra is azonnali.

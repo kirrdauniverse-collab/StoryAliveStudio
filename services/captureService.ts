@@ -1,15 +1,22 @@
 // ============================================================
-// captureService.ts — Pixel-pontos, natív oldalrögzítés a belívhez
+// captureService.ts — Pixel-pontos oldalrögzítés a belívhez és a PDF-hez
 // ------------------------------------------------------------
-// MŰKÖDÉSI ELV:
-//   A tördelőmotor (EditorLayoutEngine) már ELHELYEZTE az összes gyermeket
-//   (offsetTop a ciklusmagasságból számolva). Ehelyett, hogy html2canvas-szel
-//   újrarenderelnénk az egész könyvet oldalanként (lassú + pixelelcsúszás),
-//   itt DOM-szinten kivágjuk az oldal gyermekeit, beágyazzuk őket egy
-//   SVG <foreignObject>-be, és a böngésző MÁSODJÁRA is ugyanazt a tördelést
-//   rendereli, mint a szerkesztőben. A globális index.css .editor-content
-//   szabályai is érvényesülnek, így a belív formailag pontosan megegyezik a
-//   szerkesztővel (nem kell párhuzamos CSS-t karbantartani).
+// MŰKÖDÉSI ELV (Task B6, 2026-11-07 — a felhasználó javaslata):
+//   „valós méretben készíteni a fotókat, a belívben pedig zsugorítani”.
+//   Az oldal-DOM (buildPageNode) a TELJES (1:1) oldalméretben az ÉLŐ
+//   dokumentumban renderelődik (képernyőn kívül), a szerkesztővel AZONOS
+//   globális index.css szabályokkal és VALÓDI betűtípusokkal — pontosan
+//   úgy, mint a natív belív-oldal (NativePage zoom-rutin). A böngésző SAJÁT
+//   tördelését méri és festi le a html2canvas — nincs SVG <foreignObject>
+//   (második tördelési kontextus), nincs párhuzamos CSS-tükör, nincs
+//   betűtípus-visszaesés → a fotó és a nyomdai PDF pixelpontosan azt
+//   mutatja, amit a szerkesztő. A kész PNG-t a belív a megszokott módon
+//   zsugorítja a megjelenítési méretre (SVG viewBox).
+//
+//   MIÉRT kellett ez (a korábbi, SVG-alapú capture hibája): a foreignObject
+//   egy KÉP-kontextusban tördelte újra a klónt — a részleges CSS-tükör és a
+//   FontFace API-val regisztrált betűtípusok ott nem voltak elérhetők, így a
+//   sormagasságok tized px-eket (vagy többet) csúsztak → levágott betűk.
 //
 //   A header/footer feliratokat a NativePage-pel azonos logikával (mirror
 //   margók, kezdőoldalszám) szövegként illesztjük rá az oldal tetejére/aljára.
@@ -17,6 +24,7 @@
 
 import { BookConfiguration, Project, formatPageNumber } from '../types';
 import { LayoutDimensions } from '../components/editor/EditorLayoutEngine';
+import html2canvas from 'html2canvas';
 
 // A globális index.css .editor-content szabályainak tükre — SVG-capture-hez.
 // Csak azok a szabályok, amelyek globálisan is léteznek, plusz egy img-biztonsági
@@ -229,11 +237,85 @@ export async function inlineImages(node: HTMLElement, cache?: Map<string, string
 }
 
 /**
- * Egy már felépített oldal-DOM rögzítése PNG data-URL-ként, natív SVG
- * <foreignObject> technikával. A böngésző ugyanazzal a tördeléssel renderel,
- * mint az élő DOM — nincs újrarendezés, nincs html2canvas-kompatibilitási eltérés.
+ * Egy már felépített oldal-DOM rögzítése PNG data-URL-ként.
+ *
+ * Task B6 (2026-11-07) — a felhasználó javaslata („valós méretben készíteni a
+ * fotókat, a belívben pedig zsugorítani”):
+ *   1. Az oldal-DOM-ot az ÉLŐ dokumentumba akasztjuk (képernyőn kívül,
+ *      position:absolute; left:-10000px), így a böngésző a szerkesztővel
+ *      AZONOS globális CSS-sel és VALÓDI betűtípusaival tördeli — nincs
+ *      második tördelési kontextus, ami elcsúsztathatná a sorokat.
+ *   2. A html2canvas az ÉLŐ layout pixelpozícióit festi vászonra (a saját
+ *      iframe-klónjában a böngésző végzi a mérést, a festés a fő dokumentum
+ *      betűtípusaival történik) — a natív belív-oldallal 1:1.
+ *   3. A belív a kész PNG-t a megszokott módon zsugorítja (SVG viewBox).
+ *
+ * Vésztartalék: ha a html2canvas valamiért nem elérhető/meghibásodik, a régi
+ * SVG foreignObject-es útvonal (captureNodeViaSvg) fut le — jobb egy közel
+ * jó fotó, mint üres oldal/PDF-lap.
  */
 export async function captureNode(node: HTMLElement, width: number, height: number, scale: number, cache?: Map<string, string>): Promise<string | null> {
+    // A html2canvas csomagból (bundle) töltődik — a CDN <script> már nem kell.
+    if (typeof html2canvas !== 'function') {
+        return captureNodeViaSvg(node, width, height, scale, cache);
+    }
+    try {
+        await inlineImages(node, cache);
+
+        // 1) ÉLŐ DOM-ba akasztás VALÓS MÉRETBEN (képernyőn kívül) — a
+        //    buildPageNode oldal-divje pontosan pageWidth×pageHeight px,
+        //    háttere a papírszín. Fontos: position:absolute (nem fixed), mert
+        //    a html2canvas iframe-klónja a fixed elemeket viewport-pozícióba
+        //    tenné — az absolute dokumentum-koordinátán marad.
+        const host = document.createElement('div');
+        host.setAttribute('data-sa-capture-host', '');
+        host.style.cssText = `position:absolute; top:0; left:-10000px; width:${Math.round(width)}px; height:${Math.round(height)}px; overflow:hidden; pointer-events:none;`;
+        host.appendChild(node);
+        document.body.appendChild(host);
+        try {
+            // 2) Egy rajzolási kör + betűtípusok biztos betöltése — csak ezután
+            //    mér/fest a html2canvas, így a sormagasságok véglegesek.
+            await new Promise<void>(res => requestAnimationFrame(() => requestAnimationFrame(() => res())));
+            try { if ((document as any).fonts?.ready) await (document as any).fonts.ready; } catch { /* nem végzetes */ }
+
+            // A node saját papírszíne opak alapként (sötét papírnál is helyes)
+            let bg = '#ffffff';
+            try {
+                const c = getComputedStyle(node).backgroundColor;
+                if (c && c !== 'transparent' && c !== 'rgba(0, 0, 0, 0)') bg = c;
+            } catch { /* marad a fehér */ }
+
+            // 3) Valós méretű rögzítés: a canvas scale-szeres felbontású
+            //    (előnézet: 2×, nyomdai PDF: dpi szerint), a belív/PDF
+            //    zsugorítja a megjelenítési méretre.
+            const canvas = await html2canvas(node, {
+                width: Math.round(width),
+                height: Math.round(height),
+                scale,
+                backgroundColor: bg,
+                useCORS: true,
+                allowTaint: false,
+                imageTimeout: 15000,
+                logging: false,
+            });
+            return canvas.toDataURL('image/png');
+        } finally {
+            if (node.parentNode === host) host.removeChild(node);
+            host.remove();
+        }
+    } catch (e) {
+        console.error('captureNode (élő DOM, html2canvas) hiba — SVG tartalék útvonal:', e);
+        return captureNodeViaSvg(node, width, height, scale, cache);
+    }
+}
+
+/**
+ * RÉGI, SVG <foreignObject>-es rögzítés — már csak VÉSZTARTALÉK (Task B6).
+ * Ismert hiánya: a képkontextusban újratördelt klón részleges CSS-tükörrel
+ * él, és a FontFace API-val regisztrált betűtípusok ott nem tölthetők be —
+ * ez okozta a levágott betűket a fotó módban és a nyomdai PDF-ben.
+ */
+async function captureNodeViaSvg(node: HTMLElement, width: number, height: number, scale: number, cache?: Map<string, string>): Promise<string | null> {
     try {
         await inlineImages(node, cache);
 

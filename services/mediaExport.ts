@@ -15,7 +15,6 @@ declare const FFmpeg: {
     createFFmpeg: (options: any) => any;
     fetchFile: (source: string | Blob | File) => Promise<Uint8Array>;
 };
-declare const html2canvas: any;
 declare const jspdf: any;
 
 export type ExportFormat = 'wav' | 'mp3';
