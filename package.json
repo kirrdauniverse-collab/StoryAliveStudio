@@ -4,9 +4,11 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "tsx watch server.ts",
-    "dev:stable": "tsx server.ts",
+    "start": "bun server.ts",
+    "dev": "SA_DEV=1 tsx watch server.ts",
+    "dev:stable": "SA_DEV=1 tsx server.ts",
     "build": "vite build",
+    "postbuild": "python3 patch_assets.py",
     "preview": "vite preview",
     "lint": "tsc --noEmit"
   },

@@ -22,43 +22,49 @@ játékok tervezésében segít.
 - Böngésző: Chromium-alapú (Chrome, Edge, Brave) vagy Firefox
 - Internetkapcsolat (a felhős AI szolgáltatókhoz)
 
-## Telepítés és Futtatás
+## Telepítés és Futtatás (GitHubról)
 
-### 1. Függőségek telepítése
+### Gyors indítás (production, kész build-del — nem kell fordítani)
+
+A repóban a lefordított `dist/` is benne van, ezért 3 lépésben fut:
 
 ```bash
+git clone https://github.com/kirrdauniverse-collab/StoryAliveStudio.git
+cd StoryAliveStudio
 bun install
+bun server.ts        # = bun run start
 ```
 
-Ha a Bun nincs telepítve, használhatja az npm-et is:
+Ezután böngészőben: **http://localhost:3001**
+
+- Nem kell semmilyen környezeti változó — env nélkül a szerver automatikusan
+  a production `dist/` mappát szolgálja ki (2026-11-06 óta, „SA_DEV keményítés”).
+- Port váltás: `PORT=8080 bun server.ts` (alapértelmezés: 3001).
+- Windowsen a `bun` a terminusból ugyanúgy fut (PowerShell ajánlott).
+
+### Ha nincs Bun telepítve
+
+- **Windows:** `powershell -c "irm bun.sh/install.ps1 | iex"`
+- **Linux/macOS:** `curl -fsSL https://bun.sh/install | bash`
+- Alternatíva Node.js-sel: `npm install` majd `npx tsx server.ts`
+
+### Fejlesztői mód (forrásból, élő újratöltéssel)
 
 ```bash
-npm install
+SA_DEV=1 bun run dev        # vagy: SA_DEV=1 npx tsx watch server.ts
 ```
 
-### 2. Fejlesztői mód (HMR-rel)
+A dev mód MOSTANTÓL CSAK `SA_DEV=1` esetén kapcsol be — enélkül is production
+módban indul (védelem a „nem indul, csak a kényszerített betöltésig” hiba
+ellen). Windows PowerShellben: `$env:SA_DEV="1"; bun run dev`.
+
+### Újrafordítás (ha a forrást módosította)
 
 ```bash
-bun run dev
+bun run build        # vite build + patch_assets.py (postbuild automatikusan)
 ```
 
-Ez a `tsx watch server.ts` parancsot futtatja, ami a 3000-es porton indul,
-és automatikusan újraindul a fájlok módosításakor.
-
-### 3. Production build
-
-```bash
-# Build előállítása
-bun run build
-
-# Asset-ek patch-elése (gateway proxy támogatáshoz)
-python3 patch_assets.py
-
-# Szerver indítása production módban
-NODE_ENV=production PORT=3001 bun server.ts
-```
-
-### 4. TypeScript ellenőrzés
+### TypeScript ellenőrzés
 
 ```bash
 bun run lint
@@ -99,8 +105,16 @@ storyalive/
 │   ├── ai_config.json         # AI beállítások (sablon)
 │   └── projects/              # Felhasználói projektek
 ├── public/                    # Statikus fájlok
-└── nextjs-integration/        # Next.js preview integráció
+├── dist/                      # LEFORDÍTOTT production build (azonnal futtatható)
+└── nextjs-wrapper/            # Next.js preview integráció (sandbox gateway lánc)
+    ├── src/app/page.tsx       # iframe ablak a Story Alive-hoz
+    ├── start-servers.py       # teljes lánc indító (Caddy + Next + SA szerver)
+    └── Caddyfile              # gateway konfiguráció
 ```
+
+**Megjegyzés:** a `nextjs-wrapper/` csak a sandbox preview környezethez kell
+(Caddy → Next.js → iframe → SA szerver lánc). Saját gépen a `bun server.ts`
+EGYEDÜL is elegendő.
 
 ## AI szolgáltatók
 
@@ -113,7 +127,12 @@ A Story Alive a következő AI szolgáltatókat támogatja:
 
 Az API kulcsokat az app indítása után a Beállítások menüben adhatja meg.
 
-## Konfiguráció
+## Konfiguráció és adatok
+
+- `config/ai_config.json` — AI beállítások (API kulcsok, provider választás)
+- `config/projects/*.json` — a projektjeid (történetek) itt tárolódnak,
+  **a git repóval együtt mentődnek** — a repo ezért privát!
+- A böngészőbeli szerkesztő beállításai a böngésző localStorage-jában élnek.
 
 A `server.ts` a következő API végpontokat biztosítja:
 
