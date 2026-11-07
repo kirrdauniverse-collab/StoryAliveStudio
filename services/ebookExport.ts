@@ -10,6 +10,8 @@ export interface EbookExportOptions {
     author?: string;
     lang?: string;
     includeCover?: boolean;
+    /** H5 (2026-11-08): látható tartalomjegyzék-oldal beillesztése (e-könyveknél alapból KI) */
+    includeToc?: boolean;
 }
 
 const LANG_MAP: Record<string, string> = {
@@ -27,6 +29,37 @@ const xmlEscape = (s: string): string =>
 const sanitizeFilename = (s: string): string =>
     (s || 'konyv').trim().replace(/[\\/:*?"<>|\r\n]+/g, '').replace(/\s+/g, '_') || 'konyv';
 
+// ─── H1 (2026-11-08): XHTML-érvényesség — a Sigil „érvénytelen XHTML” ───
+// figyelmeztetés oka: a DOMParser+outerHTML HTML-szerializáció
+//   (1) a void elemeket (<br>, <img>, <hr>…) ZÁRÓ NÉLKÜL írja — XML-ben
+//       kötelező az önálló zárás: <br/> — a korábban regényes tartalommal
+//       exportált EPUB-ok 59 <br> és 40 <img> miatt voltak érvénytelenek;
+//   (2) az U+00A0-at &nbsp; NEVES entitásként írja — XML-ben csak az 5
+//       elődefinált entitás érvényes, a többi numerikus kell legyen (&#160;).
+const VOID_TAGS_RE = '<(area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)\\b([^>]*?)(\\s*/?)>';
+const NAMED_ENTITIES: Record<string, string> = {
+    nbsp: '&#160;', shy: '&#173;', copy: '&#169;', reg: '&#174;', trade: '&#8482;',
+    mdash: '&#8212;', ndash: '&#8211;', hellip: '&#8230;', laquo: '&#171;', raquo: '&#187;',
+    ldquo: '&#8220;', rdquo: '&#8221;', lsquo: '&#8216;', rsquo: '&#8217;', bull: '&#8226;',
+    deg: '&#176;', plusmn: '&#177;', times: '&#215;', divide: '&#247;', middot: '&#183;',
+    sect: '&#167;', para: '&#182;', dagger: '&#8224;', permil: '&#8240;', euro: '&#8364;',
+    pound: '&#163;', eacute: '&#233;', egrave: '&#232;', aacute: '&#225;', agrave: '&#224;',
+    oacute: '&#243;', uacute: '&#250;', iacute: '&#237;', ccedil: '&#231;', ntilde: '&#241;',
+    ouml: '&#246;', uuml: '&#252;', auml: '&#228;', szlig: '&#223;', oelig: '&#339;',
+    Ouml: '&#214;', Uuml: '&#220;', Auml: '&#196;'
+};
+const xhtmlify = (html: string): string => html
+    .replace(new RegExp(VOID_TAGS_RE, 'gi'), (_m, tag, attrs) => `<${tag}${attrs}/>`)
+    .replace(/&([a-zA-Z]+);/g, (m, name) => {
+        const lower = String(name).toLowerCase();
+        if (lower === 'amp' || lower === 'lt' || lower === 'gt' || lower === 'quot' || lower === 'apos') return m; // 5 elődefinált — érvényes
+        return NAMED_ENTITIES[lower] || NAMED_ENTITIES[String(name)] || m;
+    });
+
+// XML 1.0-ban tiltott vezérlő karakterek törlése (a PDF-út már régen így tesz)
+const stripInvalidXmlChars = (s: string): string =>
+    s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, '');
+
 // --- HTML tartalom feldolgozása (fejezetek + képek kinyerése) ---
 
 interface Chapter { title: string; body: string; }
@@ -43,7 +76,8 @@ const parseDataUrl = (dataUrl: string): { base64Data: string; mimeType: string; 
 };
 
 const parseContent = (html: string): { chapters: Chapter[]; images: { name: string; dataUrl: string; base64Data: string; mimeType: string }[] } => {
-    const doc = new DOMParser().parseFromString(html || '', 'text/html');
+    // H1 (2026-11-08): XML 1.0-ban tiltott vezérlőkarakterek itt, egy helyen törlődnek
+    const doc = new DOMParser().parseFromString(stripInvalidXmlChars(html || ''), 'text/html');
     const images: { name: string; dataUrl: string; base64Data: string; mimeType: string }[] = [];
     let counter = 0;
     doc.body.querySelectorAll('img').forEach(img => {
@@ -80,10 +114,15 @@ const parseContent = (html: string): { chapters: Chapter[]; images: { name: stri
 
 // --- EPUB ---
 
-const EPUB_CSS = `body { font-family: serif; line-height: 1.5; margin: 5% 4%; } h1, h2, h3 { page-break-after: avoid; } h1 { font-size: 1.8em; } h2 { font-size: 1.4em; } h3 { font-size: 1.15em; } p { text-align: justify; margin: 0.7em 0; } img { max-width: 100%; height: auto; } .chapter-title { margin: 15% 0 5% 0; text-align: center; }`;
+const EPUB_CSS = `body { font-family: serif; line-height: 1.5; margin: 5% 4%; } h1, h2, h3 { page-break-after: avoid; } h1 { font-size: 1.8em; } h2 { font-size: 1.4em; } h3 { font-size: 1.15em; } p { text-align: justify; margin: 0.7em 0; } img { max-width: 100%; height: auto; } .chapter-title { margin: 15% 0 5% 0; text-align: center; } .toc-list { list-style: none; padding: 0; margin: 1em 0; } .toc-list li { margin: 0.65em 0; border-bottom: 1px dotted #c8c8c8; padding-bottom: 0.35em; } .toc-list a { text-decoration: none; color: inherit; }`;
 
 const chapterXhtml = (title: string, body: string, lang: string): string =>
-    `<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="${xmlEscape(lang)}" xml:lang="${xmlEscape(lang)}">\n<head><title>${xmlEscape(title)}</title><link rel="stylesheet" type="text/css" href="style.css"/></head>\n<body><h1 class="chapter-title">${xmlEscape(title)}</h1>\n${body}\n</body>\n</html>`;
+    `<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="${xmlEscape(lang)}" xml:lang="${xmlEscape(lang)}">\n<head><title>${xmlEscape(title)}</title><link rel="stylesheet" type="text/css" href="style.css"/></head>\n<body><h1 class="chapter-title">${xmlEscape(title)}</h1>\n${xhtmlify(body)}\n</body>\n</html>`;
+
+// H5 (2026-11-08): LÁTHATÓ tartalomjegyzék-oldal az EPUB-ban (a nav.xhtml gépi
+// navigáció mellett) — csak ha az exportáló kérte (e-könyvnél alapból KI).
+const tocPageXhtml = (chapters: Chapter[], lang: string): string =>
+    `<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="${xmlEscape(lang)}" xml:lang="${xmlEscape(lang)}">\n<head><title>Tartalomjegyzék</title><link rel="stylesheet" type="text/css" href="style.css"/></head>\n<body><h1 class="chapter-title">Tartalomjegyzék</h1>\n<ul class="toc-list">\n${chapters.map((c, i) => `<li><a href="chapter${i + 1}.xhtml">${xmlEscape(c.title)}</a></li>`).join('\n')}\n</ul></body>\n</html>`;
 
 const navXhtml = (chapters: Chapter[], lang: string): string =>
     `<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="${xmlEscape(lang)}" xml:lang="${xmlEscape(lang)}">\n<head><title>Tartalom</title><link rel="stylesheet" type="text/css" href="style.css"/></head>\n<body><nav epub:type="toc"><h1>Tartalomjegyzék</h1><ol>\n${chapters.map((c, i) => `<li><a href="chapter${i + 1}.xhtml">${xmlEscape(c.title)}</a></li>`).join('\n')}\n</ol></nav></body>\n</html>`;
@@ -94,18 +133,21 @@ const ncxXml = (title: string, author: string, chapters: Chapter[]): string =>
 const contentOpf = (p: {
     title: string; author: string; lang: string; chapterFiles: string[];
     coverItem?: string; coverSpine?: string; coverImageItem?: string; imageManifestItems: string;
+    tocItem?: string; tocSpine?: string;
 }): string => {
     const manifest = [
         '<item id="style" href="style.css" media-type="text/css"/>',
         '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>',
         '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>',
         ...p.chapterFiles.map((f, i) => `<item id="ch${i + 1}" href="${f}" media-type="application/xhtml+xml"/>`),
+        p.tocItem || '',
         p.coverItem || '',
         p.coverImageItem || '',
         p.imageManifestItems
     ].filter(Boolean).join('\n    ');
     const spine = [
         p.coverSpine || '',
+        p.tocSpine || '',
         ...p.chapterFiles.map((_, i) => `<itemref idref="ch${i + 1}"/>`)
     ].filter(Boolean).join('\n    ');
     return `<?xml version="1.0" encoding="utf-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="${xmlEscape(p.lang)}">\n  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n    <dc:identifier id="uid">urn:uuid:${new Date().getTime()}-storyalive</dc:identifier>\n    <dc:title>${xmlEscape(p.title)}</dc:title>\n    <dc:creator>${xmlEscape(p.author)}</dc:creator>\n    <dc:language>${xmlEscape(p.lang)}</dc:language>\n    <meta property="dcterms:modified">${new Date().toISOString()}</meta>\n  </metadata>\n  <manifest>\n    ${manifest}\n  </manifest>\n  <spine toc="ncx">\n    ${spine}\n  </spine>\n</package>`;
@@ -140,6 +182,16 @@ export const generateEPUB = async (project: Project, opts: EbookExportOptions = 
     oebps.file('nav.xhtml', navXhtml(chapters, lang));
     oebps.file('toc.ncx', ncxXml(title, author, chapters));
 
+    // H5 (2026-11-08): látható tartalomjegyzék-oldal a borító után, a fejezetek elé
+    // (csak ha kérték ÉS van több fejezet — egyetlen fejezetnél felesleges).
+    let tocItem = '';
+    let tocSpine = '';
+    if (opts.includeToc && chapters.length > 1) {
+        oebps.file('tocpage.xhtml', tocPageXhtml(chapters, lang));
+        tocItem = '<item id="tocpage" href="tocpage.xhtml" media-type="application/xhtml+xml"/>';
+        tocSpine = '<itemref idref="tocpage"/>';
+    }
+
     // Borító kép (előlap) — adat URL -> bináris fájl a zip-ben
     let coverItem = '';
     let coverSpine = '';
@@ -161,7 +213,7 @@ export const generateEPUB = async (project: Project, opts: EbookExportOptions = 
         return `<item id="img${i + 1}" href="${im.name}" media-type="${im.mimeType}"/>`;
     }).join('\n    ');
 
-    oebps.file('content.opf', contentOpf({ title, author, lang, chapterFiles, coverItem, coverSpine, coverImageItem, imageManifestItems }));
+    oebps.file('content.opf', contentOpf({ title, author, lang, chapterFiles, coverItem, coverSpine, coverImageItem, imageManifestItems, tocItem, tocSpine }));
 
     const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/epub+zip', compression: 'DEFLATE' },
         (meta) => onProgress?.(Math.round(meta.percent)));
@@ -170,22 +222,112 @@ export const generateEPUB = async (project: Project, opts: EbookExportOptions = 
     return filename;
 };
 
-// --- FB2 (FictionBook 2.2) ---
+// --- FB2 (FictionBook 2.0) — H2 (2026-11-08): teljes újraírás ---
+// A felhasználó jelentése: „az fb2 nem nyílik meg”. A régi generátor két
+// komoly hibája:
+//   (1) A fb2Paragraphs a body VALÓDI gyerekeit (DIV-eket!) tekintette
+//       bekezdésnek — egy div-alapú tartalom (pl. naptár vagy formázott
+//       könyv) EGYETLEN óriás <p>-be zúzódott össze a teljes szövegével
+//       (a regénynél: 81 ezer karakter EGY bekezdésben). A sok olvasó
+//       ezt nem jeleníti meg („nem nyílik meg”).
+//   (2) UTF-8 BOM az XML deklaráció előtt — a spec megengedi, de több
+//       (főleg orosz) FB2-olvasó megbicsaklik rajta.
+// Az új séma: rekurzív blokk-túra (DIV-be lemegy), P → <p>, LI → „• ”,
+// H1–H6 → kiemelt bekezdés, BLOCKQUOTE → <cite>, és az inline
+// formázások is megmaradnak (b/strong → <strong>, i/em → <emphasis>).
 
-const fb2Paragraphs = (body: string): string => {
-    const doc = new DOMParser().parseFromString(body || '', 'text/html');
-    const parts: string[] = [];
-    const walk = (node: Element) => {
-        const tag = node.tagName;
-        if (tag === 'P' || tag === 'DIV' || tag === 'LI' || tag === 'BLOCKQUOTE' || tag === 'H3') {
-            const text = xmlEscape(node.textContent || '');
-            parts.push(tag === 'H3' ? `<p><strong>${text}</strong></p>` : `<p>${text}</p>`);
-        } else {
-            Array.from(node.children).forEach(child => walk(child as HTMLElement));
+/** Kép data-URL → JPEG base64 (a fedélponthoz — az FB2 olvasók többsége
+ *  megbízhatóan csak JPEG-et jelenít meg, a PNG-t gyakran eldobja). */
+const dataUrlToJpegBase64 = async (dataUrl: string): Promise<string | null> => {
+    try {
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+            const im = new Image();
+            im.onload = () => resolve(im);
+            im.onerror = () => reject(new Error('image load'));
+            im.src = dataUrl;
+        });
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth || img.width;
+        canvas.height = img.naturalHeight || img.height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return null;
+        ctx.fillStyle = '#ffffff';                       // átlátszó PNG → fehér alap
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0);
+        const jpeg = canvas.toDataURL('image/jpeg', 0.9);
+        const comma = jpeg.indexOf(',');
+        return comma >= 0 ? jpeg.substring(comma + 1) : null;
+    } catch { return null; }
+};
+
+/** Inline FB2-jelölés egy csomópont gyermekeiből (szöveg + kiemelések). */
+const fb2Inline = (node: Node): string => {
+    if (node.nodeType === Node.TEXT_NODE) return xmlEscape(node.textContent || '');
+    if (node.nodeType !== Node.ELEMENT_NODE) return '';
+    const el = node as HTMLElement;
+    const inner = Array.from(el.childNodes).map(fb2Inline).join('');
+    switch (el.tagName) {
+        case 'B': case 'STRONG': return `<strong>${inner}</strong>`;
+        case 'I': case 'EM': case 'CITE': return `<emphasis>${inner}</emphasis>`;
+        case 'SUP': return `<sup>${inner}</sup>`;
+        case 'SUB': return `<sub>${inner}</sub>`;
+        case 'CODE': return `<code>${inner}</code>`;
+        case 'S': case 'STRIKE': case 'DEL': return `<strikethrough>${inner}</strikethrough>`;
+        case 'BR': return ' ';
+        default: return inner; // span, font, u, small, mark…: csak a tartalom
+    }
+};
+
+/** Blokk-szintű túra: a HTML gyökérelemeket FB2 blokkokká alakítja. */
+const fb2Blocks = (root: Element): string[] => {
+    const out: string[] = [];
+    const walkBlock = (el: HTMLElement) => {
+        const tag = el.tagName;
+        switch (tag) {
+            case 'P': {
+                const t = fb2Inline(el).replace(/\s+/g, ' ').trim();
+                if (t) out.push(`<p>${t}</p>`);
+                break;
+            }
+            case 'LI': {
+                const t = fb2Inline(el).replace(/\s+/g, ' ').trim();
+                if (t) out.push(`<p>&#8226; ${t}</p>`);
+                break;
+            }
+            case 'BLOCKQUOTE': {
+                // Idézet: a belső blokkok <cite> közé kerülnek
+                const inner = fb2Blocks(el);
+                if (inner.length) out.push(`<cite>\n        ${inner.join('\n        ')}\n      </cite>`);
+                break;
+            }
+            case 'H1': case 'H2': case 'H3': case 'H4': case 'H5': case 'H6': {
+                const t = (el.textContent || '').replace(/\u00AD/g, '').replace(/\s+/g, ' ').trim();
+                if (t) out.push(`<p><strong>${xmlEscape(t)}</strong></p>`);
+                break;
+            }
+            case 'IMG': {
+                const alt = el.getAttribute('alt');
+                if (alt) out.push(`<p>[k&#233;p: ${xmlEscape(alt)}]</p>`);
+                break;
+            }
+            case 'HR': {
+                out.push('<empty-line/>');
+                break;
+            }
+            default: {
+                // DIV, SECTION, FIGURE, HEADER…: BELE rekurzívAN (a régi kód itt
+                // állt meg és zúzta össze mindent egyetlen <p>-be).
+                // A közvetlen szöveg-gyerekek (vegyes tartalom) önálló bekezdés.
+                const direct = Array.from(el.childNodes)
+                    .filter(n => n.nodeType === Node.TEXT_NODE)
+                    .map(n => n.textContent || '').join('').replace(/\s+/g, ' ').trim();
+                if (direct) out.push(`<p>${xmlEscape(direct)}</p>`);
+                Array.from(el.children).forEach(ch => walkBlock(ch as HTMLElement));
+            }
         }
     };
-    Array.from(doc.body.children).forEach(n => walk(n as HTMLElement));
-    return parts.join('\n    ');
+    Array.from(root.children).forEach(n => walkBlock(n as HTMLElement));
+    return out;
 };
 
 export const generateFB2 = async (project: Project, opts: EbookExportOptions = {}): Promise<string> => {
@@ -196,20 +338,51 @@ export const generateFB2 = async (project: Project, opts: EbookExportOptions = {
     const lang = opts.lang || 'hu';
     const { chapters } = parseContent(cleanContentForExport(project.content || ''));
 
+    // ── Fejezetek → <section> listák (minden section legyen nem-üres!) ──
+    const sections = chapters.map(ch => {
+        const doc = new DOMParser().parseFromString(ch.body || '', 'text/html');
+        const blocks = fb2Blocks(doc.body);
+        if (blocks.length === 0) blocks.push('<p>&#160;</p>'); // üres section = érvénytelen FB2
+        return `<section>\n      <title><p>${xmlEscape(ch.title)}</p></title>\n      ${blocks.join('\n      ')}\n    </section>`;
+    }).join('\n    ');
+
+    // ── Tartalomjegyzék-section (H5, opcionális — e-könyvnél alapból KI) ──
+    const tocSection = (opts.includeToc && chapters.length > 1)
+        ? `<section>\n      <title><p>Tartalomjegyz&#233;k</p></title>\n      ${chapters.map(c => `<p>${xmlEscape(c.title)}</p>`).join('\n      ')}\n    </section>\n    `
+        : '';
+
+    // ── Szerző név bontás (FB2: first-name / last-name; üresnél nickname) ──
     const nameParts = author.trim().split(/\s+/).filter(Boolean);
+    const hasName = nameParts.length > 0;
     const firstName = xmlEscape(nameParts.slice(0, Math.max(1, nameParts.length - 1)).join(' '));
     const lastName = xmlEscape(nameParts.length > 1 ? nameParts[nameParts.length - 1] : '');
 
-    const sections = chapters.map(ch =>
-        `<section>\n      <title><p>${xmlEscape(ch.title)}</p></title>\n      ${fb2Paragraphs(ch.body)}\n    </section>`).join('\n    ');
+    // ── Fedélkép: coverImageFront → JPEG base64 (coverpage + binary) ──
+    let coverBinary = '';
+    let coverpageTag = '';
+    if (opts.includeCover !== false && config?.coverImageFront && config.coverImageFront.startsWith('data:')) {
+        const b64 = await dataUrlToJpegBase64(config.coverImageFront);
+        if (b64) {
+            coverpageTag = '<coverpage><image l:href="#cover.jpg"/></coverpage>';
+            coverBinary = `<binary id="cover.jpg" content-type="image/jpeg">\n${b64}\n</binary>\n`;
+        }
+    }
+
+    // ── Annotáció a hátsó borító szövegéből (ha van) ──
+    const blurb = (config?.coverBlurb || '').trim();
+    const annotationTag = blurb
+        ? `<annotation><p>${xmlEscape(blurb.replace(/\s+/g, ' '))}</p></annotation>`
+        : '';
 
     const xml = `<?xml version="1.0" encoding="utf-8"?>
 <FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
   <description>
     <title-info>
       <genre>prose</genre>
-      <author><first-name>${firstName}</first-name><last-name>${lastName}</last-name></author>
+      <author>${hasName ? `<first-name>${firstName}</first-name><last-name>${lastName}</last-name>` : '<nickname>Story Alive</nickname>'}</author>
       <book-title>${xmlEscape(title)}</book-title>
+      ${annotationTag}
+      ${coverpageTag}
       <lang>${xmlEscape(lang)}</lang>
     </title-info>
     <document-info>
@@ -220,12 +393,14 @@ export const generateFB2 = async (project: Project, opts: EbookExportOptions = {
     </document-info>
   </description>
   <body>
-    <title><p>${xmlEscape(title)}</p><p>${firstName} ${lastName}</p></title>
-    ${sections}
+    <title><p>${xmlEscape(title)}</p><p>${xmlEscape(author)}</p></title>
+    ${tocSection}${sections}
   </body>
-</FictionBook>`;
+${coverBinary}</FictionBook>`;
 
-    const blob = new Blob(['\ufeff', xml], { type: 'application/x-fictionbook+xml;charset=utf-8' });
+    // H2: NINCS UTF-8 BOM — az XML deklaráció már tartalmazza a kódolást,
+    // a BOM-ra több FB2-olvasó érzékeny.
+    const blob = new Blob([xml], { type: 'application/x-fictionbook+xml;charset=utf-8' });
     const filename = `${sanitizeFilename(title)}.fb2`;
     await saveFile(blob, filename, 'FB2 e-könyv');
     return filename;
@@ -245,6 +420,21 @@ export const generateEbookHTML = async (project: Project, opts: EbookExportOptio
         ? `<div style="text-align:center; padding: 30px 0;"><img src="${config.coverImageFront}" alt="Borító" style="max-width: 320px; box-shadow: 0 4px 20px rgba(0,0,0,0.3); border-radius: 4px;"/></div>`
         : '';
 
+    // H5 (2026-11-08): látható tartalomjegyzék (opcionális — alapból KI)
+    let tocHtml = '';
+    if (opts.includeToc) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = content;
+        const items: string[] = [];
+        tmp.querySelectorAll('h1, h2').forEach(h => {
+            const label = (h.textContent || '').replace(/\u00AD/g, '').replace(/\s+/g, ' ').trim();
+            if (label) items.push(label);
+        });
+        if (items.length > 1) {
+            tocHtml = `<div class="book-toc"><h2>Tartalomjegyzék</h2><ul>${items.map(t => `<li>${xmlEscape(t)}</li>`).join('')}</ul></div>`;
+        }
+    }
+
     const html = `<!DOCTYPE html>
 <html lang="${xmlEscape(lang)}">
 <head>
@@ -261,6 +451,8 @@ export const generateEbookHTML = async (project: Project, opts: EbookExportOptio
   img { max-width: 100%; height: auto; }
   .book-title { text-align: center; margin-top: 12vh; }
   .book-author { text-align: center; color: #64748b; margin-bottom: 8vh; }
+  .book-toc { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px 24px; margin: 24px 0; }
+  .book-toc ul { padding-left: 1.2em; }
   hr.book-divider { border: none; border-top: 1px solid #e2e8f0; margin: 40px 0; }
 </style>
 </head>
@@ -269,6 +461,7 @@ export const generateEbookHTML = async (project: Project, opts: EbookExportOptio
   <div class="book-author"><em>${xmlEscape(author)}</em></div>
   <hr class="book-divider"/>
   ${coverHtml}
+  ${tocHtml}
   ${content}
 </body>
 </html>`;
@@ -306,9 +499,25 @@ export const generateEbookTXT = async (project: Project, opts: EbookExportOption
     const title = opts.title || config?.coverTitle || project.title || 'Cím nélkül';
     const author = opts.author || config?.coverAuthor || project.author || '';
     const text = htmlToPlainText(cleanContentForExport(project.content || ''));
+
+    // H5 (2026-11-08): tartalomjegyzék fejlécekből (opcionális — alapból KI)
+    let tocBlock = '';
+    if (opts.includeToc) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = cleanContentForExport(project.content || '');
+        const items: string[] = [];
+        tmp.querySelectorAll('h1, h2').forEach(h => {
+            const label = (h.textContent || '').replace(/\u00AD/g, '').replace(/\s+/g, ' ').trim();
+            if (label) items.push(label);
+        });
+        if (items.length > 1) {
+            tocBlock = `TARTALOMJEGYZÉK\n${'-'.repeat(18)}\n${items.join('\n')}\n\n`;
+        }
+    }
+
     const body = text ? `\n${text}\n` : '\n(üres tartalom)\n';
 
-    const out = `${title}\n${author ? `${author}\n` : ''}\n${'='.repeat(Math.max(10, title.length))}\n${body}`;
+    const out = `${title}\n${author ? `${author}\n` : ''}\n${'='.repeat(Math.max(10, title.length))}\n${tocBlock}${body}`;
 
     const blob = new Blob(['\ufeff', out], { type: 'text/plain;charset=utf-8' });
     const filename = `${sanitizeFilename(title)}.txt`;

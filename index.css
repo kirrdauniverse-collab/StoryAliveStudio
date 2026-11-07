@@ -207,7 +207,12 @@ html, #root {
 
 .editor-content { 
     text-align: justify; 
-    font-family: "Times New Roman", Times, serif !important; /* ELKÜLÖNÍTVE: Mindig olvasható könyv-font */
+    /* B7 (2026-11-07): a !important ELTÁVOLÍTVA — eddig ez a szabály FELÜLÍRTA
+       a wrapper inline font-family-ját, így a bookSettings.fontFamily (Belső fül:
+       Betűtípus) SOHA nem érvényesült — se a szerkesztőben, se a belívben, se a
+       PDF-ben (mindig Times maradt). Mostantól a beállított font él; ez a sor
+       csak VISSZAESÉSI (fallback) lánc, ha nincs inline stílus. */
+    font-family: "Times New Roman", Times, serif;
     color: var(--editor-text-color) !important;
     background-color: transparent !important;
     /* Böngésző függetlenség: Windows High Contrast, macOS Accessibility, és más

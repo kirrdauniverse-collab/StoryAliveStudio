@@ -30,7 +30,7 @@ import html2canvas from 'html2canvas';
 // Csak azok a szabályok, amelyek globálisan is léteznek, plusz egy img-biztonsági
 // háló. A cél: a <foreignObject> pontosan úgy nézzen ki, mint az élő szerkesztő DOM.
 export const EDITOR_CONTENT_CSS = `
-.editor-content { font-family: "Times New Roman", Times, serif !important; text-align: justify; color: var(--editor-text-color, #000000) !important; background-color: transparent !important; }
+.editor-content { font-family: "Times New Roman", Times, serif; text-align: justify; color: var(--editor-text-color, #000000) !important; background-color: transparent !important; }
 .editor-content h1 { font-size: 2em !important; font-weight: bold; margin: 0 0 0.5em 0; margin-bottom: 0 !important; padding-bottom: 0.2em; page-break-inside: avoid; }
 .editor-content h2 { font-size: 1.5em !important; font-weight: bold; margin: 0 0 0.5em 0; margin-bottom: 0 !important; padding-bottom: 0.1em; page-break-inside: avoid; }
 .editor-content h3 { font-size: 1.17em !important; font-weight: bold; margin: 0 0 0.5em 0; margin-bottom: 0 !important; page-break-inside: avoid; }
@@ -106,14 +106,21 @@ function resolveHeaderFooter(config: BookConfiguration, project: Project, absNum
     const headerText = (config.headerText || '').replace('[CÍM]', project.title || '').replace('[OLDALSZÁM]', formatPageNumber(absNum, config.pageNumberStyle));
     const footerText = (config.footerText || '').trim();
     let footerDisplay = '';
+    // H3 (2026-11-08): OLDALSZÁM-STÍLUS PARITÁS a belívvel. Korábban, ha nem volt
+    // footerText (vagy nem tartalmazott [OLDALSZÁM] helyőrzőt), ITT nyers arab
+    // számot írtunk ki (`- ${absNum} -`), miközben a belív (NativePage) a
+    // formatPageNumberrel formázott (pl. futuristic: PAGE-[012]). A felhasználó
+    // úgy látta: „a belív cyberpunk oldalszámokat adott, a PDF hagyományosat”.
+    // Mostantól minden ág ugyanazt a formázott számot használja.
+    const formattedNum = formatPageNumber(absNum, config.pageNumberStyle);
     if (config.showPageNumbers) {
-        if (!footerText) footerDisplay = `- ${absNum} -`;
-        else if (!footerText.includes('[OLDALSZÁM]')) footerDisplay = `${footerText} - ${absNum}`;
+        if (!footerText) footerDisplay = `- ${formattedNum} -`;
+        else if (!footerText.includes('[OLDALSZÁM]')) footerDisplay = `${footerText} - ${formattedNum}`;
         else footerDisplay = footerText;
     } else {
         footerDisplay = footerText;
     }
-    footerDisplay = footerDisplay.replace('[CÍM]', project.title || '').replace('[OLDALSZÁM]', formatPageNumber(absNum, config.pageNumberStyle));
+    footerDisplay = footerDisplay.replace('[CÍM]', project.title || '').replace('[OLDALSZÁM]', formattedNum);
     return { headerText, footerDisplay };
 }
 
@@ -159,6 +166,44 @@ export function buildPageNode(opts: BuildPageNodeOptions): HTMLDivElement {
     wrapperClone.style.top = `-${pageIndex * cycleHeight}px`;
     wrapperClone.style.left = '0';
     wrapperClone.style.margin = '0';
+
+    // ─── B7 (2026-11-07): BLOKK-PÖCÍTEZÉS (frozen layout) ────────────────
+    // A html2canvas a klónt ÚJRA tördeti a saját iframe-jében. Ha ott bármi
+    // másképp mért (pl. egy egyedi betűtípus a klónban később érkezik meg,
+    // lassú Google-Fonts stíluslap, scrollbar-szélesség), a sorok elcsúszhatnak
+    // → alsó margónál levágott szöveg. MEGOLDÁS: a tördelőmotor által KIMÉRT
+    // pozíciókra rögzítjük minden csúcsponti blokkot (position:absolute a
+    // mért offsetTop/offsetLeft/offsetWidth-re) — így a klónban a blokkok
+    // NEM sodródhatnak el, akárhogy is tördel újra a böngésző.
+    // FONTOS: a mért értékeket az EREDETI wrapper gyerekeiről olvassuk (az él
+    // a dokumentumban, ki van tördelve) — a klón ekkor még nincs a DOM-ban, a
+    // leválasztott fa offsetjei nullák lennének! A mért értékeket ezért INDEX
+    // szerint párosítjuk a klón gyerekeivel (a cloneNode megtartja a sorrendet).
+    // Két fázisban: előbb MINDEN offsetet kiolvasunk, csak utána írjuk a
+    // stílusokat. A natív belív (NativePage) ÉLŐ DOM-ot renderel — ott nincs
+    // klón, nincs újratördelés, ott ez a rögzítés nem is szükséges.
+    try {
+        const origBlocks = Array.from(wrapper.children) as HTMLElement[];
+        const measured = origBlocks.map(el => ({
+            top: el.offsetTop,
+            left: el.offsetLeft,
+            width: el.offsetWidth
+        }));
+        const cloneBlocks = Array.from(wrapperClone.children) as HTMLElement[];
+        for (let bi = 0; bi < measured.length && bi < cloneBlocks.length; bi++) {
+            const m = measured[bi];
+            if (!isFinite(m.top) || !isFinite(m.left) || !isFinite(m.width)) continue;
+            const el = cloneBlocks[bi];
+            el.style.position = 'absolute';
+            el.style.top = `${m.top}px`;
+            el.style.left = `${m.left}px`;
+            el.style.width = `${m.width}px`;
+            el.style.margin = '0';
+            el.style.marginTop = '0';
+            el.style.marginBottom = '0';
+        }
+    } catch { /* pinelés hiba esetén a klón sima flow-ban marad — korábbi viselkedés */ }
+
     clip.appendChild(wrapperClone);
 
     // --- Header / footer feliratok (a tartalom fölé) ---
@@ -178,7 +223,12 @@ export function buildPageNode(opts: BuildPageNodeOptions): HTMLDivElement {
             `font-family:${top ? (config.headerStyle?.fontFamily || 'serif') : (config.footerStyle?.fontFamily || 'serif')}`,
             `font-size:${top ? (config.headerStyle?.fontSize || 8) : (config.footerStyle?.fontSize || 8)}pt`,
             `color:${top ? (config.headerStyle?.color || textColor) : (config.footerStyle?.color || textColor)}`,
-            `background:${paperColor}`,
+            // B7 (2026-11-07): az ÁTLÁTSZÓ háttér szándékos — az oldal-div
+            // háttere már a papírszín, a sávnak nincs mit letakarnia. A korábbi
+            // opak papírszín-háttér ELTAKARTA a tördelőmotor ±2px-es tűréssel
+            // (TOL) az alsó margóba lógó utolsó sort → „levágott betű” hatás
+            // a fotó módban és a PDF-ben.
+            `background:transparent`,
             `z-index:10`,
             `box-sizing:border-box`,
             `padding:0 2px`
@@ -204,6 +254,114 @@ export function buildPageNode(opts: BuildPageNodeOptions): HTMLDivElement {
     if (headerText) page.appendChild(makeBar(true, resolveHeaderJustify(config, isEven)));
     if (footerDisplay) page.appendChild(makeBar(false, 'center'));
 
+    return page;
+}
+
+// ══════════════════════════════════════════════════════════════════════
+// H5 (2026-11-08): TARTALOMJEGYZÉK-OLDAL — a PDF és az Apple Books (FXL)
+// export közösen használja. KULCS-DIZÁJN: a tartalomjegyzék NEM a tördelt
+// tartalom része, hanem KÜLÖN EXTRA oldal a tartalom ELŐTT — így a
+// tartalomoldalakon sütött oldalszámok pontosan a belívvel maradnak
+// (PAGE-[001] = első tartalomoldal), és a jegyzék a NYOMTATOTT számokra
+// hivatkozik (a láblécben látottakkal egyezően).
+// ══════════════════════════════════════════════════════════════════════
+
+export interface TocEntry {
+    /** Fejezetcím (soft-hyphen nélkül) */
+    label: string;
+    /** 0-alapú FIZIKAI oldalszám a tördelt tartalomban */
+    pageIndex: number;
+}
+
+/**
+ * A már ELTÖRDELT wrapperben megkeresi a h1/h2 címsorokat, és kiszámolja,
+ * melyik fizikai oldalra estek (offsetTop / oldal-ciklusmagasság — ugyanaz
+ * a képlet, mint a buildPageNode oldalkivágása). A nyomtatott oldalszám a
+ * startPageNumber + fizikai index (a lábléccel azonos képlet).
+ */
+export function collectHeadingPages(
+    wrapper: HTMLElement,
+    cycleHeight: number,
+    startPageNumber: number,
+    maxPages: number
+): TocEntry[] {
+    const entries: TocEntry[] = [];
+    try {
+        wrapper.querySelectorAll('h1, h2').forEach(h => {
+            const label = (h.textContent || '')
+                .replace(/\u00AD/g, '')   // soft-hyphen maradványok törlése
+                .replace(/\s+/g, ' ')
+                .trim();
+            if (!label) return;
+            const top = (h as HTMLElement).offsetTop;
+            if (!isFinite(top)) return;
+            const pageIndex = Math.max(0, Math.min(maxPages - 1, Math.floor(top / cycleHeight)));
+            const prev = entries[entries.length - 1];
+            // ugyanazon oldalon több címsor: csak az első (a fejezet kezdete)
+            if (prev && prev.pageIndex === pageIndex) return;
+            entries.push({ label, pageIndex });
+        });
+    } catch { /* hiba esetén üres jegyzék — az export jelzés nélkül folytatódik */ }
+    return entries;
+}
+
+/**
+ * Megépíti a tartalomjegyzék-oldal DOM-ját (a buildPageNode-hez hasonló
+ * méretű oldal-div, papírszínnel), pontozott sorkövetőkkel és a könyv
+ * oldalszám-stílusában formázott számokkal (pl. futuristic: PAGE-[003]).
+ */
+export function buildTocPageNode(opts: {
+    dims: LayoutDimensions;
+    config: BookConfiguration;
+    entries: TocEntry[];
+    paperColor: string;
+    textColor: string;
+}): HTMLDivElement {
+    const { dims, config, entries, paperColor, textColor } = opts;
+    const page = document.createElement('div');
+    page.style.cssText = `position:absolute; top:0; left:0; width:${dims.pageWidthPx}px; height:${dims.pageHeightPx}px; overflow:hidden; background:${paperColor};`;
+    page.style.setProperty('--editor-text-color', textColor);
+
+    const startNum = config.startPageNumber || 1;
+    // Tartalom-margók (első oldal — gutter balra, mint a tartalom első oldalán)
+    const padL = dims.mLeft + dims.gutter;
+    const padR = dims.mRight;
+    const padT = dims.mTop;
+    const padB = dims.mBottom;
+
+    const fontFamily = config.fontFamily || 'Times New Roman';
+    const fontSize = config.fontSize || 12;
+
+    const inner = document.createElement('div');
+    inner.style.cssText = [
+        `position:absolute`,
+        `top:${padT}px`, `bottom:${padB}px`, `left:${padL}px`, `right:${padR}px`,
+        `display:flex`, `flex-direction:column`,
+        `font-family:${fontFamily}`, `font-size:${fontSize}pt`,
+        `color:${textColor}`
+    ].join(';') + ';';
+
+    const title = document.createElement('h2');
+    title.style.cssText = 'text-align:center; font-weight:bold; margin:0 0 1.2em 0; font-size:1.5em;';
+    title.textContent = 'Tartalomjegyzék';
+    inner.appendChild(title);
+
+    entries.forEach(e => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex; align-items:baseline; gap:8px; margin:0.55em 0; font-size:0.95em;';
+        const label = document.createElement('span');
+        label.style.cssText = 'white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:75%;';
+        label.textContent = e.label;
+        const leader = document.createElement('span');
+        leader.style.cssText = 'flex:1; border-bottom:1px dotted currentColor; opacity:0.45; transform:translateY(-0.25em); min-width:2em;';
+        const num = document.createElement('span');
+        num.style.cssText = 'white-space:nowrap;';
+        num.textContent = formatPageNumber(startNum + e.pageIndex, config.pageNumberStyle);
+        row.appendChild(label); row.appendChild(leader); row.appendChild(num);
+        inner.appendChild(row);
+    });
+
+    page.appendChild(inner);
     return page;
 }
 
@@ -288,16 +446,27 @@ export async function captureNode(node: HTMLElement, width: number, height: numb
             // 3) Valós méretű rögzítés: a canvas scale-szeres felbontású
             //    (előnézet: 2×, nyomdai PDF: dpi szerint), a belív/PDF
             //    zsugorítja a megjelenítési méretre.
-            const canvas = await html2canvas(node, {
-                width: Math.round(width),
-                height: Math.round(height),
-                scale,
-                backgroundColor: bg,
-                useCORS: true,
-                allowTaint: false,
-                imageTimeout: 15000,
-                logging: false,
-            });
+            //
+            //    B7 (2026-11-07): IDŐHATÁR a html2canvas köré. A klón-iframe
+            //    a <head> stíluslapjait is bemásolja — ha a Google-Fonts
+            //    <link> lassú vagy elérhetetlen (offline/proxy/tűzfal), a
+            //    documentClone.fonts.ready órákig is elnyúlhat, és a fotó/
+            //    PDF generálás BERAGAD. 60 mp után áttérünk az SVG-tartalékra
+            //    — jobb egy közel jó fotó, mint örök homokóra.
+            const canvas = await Promise.race([
+                html2canvas(node, {
+                    width: Math.round(width),
+                    height: Math.round(height),
+                    scale,
+                    backgroundColor: bg,
+                    useCORS: true,
+                    allowTaint: false,
+                    imageTimeout: 15000,
+                    logging: false,
+                }),
+                new Promise<never>((_, reject) =>
+                    setTimeout(() => reject(new Error('H2C_TIMEOUT')), 60000))
+            ]);
             return canvas.toDataURL('image/png');
         } finally {
             if (node.parentNode === host) host.removeChild(node);

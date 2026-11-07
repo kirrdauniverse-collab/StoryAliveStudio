@@ -127,7 +127,35 @@ const paperColor = config.paperColor || '#ffffff';
             m.style.overflow = 'hidden';
             
             m.appendChild(container);
-            
+
+
+            // ─── B7 (2026-11-07): BETŰTÍPUS-ELŐRETÖLTÉS a tördelés ELŐTT ──────
+            // Ha egy egyedi betűtípus (a szöveg span-jaiban vagy a beállított
+            // fontFamily) ebben a pillanatban még nincs betöltve, a tördelőmotor
+            // a VISSZATARTÓ metrikáival mér — a fotó-rögzítésnél viszont már a
+            // valódi font rajzol → más sortörések → tartalom túllóg az oldal
+            // alján → LEVÁGOTT BETŰK AZ ALSÓ MARGÓNÁL (fotó mód). Az összes
+            // érintett fontot kényszerítetten betöltjük MIELŐTT mér a motor.
+            try {
+                const fontsToLoad = new Set<string>();
+                const addFamily = (raw: string) => {
+                    raw.split(',').forEach(f => {
+                        const name = f.trim().replace(/["']/g, '');
+                        if (name && !name.startsWith('var(') && name !== 'serif' && name !== 'sans-serif' &&
+                            name !== 'monospace' && name !== 'inherit' && name !== 'initial') fontsToLoad.add(name);
+                    });
+                };
+                addFamily(commonFontFamily);
+                wrapper.querySelectorAll('[style*="font-family"]').forEach(el => {
+                    const mm2 = /font-family:\s*([^;"]+)/i.exec(el.getAttribute('style') || '');
+                    if (mm2) addFamily(mm2[1]);
+                });
+                await Promise.all([...fontsToLoad].flatMap(f => [
+                    document.fonts.load(`12pt "${f}"`).catch(() => {}),
+                    document.fonts.load(`bold 12pt "${f}"`).catch(() => {})
+                ]));
+                if ((document as any).fonts?.ready) await (document as any).fonts.ready;
+            } catch { /* nem végzetes */ }
 
 
             // Execute the highly optimized layout engine
