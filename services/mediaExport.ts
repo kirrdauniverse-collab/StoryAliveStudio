@@ -1,7 +1,7 @@
 import { AudioSegment, VideoAspectRatio, Project, BookConfiguration, TextOnCoverConfig, formatPageNumber } from '../types';
 import { SAMPLE_RATE, stripHtml } from './geminiService';
 import { logger } from './loggerService';
-import { buildPageNode, captureNode } from './captureService';
+import { buildPageNode, captureNode, collectHeadingPages, buildTocPageNode } from './captureService';
 import { saveFile } from './fileService';
 import { executeLayout, roundLayoutDimensions, LayoutDimensions } from '../components/editor/EditorLayoutEngine';
 import { GAP_SIZE } from '../components/BookBinderConstants';
@@ -92,8 +92,10 @@ export interface PrintExportOptions {
     includeCoverBack: boolean;
     /** Hátlap pozíciója: 'afterFront' = az előlap után, 'atEnd' = a szöveg végére */
     backCoverPosition: 'afterFront' | 'atEnd';
-    /** Régi opció — kompatibilitás miatt megtartva, de nem használjuk */
-    includeCover?: boolean;
+    /** H5 (2026-11-08): látható tartalomjegyzék-oldal — PDF-nél alapból BE,
+     *  e-könyvnél alapból KI (a PrintExportDialog-ból jön). A jegyzék KÜLÖN
+     *  EXTRA oldal a tartalom előtt: a tartalom oldalszámai így pontosan a
+     *  belívvel maradnak, a TOC pedig a nyomtatott (formázott) számokra hivatkozik. */
     includeToc?: boolean;
     onProgress?: (done: number, total: number) => void;
 }
@@ -140,13 +142,22 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
     const paperColor = config.paperColor || '#ffffff';
     const isDarkPaper = paperColor.toLowerCase() === '#1a1a1a' || paperColor.toLowerCase() === '#000000';
     const baseTextColor = isDarkPaper ? '#dddddd' : '#000000';
-    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: config.size === 'custom' ? [sizeDef.w, sizeDef.h] : sizeDef.label });
+    // B7 (2026-11-07): a jsPDF csak a szabvány formátumokat (a4, a5, letter…)
+    // ismeri — az '5x8'/'6x9' CÍMKE nem közte van, ilyenkor nála meg nem
+    // határozott méretre esett vissza. MOSTANTÓL mindig explicit [szélesség,
+    // magasság] mm párost adunk át — minden formátumra pontos.
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: [sizeDef.w, sizeDef.h] });
     
     // Renderelési felbontás a DPI opció alapján (egyszerű PDF = kisebb, nyomdai = nagyobb)
     const pdfScale = opts.dpi >= 600 ? 3 : opts.dpi >= 300 ? 2 : 1.5;
     const mmToPx = 3.7795275591;
     
-    const gutter = opts.exportType === 'print' ? (config.gutterMm ?? 0) : 0;
+    // B7 (2026-11-07): GUTTER-PARITÁS minden exporttípusnál. Korábban CSAK a
+    // 'print' típus számolta a config.gutterMm-t, az ebook/egyszerű PDF 0-val
+    // tördelt → SZŰKEBB szövegoszlop, más sortörések, mint a szerkesztőben
+    // (WYSIWYG sértülés — a felhasználó gyanúja jogos volt). A gutter mostantól
+    // MINDIG a könyvbeállításból jön, minden exporttípusnál.
+    const gutter = config.gutterMm ?? 0;
 
     // JAVÍTÁS (HIBA 1): A nyomdai PDF mentésnek PIXEL-PONTOSAN egyeznie kell a belívvel.
     // A belív a config.hyphenation beállítást használja, de a PDF export eddig mindig
@@ -203,44 +214,11 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
     
     let sanitized = cleanContentForExport((project.content || '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g, "")).trim();
 
-    // Tartalomjegyzék opció (E5): fejezetcímek gyűjtése h1/h2-ből, VALÓDI
-    // oldalszámokkal. A trükk: a TOC bejegyzések rugalmas (flex) sorok, ahol
-    // a cím ellipszisre zsugorodik és az oldalszám egy rögzített szélességű,
-    // jobb oldalra igazított span-ben ül — így a számok UTÓLAGOS kitöltése
-    // (a tördelés után) NEM változtatja meg a sorok számát, nem csúsztatja
-    // el a tartalmat.
-    let tocHtml = '';
-    let tocHeadingCount = 0;
-    if (opts.includeToc) {
-        const tmp = document.createElement('div');
-        tmp.innerHTML = sanitized;
-        const heads = Array.from(tmp.querySelectorAll('h1, h2')).filter(h => (h.textContent || '').trim());
-        tocHeadingCount = heads.length;
-        if (heads.length > 0) {
-            // A címsorok kapnak egy data-toc-idx indexet — a tördelés után
-            // ezek offsetTop-jából számoljuk a valódi oldalszámot (ugyanaz a
-            // matematika, mint a szerkesztő saját TOC-generátorában).
-            const entryStyle = 'display:flex; align-items:baseline; margin:0 0 0.55em 0; padding:0; text-indent:0;';
-            const rows = heads.map((h, i) => {
-                h.setAttribute('data-toc-idx', String(i));
-                const isH1 = h.tagName === 'H1';
-                const label = (h.textContent || '').trim()
-                    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-                return `<div class="sa-toc-entry" style="${entryStyle}${isH1 ? ' font-weight:bold;' : ' margin-left:1.6em; font-weight:normal;'}">`
-                    + `<span style="flex:0 1 auto; max-width:62%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${label}</span>`
-                    + `<span style="flex:1 1 auto; min-width:1.5em; border-bottom:1px dotted #999; margin:0 8px 4px 8px;">&nbsp;</span>`
-                    + `<span class="sa-toc-page" data-toc-page="${i}" style="flex:0 0 auto; min-width:2.5em; text-align:right; font-variant-numeric:tabular-nums;">·</span>`
-                    + `</div>`;
-            }).join('');
-            tocHtml = `<div class="story-toc" style="page-break-after: always; margin-bottom:2em;"><h1 style="text-align:center;">Tartalom</h1><div style="margin:1.2em 0;">${rows}</div></div>`;
-            // A data-toc-idx attribútumokkal bővített HTML megy a wrapperbe
-            // (a tmp csak gyűjtésre szolgált).
-            sanitized = tmp.innerHTML;
-        }
-    }
-
-    const fullHtml = tocHtml + sanitized;
-    wrapper.innerHTML = fullHtml;
+    // H5 (2026-11-08): A tartalomjegyzék már NEM a tördelt tartalom része (az
+    // régi megoldás eltolta az összes oldalszámot a belívhez képest — WYSIWYG
+    // sértülés). Most KÜLÖN EXTRA oldal a tartalom előtt, a címek fizikai
+    // oldalának méréséből — az oldalszámok a láblécben sütöttekkel egyeznek.
+    wrapper.innerHTML = sanitized;
     container.appendChild(wrapper);
     
     wrapper.querySelectorAll('img').forEach(img => {
@@ -250,28 +228,54 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
 
     document.body.appendChild(container);
 
+    // ─── B7 (2026-11-07): BETŰTÍPUS-ELŐRETÖLTÉS a tördelés ELŐTT ──────────
+    // A tördetőmotor (executeLayout) a wrapper KÉSZÉRI metrikáival méri a
+    // sorokat. Ha egy egyedi betűtípus (a szövegben használt span-ok vagy a
+    // beállított fontFamily) még NINCS betöltve ebben a pillanatban, a mérés
+    // a VISSZATARTÓ betűtípussal fut — a rögzítésnél viszont már a valódi
+    // rajzol → más sortörések → a tartalom túllóg az oldal alján → LEVÁGOTT
+    // BETŰK AZ ALSÓ MARGÓNÁL. Ez a „fotó módban több helyen vág” hiba
+    // legvalószínűbb oka. MEGOLDÁS: minden érintett fontot KÉNYSZERÍTŐEN
+    // betöltünk (document.fonts.load) MIELŐTT a tördelőmotor fut.
+    try {
+        const fontsToLoad = new Set<string>();
+        const addFamily = (raw: string) => {
+            raw.split(',').forEach(f => {
+                const name = f.trim().replace(/["']/g, '');
+                if (name && !name.startsWith('var(') && name !== 'serif' && name !== 'sans-serif' &&
+                    name !== 'monospace' && name !== 'inherit' && name !== 'initial') fontsToLoad.add(name);
+            });
+        };
+        addFamily(commonFontFamily);
+        // A szövegben inline (eszközsávval) alkalmazott egyedi fontok:
+        wrapper.querySelectorAll('[style*="font-family"]').forEach(el => {
+            const m = /font-family:\s*([^;"]+)/i.exec(el.getAttribute('style') || '');
+            if (m) addFamily(m[1]);
+        });
+        await Promise.all([...fontsToLoad].flatMap(f => [
+            document.fonts.load(`12pt "${f}"`).catch(() => {}),
+            document.fonts.load(`bold 12pt "${f}"`).catch(() => {}) 
+        ]));
+        if ((document as any).fonts?.ready) await (document as any).fonts.ready;
+    } catch { /* nem végzetes — a tördelés fallback metrikákkal futna, de megy tovább */ }
+
     let calculatedPageCount = 1;
     executeLayout(wrapper, dims, (count) => { calculatedPageCount = count; });
 
     const cycleHeight = dims.pageHeightPx + GAP_SIZE;
 
-    // TOC oldalszámok utólagos kitöltése (E5): a tördelés UTÁN a valódi
-    // offsetTop-pozíciókból számoljuk az oldalszámot — pontosan a szerkesztő
-    // TOC-generátorának képletével (floor(offsetTop / cycleHeight)).
-    // A bejegyzéssorok magassága nem változik (flex, egy sor), így a már
-    // eltördelt tartalom nem csúszik el.
-    if (tocHeadingCount > 0) {
-        const startPageNumber = dims.startPageNumber || 1;
-        const blankFirstPage = dims.blankFirstPage || false;
-        wrapper.querySelectorAll<HTMLElement>('[data-toc-idx]').forEach(h => {
-            const idx = h.getAttribute('data-toc-idx');
-            const pageSpan = idx !== null ? wrapper.querySelector<HTMLElement>(`[data-toc-page="${idx}"]`) : null;
-            if (!pageSpan) return;
-            const offsetTop = h.offsetTop || 0;
-            const pageIndex = Math.floor(offsetTop / cycleHeight);
-            const pageNumber = pageIndex + startPageNumber + (blankFirstPage ? 1 : 0);
-            pageSpan.textContent = String(pageNumber);
-        });
+    // ── H5 (2026-11-08): TARTALOMJEGYZÉK-OLDAL lefotózása (külön extra lap) ──
+    let tocData: string | null = null;
+    if (opts.includeToc) {
+        const tocEntries = collectHeadingPages(wrapper, cycleHeight, config.startPageNumber || 1, calculatedPageCount);
+        if (tocEntries.length > 0) {
+            try {
+                const tocNode = buildTocPageNode({ dims, config, entries: tocEntries, paperColor, textColor: baseTextColor });
+                tocData = await captureNode(tocNode, Math.round(dims.pageWidthPx), Math.round(dims.pageHeightPx), pdfScale);
+            } catch (e) {
+                logger.warn("Tartalomjegyzék-oldal generálása sikertelen — TOC nélkül folytatódik.", "MediaExport");
+            }
+        }
     }
 
     // ═════ BORÍTÓ GENERÁLÁS — külön előlap és hátlap, külön canvas-okkal ═════
@@ -487,6 +491,14 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
     let coverDrawn = false;
     if (frontCoverData) {
         doc.addImage(frontCoverData, 'JPEG', 0, 0, sizeDef.w, sizeDef.h, undefined, 'FAST');
+        coverDrawn = true;
+    }
+
+    // H5: tartalomjegyzék-oldal a borító UTÁN, a tartalom ELŐTT (extra lap —
+    // a tartalom oldalszámozása változatlanul a belívvel egyezik).
+    if (tocData) {
+        if (coverDrawn) doc.addPage();
+        doc.addImage(tocData, 'PNG', 0, 0, sizeDef.w, sizeDef.h);
         coverDrawn = true;
     }
 

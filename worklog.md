@@ -348,6 +348,160 @@ hibák (mind javítva):**
 
 ---
 
+## Task ID: P1 — PREVIEW-LÁNC helyreállítása sandbox-újraindítás után (2026-11-07)
+
+**Esemény:** éjszakai sandbox-újraindítás a gyökér Next.js scaffoldot is törölte
+(a storyalive/ megmaradt). A preview lánc újraépítése:
+
+1. `init-fullstack.sh` (z-cdn) → friss Z.ai scaffold a gyökérbe; a rendszer
+   auto-dev szervere elindult (:3000).
+2. Wrapper fájlok a scaffoldba: `src/app/page.tsx` (iframe-oldal),
+   `src/app/api/sa/route.ts` (SA-szerver spawner — öngyógyító: a / api/sa
+   hívás magától elindítja a :3001-es szervert), `next.config.ts`
+   (+`/assets/*` → :3001 rewrite).
+3. SA szerver daemon (dupla-fork, start-servers.py) :3001-en.
+
+**Lánc (ellenőrizve):** preview domain → platform-Caddy (:81) → Next.js
+(:3000) → iframe `?XTransformPort=3001` → SA (:3001). A gatewayen át az
+iframe címe „Story Alive", mind a 7 modul gombja megtalálható; /assets/
+rewrite HTTP 200; dev.log és konzol 0 hiba.
+
+**Öngyógyítás:** konténer-újraindítás után a .zscripts dev.sh automatikusan
+felhozza a Next-et, a page.tsx /api/sa hívása pedig újraindítja a SA szervert.
+
+---
+
+## Task ID: B7 — FOTÓ MÓD + PDF: betűtípus-versenyfutás és újratördelés elleni védelem (2026-11-07)
+
+**Hiba (felhasználói jelentés):** „A natív belív tökéletes (el ne rontsd), viszont az
+abból készült PDF-ben le volt vágva legalább egy helyen az alsó margónál a szöveg.
+A fotó módban több helyen is történtek levágások." A felhasználó gutter-gyanúja
+is érkezett.
+
+**Következtetés a mélynyomozás után (valódi böngésző, 62 ezer karakteres, egyedi
+fontos spanokkal tett tesztprojekt, A5 + 3mm kifutó + tükörmargó + 8mm gutter):**
+
+1. **BETŰTÍPUS-VERSENYFUTÁS (a vágások legvalószínűbb oka):** a tördelőmotor
+   (executeLayout) a wrapper KÉSZÜLEŐ metrikáival mér; ha az egyedi betűtípus
+   (a szöveg spanjai vagy a bookSettings.fontFamily) még nincs betöltve, a mérés
+   a VISSZATARTÓ fonttal fut (Times) — a rögzítésnél (html2canvas) viszont már a
+   VALÓDI rajzol → más sortörések → a tartalom túllóg az oldal alján →
+   levágott betűk. Reprodukáltuk: újratöltés után AZONNAL indított generálás
+   fallback metrikákkal tördelt (11 oldal), a betöltött fonttal 13 oldal.
+2. **bookSettings.fontFamily SOHA nem érvényesült:** az index.css
+   `.editor-content { font-family: … !important }` felülírta a wrapper inline
+   fontját — a Belső fülön beállított betűtípus mindenhol Times maradt
+   (élőben bizonyítva: computed font Times, inline DejaVu).
+3. **Gutter (a felhasználó gyanúja JOGOS volt):** a nyomdai PDF számolta a
+   config.gutterMm-t, de az ebook/egyszerű PDF 0-val tördelt → szűkebb
+   szövegoszlop, más sortörések, mint a szerkesztő (WYSIWYG sérülés).
+4. **html2canvas BERAGADÁS:** a klón-iframe a <head> stíluslapjait is bemásolja;
+   elérhetetlen/lassú Google-Fonts <link> esetén a documentClone.fonts.ready
+   percekig-végtelenig elnyúlhat (sandboxban offline reprodukálva) — a fotó/PDF
+   generálás megállt.
+5. **jsPDF formátum-címke:** az '5x8'/'6x9' nem szabvány jsPDF-formátum —
+   nem definiált méretre esett vissza.
+
+**Javítások:**
+
+| Fájl | Változás |
+|---|---|
+| `components/BookBinderPreview.tsx` | BETŰTÍPUS-ELŐRETÖLTÉS a tördelés ELŐTT: a beállított fontFamily + a szövegben inline használt fontok + félkövér változatok `document.fonts.load()`-dal, majd `fonts.ready` — csak ezután fut az executeLayout (fotó mód). |
+| `services/mediaExport.ts` | UGYANEZ az előretöltés a PDF-export saját tördelése előtt; **gutter-paritás** (config.gutterMm minden exporttípusnál); jsPDF formátum mindig explicit `[szélesség, magasság]` mm. |
+| `services/captureService.ts` | **Blokk-pöcítezés (frozen layout):** a buildPageNode a klón minden csúcsponti blokkját az EREDETI (dokumentumban lévő) wrapper mért offsetTop/offsetLeft/offsetWidth értékeire rögzíti (position:absolute) — a html2canvas klónjában a blokkok nem sodródhatnak el, akárhogy tördel újra a böngésző. (Az offseteket az eredetiről olvassuk: a leválasztott klón offsetjei nullák lennének!) |
+| `services/captureService.ts` | A header/footer sávok háttere **átlátszó** (az oldal-div háttere már a papírszín) — a korábbi opak sáv eltakarta a TOL tűréssel a margóba lógó utolsó sort; **60 mp-es időhatár** a html2canvas köré → tartalék SVG-útvonal, ha a klónberagadásna (offline Google Fonts) esett. |
+| `index.css` + `EDITOR_CONTENT_CSS` | `font-family` !important ELTÁVOLÍTVA a `.editor-content` szabályról — a bookSettings.fontFamily mostantól TÉNYLEGESEN érvényesül (szerkesztő + natív + fotó + PDF, azonosan). A szabály visszaesési lánc maradt. |
+
+**A natív belív (NativePage) kódja NEM változott** — a felhasználó kifejezett
+kérése szerint. (A font-family CSS-változás a natív módot is érinti, de az a
+SZÁNDÉKOS javítás: a beállított betűtípus mostantól mindenhol ugyanaz —
+WYSIWYG.)
+
+**Verifikáció (valódi böngésző, agent-browser):**
+- Versenyfutás-teszt (újratöltés → AZONNALI fotó generálás egyedi fonttal,
+  a font a kattintás pillanatában még nem volt betöltve): **13/13 oldal tiszta**
+  (tinta-pixel analízis: utolsó tartalomsor ≤ 1413 a 1414-es tartalomvégen
+  belül, 1118×1588 raszter).
+- Nyomdai PDF (Nyomdai/300 DPI): a generált PDF-et darabonként a szerverre
+  töltve kiemelve pdftoppm-mal raszterezve: **13/13 tartalomoldal tiszta**
+  (az 1. oldal a borító — az teljes oldalas grafika, úgy tervezve).
+- bookSettings.fontFamily él: a szerkesztő computed fontja = DejaVuSerifTest
+  (korábban mindig Times), és a natív előnézet oldalszáma (13) MEGEGYEZIK a
+  fotó módéval — WYSIWYG paritás.
+- Natív mód élő DOM-renderelése működik (3 skálázott oldal-div, 0 SVG-kép),
+  konzol 0 hiba.
+- A felhasználó VALÓDI projekje (2 059 778 karakter!) a preview-teszt során a
+  szerverre szinkronizálódott → `config/projects/loaded-1767973645973.json`
+  néven a repóba mentve (G3 elv: projektek a repóban).
+
+**Megjegyzés:** a html2canvas lassúsága (oldalanként ~1,5-2 mp) változatlan;
+a 60 mp-es időhatár csak a BERAGADÁS elleni biztosíték.
+
+## H1–H5 — Mérföldkő-utólagos javítások: EPUB érvényesség, FB2, PDF-lábléc, Apple Books, tartalomjegyzék (2026-11-08)
+
+A felhasználó éles tesztjének lezárása után öt apróság maradt — mind az öt kezelve:
+
+**H1 — EPUB/Sigil „érvénytelen XHTML" figyelmeztetés.** Ok (bizonyítva):
+a DOMParser+outerHTML HTML-szerializáció (1) a void elemeket záró nélkül írja
+(`<br>`, `<img>` — a regényes tartalomban 59 `<br>` + 40 `<img>` volt!), és
+(2) az U+00A0-at `&nbsp;` neves entitásként — XML-ben csak az 5 elődefinált
+entitás érvényes. Javítás: `xhtmlify()` utófeldolgozó a `chapterXhtml`-ban
+(void elemek önálló zárása + neves entitások → numerikus), és
+`stripInvalidXmlChars` a `parseContent`-ben. A naptáras tartalom (0 br/img)
+ már érvényes volt — a javítás minden jövőbeli tartalomra védelmet ad.
+
+**H2 — FB2 nem nyílt meg.** Két valós hiba: (1) a `fb2Paragraphs` a body
+gyerekeit (DIV-eket!) tekintette bekezdésnek — a naptáras tartalom EGYETLEN
+81 ezer karakteres `<p>`-be zúzódott (a calibre/FBReader nem jeleníti meg);
+(2) UTF-8 BOM az XML deklaráció előtt. Újraírva: rekurzív blokk-túra
+(DIV-be lemegy, P→`<p>`, LI→`•`, H1–H6→kiemelt, BLOCKQUOTE→`<cite>`),
+inline formázások (`b`→`<strong>`, `i`→`<emphasis>`), fedélkép
+(`coverpage` + JPEG `binary`), annotáció a hátsó borító szövegéből, nincs BOM.
+A naptáron a teszt: 911 rendes bekezdés (max. 47 kar.) a régi 1 óriás helyett.
+Megjegyzés az olvasókról: FB2-t a Calibre/FBReader/CoolReader/Haali nyitja —
+a Sigil, az Apple Books és az Adobe NEM támogatja (orosz szabvány).
+
+**H3 — PDF-ben hagyományos oldalszám a belív cyberpunkja helyett.**
+`captureService.resolveHeaderFooter`: ha nem volt footerText (vagy nem
+tartalmazott `[OLDALSZÁM]`-ot), NYERS arab számot írt ki (`- 12 -`), míg a
+belív (NativePage) a `formatPageNumber`-rel formázott (`PAGE-[012]` futuristic
+stílusban). A `pageNumberStyle` mostantól MINDEN ágban érvényesül.
+
+**H4 — Apple ebook formátum.** A régi `.ibooks` a 2020-ban megszűnt iBooks
+Author formátuma; az Apple Books ma szabványos EPUB3-at olvas. Új export:
+`services/appleBooksExport.ts` — fixált elrendezésű EPUB3
+(`rendition:layout=pre-paginated`): a belívet oldalonként lefotózza a
+tördelőmotorral (a fotó mód PDF-exportjával azonos lánc), JPEG-lapokkal,
+viewport metával, EPUB3 nav navigációval (fejezetcímkés oldalak). Az export
+párbeszédben: E-BOOK → APPLE BOOKS.
+
+**H5 — Tartalomjegyzék-opció a mentésekhez** (PDF: alapból BE, e-könyv:
+alapból KI). Új séma: a TOC KÜLÖN EXTRA oldal a tartalom előtt (a régi
+megoldás a tördelt tartalomba került → eltolta az oldalszámokat, WYSIWYG
+sértülés). `captureService`-ben új `collectHeadingPages` (a címsorok fizikai
+oldalának mérése offsetTop/ciklusmagassággal) + `buildTocPageNode`
+(pontozott sorkövetők, az oldalszámok a könyv pageNumberStyle-jában —
+pl. futuristic). PDF: borító után, tartalom elé; EPUB: linkelt `tocpage.xhtml`;
+FB2/HTML/TXT: fejezetlista; Apple: TOC-lap + nav. A bekezdésszámhoz:
+1-nél több fejezetnél jelenik csak meg.
+
+**Egyéb:** PrintExportDialog: az `EBOOK_FORMATS` lista APPLE BOOKS-szal
+bővült, az FB2 leírása a valósan támogató olvasókat nevezi meg; a régi
+félrevezető „tartalomjegyzék ELTÁVOLÍTVA" komment javítva.
+
+**Verifikáció:** tsc 0 hiba (csak sandbox-only nextjs-wrapper maradt);
+dist újraépítve; Python-szimuláció: régi kód → ÉRVÉNYTELEN XHTML, xhtmlify
+után → ÉRVÉNYES; FB2/OPF/nav sablonok mind well-formed; valódi böngészőben
+(3001-es dist): app 0 hibával tölt be, export párbeszéd az új opciókkal
+renderelődik (TOC pipálva PDF-nél, pipa nélkül e-könyvnél), EPUB generálás
+ végigfut 0 kivétellel (2,66 KB üres projektre). Teszt-artefaktum
+projektfájlok a szerverről törölve.
+
+**Ezzel együtt commitolva:** a tegnapi B7-csomag (betűtípus-előretöltés,
+gutter-paritás minden exporttípusnál, blokk-pöcítózás, átlátszó
+header/footer sávok, `font-family !important` eltávolítás) is — ami eddig
+csak a lemezen élt, most biztonságban a repóban.
+
 ## Task ID: E1–E5 — MILESTONE-JAVÍTÁSOK: EPUB, FB2, PDF fej/lábléc, Apple Books, tartalomjegyzék (2026-11-08)
 
 **Esemény:** a felhasználó korábbi 5 pontos visszajelzésének javítása. (A kód
@@ -463,3 +617,45 @@ adaptáltuk — nem Next.js route-ként, mert nálunk a szerverproxy már létez
   `[AIImage] Sikeres proxy képgenerálás (modell: flux, méret: 58805 bájt)` →
   data URL beillesztve a szerkesztőbe; modál bezárult; 0 konzolhiba, 0 page
   error; a képernyőkép tartománystatisztikája a kép jelenlétét igazolja.
+---
+
+## Task ID: M1 — MERGE: párhuzamos vonalak összevonása (2026-11-08)
+
+**Esemény:** push közben kiderült, hogy a távoli repóban (origin/main) két, a
+mi sandboxunkban nem létező commit volt: `8d86e5c P1` (preview-lánc
+helyreállítás — korábbi, lezárt feladat) és `f6930f0 B7+H1-H5` — egy PÁRHUZAMOS
+munkavonal, amely a felhasználó ugyanazokat az 5 milestone-javítását MÁSHOGYAN
+valósította meg (H1–H5), miközben a FLUX-integráció (F1/F1b) hiányzott belőle.
+A helyi vonalunk: F1/F1b + E1–E5. Összevonás: `git merge` + konfliktusok
+kézi feloldása, területenként a JOBBIK implementációt megtartva.
+
+**Konfliktus-feloldások (a döntések indoklása):**
+
+| Terület | Döntés | Indoklás |
+|---|---|---|
+| FLUX (server.ts, aiImage.ts, staticRegistry.ts, SettingsModule.tsx) | SAJÁT (F1/F1b) | A távoli vonalban nem volt FLUX-munka — nincs ütközés, érintetlen maradt |
+| EPUB: dcterms:modified, közös UUID, images/ útvonal | SAJÁT (E1) | A távoli H1 nem tartalmazta ezeket; xhtmlify-jal KIEGÉSZÍTVE |
+| EPUB: xhtmlify (void elemek, neves entitások), vezérlőkarakter-törlés | TÁVOLI (H1) | A mi vonalunkban nem volt; kiegészítő validitási javítás |
+| EPUB TOC-oldal (tocpage.xhtml) | TÁVOLI (H5) | Azonos funkció (`chapters.length > 1` feltétellel); a duplikátum E5-blokk törölve |
+| FB2 | TÁVOLI (H2) | Teljes újraírás: rekurzív blokk-túra (a régi `fb2Paragraphs` egy óriás <p>-be zúzta a div-tartalmat), JPEG-borító (PNG-t sok olvasó eldobja), annotáció, nickname-fallback — E2/E5-ös megoldásunkat felváltja |
+| PDF lábléc oldalszám-stílus | EGYEZÉS (E3=H3) | A két vonal UGYANAZT a javítást tartalmazta — változónevek egységesítve (`styledNum`) |
+| PDF tartalomjegyzék | TÁVOLI (H5) | Külön EXTRA lap (collectHeadingPages + buildTocPageNode + lefotózás) — a mi E5-ös „tartalomba ágyazott + utólagos kitöltés" megoldásunk ELTOLTA volna az oldalszámokat a belívhez képest (WYSIWYG-sértés); törölve |
+| Apple Books | TÁVOLI (H4) | Dedikált `appleBooksExport.ts`: fixált oldalképes (pre-paginated) EPUB3, oldalankénti JPEG, nyomdai hű — a mi E4-ös „reflowable EPUB + felirat" wrapperünk törölve (a sima EPUB formátum úgyis lefedi a reflowable igényt) |
+| MD (Markdown) export | SAJÁT (E5-bővítés) | A távoli vonalban nem volt |
+| HTML TOC | ÖSSZEFÉSÜLÉS | A távoli H5 címfelület-tisztítása (soft-hyphen, szóközok) + a mi E5 horgonyos, KATTINTHATÓ linkjei egy blokkban (a duplikált logika törölve) |
+| captureService.ts | EGYEZÉS + távoli bővítések | A távoli collectHeadingPages/buildTocPageNode/TocEntry exportok bejöttek (auto-merge) |
+| worklog.md | UNIÓ | Mindkét vonal bejegyzései megmaradtak időrendben |
+
+**Verifikáció a merge után:** `tsc --noEmit` 0 alkalmazás-hiba; `vite build` +
+`patch_assets.py` rendben; agent-browser: Könyvkötő → Előnézet → Nyomtatás/
+Mentés dialógus — PDF-útnál a TOC alapból BEPIPÁLVA, e-könyvnél KI; formátumok:
+E-BOOK PDF, EPUB, APPLE BOOKS (fixált oldalképes EPUB3), FB2 (olvasó-tipp),
+HTML, TXT, MD; a képmodell-választóban FLUX (Pollinations) / Pollinations Kép
+(FLUX) / Turbo (Pollinations) mind látszik; 0 page error (a file-picker
+„user gesture" figyelmeztetés a headless környezet várható mellékhatása).
+
+**Megjegyzés:** a `scripts/ebook_test/ebookExport.testable.ts` teszthámort
+újrageneráltuk az összevont forrásra (a generátor-stub fejléc megőrzésével);
+az eredeti futtató (`run.ts`, DOM-stubokkal) a kontextusvesztés előtti
+munkamenettel együtt elveszett — a /tmp/ebook_test kimenetek a régi E-verzióval
+készültek.

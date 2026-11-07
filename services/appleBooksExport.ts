@@ -1,0 +1,275 @@
+// ============================================================
+// appleBooksExport.ts — Apple Books (fixált elrendezésű EPUB3) export
+// ------------------------------------------------------------
+// H4 (2026-11-08). A felhasználó hiányolta az „apple ebook formátumot”.
+// TÉNYEK: a régi .ibooks formátum a 2020-ban megszűnt iBooks Author
+// kizárólagos formátuma volt; az Apple Books ma SZABVÁNYOS EPUB3-at olvas,
+// és a nyomdai hű megejelenítéshez a „fixed layout” (rendition:layout =
+// pre-paginated) változatot használja — minden oldal egy képként jelenik
+// meg, pontosan úgy, ahogy a könyv belíve kinéz.
+//
+// EZ A MODUL pontosan ezt készíti: a tördelőmotorral oldalonként
+// lefotózza a belívet (a fotó mód PDF-exportjával azonos útvonalon:
+// dims → wrapper → font-előretöltés → executeLayout → buildPageNode →
+// captureNode), és a lapokat egy EPUB3 fixed-layout csomagba teszi,
+// amit az Apple Books (iPhone, iPad, Mac) natívan megnyit.
+// Más EPUB3-olvasók (pl. Books, Kobo) is kezelik ezt a változatot.
+// ============================================================
+
+import JSZip from 'jszip';
+import { Project, BookConfiguration } from '../types';
+import { saveFile } from './fileService';
+import { logger } from './loggerService';
+import { executeLayout, roundLayoutDimensions, LayoutDimensions } from '../components/editor/EditorLayoutEngine';
+import { buildPageNode, captureNode, collectHeadingPages, buildTocPageNode, TocEntry } from './captureService';
+import { cleanContentForExport } from '../components/editor/ContentSanitizer';
+import { SIZES, MM_TO_PX, GAP_SIZE } from '../components/BookBinderConstants';
+
+export interface AppleBooksExportOptions {
+    title?: string;
+    author?: string;
+    lang?: string;
+    includeCover?: boolean;
+    /** H5: látható tartalomjegyzék-oldal a tartalom elé (e-könyvnél alapból KI) */
+    includeToc?: boolean;
+    onProgress?: (percent: number) => void;
+}
+
+const xmlEscape = (s: string): string =>
+    s.replace(/&/g, '&amp;')
+     .replace(/</g, '&lt;')
+     .replace(/>/g, '&gt;')
+     .replace(/"/g, '&quot;')
+     .replace(/'/g, '&apos;');
+
+const sanitizeFilename = (s: string): string =>
+    (s || 'konyv').trim().replace(/[\\/:*?"<>|\r\n]+/g, '').replace(/\s+/g, '_') || 'konyv';
+
+/** PNG data-URL → JPEG base64 (kisebb könyvfájl, Apple-eszközök szokása). */
+const pngDataUrlToJpegBase64 = async (dataUrl: string, quality = 0.92): Promise<string | null> => {
+    try {
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+            const im = new Image();
+            im.onload = () => resolve(im);
+            im.onerror = () => reject(new Error('image load'));
+            im.src = dataUrl;
+        });
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth || img.width;
+        canvas.height = img.naturalHeight || img.height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return null;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0);
+        const jpeg = canvas.toDataURL('image/jpeg', quality);
+        const comma = jpeg.indexOf(',');
+        return comma >= 0 ? jpeg.substring(comma + 1) : null;
+    } catch { return null; }
+};
+
+export const generateAppleBooksEPUB = async (
+    project: Project,
+    opts: AppleBooksExportOptions = {},
+    onProgress?: (percent: number) => void
+): Promise<string> => {
+    logger.info("Apple Books (fixált EPUB3) generálása...", "AppleExport");
+    const config: BookConfiguration = project.bookSettings || ({} as BookConfiguration);
+    const title = opts.title || config.coverTitle || project.title || 'Cím nélkül';
+    const author = opts.author || config.coverAuthor || project.author || '';
+    const lang = opts.lang || 'hu';
+
+    // ── 1. GEOMETRIA — PONTOSAN a belív/mediaExport képlete ──────────
+    const sde = config.size === 'custom'
+        ? { w: config.customWidthMm || 210, h: config.customHeightMm || 297 }
+        : SIZES[config.size as keyof typeof SIZES] || SIZES['a5'];
+
+    const dims: LayoutDimensions = roundLayoutDimensions({
+        pageWidthPx: sde.w * MM_TO_PX,
+        pageHeightPx: sde.h * MM_TO_PX,
+        mTop: ((config.marginTopMm ?? 20) + (config.bleedMm || 0)) * MM_TO_PX,
+        mBottom: ((config.marginBottomMm ?? 20) + (config.bleedMm || 0)) * MM_TO_PX,
+        mLeft: ((config.marginLeftMm ?? 20) + (config.bleedMm || 0)) * MM_TO_PX,
+        mRight: ((config.marginRightMm ?? 20) + (config.bleedMm || 0)) * MM_TO_PX,
+        gutter: (config.gutterMm ?? 0) * MM_TO_PX,
+        mirrorMargins: config.mirrorMargins || false,
+        startPageNumber: config.startPageNumber || 1,
+        blankFirstPage: config.blankFirstPage || false,
+        columns: config.columns,
+        columnGapMm: config.columnGapMm,
+        hyphenation: config.hyphenation,
+        indentFirstLine: config.indentFirstLine,
+        pageBreakStrictness: config.pageBreakStrictness,
+        lineBreakStrictness: config.lineBreakStrictness
+    });
+
+    const paperColor = config.paperColor || '#ffffff';
+    const isDarkPaper = paperColor.toLowerCase() === '#1a1a1a' || paperColor.toLowerCase() === '#000000';
+    const baseTextColor = isDarkPaper ? '#dddddd' : '#000000';
+    const commonFontFamily = config.fontFamily || 'Times New Roman';
+    const commonFontSize = config.fontSize || 12;
+    const commonLineHeight = config.lineSpacing || 1.5;
+
+    // ── 2. Tartalom + mérődoboz (a belívvel azonos osztályok) ────────
+    const container = document.createElement('div');
+    container.style.cssText = `width:${dims.pageWidthPx}px; position:absolute; top:0; left:-10000px; background:${paperColor}; color:${baseTextColor};`;
+
+    const pubType = (config.publicationType || 'book').toLowerCase();
+    const wrapper = document.createElement('div');
+    wrapper.className = `content-wrapper editor-content ${pubType}${config.hyphenation ? ' hyphenate' : ''}`;
+    wrapper.style.cssText = `width:${dims.pageWidthPx}px; box-sizing:border-box; font-family:${commonFontFamily}; font-size:${commonFontSize}pt; line-height:${commonLineHeight};`;
+    wrapper.style.setProperty('--editor-text-color', baseTextColor);
+    wrapper.innerHTML = cleanContentForExport((project.content || '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g, "")).trim();
+    container.appendChild(wrapper);
+    wrapper.querySelectorAll('img').forEach(img => {
+        img.style.maxWidth = '100%';
+        img.style.height = 'auto';
+    });
+    document.body.appendChild(container);
+
+    try {
+        // ── 3. BETŰTÍPUS-ELŐRETÖLTÉS a tördelés előtt (B7) ────────────
+        try {
+            const fontsToLoad = new Set<string>();
+            const addFamily = (raw: string) => {
+                raw.split(',').forEach(f => {
+                    const name = f.trim().replace(/["']/g, '');
+                    if (name && !name.startsWith('var(') && name !== 'serif' && name !== 'sans-serif' &&
+                        name !== 'monospace' && name !== 'inherit' && name !== 'initial') fontsToLoad.add(name);
+                });
+            };
+            addFamily(commonFontFamily);
+            wrapper.querySelectorAll('[style*="font-family"]').forEach(el => {
+                const m = /font-family:\s*([^;"]+)/i.exec(el.getAttribute('style') || '');
+                if (m) addFamily(m[1]);
+            });
+            await Promise.all([...fontsToLoad].flatMap(f => [
+                document.fonts.load(`12pt "${f}"`).catch(() => {}),
+                document.fonts.load(`bold 12pt "${f}"`).catch(() => {})
+            ]));
+            if ((document as any).fonts?.ready) await (document as any).fonts.ready;
+        } catch { /* nem végzetes */ }
+
+        // ── 4. Tördelés ───────────────────────────────────────────────
+        let calculatedPageCount = 1;
+        await executeLayout(wrapper, dims, (count) => { calculatedPageCount = count; });
+        const cycleHeight = dims.pageHeightPx + GAP_SIZE;
+
+        // ── 5. Oldalak lefotózása (a fotó mód azonos láncán) ──────────
+        const pageW = Math.round(dims.pageWidthPx);
+        const pageH = Math.round(dims.pageHeightPx);
+        const imageCache = new Map<string, string>();
+        const pageJpegs: (string | null)[] = [];
+        for (let i = 0; i < calculatedPageCount; i++) {
+            onProgress?.(Math.round((i / (calculatedPageCount + 1)) * 90));
+            try {
+                const pageNode = buildPageNode({
+                    dims, pageIndex: i, cycleHeight, wrapper,
+                    config, project, paperColor, textColor: baseTextColor
+                });
+                const dataUrl = await captureNode(pageNode, pageW, pageH, 2, imageCache);
+                pageJpegs.push(dataUrl ? await pngDataUrlToJpegBase64(dataUrl) : null);
+            } catch {
+                pageJpegs.push(null);
+            }
+        }
+
+        // ── 6. Tartalomjegyzék-oldal (H5, opcionális) ─────────────────
+        // A címsorok fizikai oldalának mérésével — az oldalszámok a láblécben
+        // sütött (formázott) számokkal egyeznek, mert a TOC KÜLÖN extra oldal.
+        let tocPageJpeg: string | null = null;
+        let tocEntries: TocEntry[] = [];
+        if (opts.includeToc) {
+            tocEntries = collectHeadingPages(wrapper, cycleHeight, config.startPageNumber || 1, calculatedPageCount);
+            if (tocEntries.length > 0) {
+                try {
+                    const tocNode = buildTocPageNode({ dims, config, entries: tocEntries, paperColor, textColor: baseTextColor });
+                    const tocPng = await captureNode(tocNode, pageW, pageH, 2);
+                    tocPageJpeg = tocPng ? await pngDataUrlToJpegBase64(tocPng) : null;
+                } catch { /* TOC nélkül megy tovább */ }
+            }
+        }
+
+        // ── 7. Borító (JPEG-re konvertálva) ───────────────────────────
+        let coverJpeg: string | null = null;
+        if (opts.includeCover !== false && config.coverImageFront && config.coverImageFront.startsWith('data:')) {
+            coverJpeg = await pngDataUrlToJpegBase64(config.coverImageFront, 0.95);
+        }
+
+        // ── 8. EPUB3 fixed-layout csomag összeállítása ────────────────
+        onProgress?.(92);
+        const zip = new JSZip();
+        zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
+        zip.folder('META-INF')!.file('container.xml',
+            `<?xml version="1.0" encoding="utf-8"?>\n<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`);
+
+        const oebps = zip.folder('OEBPS')!;
+
+        // 8a. oldalak XHTML + JPEG — csak a TENYLEGESEN kiírt fájljai kerülnek
+        // a manifestbe és a spine-ba (a kihagyott/üres oldalak NEM).
+        const navItems: { href: string; label: string }[] = [];
+        const spineItems: string[] = [];
+        const writtenPageIds: number[] = [];
+        let fileIdx = 0;
+
+        const writePage = (jpegB64: string, label: string, navLabel?: string) => {
+            const f = fileIdx++;
+            oebps.file(`images/page${f}.jpg`, jpegB64, { base64: true });
+            oebps.file(`page${f}.xhtml`, fxlPageXhtml(pageW, pageH, `images/page${f}.jpg`, label));
+            writtenPageIds.push(f);
+            spineItems.push(`<itemref idref="p${f}"/>`);
+            navItems.push({ href: `page${f}.xhtml`, label: navLabel || label });
+        };
+
+        if (coverJpeg) writePage(coverJpeg, 'Borító');
+        if (tocPageJpeg) writePage(tocPageJpeg, 'Tartalomjegyzék');
+
+        // Az oldal-címkék: az adott oldalt ELŐSZÖR elérő címsor (ha van)
+        const pageLabels = new Map<number, string>();
+        tocEntries.forEach(e => { if (!pageLabels.has(e.pageIndex)) pageLabels.set(e.pageIndex, e.label); });
+
+        let written = 0;
+        for (let i = 0; i < calculatedPageCount; i++) {
+            const jpeg = pageJpegs[i];
+            if (jpeg) {
+                const label = pageLabels.get(i) || `${i + 1}. oldal`;
+                writePage(jpeg, `${i + 1}. oldal`, label);
+                written++;
+            }
+        }
+        if (written === 0 && !coverJpeg && !tocPageJpeg) {
+            throw new Error('Nem sikerült egyetlen oldalt sem lefotózni.');
+        }
+
+        // 8b. navigáció (EPUB3 kötelező nav dokumentum — a Books TOC-ja)
+        oebps.file('nav.xhtml',
+            `<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="${xmlEscape(lang)}" xml:lang="${xmlEscape(lang)}">\n<head><title>Tartalom</title></head>\n<body><nav epub:type="toc"><h1>Tartalomjegyzék</h1><ol>\n${navItems.map(n => `<li><a href="${n.href}">${xmlEscape(n.label)}</a></li>`).join('\n')}\n</ol></nav></body>\n</html>`);
+
+        // 8c. csomagleíró (OPF) — a rendition tulajdonságok teszik „fixálttá”
+        const manifest = [
+            '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>',
+            ...(coverJpeg ? ['<item id="cover-image" href="images/page0.jpg" media-type="image/jpeg" properties="cover-image"/>'] : []),
+            ...writtenPageIds.map(f =>
+                `<item id="p${f}" href="page${f}.xhtml" media-type="application/xhtml+xml"/>`)
+        ].join('\n    ');
+
+        oebps.file('content.opf',
+            `<?xml version="1.0" encoding="utf-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="${xmlEscape(lang)}">\n  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n    <dc:identifier id="uid">urn:uuid:${new Date().getTime()}-storyalive</dc:identifier>\n    <dc:title>${xmlEscape(title)}</dc:title>\n    <dc:creator>${xmlEscape(author)}</dc:creator>\n    <dc:language>${xmlEscape(lang)}</dc:language>\n    <meta property="dcterms:modified">${new Date().toISOString()}</meta>\n    <meta property="rendition:layout">pre-paginated</meta>\n    <meta property="rendition:orientation">portrait</meta>\n    <meta property="rendition:spread">portrait</meta>\n  </metadata>\n  <manifest>\n    ${manifest}\n  </manifest>\n  <spine>\n    ${spineItems.join('\n    ')}\n  </spine>\n</package>`);
+
+        // ── 9. Mentés ─────────────────────────────────────────────────
+        onProgress?.(96);
+        const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/epub+zip', compression: 'DEFLATE' });
+        const filename = `${sanitizeFilename(title)}_AppleBooks.epub`;
+        await saveFile(blob, filename, 'Apple Books e-könyv (fixált EPUB3)');
+        onProgress?.(100);
+        return filename;
+    } finally {
+        // A mérődobozt MINDIG elvesszük — hibánál is.
+        try { document.body.removeChild(container); } catch { /* már nincs */ }
+    }
+};
+
+/** Egyetlen fixált oldal XHTML-je: teljes oldalas kép, viewport meta az
+ *  Apple Booksnak (a kép a lap 100%-a, retina-ban élesebb). */
+const fxlPageXhtml = (w: number, h: number, imgHref: string, label: string): string =>
+    `<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml">\n<head><title>${xmlEscape(label)}</title><meta name="viewport" content="width=${w}, height=${h}"/></head>\n<body style="margin:0; padding:0;"><img src="${imgHref}" alt="${xmlEscape(label)}" style="width:${w}px; height:${h}px;"/></body>\n</html>`;
