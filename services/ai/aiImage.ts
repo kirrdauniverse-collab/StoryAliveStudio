@@ -132,11 +132,18 @@ export const generateImage = async (prompt: string, aspectRatio: VideoAspectRati
 
                 const randomSeed = Math.floor(Math.random() * 1000000);
                 const lowerId = currentModelId.toLowerCase();
-                // Modell név meghatározása — alapértelmezetten 'turbo'
-                let modelName = 'turbo';
-                if (lowerId.includes('flux')) modelName = 'flux';
-                else if (lowerId.includes('any-v5')) modelName = 'any-v5';
-                else if (lowerId.includes('dalle')) modelName = 'dalle';
+                // Modell név meghatározása — alapértelmezetten 'flux' (F1, 2026-11-08).
+                // MÉRT TÉNYEK (curl-lal tesztelve a Pollinations API-n, 2026-11-08):
+                //   • Névtelen szinten a model=flux, model=turbo — MINDEN modellnév
+                //     ugyanarra a sana backendre map-el: a kép HTTP 200-val jön,
+                //     a kért modellnév elveszik (tokennel fut csak a valódi modell).
+                //   • A 402 nem modell-függő, hanem IP-sebességkorlát: 1 kép / 45 mp.
+                //     A szerverproxy (/api/image-gen) a 402 törzsében lévő
+                //     „Retry after Ns”-t ki tudja várni — lásd ott.
+                //   • A régi 'pollinations-image' ID is flux-ra map-el.
+                let modelName = 'flux';
+                if (lowerId.includes('turbo')) modelName = 'turbo';
+                // (a 'flux', 'pollinations-image', 'any-v5' és minden más → 'flux')
 
                 // Prompt előkészítése: max 600 karakter + biztonsági takarítás
                 // (ugyanaz a takarítás, mint korábban — ékezetes idézőjelek,
@@ -165,36 +172,53 @@ export const generateImage = async (prompt: string, aspectRatio: VideoAspectRati
                 // az XTransformPort=3001 query-t, de mivel már van query-nk,
                 // explicit adjuk hozzá, hogy a végpont biztosan elérje a
                 // Story Alive szervert (3001-es port).
-                try {
-                    // JAVÍTÁS: Ha van Pollinations API kulcs, adjuk át token-ként
-                    // a /api/image-gen végpontnak. Ez elkerüli a 402 "Payment Required"
-                    // hibát és a rate-limit-et (a Pollinations hitelesített kéréseket
-                    // előnyben részesíti).
-                    const polliKey = getRawApiKey('pollinations');
-                    const tokenParam = polliKey ? `&token=${encodeURIComponent(polliKey)}` : '';
-                    const proxyUrl = `/api/image-gen?prompt=${encodeURIComponent(safePrompt)}`
-                        + `&width=${imgWidth}&height=${imgHeight}`
-                        + `&model=${encodeURIComponent(modelName)}&seed=${randomSeed}`
-                        + tokenParam
-                        + `&XTransformPort=3001`;
-                    logger.debug(`[Kép 1. szint] /api/image-gen proxy hívás: ${proxyUrl.substring(0, 100)}...`, "AIImage");
-                    const response = await fetch(proxyUrl, { signal });
-                    if (response.ok) {
-                        const data = await response.json();
-                        if (data?.success === true && typeof data.dataUrl === 'string' && data.dataUrl.startsWith('data:')) {
-                            logger.info(`[Kép 1. szint] Sikeres proxy képgenerálás (méret: ${data.size || '?'} bájt).`, "AIImage");
-                            return data.dataUrl;
+                //
+                // F1 (2026-11-08): MODELL-FALLBACK — ha a kért modell valamiért
+                // nem elérhető a proxynál, a flux-szal automatikusan újrapróbáljuk,
+                // MIELŐTT a 2. szintre lépnénk. (A sebességkorlátot — 402 „Retry
+                // after Ns” — maga a szerverproxy kivárja, ez itt ritkán szükséges.)
+                const polliKey = getRawApiKey('pollinations');
+                const tryProxy = async (tryModel: string): Promise<string | null> => {
+                    try {
+                        // JAVÍTÁS: Ha van Pollinations API kulcs, adjuk át token-ként
+                        // a /api/image-gen végpontnak. Ez elkerüli a 402 "Payment Required"
+                        // hibát és a rate-limit-et (a Pollinations hitelesített kéréseket
+                        // előnyben részesíti).
+                        const tokenParam = polliKey ? `&token=${encodeURIComponent(polliKey)}` : '';
+                        const proxyUrl = `/api/image-gen?prompt=${encodeURIComponent(safePrompt)}`
+                            + `&width=${imgWidth}&height=${imgHeight}`
+                            + `&model=${encodeURIComponent(tryModel)}&seed=${randomSeed}`
+                            + tokenParam
+                            + `&XTransformPort=3001`;
+                        logger.debug(`[Kép 1. szint] /api/image-gen proxy hívás (${tryModel}): ${proxyUrl.substring(0, 100)}...`, "AIImage");
+                        const response = await fetch(proxyUrl, { signal });
+                        if (response.ok) {
+                            const data = await response.json();
+                            if (data?.success === true && typeof data.dataUrl === 'string' && data.dataUrl.startsWith('data:')) {
+                                logger.info(`[Kép 1. szint] Sikeres proxy képgenerálás (modell: ${tryModel}, méret: ${data.size || '?'} bájt).`, "AIImage");
+                                return data.dataUrl;
+                            }
+                            logger.warn(`[Kép 1. szint] A proxy sikertelen (${tryModel}): ${data?.error || 'ismeretlen hiba'}`, "AIImage");
+                        } else {
+                            let errText = '';
+                            try { errText = await response.text(); } catch { /* ignore */ }
+                            logger.warn(`[Kép 1. szint] HTTP ${response.status} válasz a proxytól (${tryModel}): ${errText.substring(0, 200)}`, "AIImage");
                         }
-                        logger.warn(`[Kép 1. szint] A proxy sikertelen: ${data?.error || 'ismeretlen hiba'}`, "AIImage");
-                    } else {
-                        let errText = '';
-                        try { errText = await response.text(); } catch { /* ignore */ }
-                        logger.warn(`[Kép 1. szint] HTTP ${response.status} válasz a proxytól: ${errText.substring(0, 200)}`, "AIImage");
+                    } catch (e: any) {
+                        // Megszakítás (abort) esetén dobjuk, hogy a hívó kezelhesse
+                        if (signal?.aborted || e?.name === 'AbortError') throw new Error("ABORTED");
+                        logger.warn(`[Kép 1. szint] Hiba a /api/image-gen hívásakor (${tryModel}): ${e?.message || e}`, "AIImage");
                     }
-                } catch (e: any) {
-                    // Megszakítás (abort) esetén dobjuk, hogy a hívó kezelhesse
-                    if (signal?.aborted || e?.name === 'AbortError') throw new Error("ABORTED");
-                    logger.warn(`[Kép 1. szint] Hiba a /api/image-gen hívásakor: ${e?.message || e}`, "AIImage");
+                    return null;
+                };
+
+                // Először a kért modell, majd — ha az nem flux — egy flux retry.
+                const proxyResult = await tryProxy(modelName);
+                if (proxyResult) return proxyResult;
+                if (modelName !== 'flux') {
+                    logger.info(`[Kép 1. szint] ${modelName} nem elérhető — újrapróbálás FLUX-szal.`, "AIImage");
+                    const fluxRetry = await tryProxy('flux');
+                    if (fluxRetry) return fluxRetry;
                 }
 
                 // ─── 2. SZINT: CANVAS MÓDSZER (másodlagos) ────────────────────
@@ -204,7 +228,8 @@ export const generateImage = async (prompt: string, aspectRatio: VideoAspectRati
                 try {
                     const directUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(safePrompt)}`
                         + `?width=${imgWidth}&height=${imgHeight}`
-                        + `&seed=${randomSeed}&model=${encodeURIComponent(modelName)}&nologo=true`;
+                        + `&seed=${randomSeed}&model=${encodeURIComponent(modelName)}`
+                        + `&nologo=true&nofeed=true&enhance=false`;
                     logger.debug(`[Kép 2. szint] Canvas módszer indítása: ${directUrl.substring(0, 100)}...`, "AIImage");
                     const dataUrl = await urlToBase64ViaCanvas(directUrl);
                     if (dataUrl && dataUrl.startsWith('data:')) {

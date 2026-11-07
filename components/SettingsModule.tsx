@@ -274,7 +274,11 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
             (async (): Promise<ProviderHealth> => {
                 const start = Date.now();
                 try {
-                    const url = `/api/image-gen?prompt=test&width=64&height=64${pollinationsKey ? `&token=${encodeURIComponent(pollinationsKey)}` : ''}&XTransformPort=3001`;
+                    // model=flux: a névtelen Pollinations szinten minden modellnév
+                    // (flux, turbo) a sana backendre map-el — a teszt az ingyenes
+                    // alapút ellenőrzi; a 402-es sebességkorlátot (1 kép / 45 mp)
+                    // a szerverproxy ki is várja és újrapróbálja (F1, 2026-11-08).
+                    const url = `/api/image-gen?prompt=test&width=64&height=64&model=flux${pollinationsKey ? `&token=${encodeURIComponent(pollinationsKey)}` : ''}&XTransformPort=3001`;
                     const res = await fetch(url, { signal: AbortSignal.timeout(45000) });
                     const data = await res.json();
                     const latency = Date.now() - start;

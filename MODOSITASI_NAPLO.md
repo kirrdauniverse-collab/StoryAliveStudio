@@ -1,7 +1,7 @@
 # MODOSÍTÁSI NAPLÓ (recovery dokumentum)
 
 
-Utolsó frissítés: 2026-11-07 — K1 KÓDELEMZÉS-JAVÍTÁSOK: külső AI-jelentés kritikai ellenőrzése — 5 érvényes javítás elfogadva, 3 káros/elavult elutasítva, 5 rejtett elő-existing hiba is javítva; tsc 16→0. Korábban: B6 fotó mód + nyomdai PDF valós méretű ÉLŐ DOM-rögzítés, B5 zoom-rutin natív belív, M3 szerkesztői margó-garancia, B2 belív-rács, L1 azonnali folytatás, C1 vázlat-kontextus (részletesen: worklog.md, Task K1/B6/B5/M3/B2/L1/C1)
+Utolsó frissítés: 2026-11-08 — F1/F1b FLUX KÉPGENERÁLÁS (Kiro-javaslat okos beépítése): flux alapértelmezés + böngésző-fejlécek + okos 402-retry („Retry after Ns”/retry-after kivárása, STATIKUS PLACEHOLDER 402-JPEG felismerése és elutasítása) + ≥1000 bájt méretellenőrzés; teljes UI-ral látható FLUX/Turbo modellválasztás; E1–E5 MILESTONE-JAVÍTÁSOK: EPUB valid (dcterms:modified ms-mentes, közös UUID, images/ útvonal), FB2-olvasó tipp, PDF lábléc oldalszám-stílus a belívvel egyezően, Apple Books = szigorú EPUB 3 (az .ibooks-ot az Apple 2020-ban megszűntette) + MD export, tartalomjegyzék PDF-nél alapból be / e-könyvnél alapból ki. Korábban: K1 külső AI-jelentés kritikai ellenőrzése, B6 fotó mód + nyomdai PDF élő DOM-rögzítés (részletesen: worklog.md, Task F1/E1–E5/K1/B6)
 
 ## Kiindulás
 - Alap: `STORY_ALIVE_TELJES_MENTES_2026-11-05.txt` (127 fájl) — teljes,
@@ -10,6 +10,40 @@ Utolsó frissítés: 2026-11-07 — K1 KÓDELEMZÉS-JAVÍTÁSOK: külső AI-jele
   TÖRLŐDÖTT. A korábbi (elveszett) módosítások: R1 újraépítés, R2 lokális
   modell 1 órás timeout-Beállítások, B1 belív-javítás (ELSŐ verzió).
   A B2 a B1-et VÁLTJA FEL — mélyebb, gyökeres javítással.
+
+## FLUX KÉPGENERÁLÁS — Kiro-javaslat okos beépítése (2026-11-08, Task F1/F1b)
+
+**Esemény:** a felhasználó a Kiro-féle Pollinations FLUX hívókódot hozta; a
+mintát (fejlécek, retry, base64, méretellenőrzés) a mi Express-szerverproxy-
+architektúnkba építettük be.
+
+**Mért tények:** névtelenül MINDEN modellnév (flux, turbo) a sana backendre
+map-el; a 402 IP-sebességkorlát (1 kép / 45 s), amely JSON-hibaként VAGY
+STATIKUS PLACEHOLDER JPEG-ként (+retry-after fejléc) jelentkezhet — az utóbbi
+BITRE azonos volt eltérő promptokra, ezért sosem fogadjuk el.
+
+**Változások:** `staticRegistry.ts` (flux/pollinations-image-alias/turbo);
+`server.ts` /api/image-gen (alapértelmezett modell flux, nofeed+enhance,
+böngésző-fejlécek, 3 kísérletes okos retry a Retry-after idő kivárásával,
+≥1000 bájt + image/* + response.ok hármas ellenőrzés); `aiImage.ts`
+(modell-map-elés, 1. szintű modell-fallback, canvas-URL paraméterek);
+`SettingsModule.tsx` (flux-teszt).
+
+**Verifikáció:** tsc 0 hiba; build rendben; curl-lal 402→kivárás→3. kísérletre
+siker; agent-browserben FLUX kiválasztása → 58 805 bájtos kép beillesztve a
+szerkesztőbe, 0 konzolhiba.
+
+## MILESTONE-JAVÍTÁSOK (2026-11-08, Task E1–E5)
+
+- **E1 EPUB:** dcterms:modified ezredmásodperc-mentes; OPF+NCX közös érvényes
+  UUID; képhivatkozás `images/…` — teszthámorral verifikálva.
+- **E2 FB2:** olvasó-tipp a dialógusban (FBReader/CoolReader/KyBook/AlReader).
+- **E3 PDF lábléc:** minden ág a `formatPageNumber` stílusát kapja (belív-logika
+  érintetlen).
+- **E4 Apple Books:** .ibooks megszűnt 2020-ban → szigorú EPUB 3 export +
+  használati tipp; új: Markdown export.
+- **E5 Tartalomjegyzék:** PDF alapból be (valódi oldalszámokkal, tördelés
+  utáni utólagos kitöltés), e-könyv alapból ki (opció).
 
 ## KÓDELEMZÉS-JAVÍTÁSOK (2026-11-07, Task K1) — külső AI-jelentés kritikai ellenőrzése
 

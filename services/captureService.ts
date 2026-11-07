@@ -105,15 +105,21 @@ function resolveHeaderJustify(config: BookConfiguration, isEven: boolean): strin
 function resolveHeaderFooter(config: BookConfiguration, project: Project, absNum: number) {
     const headerText = (config.headerText || '').replace('[CÍM]', project.title || '').replace('[OLDALSZÁM]', formatPageNumber(absNum, config.pageNumberStyle));
     const footerText = (config.footerText || '').trim();
+    // JAVÍTÁS (E3, 2026-11-08): a lábléc-oldalszám minden ágban a
+    // formatPageNumber stílusát kapja (cyberpunk, római, bináris, stb.),
+    // pontosan mint a belív (BookBinderPreview) — korábban az üres lábléc és
+    // a kiegészítő szöveges lábléc ág NYERS arab számot írt (`- 42 -`), így a
+    // PDF-ben hagyományos oldalszámok jelentek meg, míg a belív stílusosat mutatott.
+    const styledNum = formatPageNumber(absNum, config.pageNumberStyle);
     let footerDisplay = '';
     if (config.showPageNumbers) {
-        if (!footerText) footerDisplay = `- ${absNum} -`;
-        else if (!footerText.includes('[OLDALSZÁM]')) footerDisplay = `${footerText} - ${absNum}`;
+        if (!footerText) footerDisplay = `- ${styledNum} -`;
+        else if (!footerText.includes('[OLDALSZÁM]')) footerDisplay = `${footerText} - ${styledNum}`;
         else footerDisplay = footerText;
     } else {
         footerDisplay = footerText;
     }
-    footerDisplay = footerDisplay.replace('[CÍM]', project.title || '').replace('[OLDALSZÁM]', formatPageNumber(absNum, config.pageNumberStyle));
+    footerDisplay = footerDisplay.replace('[CÍM]', project.title || '').replace('[OLDALSZÁM]', styledNum);
     return { headerText, footerDisplay };
 }
 

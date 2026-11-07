@@ -345,3 +345,121 @@ hibák (mind javítva):**
   mind a 7 modul (Szerkesztő/AI Író/Könyvkötő/Képregény/Hangoskönyv/Filmes/
   Játéksufni) elérhető; szerkesztőbe 146 karakteres tesztszöveg beírva; AI Író
   panel (8 sablon) és Beállítások renderel; **0 konzolhiba, 0 page error**.
+
+---
+
+## Task ID: E1–E5 — MILESTONE-JAVÍTÁSOK: EPUB, FB2, PDF fej/lábléc, Apple Books, tartalomjegyzék (2026-11-08)
+
+**Esemény:** a felhasználó korábbi 5 pontos visszajelzésének javítása. (A kód
+egy kontextus-vesztés előtti munkamenetben készült; ebben a sessionben
+verifikáltuk, lefordítottuk és lezártuk.)
+
+**E1 — EPUB figyelmeztetés megszűntetése (olvasói „Yes"-ablak):**
+- `dcterms:modified`: `toISOString()` ezredmásodpercet ad — EPUB 3 spec szerint
+  PONTOSAN `YYYY-MM-DDTHH:MM:SSZ` kell → `.replace(/\.\d{3}Z$/,'Z')`.
+- `dc:identifier`: a `${Date.now()}-storyalive` nem UUID → `crypto.randomUUID()`
+  (RFC 4122 v4 fallback-kel), és az OPF + NCX most UGYANAZZAL a könyvenkénti
+  UUID-vel íródik (korábban ms-ra eltértek).
+- Képhivatkozás: a fejezetfájlok az OEBPS gyökérben vannak → a helyes relatív
+  út `images/...` (a korábbi `../images/...` a ZIP gyökerére mutatott — törött
+  hivatkozás, EPUBCheck hiba).
+- **Verifikáció (tsx teszthámor, `scripts/ebook_test/`):** a generált EPUB-okban
+  `dcterms:modified=2026-11-07T18:29:07Z` (ms nélkül), érvényes UUID, OPF=NCX
+  uid egyezik, képhivatkozás `images/img1.png`. ✔
+
+**E2 — FB2:** maga a generálás helyes volt (FictionBook XML); a felhasználó
+nem tudta, mivel nyitható meg → PrintExportDialog: tipp-box (FBReader,
+CoolReader, KyBook iOS, AlReader Win/Android; Apple Books NEM támogatja).
+
+**E3 — PDF fej/lábléc oldalszám-stílus:** `captureService.resolveHeaderFooter` —
+a lábléc most MINDEN ágban a `formatPageNumber` stílusát kapja (cyberpunk,
+római, bináris…), pontosan mint a belív. Korábban az üres lábléc és a
+kiegészítő szöveges lábléc ág NYERS arab számot írt. (A belív-logika
+ÉRINTETLEN maradt — csak a PDF-rögzítés olvassa fel máshogy.)
+
+**E4 — Apple ebook (.ibooks):** az .ibooks formátumot az iBooks Author
+készítette, amelyet az Apple 2020-ban VÉGLEGESEN megszüntetett; zárt formátum.
+Az Apple Books ma szabvány, EPUBCheck-tel validált EPUB 3-at használ (a Pages
+is ebbe exportál). Új „APPLE BOOKS" formátumválaszték: szigorú EPUB 3
+(`generateAppleBooks` = E1-javított EPUB), mentési párbeszéd felirata
+„Apple Books e-könyv (EPUB)"; használati tipp-box (iPhone/iPad: Fájlok →
+Megosztás → Apple Books; Mac: dupla kattintás / Books → Importálás).
+
+**E5 — Tartalomjegyzék-opció:** PDF-nél alapból BEKAPCSOLT, e-könyvnél alapból
+KIKAPCSOLT (felhasználói kérés). PDF: fejezetcímek valódi oldalszámokkal — a
+tördelés UTÁN, `offsetTop`-ból utólagos kitöltés (flex-sorok, a szám rögzített
+szélességű span-ben → nem csúsztatja el a tartalmat). EPUB/FB2/HTML: látható
+„Tartalomjegyzék" oldal opcióként (`includeToc`). Új: Markdown (MD) export
+az íróknak/verziókövetéshez.
+
+**Érintett fájlok:** `services/ebookExport.ts`, `services/mediaExport.ts`,
+`services/captureService.ts`, `components/PrintExportDialog.tsx`,
+`scripts/ebook_test/` (Node teszthámor; `saveFile` 3. opcionális paramétere
+a típusellenőrzéshez pótoltuk).
+
+---
+
+## Task ID: F1/F1b — FLUX KÉPGENERÁLÁS (Kiro-javaslat okos beépítése) (2026-11-08)
+
+**Esemény:** a felhasználó a Kiro-féle változat Pollinations FLUX hívókódját
+hozta, és az okos beépítését kérte. A Kiro-mintát (böngészőszerű fejlécek,
+újrapróbálkozás, base64 visszatérés, méretellenőrzés) a MI architektúnkba
+(Vite+React+Express, `services/ai/aiImage.ts` + `server.ts` /api/image-gen)
+adaptáltuk — nem Next.js route-ként, mert nálunk a szerverproxy már létezett.
+
+**MÉRT TÉNYEK (curl, 2026-11-08) — a Pollinations névtelen szintje:**
+- `GET image.pollinations.ai/models` névtelenül: `["sana"]` — csak ez a képmodell.
+- `model=flux` ÉS `model=turbo` (és bármely modellnév) ugyanarra a sana
+  backendre map-el: a kép HTTP 200-val jön, de a kért modell névtelenül NEM fut
+  (a válasz Exif-JSON-jében `"actualModel":"sana"`). Regisztrált pollen tokennel
+  (enter.pollinations.ai) fut a valódi modell.
+- A 402 „Payment Required" NEM modell-függő: IP-sebességkorlát, 1 kép / 45 s.
+  Két formában jelentkezik:
+  (a) 402 + JSON hiba („Free limit reached… Retry after Ns") — csupasz Node
+      fetch esetén;
+  (b) 402 + `image/jpeg` TÖRZS + `retry-after` fejléc — böngészőszerű fejlécek
+      (User-Agent/Accept/Referer) mellett. **A JPEG törzs STATIKUS PLACEHOLDER:**
+      két eltérő prompt+seed (zöld sárkány vs. gőz léghajó) BITRE UGYANAZZAL a
+      11 935 bájtos törzzel tért vissza (MD5 egyezés)! Soha nem szabad elfogadni.
+- Ugyanaz a prompt+seed gyors egymásutánban kétszer → bájtban azonos, HTTP 200
+  (szerveroldali cache) — a korlát az ÚJ generálásokat szabályozza.
+
+**F1 — modell-regisztráció és alapértelmezés (flux):**
+- `staticRegistry.ts` POLLINATIONS_MODELS: új `flux` (🖼️, 🆓), a régi
+  `pollinations-image` alias FLUX-ra mutat, `turbo` külön bejegyzés (⚡).
+  A leírások a mért tényeket tükrözik (névtelenül sana backend, tokennel
+  valódi modell).
+- `server.ts` /api/image-gen: alapértelmezett modell turbo → flux;
+  `nofeed=true` (a felhasználó könyve ne kerüljön a nyilvános feedbe) és
+  `enhance=false` (a kliens már előkészített promptot küld) paraméterek.
+- `aiImage.ts`: modell-map-elés egyszerűsítve (minden → flux, turbo除外);
+  1. szintű modell-fallback: ha a kért modell nem megy, flux retry MIELŐTT a
+  2. szintre lépnénk. A 2. szintű canvas-URL is `nofeed=true&enhance=false`.
+- `SettingsModule.tsx`: provider-egészségteszt `model=flux`-szal.
+
+**F1b — szerveroldali okos letöltés (Kiro-minta hármasa):**
+1. **Böngészőszerű fejlécek** (User-Agent: Chrome 131, Accept: image/*, Referer:
+   image.pollinations.ai) — bot-szűrők ellen.
+2. **Okos újrapróbálkozás** (max. 3 kísérlet): 402/429 + JSON „Retry after Ns"
+   vagy `retry-after` fejléc → a szerver KIVÁRJA a megadott időt (max. 20 s-ig)
+   és újrapróbál; 5xx → 2 s; végleges 4xx → azonnal hiba. A 402 JPEG-törzsét
+   (placeholder!) SOSEM fogadja el — csak `response.ok` + `image/*` + ≥1000 bájt.
+3. **Méretellenőrzés:** 1000 bájt alatti „kép" hibaoldalnak számít → újrapróbál.
+
+**Kliensoldali 3-szintű fallback (megmaradt):** 1. szint /api/image-gen proxy
+(base64, nincs CORS), 2. szint canvas-konverzió, 3. szint placeholder-kép.
+
+**Verifikáció (mind élő, 2026-11-08):**
+- `tsc --noEmit`: 0 alkalmazás-hiba (csak sandbox-only nextjs-wrapper marad).
+- `vite build` + `patch_assets.py`: rendben (bundle 2 020 294 bájt). Megjegyzés:
+  a `@heyputer/puter.js@2.6.5` publikált csomagja sérült (hiányzó
+  `operations/upload/`) — `bun install --force` újratelepítéssel helyreáll.
+- /api/image-gen curl: 1. kérés 200 (21 708 bájt, 1 kísérlet); azonnali 2.
+  kérés: 402 → 20 s + 19 s kivárás → **3. kísérletre SIKER** (21 391 bájt,
+  igazi kép — a napló a teljes retry-idővonalat mutatja).
+- agent-browser (valódi Chromium, :3001): FLUX (Pollinations) / Pollinations Kép
+  (FLUX) / Turbo (Pollinations) látszanak a Kép-modál modellválasztójában;
+  FLUX kiválasztása → „Generálás és Beillesztés" → **teljes körű siker**:
+  `[AIImage] Sikeres proxy képgenerálás (modell: flux, méret: 58805 bájt)` →
+  data URL beillesztve a szerkesztőbe; modál bezárult; 0 konzolhiba, 0 page
+  error; a képernyőkép tartománystatisztikája a kép jelenlétét igazolja.

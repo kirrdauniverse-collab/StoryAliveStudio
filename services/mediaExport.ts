@@ -201,20 +201,41 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
     wrapper.style.cssText = `width:${dims.pageWidthPx}px; box-sizing:border-box; font-family:${commonFontFamily}; font-size:${commonFontSize}pt; line-height:${commonLineHeight};`;
     wrapper.style.setProperty('--editor-text-color', baseTextColor);
     
-    const sanitized = cleanContentForExport((project.content || '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g, "")).trim();
+    let sanitized = cleanContentForExport((project.content || '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g, "")).trim();
 
-    // Tartalomjegyzék opció: fejezetcímek gyűjtése h1/h2-ből
+    // Tartalomjegyzék opció (E5): fejezetcímek gyűjtése h1/h2-ből, VALÓDI
+    // oldalszámokkal. A trükk: a TOC bejegyzések rugalmas (flex) sorok, ahol
+    // a cím ellipszisre zsugorodik és az oldalszám egy rögzített szélességű,
+    // jobb oldalra igazított span-ben ül — így a számok UTÓLAGOS kitöltése
+    // (a tördelés után) NEM változtatja meg a sorok számát, nem csúsztatja
+    // el a tartalmat.
     let tocHtml = '';
+    let tocHeadingCount = 0;
     if (opts.includeToc) {
-        const tocItems: string[] = [];
         const tmp = document.createElement('div');
         tmp.innerHTML = sanitized;
-        tmp.querySelectorAll('h1, h2').forEach(h => {
-            const label = (h.textContent || '').trim();
-            if (label) tocItems.push(label);
-        });
-        if (tocItems.length > 0) {
-            tocHtml = `<div class="story-toc" style="page-break-after: always;"><h1 style="text-align:center;">Tartalom</h1><ul style="list-style:none; padding:0; margin:1em 0;">${tocItems.map(t => `<li style="margin-bottom:0.4em;">${t}</li>`).join('')}</ul></div>`;
+        const heads = Array.from(tmp.querySelectorAll('h1, h2')).filter(h => (h.textContent || '').trim());
+        tocHeadingCount = heads.length;
+        if (heads.length > 0) {
+            // A címsorok kapnak egy data-toc-idx indexet — a tördelés után
+            // ezek offsetTop-jából számoljuk a valódi oldalszámot (ugyanaz a
+            // matematika, mint a szerkesztő saját TOC-generátorában).
+            const entryStyle = 'display:flex; align-items:baseline; margin:0 0 0.55em 0; padding:0; text-indent:0;';
+            const rows = heads.map((h, i) => {
+                h.setAttribute('data-toc-idx', String(i));
+                const isH1 = h.tagName === 'H1';
+                const label = (h.textContent || '').trim()
+                    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                return `<div class="sa-toc-entry" style="${entryStyle}${isH1 ? ' font-weight:bold;' : ' margin-left:1.6em; font-weight:normal;'}">`
+                    + `<span style="flex:0 1 auto; max-width:62%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${label}</span>`
+                    + `<span style="flex:1 1 auto; min-width:1.5em; border-bottom:1px dotted #999; margin:0 8px 4px 8px;">&nbsp;</span>`
+                    + `<span class="sa-toc-page" data-toc-page="${i}" style="flex:0 0 auto; min-width:2.5em; text-align:right; font-variant-numeric:tabular-nums;">·</span>`
+                    + `</div>`;
+            }).join('');
+            tocHtml = `<div class="story-toc" style="page-break-after: always; margin-bottom:2em;"><h1 style="text-align:center;">Tartalom</h1><div style="margin:1.2em 0;">${rows}</div></div>`;
+            // A data-toc-idx attribútumokkal bővített HTML megy a wrapperbe
+            // (a tmp csak gyűjtésre szolgált).
+            sanitized = tmp.innerHTML;
         }
     }
 
@@ -233,6 +254,25 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
     executeLayout(wrapper, dims, (count) => { calculatedPageCount = count; });
 
     const cycleHeight = dims.pageHeightPx + GAP_SIZE;
+
+    // TOC oldalszámok utólagos kitöltése (E5): a tördelés UTÁN a valódi
+    // offsetTop-pozíciókból számoljuk az oldalszámot — pontosan a szerkesztő
+    // TOC-generátorának képletével (floor(offsetTop / cycleHeight)).
+    // A bejegyzéssorok magassága nem változik (flex, egy sor), így a már
+    // eltördelt tartalom nem csúszik el.
+    if (tocHeadingCount > 0) {
+        const startPageNumber = dims.startPageNumber || 1;
+        const blankFirstPage = dims.blankFirstPage || false;
+        wrapper.querySelectorAll<HTMLElement>('[data-toc-idx]').forEach(h => {
+            const idx = h.getAttribute('data-toc-idx');
+            const pageSpan = idx !== null ? wrapper.querySelector<HTMLElement>(`[data-toc-page="${idx}"]`) : null;
+            if (!pageSpan) return;
+            const offsetTop = h.offsetTop || 0;
+            const pageIndex = Math.floor(offsetTop / cycleHeight);
+            const pageNumber = pageIndex + startPageNumber + (blankFirstPage ? 1 : 0);
+            pageSpan.textContent = String(pageNumber);
+        });
+    }
 
     // ═════ BORÍTÓ GENERÁLÁS — külön előlap és hátlap, külön canvas-okkal ═════
     // Minden borító egy teljes oldalnyi canvas-ra kerül, a kép és a szöveg

@@ -629,10 +629,21 @@ async function startServer() {
       const width = parseDim(req.query.width, 1024);
       const height = parseDim(req.query.height, 1024);
 
-      // 4. Modell — alapértelmezetten 'turbo' (Pollinations alapértelmezettje)
+      // 4. Modell — alapértelmezetten 'flux' (F1, 2026-11-08).
+      // MÉRT TÉNYEK (curl-lal tesztelve, 2026-11-08):
+      //   • A Pollinations névtelen (ingyenes) szintjén a model=flux,
+      //   • model=turbo ÉS minden más modellnév ugyanarra a sana backendre
+      //     map-el — a kért modell elveszik, de a kép HTTP 200-val jön.
+      //   • A 402 „Payment Required” NEM modell-függő: IP-nként 1 kép / 45
+      //     másodperc a korlát, és a 402 JSON-törzse megmondja a pontos
+      //     várakozási időt („Free limit reached… Retry after 8s”).
+      //   • Regisztrált pollen tokennel valódi modell (FLUX/Turbo) és
+      //     magasabb limit fut (enter.pollinations.ai).
+      // Ezért az alapértelmezett modell flux — tokennel a valódi FLUX fut,
+      // nélküle a sana backend szolgálja ki ugyanígy.
       const model = (typeof req.query.model === 'string' && req.query.model.trim().length > 0)
         ? req.query.model.trim()
-        : 'turbo';
+        : 'flux';
 
       // 5. Seed — ha nincs megadva, véletlenszerű
       const seedRaw = parseInt(String(req.query.seed || ''), 10);
@@ -646,49 +657,123 @@ async function startServer() {
       const token = typeof req.query.token === 'string' ? req.query.token.trim() : '';
 
       // 7. Pollinations URL építése — szerver oldalról hívjuk (nincs CORS)
+      //    nofeed=true: a generált kép ne kerüljön a Pollinations nyilvános
+      //    feed-jébe (a felhasználó könyvtartalma maradjon privát);
+      //    enhance=false: a szerver NE „dúsítsa" a promptot magától (a kliens
+      //    már előkészített, stílusosan bővített promptot küld).
       let targetUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}`
-        + `?width=${width}&height=${height}&model=${encodeURIComponent(model)}&seed=${seed}&nologo=true`;
+        + `?width=${width}&height=${height}&model=${encodeURIComponent(model)}&seed=${seed}&nologo=true&nofeed=true&enhance=false`;
       if (token) {
         targetUrl += `&token=${encodeURIComponent(token)}`;
       }
       console.log(`[Image Proxy] Képgenerálás: ${targetUrl.substring(0, 120)}...`);
 
-      // 7. Letöltés 120 másodperces timeout-tal
-      const response = await fetch(targetUrl, {
-        method: 'GET',
-        signal: AbortSignal.timeout(120000)
-      });
+      // 8. Letöltés — böngészőszerű fejlécekkel és okos újrapróbálkozással
+      //    (Kiro-minta „okosan beépítve”, F1b — 2026-11-08):
+      //    • FEJLÉCEK (User-Agent / Accept / Referer): egyes CDN-ek és
+      //      bot-szűrők a „csupasz” Node fetch-et utasítják el — a böngészőként
+      //      azonosító fejléc nélküli kérés NEM megbízható.
+      //    • MÉRT TÉNYEK (curl, 2026-11-08): a Pollinations sebességkorlát
+      //      (IP-nként 1 kép / 45 s) kétféle formában jelentkezhet:
+      //        (a) HTTP 402 + JSON hiba („Free limit reached… Retry after Ns”),
+      //        (b) HTTP 402 + image/jpeg TÖRZS — ez egy STATIKUS PLACEHOLDER
+      //            (két eltérő prompt/seed ugyanazt a bájtsort adta vissza!),
+      //            tehát SOSEM szabad elfogadni, hiányzik belőle a valódi kép.
+      //      Mindkettő kezelése: a retry-after fejlécből / „Retry after Ns”
+      //      törzsből kiolvasott időt a szerver KIVÁRJA és újrapróbálja
+      //      (max. 3 kísérlet) — a kliens így nem esik át a 2. szintű canvas-
+      //      fallbackra (ami ugyanazt a korlátot ütné). 429 / 5xx után 2 s
+      //      várakozás (Kiro-minta). Végleges 4xx hibáknál nincs újrapróbálás.
+      //    • MÉRET-ELLENŐRZÉS: csak image/* content-type ÉS legalább 1000
+      //      bájt elfogadott — az 1 kB alatti „képek” valójában hibaüzenetek.
+      const POLLINATIONS_HEADERS: Record<string, string> = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        'Accept': 'image/*, */*',
+        'Referer': 'https://image.pollinations.ai/'
+      };
 
-      if (!response.ok) {
-        const errText = await response.text().catch(() => '');
-        return res.status(502).json({
-          success: false,
-          error: `A Pollinations szerver hibát adott vissza: HTTP ${response.status}${errText ? ' — ' + errText.substring(0, 200) : ''}.`
+      const MAX_ATTEMPTS = 3;
+      let lastError = '';
+      for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+        const response = await fetch(targetUrl, {
+          method: 'GET',
+          headers: POLLINATIONS_HEADERS,
+          signal: AbortSignal.timeout(120000)
         });
+
+        const contentType = (response.headers.get('content-type') || '').toLowerCase();
+
+        if (response.ok) {
+          // (a) Sikeres válasz — csak image/* ÉS legalább 1000 bájt elfogadott.
+          if (contentType.startsWith('image/')) {
+            const buffer = Buffer.from(await response.arrayBuffer());
+
+            if (buffer.length >= 1000) {
+              const base64 = buffer.toString('base64');
+              const dataUrl = `data:${contentType};base64,${base64}`;
+              console.log(`[Image Proxy] Sikeres képgenerálás (${attempt}. kísérlet). Méret: ${buffer.length} bájt, típus: ${contentType}.`);
+              return res.json({
+                success: true,
+                dataUrl,
+                size: buffer.length,
+                contentType,
+                attempts: attempt
+              });
+            }
+
+            // Túl kicsi „kép” — átmenetinek tekintjük, 2 s múlva újrapróbáljuk.
+            lastError = `Érvénytelen válasz a Pollinations-től (típus: "${contentType}", méret: ${buffer.length} bájt, törzs: ${buffer.toString('utf-8').substring(0, 200)}).`;
+            console.warn(`[Image Proxy] ${lastError} (${attempt}/${MAX_ATTEMPTS})`);
+          } else {
+            // 2xx, de nem kép — pl. JSON üzenet; átmenetinek tekintjük.
+            const errText = await response.text().catch(() => '');
+            lastError = `Érvénytelen tartalomtípus a Pollinations válaszban: "${contentType || 'ismeretlen'}". Csak image/* elfogadott. Válasz eleje: ${errText.substring(0, 200)}`;
+            console.warn(`[Image Proxy] ${lastError} (${attempt}/${MAX_ATTEMPTS})`);
+          }
+        } else {
+          // (b) Hibás státusz. A 402/429 lehet sebességkorlát — a retry-after
+          //     fejlécből vagy a „Retry after Ns” törzsből kiolvassuk a pontos
+          //     várakozási időt, kivárjuk és újrapróbáljuk. FIGYELEM: a 402
+          //     JPEG-törzse STATIKUS PLACEHOLDER — sosem fogadjuk el!
+          const errText = contentType.startsWith('text/') || contentType.includes('json')
+            ? (await response.text().catch(() => ''))
+            : `[${contentType || 'ismeretlen'} törzs]`;
+          lastError = `A Pollinations szerver hibát adott vissza: HTTP ${response.status}${errText.startsWith('[') ? '' : ' — ' + errText.substring(0, 200)}`;
+
+          const rateMatch = /Retry after (\d+)\s*s/i.exec(errText);
+          const hdrRetry = parseInt(response.headers.get('retry-after') || '', 10);
+          let waitSec = 0;
+          if (response.status === 402 || response.status === 429) {
+            const suggested = rateMatch
+              ? parseInt(rateMatch[1], 10) + 1
+              : (Number.isFinite(hdrRetry) && hdrRetry > 0 ? hdrRetry + 1 : 5);
+            waitSec = Math.min(suggested, 20);
+          } else if (response.status >= 500) {
+            waitSec = 2;
+          }
+
+          if (waitSec > 0 && attempt < MAX_ATTEMPTS) {
+            console.log(`[Image Proxy] ${lastError} — újrapróbálkozás ${waitSec} s múlva (${attempt}/${MAX_ATTEMPTS})...`);
+            await new Promise(resolve => setTimeout(resolve, waitSec * 1000));
+            continue;
+          }
+
+          // Végleges (nem 402/429/5xx) hiba — nincs értelme újrapróbálni.
+          if (response.status >= 400 && response.status < 500) {
+            break;
+          }
+        }
+
+        // Átmeneti hiba (túl kicsi kép / egyéb) — 2 s várakozás, ha van még
+        // kísérlet; különben kilépünk és jelentjük az utolsó hibát.
+        if (attempt < MAX_ATTEMPTS) {
+          await new Promise(resolve => setTimeout(resolve, 2000));
+        }
       }
 
-      // 8. BIZTONSÁG: csak image/* content-type-t fogadunk el
-      const contentType = (response.headers.get('content-type') || '').toLowerCase();
-      if (!contentType.startsWith('image/')) {
-        const errText = await response.text().catch(() => '');
-        return res.status(502).json({
-          success: false,
-          error: `Érvénytelen tartalomtípus a Pollinations válaszban: "${contentType || 'ismeretlen'}". Csak image/* elfogadott. Válasz eleje: ${errText.substring(0, 200)}`
-        });
-      }
-
-      // 9. Bináris adat beolvasása és base64 kódolás
-      const arrayBuffer = await response.arrayBuffer();
-      const buffer = Buffer.from(arrayBuffer);
-      const base64 = buffer.toString('base64');
-      const dataUrl = `data:${contentType};base64,${base64}`;
-
-      console.log(`[Image Proxy] Sikeres képgenerálás. Méret: ${buffer.length} bájt, típus: ${contentType}.`);
-      return res.json({
-        success: true,
-        dataUrl,
-        size: buffer.length,
-        contentType
+      return res.status(502).json({
+        success: false,
+        error: `${lastError || 'Ismeretlen hiba a képgenerálás során.'}`
       });
     } catch (e: any) {
       console.error(`[Image Proxy] Hiba: ${e?.message || e}`);

@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 import { t as translate } from '../services/i18n';
 import { Project, BookConfiguration } from '../types';
 import { generateBookPDF, PrintExportOptions } from '../services/mediaExport';
-import { generateEPUB, generateFB2, generateEbookHTML, generateEbookTXT, LANGUAGES } from '../services/ebookExport';
+import { generateEPUB, generateFB2, generateEbookHTML, generateEbookTXT, generateEbookMarkdown, generateAppleBooks, LANGUAGES } from '../services/ebookExport';
 import { AlertTriangle } from './Icons';
 import { X, Loader2 } from './Icons';
 
@@ -26,14 +26,16 @@ const COLOR_MODES: { id: PrintExportOptions['colorMode']; label: string; desc: s
 
 const DPIS = [150, 300, 600];
 
-type EbookFormat = 'pdf' | 'epub' | 'fb2' | 'html' | 'txt';
+type EbookFormat = 'pdf' | 'epub' | 'fb2' | 'html' | 'txt' | 'md' | 'apple';
 
 const EBOOK_FORMATS: { id: EbookFormat; label: string; desc: string }[] = [
     { id: 'pdf', label: 'E-BOOK PDF', desc: 'Képernyőre optimalizált PDF, kifutó nélkül' },
     { id: 'epub', label: 'EPUB', desc: 'Szabványos e-könyv (Kindle, Tolino, olvasók)' },
-    { id: 'fb2', label: 'FB2', desc: 'FictionBook XML — sok olvasó és telefonos app' },
+    { id: 'apple', label: 'APPLE BOOKS', desc: 'iPhone/iPad/Mac — szigorúan valid EPUB 3; az .ibooks formátumot az Apple 2020-ban megszüntette' },
+    { id: 'fb2', label: 'FB2', desc: 'FictionBook XML — orosz piac, sok olvasó és telefonos app' },
     { id: 'html', label: 'HTML', desc: 'Formázott önálló weblap, bárhol megnyitható' },
-    { id: 'txt', label: 'TXT', desc: 'Egyszerű szöveg — maximális kompatibilitás' }
+    { id: 'txt', label: 'TXT', desc: 'Egyszerű szöveg — maximális kompatibilitás' },
+    { id: 'md', label: 'MD', desc: 'Markdown — íróknek, verziókövetéshez, publikáló platformokhoz' }
 ];
 
 export const PrintExportDialog: React.FC<PrintExportDialogProps> = ({ project, config, onClose }) => {
@@ -50,9 +52,15 @@ export const PrintExportDialog: React.FC<PrintExportDialogProps> = ({ project, c
     const [ebookAuthor, setEbookAuthor] = useState(config.coverAuthor || project.author || '');
     const [ebookLang, setEbookLang] = useState('hu');
     const [ebookCover, setEbookCover] = useState(true);
+    // Tartalomjegyzék-opció (E5): PDF-nél alapból BEKAPCSOLT, e-könyvnél
+    // alapból KIKAPCSOLT — a felhasználó kérése szerint.
+    const [includeTocPdf, setIncludeTocPdf] = useState(true);
+    const [includeTocEbook, setIncludeTocEbook] = useState(false);
     const [generating, setGenerating] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [progress, setProgress] = useState(0);
+
+    const isEbookFile = exportType === 'ebook' && ebookFormat !== 'pdf';
 
     const handleGenerate = async () => {
         setGenerating(true);
@@ -60,11 +68,13 @@ export const PrintExportDialog: React.FC<PrintExportDialogProps> = ({ project, c
         setError(null);
         try {
             let filename: string;
-            if (exportType === 'ebook' && ebookFormat !== 'pdf') {
-                const ebookOpts = { title: ebookTitle, author: ebookAuthor, lang: ebookLang, includeCover: ebookCover };
+            if (isEbookFile) {
+                const ebookOpts = { title: ebookTitle, author: ebookAuthor, lang: ebookLang, includeCover: ebookCover, includeToc: includeTocEbook };
                 filename = ebookFormat === 'epub' ? await generateEPUB(project, ebookOpts, (p) => setProgress(p))
+                    : ebookFormat === 'apple' ? await generateAppleBooks(project, ebookOpts, (p) => setProgress(p))
                     : ebookFormat === 'fb2' ? await generateFB2(project, ebookOpts)
                     : ebookFormat === 'html' ? await generateEbookHTML(project, ebookOpts)
+                    : ebookFormat === 'md' ? await generateEbookMarkdown(project, ebookOpts)
                     : await generateEbookTXT(project, ebookOpts);
             } else {
                 const opts: PrintExportOptions = {
@@ -75,6 +85,7 @@ export const PrintExportDialog: React.FC<PrintExportDialogProps> = ({ project, c
                     includeCoverFront,
                     includeCoverBack,
                     backCoverPosition,
+                    includeToc: includeTocPdf, // E5: PDF-nél alapból aktív
                     onProgress: (done, total) => setProgress(Math.round((done / total) * 100)),
                 };
                 filename = await generateBookPDF(project, opts);
@@ -139,6 +150,22 @@ export const PrintExportDialog: React.FC<PrintExportDialogProps> = ({ project, c
                     </div>
                 )}
 
+                {/* FB2 olvasó-tipp (E2): a felhasználó nem tudta, mivel nyitható meg */}
+                {isEbookFile && ebookFormat === 'fb2' && (
+                    <div className="flex items-start gap-2 text-xs text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-900/20 border border-sky-200 dark:border-sky-800 rounded-lg p-3">
+                        <span className="shrink-0">💡</span>
+                        <span>Az FB2 szabványos FictionBook XML — az <b>Apple Books NEM támogatja</b>. Megnyitásához használj FBReader-t, CoolReader-t vagy KyBook-ot (iOS), illetve AlReader-t (Windows/Android).</span>
+                    </div>
+                )}
+
+                {/* Apple Books tipp (E4) */}
+                {isEbookFile && ebookFormat === 'apple' && (
+                    <div className="flex items-start gap-2 text-xs text-zinc-600 dark:text-zinc-300 bg-zinc-100 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700 rounded-lg p-3">
+                        <span className="shrink-0">🍎</span>
+                        <span>iPhone/iPad: <b>Fájlok → Megosztás → Apple Books</b>. Mac: dupla kattintás a fájlra, vagy <b>Books → Fájl → Importálás</b>. (Az .ibooks formátumot az Apple 2020-ban megszüntette — az Apple Books ma szabvány EPUB 3-at használ.)</span>
+                    </div>
+                )}
+
                 {/* E-Könyv metaadatok */}
                 {exportType === 'ebook' && (
                     <div className="space-y-3">
@@ -166,11 +193,21 @@ export const PrintExportDialog: React.FC<PrintExportDialogProps> = ({ project, c
                                 </div>
                             </label>
                         </div>
+                        {/* Tartalomjegyzék-opció (E5): e-könyvnél alapból KIKAPCSOLT */}
+                        {ebookFormat !== 'txt' && ebookFormat !== 'md' && (
+                            <label className="flex items-center justify-between cursor-pointer pt-1">
+                                <div>
+                                    <div className="font-bold text-sm dark:text-white">Tartalomjegyzék-oldal</div>
+                                    <div className="text-[10px] text-zinc-400">Kattintható fejezetlista a könyv elején (ebook-nál alapból ki)</div>
+                                </div>
+                                <input type="checkbox" checked={includeTocEbook} onChange={(e) => setIncludeTocEbook(e.target.checked)} className="w-5 h-5 text-indigo-600 rounded focus:ring-indigo-500" />
+                            </label>
+                        )}
                     </div>
                 )}
 
                 {/* Color mode */}
-                {!(exportType === 'ebook' && ebookFormat !== 'pdf') && (
+                {!isEbookFile && (
                 <div>
                     <h4 className="text-xs font-black text-zinc-400 uppercase tracking-widest mb-2">{translate('print.color')}</h4>
                     <div className="flex gap-2">
@@ -186,7 +223,7 @@ export const PrintExportDialog: React.FC<PrintExportDialogProps> = ({ project, c
                 )}
 
                 {/* DPI */}
-                {!(exportType === 'ebook' && ebookFormat !== 'pdf') && (
+                {!isEbookFile && (
                 <div>
                     <h4 className="text-xs font-black text-zinc-400 uppercase tracking-widest mb-2">Felbontás (DPI)</h4>
                     <div className="flex gap-2">
@@ -199,8 +236,19 @@ export const PrintExportDialog: React.FC<PrintExportDialogProps> = ({ project, c
                 </div>
                 )}
 
-                {/* Options — csak borító opciók (szóelválasztás és tartalomjegyzék ELTÁVOLÍTVA) */}
+                {/* Options — borító opciók + tartalomjegyzék (PDF) */}
                 <div className="flex flex-col gap-3 pt-2 border-t dark:border-slate-700">
+                    {/* Tartalomjegyzék — csak PDF kimenetnél (E5: alapból aktív) */}
+                    {!isEbookFile && (
+                        <label className="flex items-center justify-between cursor-pointer">
+                            <div>
+                                <div className="font-bold text-sm dark:text-white">Tartalomjegyzék-oldal</div>
+                                <div className="text-[10px] text-zinc-400">Fejezetlista pontos oldalszámokkal a belív elején (PDF-nél alapból be)</div>
+                            </div>
+                            <input type="checkbox" checked={includeTocPdf} onChange={(e) => setIncludeTocPdf(e.target.checked)} className="w-5 h-5 text-indigo-600 rounded focus:ring-indigo-500" />
+                        </label>
+                    )}
+
                     {/* Előlap borító */}
                     <label className="flex items-center justify-between cursor-pointer">
                         <div>
@@ -273,7 +321,7 @@ export const PrintExportDialog: React.FC<PrintExportDialogProps> = ({ project, c
                     disabled={generating}
                     className={`w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold flex items-center justify-center gap-2 transition-colors ${generating ? 'opacity-50 cursor-not-allowed' : ''}`}
                 >
-                    {generating ? <><Loader2 className="w-5 h-5 animate-spin" /> {translate('common.processing')}</> : (exportType === 'ebook' && ebookFormat !== 'pdf' ? `${ebookFormat.toUpperCase()} Generálása` : 'PDF Generálása')}
+                    {generating ? <><Loader2 className="w-5 h-5 animate-spin" /> {translate('common.processing')}</> : (isEbookFile ? `${ebookFormat === 'apple' ? 'Apple Books (EPUB)' : ebookFormat.toUpperCase()} Generálása` : 'PDF Generálása')}
                 </button>
             </div>
         </div>

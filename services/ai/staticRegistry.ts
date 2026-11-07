@@ -77,7 +77,18 @@ export const POLLINATIONS_MODELS: ModelCapability[] = [
     { id: 'openai', displayName: 'GPT-4o (Pollinations)', description: 'Ingyenes elérés Pollinations-en.', isPro: false, isThinking: false, isFast: true, isImagen: false, isVeo: false, isTTS: true, contextWindow: 8000, usageSnippet: '', bestFor: 'Gyors feladatok', type: '📝', cost: '🆓', testTask: 'text', providerId: 'pollinations' },
     { id: 'mistral', displayName: 'Mistral (Pollinations)', description: 'Ingyenes Mistral elérés.', isPro: false, isThinking: false, isFast: true, isImagen: false, isVeo: false, isTTS: true, contextWindow: 8000, usageSnippet: '', bestFor: 'Szövegírás', type: '📝', cost: '🆓', testTask: 'text', providerId: 'pollinations' },
     { id: 'llama', displayName: 'Llama 3 (Pollinations)', description: 'Meta modellje ingyen.', isPro: false, isThinking: false, isFast: true, isImagen: false, isVeo: false, isTTS: true, contextWindow: 8000, usageSnippet: '', bestFor: 'Alap csevegés', type: '📝', cost: '🆓', testTask: 'text', providerId: 'pollinations' },
-    { id: 'pollinations-image', displayName: 'Pollinations Image Gen', description: 'Egyszerű és gyors képgenerálás.', isPro: false, isThinking: false, isFast: true, isImagen: true, isVeo: false, isTTS: false, contextWindow: 0, usageSnippet: '', bestFor: 'Gyors illusztrációk', type: '🖼️', cost: '🆓', testTask: 'image', providerId: 'pollinations' }
+    // ─── FLUX képgenerálás (F1, 2026-11-08) ────────────────────────────────────
+    // A Pollinations névtelen (ingyenes) szintjének MÉRT TÉNYEI (curl, 2026-11-08):
+    //   • model=flux, model=turbo — minden modellnév ugyanarra a sana backendre
+    //     map-el; a kép HTTP 200-val jön, de a kért modell névtelenül nem fut.
+    //   • A 402 „Payment Required” NEM modell-függő: IP-nként 1 kép / 45 mp a
+    //     korlát (a 402 törzse tartalmazza a „Retry after Ns” várakozási időt,
+    //     amit a szerverproxy ki is vár).
+    //   • Regisztrált pollen tokennel (enter.pollinations.ai) a valódi kért
+    //     modell (FLUX / Turbo) és magasabb limit fut.
+    { id: 'flux', displayName: 'FLUX (Pollinations)', description: 'Ingyenes képgenerálás. API kulcs nélkül is működik (az ingyenes szint a sana modellt szolgálja ki, ~1 kép / 45 mp); pollen tokennel a valódi FLUX modell fut.', isPro: false, isThinking: false, isFast: true, isImagen: true, isVeo: false, isTTS: false, contextWindow: 0, usageSnippet: '', bestFor: 'Illusztrációk, borítók', type: '🖼️', cost: '🆓', testTask: 'image', providerId: 'pollinations' },
+    { id: 'pollinations-image', displayName: 'Pollinations Kép (FLUX)', description: 'Gyors ingyenes képgenerálás — a FLUX modellre irányít (kompatibilitási alias).', isPro: false, isThinking: false, isFast: true, isImagen: true, isVeo: false, isTTS: false, contextWindow: 0, usageSnippet: '', bestFor: 'Gyors illusztrációk', type: '🖼️', cost: '🆓', testTask: 'image', providerId: 'pollinations' },
+    { id: 'turbo', displayName: 'Turbo (Pollinations)', description: 'Gyors Turbo képek. Névtelenül ugyanúgy a sana backendet kapod, mint a FLUX-nál (a modellnév elveszik); pollen tokennel a valódi Turbo fut.', isPro: false, isThinking: false, isFast: true, isImagen: true, isVeo: false, isTTS: false, contextWindow: 0, usageSnippet: '', bestFor: 'Gyors vázlatok', type: '⚡', cost: '🆓', testTask: 'image', providerId: 'pollinations' }
 ];
 
 // ─── TOGETHER AI statikus modellek (2026-11-01) ────────────────────────────────
