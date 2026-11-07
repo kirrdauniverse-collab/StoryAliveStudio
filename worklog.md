@@ -345,3 +345,26 @@ hibák (mind javítva):**
   mind a 7 modul (Szerkesztő/AI Író/Könyvkötő/Képregény/Hangoskönyv/Filmes/
   Játéksufni) elérhető; szerkesztőbe 146 karakteres tesztszöveg beírva; AI Író
   panel (8 sablon) és Beállítások renderel; **0 konzolhiba, 0 page error**.
+
+---
+
+## Task ID: P1 — PREVIEW-LÁNC helyreállítása sandbox-újraindítás után (2026-11-07)
+
+**Esemény:** éjszakai sandbox-újraindítás a gyökér Next.js scaffoldot is törölte
+(a storyalive/ megmaradt). A preview lánc újraépítése:
+
+1. `init-fullstack.sh` (z-cdn) → friss Z.ai scaffold a gyökérbe; a rendszer
+   auto-dev szervere elindult (:3000).
+2. Wrapper fájlok a scaffoldba: `src/app/page.tsx` (iframe-oldal),
+   `src/app/api/sa/route.ts` (SA-szerver spawner — öngyógyító: a / api/sa
+   hívás magától elindítja a :3001-es szervert), `next.config.ts`
+   (+`/assets/*` → :3001 rewrite).
+3. SA szerver daemon (dupla-fork, start-servers.py) :3001-en.
+
+**Lánc (ellenőrizve):** preview domain → platform-Caddy (:81) → Next.js
+(:3000) → iframe `?XTransformPort=3001` → SA (:3001). A gatewayen át az
+iframe címe „Story Alive", mind a 7 modul gombja megtalálható; /assets/
+rewrite HTTP 200; dev.log és konzol 0 hiba.
+
+**Öngyógyítás:** konténer-újraindítás után a .zscripts dev.sh automatikusan
+felhozza a Next-et, a page.tsx /api/sa hívása pedig újraindítja a SA szervert.
