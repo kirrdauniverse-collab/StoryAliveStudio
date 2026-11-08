@@ -46,9 +46,12 @@ export interface LayoutDimensions {
     columns?: number;
     columnGapMm?: number;
     hyphenation?: boolean;
+    smartBreaks?: boolean;
     pageBreakStrictness?: number;
     lineBreakStrictness?: number;
     indentFirstLine?: boolean;
+    // K1 (2026-11-08): könyv-csomag — fejezetújrakezdés (H1 mindig új oldalon)
+    chapterNewPage?: boolean;
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -276,7 +279,8 @@ export const executeLayout = (
     onPageCountChange?: (count: number) => void
 ) => {
     const { pageWidthPx, pageHeightPx, mTop, mBottom: rawMBottom, mLeft, mRight, gutter,
-        mirrorMargins, startPageNumber, blankFirstPage, columns, columnGapMm, hyphenation } = dims;
+        mirrorMargins, startPageNumber, blankFirstPage, columns, columnGapMm, hyphenation,
+        chapterNewPage } = dims;
     // Round all dimension values to integers to prevent cumulative subpixel drifting
     const roundPx = (v: number) => Math.round(v);
     const mBottom = roundPx(rawMBottom);
@@ -514,6 +518,42 @@ export const executeLayout = (
     }
     children = Array.from(contentEl.children) as HTMLElement[];
 
+    // K1 (2026-11-08): KÖNYV-CSOMAG előkészítés. A pageBreakStrictness EDdig
+    // halott mező volt (deklarált, átadott, de a motor sosem olvasta) — most
+    // valódi jelentést kap:
+    //   • chapterNewPage: minden H1 a KÖVETKEZŐ oldal tartalmi tetején kezdődik
+    //     — nyomdailag helyes fejezetkezdés (a lap üresen végződik előtte).
+    //   • pageBreakStrictness 1–99% (és smartBreaks !== false): arányos
+    //     „keep-with-next” védelem — a H1–H3 címsor nem maradhat egyedül a
+    //     lap alján, ha utána kevesebb mint (strictness% × 3 sor) fér el.
+    //   • pageBreakStrictness 100%: minden H1–H3 címsor új oldalt nyit
+    //     (verseskötet-mód — a POETRY sablon „minden vers új oldalon”
+    //     ígérete így végre valóban teljesül).
+    // A döntés a FŐ CIKLUSBAN történik (nem utólagos passzban!): a tolások
+    // kaszkádját csak szekvenciális feldolgozással lehet konzisztensen
+    // feloldani — a cím tolása után a ciklus a fejezet további elemeit MÁR
+    // az új pozíciókra mérve tördeli, így nem keletkezik utólagosan eltoló
+    // túlcsordulás, ami a címet lelökné a lap tetejéről.
+    const k1Strictness = Math.min(100, Math.max(0, dims.pageBreakStrictness ?? 50));
+    const k1KeepActive = (dims.smartBreaks ?? true) && k1Strictness > 0;
+    // K1: a címsor UTÁNI első elem becsült sormagassága (a keep-with-next
+    // védelmi zónájának mértékegysége)
+    const k1LineHeight = (heading: HTMLElement): number => {
+        const nextEl = heading.nextElementSibling as HTMLElement | null;
+        if (nextEl && !/^H[1-6]$/.test(nextEl.tagName)) {
+            const cs = getComputedStyle(nextEl);
+            const fs = parseFloat(cs.fontSize) || 12;
+            const lh = parseFloat(cs.lineHeight);
+            return Math.max(isNaN(lh) ? fs * 1.2 : lh, fs);
+        }
+        const csH = getComputedStyle(heading);
+        return (parseFloat(csH.fontSize) || 12) * 1.2;
+    };
+    const k1IsHeading = (el: HTMLElement): boolean =>
+        /^H[1-3]$/.test(el.tagName)
+        && !el.classList.contains('story-template-container')
+        && !el.className.includes('story-toc');
+
     let i = 0;
     const TOL = 2;
     while (i < children.length) {
@@ -524,6 +564,35 @@ export const executeLayout = (
         const rectBottom = rectTop + child.offsetHeight;
         const pageIndex = Math.floor(rectTop / cycleHeight);
         const pageContentEnd = pageIndex * cycleHeight + pageH - mBottom;
+
+        // K1: FEJEZETÚJRAKEZDÉS + CÍMSOR-VÉDELEM a fő ciklusban (l. fent)
+        if (k1IsHeading(child) && (chapterNewPage || k1KeepActive)) {
+            const pageTopNow = pageIndex * cycleHeight + mTopR;
+            if (rectTop > pageTopNow + TOL) {
+                let k1Push = false;
+                if (chapterNewPage && child.tagName === 'H1') {
+                    k1Push = true; // fejezetújrakezdés
+                } else if (k1KeepActive && k1Strictness >= 100) {
+                    k1Push = true; // verseskötet-mód
+                } else if (k1KeepActive) {
+                    // keep-with-next: a címsor után kevés sor fér el
+                    const spaceAfter = pageContentEnd - rectBottom;
+                    if (spaceAfter > 0 && spaceAfter < (k1Strictness / 100) * 3 * k1LineHeight(child)) {
+                        k1Push = true;
+                    }
+                }
+                if (k1Push) {
+                    const k1Target = (pageIndex + 1) * cycleHeight + mTopR;
+                    const k1MT = computeRequiredMarginTop(child, k1Target);
+                    if (k1MT > (parseFloat(child.style.marginTop) || 0) + TOL) {
+                        child.style.marginTop = `${k1MT}px`;
+                        applyBlockMirrorMargin(child, dims, k1Target);
+                        void child.offsetHeight;
+                        continue; // újra kiértékelés az új pozíción (i NEM nő)
+                    }
+                }
+            }
+        }
 
         let overflowPushed = false;
 
@@ -927,6 +996,59 @@ export const executeLayout = (
 
     // ===== 7e. FINAL HYPHENATION ARTIFACT CLEANUP =====
     resetHyphenationArtifacts(contentEl);
+
+    // ===== 7e/2. K1 VÉGSŐ FEJEZET-INTEGRITÁS (2026-11-08) =====
+    // A tükörmargó-reflow (7) és a pozíció-korrekciók ritkán felboríthatják a
+    // fő ciklusban elvégzett fejezettöréseket (a túlcsordulás-elhárítás
+    // bekezdést tolhat pontosan a címsor oldal-kezdő pozíciójába). Ez az
+    // utolsó passz (max 6 kör) kétféle javítást végez:
+    //   1) fejezetcím, ami nem a lap tartalom-kezdetén áll → oda tolja;
+    //   2) a tolások miatt a lap alji margóba/résbe csúszott elem → a
+    //      következő lap tartalom-kezdetére igazítja (ne lógjon szöveg a
+    //      lapok közti résben).
+    if (chapterNewPage || k1KeepActive) {
+        for (let k1FinalIter = 0; k1FinalIter < 6; k1FinalIter++) {
+            let k1FinalChanged = false;
+            const k1FinalChildren = Array.from(contentEl.children) as HTMLElement[];
+            for (let ci = 0; ci < k1FinalChildren.length; ci++) {
+                const child = k1FinalChildren[ci];
+                if (child.offsetHeight === 0) continue;
+                const isTemplate = child.classList.contains('story-template-container');
+                const rTop = child.offsetTop;
+                const pIdx = Math.floor(rTop / cycleHeight);
+                const pTop = pIdx * cycleHeight + mTopR;
+                const relTop = rTop % cycleHeight;
+
+                const isChapterH = k1IsHeading(child) && (
+                    (chapterNewPage && child.tagName === 'H1')
+                    || (k1KeepActive && k1Strictness >= 100));
+
+                let target = -1;
+                if (isChapterH && rTop > pTop + TOL) {
+                    // (1) fejezetcím vissza a lap tartalom-kezdetére
+                    target = (pIdx + 1) * cycleHeight + mTopR;
+                } else if (!isTemplate && child.getAttribute('data-layout-fits') !== 'true') {
+                    // (2) gap-/margó-zónába csúszott elem igazítása
+                    if (relTop > pageH - mBottom + TOL && relTop < cycleHeight - 2) {
+                        target = (pIdx + 1) * cycleHeight + mTopR;
+                    } else if (relTop < mTopR - TOL && rTop > cycleHeight) {
+                        target = pTop;
+                    }
+                }
+
+                if (target > 0) {
+                    const newMT = computeRequiredMarginTop(child, target);
+                    if (newMT > (parseFloat(child.style.marginTop) || 0) + TOL) {
+                        child.style.marginTop = `${newMT}px`;
+                        applyBlockMirrorMargin(child, dims, target);
+                        void child.offsetHeight;
+                        k1FinalChanged = true;
+                    }
+                }
+            }
+            if (!k1FinalChanged) break;
+        }
+    }
 
     // ===== 8. FINAL PAGE COUNT =====
     void contentEl.offsetHeight;

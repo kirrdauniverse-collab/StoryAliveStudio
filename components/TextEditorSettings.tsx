@@ -134,6 +134,12 @@ export const TextEditorSettings: React.FC<TextEditorSettingsProps> = ({ config, 
                                         blankFirstPage: false,
                                         hyphenation: false,
                                         indentFirstLine: false,
+                                        // K1: a könyv-csomag mezői sem öröklődhetnek át
+                                        // a nem-könyv sablonokra (fejezetújrakezdés az
+                                        // újság-főcímeket, initiálé pedig semmit nem
+                                        // jelentene naptárnál — semleges alap: KI).
+                                        chapterNewPage: false,
+                                        dropCaps: false,
                                         headerText: '',
                                         footerText: '',
                                     };
@@ -277,6 +283,21 @@ export const TextEditorSettings: React.FC<TextEditorSettingsProps> = ({ config, 
                          <input type="checkbox" checked={config.indentFirstLine || false} onChange={(e) => updateConfig({ indentFirstLine: e.target.checked })} className="rounded text-indigo-600 focus:ring-indigo-500 w-4 h-4" />
                          <span className="text-xs font-bold text-zinc-700 dark:text-zinc-300">{translate('editor.settings.layout.indentFirstLine')}</span>
                          </label>
+                         {/* K1 (2026-11-08): könyv-csomag — fejezetújrakezdés + initiálé.
+                             Csak könyvszerű kiadványtípusoknál jelenik meg (a naptárakban/
+                             újságokban nincs értelme). */}
+                         {['BOOK', 'POETRY', 'RECIPE'].includes(config.publicationType || '') && (
+                            <>
+                                <label className="flex items-center gap-2 cursor-pointer p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded transition-colors" title={translate('editor.settings.layout.chapterNewPage.desc')}>
+                                    <input type="checkbox" checked={config.chapterNewPage || false} onChange={(e) => updateConfig({ chapterNewPage: e.target.checked })} className="rounded text-indigo-600 focus:ring-indigo-500 w-4 h-4" />
+                                    <span className="text-xs font-bold text-zinc-700 dark:text-zinc-300">{translate('editor.settings.layout.chapterNewPage')}</span>
+                                </label>
+                                <label className="flex items-center gap-2 cursor-pointer p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded transition-colors" title={translate('editor.settings.layout.dropCaps.desc')}>
+                                    <input type="checkbox" checked={config.dropCaps || false} onChange={(e) => updateConfig({ dropCaps: e.target.checked })} className="rounded text-indigo-600 focus:ring-indigo-500 w-4 h-4" />
+                                    <span className="text-xs font-bold text-zinc-700 dark:text-zinc-300">{translate('editor.settings.layout.dropCaps')}</span>
+                                </label>
+                            </>
+                         )}
                      </div>
 
                      <div className="pt-2 border-t border-zinc-200 dark:border-zinc-700 mt-2 space-y-3">

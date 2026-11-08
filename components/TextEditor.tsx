@@ -130,8 +130,10 @@ const TextEditor: React.FC<TextEditorProps> = ({
         columnGapMm: config.columnGapMm,
         hyphenation: config.hyphenation,
         indentFirstLine: config.indentFirstLine,
+        smartBreaks: config.smartBreaks,
         pageBreakStrictness: config.pageBreakStrictness,
-        lineBreakStrictness: config.lineBreakStrictness
+        lineBreakStrictness: config.lineBreakStrictness,
+        chapterNewPage: config.chapterNewPage
     }), [sizeDef, config]);
 
     // M3 (margó-garancia + villanásmentes tördelés): minden executeLayout
@@ -847,6 +849,17 @@ const TextEditor: React.FC<TextEditorProps> = ({
             triggerLayout(true);
         }
     }, [dims, triggerLayout, isVisible]);
+
+    // K1 (2026-11-08): az initiálé (dropCaps) a bekezdések magasságát is
+    // változtatja (a nagy kezdőbetűtől a nyitó első sor magasabb lesz) —
+    // kapcsolgatáskor újra kell tördelni, különben a lap aljára lóghat a
+    // szöveg. A React a className-et MIELŐTT az effect fut alkalmazza, így
+    // a mérés már a díszbetűvel számol.
+    useEffect(() => {
+        if (isVisible && initialContentSet.current) {
+            triggerLayout(true);
+        }
+    }, [config.dropCaps, isVisible, triggerLayout]);
 
     // TAKARÍTÁS (2026-11-07, kódelemzés): korábban KÉT külön useEffect hívta
     // az onAiStatusChange-t (isWorkActive, majd loading külön-külön). Ez
@@ -4229,7 +4242,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                                 <div className="absolute inset-0 pointer-events-none">{renderedPages}</div>
                                 <div
                                     ref={contentRef} contentEditable suppressContentEditableWarning onInput={handleInput} onMouseUp={handleSelectionChange} onKeyDown={handleKeyDown} onKeyUp={handleKeyUp} onPaste={handlePaste} onSelect={saveSelection} onClick={handleEditorClick}
-                                    className={`relative z-10 outline-none editor-content cursor-${config.cursorStyle || 'neon'} ${config.publicationType?.toLowerCase() || 'book'} ${config.hyphenation ? 'hyphenate' : ''}`}
+                                    className={`relative z-10 outline-none editor-content cursor-${config.cursorStyle || 'neon'} ${config.publicationType?.toLowerCase() || 'book'} ${config.hyphenation ? 'hyphenate' : ''} ${config.dropCaps ? 'drop-caps' : ''}`}
                                     style={{ 
                                         padding: `${dims.mTop}px ${config.mirrorMargins ? (dims.mLeft + dims.gutter + dims.mRight) / 2 : dims.mRight}px ${dims.mBottom}px ${config.mirrorMargins ? (dims.mLeft + dims.gutter + dims.mRight) / 2 : (dims.mLeft + dims.gutter)}px`, 
                                         width: `${dims.pageWidthPx}px`, 

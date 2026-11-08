@@ -200,6 +200,34 @@ html, #root {
     text-indent: 0; 
 }
 
+/* K1 (2026-11-08): INITIÁLÉ — a fejezet nyitó bekezdésének nagy kezdőbetűje.
+   Csak akkor él, ha a 'drop-caps' osztág be van kapcsolva (Beállítások →
+   Elrendezés → Initiálé). A tükör-másolat a services/captureService.ts
+   EDITOR_CONTENT_CSS-ben is megvan (PDF/SVG-export), az EPUB/HTML export
+   pedig a saját CSS-ébe építi be feltételesen (ebookExport.ts). */
+.editor-content.drop-caps h1 + p {
+    text-indent: 0 !important;
+}
+.editor-content.drop-caps h1 + p::first-letter {
+    float: left;
+    font-size: 3.2em;
+    line-height: 0.82;
+    padding-right: 0.09em;
+    padding-top: 0.05em;
+    font-weight: 600;
+}
+/* A fejezetnyitó bekezdés nem kap első-sor behúzást akkor sem, ha a
+   tördelőmotor inline text-indentet írna rá (az !important felülírja). */
+
+/* K1: könyv-fejezetcímek balra zártak — a .editor-content sorkizártsága
+   több soros címeknél rút szóközöket nyújtana (vizuális ellenőrzés lelete).
+   A verseskötet (poetry) saját, középre zárt címstílust használ. */
+.editor-content.book h1,
+.editor-content.book h2,
+.editor-content.book h3 {
+    text-align: left;
+}
+
 .editor-content.hyphenate { 
     hyphens: auto !important; 
     -webkit-hyphens: auto !important; 

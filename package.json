@@ -10,7 +10,8 @@
     "build": "vite build",
     "postbuild": "python3 patch_assets.py",
     "preview": "vite preview",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "postinstall": "node scripts/fix-puter-stub.mjs"
   },
   "dependencies": {
     "@heyputer/puter.js": "^2.2.15",

@@ -36,6 +36,12 @@ export const EDITOR_CONTENT_CSS = `
 .editor-content h3 { font-size: 1.17em !important; font-weight: bold; margin: 0 0 0.5em 0; margin-bottom: 0 !important; page-break-inside: avoid; }
 .editor-content p { margin: 0; padding: 0; min-height: 1.2em; text-indent: 1.5em; }
 .editor-content p:first-of-type, .editor-content p[data-layout-split="true"] { text-indent: 0; }
+/* K1 (2026-11-08): INITIÁLÉ-tükör — ugyanaz a szabály, mint az index.css-ben;
+   a PDF/SVG-capture így pontosan azt mutatja, mint az élő szerkesztő. */
+.editor-content.drop-caps h1 + p { text-indent: 0 !important; }
+.editor-content.drop-caps h1 + p::first-letter { float: left; font-size: 3.2em; line-height: 0.82; padding-right: 0.09em; padding-top: 0.05em; font-weight: 600; }
+/* K1: könyv-címsorok balra zártak (tükör az index.css-ből) */
+.editor-content.book h1, .editor-content.book h2, .editor-content.book h3 { text-align: left; }
 .editor-content img { max-width: 100%; height: auto; display: block; }
 .editor-content .author { font-style: italic; color: #4b5563; font-size: 0.9em; margin-top: 0.5em; margin-bottom: 0.5em; }
 .editor-content .note { font-size: 0.85em; color: #6b7280; background-color: #f3f4f6; padding: 0.5em; border-left: 3px solid #d1d5db; margin-top: 0.5em; margin-bottom: 0.5em; }

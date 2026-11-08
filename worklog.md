@@ -753,3 +753,63 @@ A @heyputer/puter.js törött telepítése (hiányzó operations/upload) helyre 
 
 **Verifikáció:** tsc 0 alkalmazáshiba; vite build OK; agent-browser élő
 tesztek (fenti mért tények); 0 konzolhiba / 0 kezeletlen kivétel.
+
+## Task K1 — KÖNYV-CSOMAG: fejezetújrakezdés + initiálé + halott pageBreakStrictness életre keltése (2026-11-08)
+
+**Felhasználói utasítás:** „a konyv eleg jo, de ha van epito otleted, add hozza!" — a többi
+sablon (T1–T5) már kész, a könyv kapjon ízléses, hasznos bővítést.
+
+### Gyökérok-felderítés közben talált HIBA
+A `pageBreakStrictness` („Intelligens oldaltörés" csúszka) EDDIG TELJESEN HALOTT
+mező volt: deklarálva a LayoutDimensions-ben, átadva a TextEditorból, mutatva a
+UI-ban — de a tördelőmotor SOHA nem olvasta. A POETRY sablon „minden vers új
+oldalon kezdődik (pageBreakStrictness: 100)" ígérete ezért sosem teljesült.
+
+### K1-csomag — változtatások fájlonként
+| Fájl | Változás |
+|---|---|
+| `types.ts` | `chapterNewPage?: boolean` + `dropCaps?: boolean` a BookConfiguration-ben |
+| `EditorLayoutEngine.ts` | (1) A fejezettörés-döntés a FŐ CIKLUSBAN történik: H1 chapterNewPage esetén, ill. strictness 100%-on minden H1–H3 a következő oldal tartalmi tetejére tolódik, HA nem áll ott (sablon-konténer és TOC kivétel). (2) Keep-with-next: strictness 1–99% (smartBreaks ≠ false) esetén a címsor nem maradhat a lap alján, ha utána kevesebb mint strictness% × 3 sor fér. (3) 7e/2 végső integritás-passz a clamp után: a tükörmargó-reflow által felborított címet visszatolja + a résbe csúszott elemeket igazítja (max 6 kör). |
+| `TextEditor.tsx` | dims átadja a `smartBreaks`+`chapterNewPage` mezőket; `drop-caps` osztály a tartalomra; dropCaps-kapcsoláskor újratördelést indító effekt (a díszbetű magasabb első sort eredményez) |
+| `index.css` | initiálé: `.drop-caps h1 + p::first-letter` (float left, 3.2em, 600 súly) + nyitó bekezdés behúzás-nullázás; könyv-címsorok balra zártak (a sorkizárt cím több sorosnál rútan nyúlt — VLM-vizuális lelet) |
+| `captureService.ts` | EDITOR_CONTENT_CSS tükör: ugyanez a két szabály (PDF/SVG-capture hűsége) |
+| `ebookExport.ts` | EPUB: `h1.chapter-title + p::first-letter` szabály CONDITIONALISAN (bookSettings.dropCaps) a style.css-ben; HTML export ugyanígy |
+| `TextEditorSettings.tsx` | Két új kapcsoló (Fejezetújrakezdés, Initiálé) — csak BOOK/POETRY/RECIPE típusnál; T4b semleges bázis bővítve (chapterNewPage/dropCaps ne öröklődjön nem-könyv sablonra) |
+| `i18n hu/en/de/fr` | Új kulcsok + a megtévesztő „Intelligens sortörés / Ne törjön szavakat" felirat JAVÍTVA (ez lap-, nem sortörés: „Intelligens oldaltörés / címsor ne maradjon egyedül; 100%-on minden címsor új oldalt kezd") |
+| `ProjectTemplates.ts` | BOOK sablon: chapterNewPage: true + dropCaps: true (új könyvprojektek nyomdailag helyes fejezetkezdéssel és initiáléval indulnak); details frissítve |
+| `scripts/fix-puter-stub.mjs` + `package.json` | A @heyputer/puter.js 2.2.15 törött csomagjának (hiányzó operations/upload) STUB-ja postinstall-horoggal — a korábbi shims/-es javítás a .gitignore miatt elveszett környezet-újraindításkor; most perzisztens |
+
+### Tervezési döntés — miért a FŐ CIKLUSBAN dönt a fejezettörés?
+Az első implementáció utólagos passzként (5b) futott a fő ciklus után. Élő
+instrumentálással (K1-DBG naplók) kimutatásra került: a passz tökéletesen
+laptetőre tolta a címeket (87/2709/5331/7953), DE a UTÁNA futó safety-pass a
+fejezet túlcsorduló bekezdéseit pont a címsorok helyére tolta (5809/9177) —
+margó-alapú layoutban a későbbi tolások felülírják a korábbiakat. Megoldás: a
+törés-döntés a fő ciklusba került — a cím tolása UTÁN a ciklus a fejezet
+további elemeit már az új pozíciókra mérve tördeli, nem keletkezik utólag
+eltoló túlcsordulás. A 7e/2 vég-passz csak a ritka tükörmargó-reflow-borításokat
+javítja (gap-elemek igazításával együtt, max 6 kör).
+
+### Mért tények a tesztelésből (dev + ÉLES dist-build egyaránt)
+- 4 fejezet × 8 bekezdés: H1-pozíciók 87 / 2709 / 5331 / 7953 — MIND lap-
+  tartalom-kezdeten (874px ciklus, 87px felső margó; A5).
+- Kapcsoló KI: 2313 / 4807 / 7300 — folytatólagos tördelés visszatért (0 regresszió).
+- Verseskötet-mód (strictness 100): H1-ek 87/3583/7079/10575 ÉS H2-k
+  1835/5331/8827/12323 — MIND laptetőn (a POETRY-sablon ígérete végre él).
+- Keep-with-next invariáns (strictness 50): 20 H2-ből 0 magára hagyott címsor
+  (spaceAfter < 25px); 60 bekezdés + 24 címsor → 20 oldal, 0 résbe lógás.
+- Initiálé: ::first-letter 51.2px (3.2 × 16px), float left, súly 600,
+  text-indent 0 — a nyitó bekezdésen; kapcsolgatásra újratördel.
+- Nagy regresszió (60 bekezdés + 20 H2): 0 gap-dweller, 4/4 H1 laptetőn.
+- Sablon-regressziók a módosított motorral: Naptár klasszikus 12/12 konténer
+  laptetőn (1203px ciklus, 12 oldal, 0 gap); Újság mozaik 1047×1084px EGY
+  oldalon (a worklog korábbi mértékével azonos); Forgatókönyv screenplay-*
+  osztályok épek, 1 oldal, 0 hiba.
+- Éles dist-build smoke: BOOK sablon → drop-caps osztály + 4/4 laptető +
+  51.2px initiálé automatikusan, 0 konzolhiba.
+- VLM vizuális ellenőrzés: initiálé látszik, cím laptetőn, nincs résbe lógás;
+  a „bekezdésismétlés" észrevétel hamis volt (programozottan: 0 duplikátum —
+  az oldalra osztott bekezdés folytatását látta).
+
+**Verifikáció:** tsc 0 app-hiba; vite build OK (+ postinstall puter-stub);
+élő böngészős tesztek dev ÉS éles builden; 0 konzolhiba / 0 page error.

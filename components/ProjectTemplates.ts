@@ -23,7 +23,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
         description: 'Alapértelmezett regény formátum A/5 méretben, tükörmargókkal.',
         category: 'book',
         icon: '📚',
-        details: 'Hagyományos regény formátum: A/5 méret, Times New Roman 12pt, 1.15 sorköz, 20mm margók, tükörmargózás 8mm kötési margóval, 3mm kifutó. Segédvonalak és oldalszámok bekapcsolva, szóelválasztás és első sor behúzás kikapcsolva. Éjjeli műszak (meleg színek) bekapcsolva az olvasási kényelem érdekében.',
+        details: 'Hagyományos regény formátum: A/5 méret, Times New Roman 12pt, 1.15 sorköz, 20mm margók, tükörmargózás 8mm kötési margóval, 3mm kifutó. Segédvonalak és oldalszámok bekapcsolva, szóelválasztás kikapcsolva. Éjjeli műszak (meleg színek) bekapcsolva az olvasási kényelem érdekében. K1 könyv-csomag: minden fejezet új oldalon kezdődik (fejezetújrakezdés), és a fejezet nyitó bekezdése díszítő initiáléval (nagy kezdőbetű) indul — mindkettő kapcsolható a Beállítások → Elrendezés fülön.',
         config: {
             publicationType: 'BOOK',
             format: 'softcover',
@@ -44,6 +44,8 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
             showPageNumbers: true,
             pageNumberStyle: 'arabic',
             indentFirstLine: false,
+            chapterNewPage: true,
+            dropCaps: true,
             blankFirstPage: false,
             paperColor: '#ffffff',
             nightShift: true,

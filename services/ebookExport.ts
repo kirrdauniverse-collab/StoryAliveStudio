@@ -148,6 +148,11 @@ const parseContent = (html: string): { chapters: Chapter[]; images: { name: stri
 
 const EPUB_CSS = `body { font-family: serif; line-height: 1.5; margin: 5% 4%; } h1, h2, h3 { page-break-after: avoid; } h1 { font-size: 1.8em; } h2 { font-size: 1.4em; } h3 { font-size: 1.15em; } p { text-align: justify; margin: 0.7em 0; } img { max-width: 100%; height: auto; } .chapter-title { margin: 15% 0 5% 0; text-align: center; } .toc-list { list-style: none; padding: 0; margin: 1em 0; } .toc-list li { margin: 0.65em 0; border-bottom: 1px dotted #c8c8c8; padding-bottom: 0.35em; } .toc-list li:first-child { margin-top: 1em; } .toc-list a { text-decoration: none; color: inherit; }`;
 
+// K1 (2026-11-08): INITIÁLÉ az e-könyv exportokban — a fejezetcím utáni első
+// bekezdés nagy kezdőbetűje, ugyanazzal a mérettel, mint a szerkesztőben.
+// Csak akkor fűződik a CSS-hez, ha a bookSettings.dropCaps be van kapcsolva.
+const DROP_CAP_CSS = `h1.chapter-title + p { text-indent: 0; } h1.chapter-title + p::first-letter { float: left; font-size: 3.2em; line-height: 0.82; padding-right: 0.09em; padding-top: 0.05em; font-weight: 600; }`;
+
 const chapterXhtml = (title: string, body: string, lang: string): string =>
     `<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="${xmlEscape(lang)}" xml:lang="${xmlEscape(lang)}">\n<head><title>${xmlEscape(title)}</title><link rel="stylesheet" type="text/css" href="style.css"/></head>\n<body><h1 class="chapter-title">${xmlEscape(title)}</h1>\n${xhtmlify(body)}\n</body>\n</html>`;
 
@@ -212,7 +217,8 @@ export const generateEPUB = async (project: Project, opts: EbookExportOptions = 
 
     const chapterFiles = chapters.map((_, i) => `chapter${i + 1}.xhtml`);
     chapters.forEach((ch, i) => oebps.file(chapterFiles[i], chapterXhtml(ch.title, ch.body, lang)));
-    oebps.file('style.css', EPUB_CSS);
+    // K1: az initiálé csak bekapcsolt dropCaps esetén kerül a stíluslapba
+    oebps.file('style.css', config?.dropCaps ? DROP_CAP_CSS + EPUB_CSS : EPUB_CSS);
     oebps.file('nav.xhtml', navXhtml(chapters, lang));
     // Egy közös UUID az egész csomagnak — az OPF dc:identifier és az NCX
     // dtb:uid azonos értéket kap (E1: korábban két, ms-ra eltérő ID volt).
@@ -502,6 +508,7 @@ export const generateEbookHTML = async (project: Project, opts: EbookExportOptio
   .book-toc ul { padding-left: 1.2em; }
   .book-toc a { color: inherit; }
   hr.book-divider { border: none; border-top: 1px solid #e2e8f0; margin: 40px 0; }
+  ${config?.dropCaps ? `h1 + p { text-indent: 0; } h1 + p::first-letter { float: left; font-size: 3.2em; line-height: 0.82; padding-right: 0.09em; padding-top: 0.05em; font-weight: 600; }` : ''}
 </style>
 </head>
 <body>

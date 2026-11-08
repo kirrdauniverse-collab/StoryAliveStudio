@@ -345,6 +345,11 @@ export interface BookConfiguration {
   indentDialogues?: boolean;
   fontFamily?: string;
   fontSize?: number;
+  // K1 (2026-11-08): könyv-csomag — fejezetújrakezdés (H1 mindig új oldalon)
+  chapterNewPage?: boolean;
+  // K1 (2026-11-08): könyv-csomag — initiálé (fejezet nyitó bekezdésének
+  // nagy kezdőbetűje; a editor-content 'drop-caps' osztályán keresztül él)
+  dropCaps?: boolean;
   
   // Calendar specific
   calendarYear?: number;
