@@ -1,6 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { X, Trash2, RotateCw, AlignLeft, AlignCenter, AlignRight, ZoomIn, ZoomOut, RefreshCcw, Type, MessageSquare } from './Icons';
+import { X, Trash2, RotateCw, AlignLeft, AlignCenter, AlignRight, ZoomIn, ZoomOut, RefreshCcw, Type, MessageSquare, Wand2, Loader2 } from './Icons';
 import { t as translate } from '../services/i18n';
+import { generateIllustration } from '../services/geminiService';
+import { getProviderSettings } from '../services/ai/aiBase';
+import { IMAGE_QUALITY_BOOSTERS } from './ImageConstants';
+import { logger } from '../services/loggerService';
 
 interface TextEditorImageToolsProps {
     imageNode: HTMLImageElement | null;
@@ -19,6 +23,12 @@ export const TextEditorImageTools: React.FC<TextEditorImageToolsProps> = ({ imag
     const [captionPosition, setCaptionPosition] = useState<CaptionPosition>('below');
     // Opcionális keret a felirat körül
     const [captionBorder, setCaptionBorder] = useState(false);
+    // ─── A4 (2026-11-08, Kiro ImageEditPanel mintája): AI ÚJRAGENERÁLÁS ───
+    // A beszúrt kép helyben cserélhető egy új AI-képre: a prompt-mező az eredeti
+    // prompttal (img alt) előfeltöltve jelenik meg, a generálás pedig a kép src-
+    // ját cseréli IN-PLACE (a méret/igazítás/felirat beállítások megmaradnak).
+    const [regenPrompt, setRegenPrompt] = useState('');
+    const [regenerating, setRegenerating] = useState(false);
 
     useEffect(() => {
         if (!imageNode) return;
@@ -52,6 +62,9 @@ export const TextEditorImageTools: React.FC<TextEditorImageToolsProps> = ({ imag
             setCaptionPosition('below');
             setCaptionBorder(false);
         }
+
+        // A4: az újragenerálási prompt-mezőt az eredeti prompttal (alt) töltjük elő
+        setRegenPrompt(imageNode.getAttribute('alt') || '');
     }, [imageNode]);
 
     const updateStyle = (w: number, r: number, m: boolean) => {
@@ -342,6 +355,37 @@ export const TextEditorImageTools: React.FC<TextEditorImageToolsProps> = ({ imag
         }
     };
 
+    // ─── A4: AI ÚJRAGENERÁLÁS A KÉP HELYÉN ─────────────────────────────
+    // A Kiro ImageEditPanel.handleAIRegenerate mintája: a kép <img src>-ját
+    // cseréljük az újonnan generáltra, a többi beállítás (méret, igazítás,
+    // felirat) érintetlen marad. A képarányt a meglévő kép természetes
+    // méretéből származtatjuk (max 1024-es oldalbezetéssel).
+    const handleAIRegenerate = async () => {
+        if (!imageNode || !regenPrompt.trim() || regenerating) return;
+        setRegenerating(true);
+        try {
+            const nw = imageNode.naturalWidth || 1024;
+            const nh = imageNode.naturalHeight || 1024;
+            const scale = Math.min(1, 1024 / Math.max(nw, nh));
+            const dims = { width: Math.max(256, Math.round(nw * scale)), height: Math.max(256, Math.round(nh * scale)) };
+            const finalPrompt = `${regenPrompt.trim()}, ${IMAGE_QUALITY_BOOSTERS}`;
+            const settings = getProviderSettings();
+            const modelId = settings.defaultImageModel || settings.imageModel || 'auto';
+            logger.info(`[A4 kép-újragenerálás] ${dims.width}x${dims.height}, modell: ${modelId}`, "ImageTools");
+            const newUrl = await generateIllustration(finalPrompt, '1:1' as any, undefined, modelId === 'auto' ? undefined : modelId, dims);
+            if (newUrl && (newUrl.startsWith('http') || newUrl.startsWith('data:image'))) {
+                imageNode.src = newUrl;
+                imageNode.setAttribute('alt', regenPrompt.trim().substring(0, 100));
+                onUpdate();
+            }
+        } catch (e: any) {
+            logger.error(`A4 kép-újragenerálás hiba: ${e?.message || e}`, "ImageTools");
+            alert('A kép újragenerálása sikertelen: ' + (e?.message || 'ismeretlen hiba'));
+        } finally {
+            setRegenerating(false);
+        }
+    };
+
     if (!imageNode) return null;
 
     return (
@@ -458,6 +502,30 @@ export const TextEditorImageTools: React.FC<TextEditorImageToolsProps> = ({ imag
                         </button>
                     </>
                 )}
+            </div>
+
+            {/* ═══ A4: AI ÚJRAGENERÁLÁS ═══ */}
+            <div className="border-t border-zinc-200 dark:border-zinc-700 pt-3 space-y-2">
+                <div className="flex items-center gap-2 text-[10px] uppercase font-bold text-zinc-500">
+                    <Wand2 className="w-3.5 h-3.5" />
+                    <span>AI újragenerálás</span>
+                </div>
+                <textarea
+                    value={regenPrompt}
+                    onChange={(e) => setRegenPrompt(e.target.value)}
+                    className="w-full h-16 p-2 border border-zinc-200 dark:border-zinc-600 rounded-lg bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 text-[11px] resize-none outline-none focus:border-indigo-500"
+                    placeholder="Mit lásson a új kép? (az eredeti prompt szerkeszthető)…"
+                />
+                <button
+                    onClick={handleAIRegenerate}
+                    disabled={regenerating || !regenPrompt.trim()}
+                    className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-zinc-400 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors shadow"
+                    title="A kép ugyanitt, ugyanilyen méretben cserélődik az új AI-képre"
+                >
+                    {regenerating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
+                    {regenerating ? 'Generálás…' : 'Új kép készítése'}
+                </button>
+                <p className="text-[9px] text-zinc-400 italic text-center">A kép helyben cserélődik — a méret, igazítás és felirat megmarad.</p>
             </div>
 
             <button onClick={handleDelete} className="w-full py-2.5 mt-2 bg-red-50 hover:bg-red-100 dark:bg-red-900/20 dark:hover:bg-red-900/40 text-red-600 dark:text-red-400 rounded-lg font-bold text-sm flex items-center justify-center gap-2 transition-colors border border-red-200 dark:border-red-900/50">

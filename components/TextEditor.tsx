@@ -8,7 +8,7 @@ import { logger } from '../services/loggerService.ts';
 import { resetSessionBlacklist, refreshAvailableModels, getAICurrentRequestId, setAIProcessingStatus } from '../services/ai/aiBase.ts';
 import { useTextEditorAI } from '../services/ai/useTextEditorAI.ts';
 
-import { FONT_FAMILIES, PAPER_SIZES, MM_TO_PX, DEFAULT_BOOK_SETTINGS, IMAGE_STYLES, TEXT_TYPES, GAP_SIZE, PROOFREAD_FORMATS, formatPageNumber } from './EditorConstants';
+import { FONT_FAMILIES, PAPER_SIZES, MM_TO_PX, DEFAULT_BOOK_SETTINGS, IMAGE_STYLES, IMAGE_FRAMES, FRAME_CLOSING_INSTRUCTION, IMAGE_QUALITY_BOOSTERS, TEXT_TYPES, GAP_SIZE, PROOFREAD_FORMATS, formatPageNumber } from './EditorConstants';
 import { TextEditorToolbar } from './TextEditorToolbar.tsx';
 import { TextEditorSettings } from './TextEditorSettings.tsx';
 import { TextEditorSearch } from './TextEditorSearch.tsx';
@@ -19,6 +19,7 @@ import { TextEditorInstructionModal } from './TextEditorInstructionModal.tsx';
 import { TextEditorColorizeModal, ColorizeOptions, SimpleColorizeOptions, PaintModeOptions } from './TextEditorColorizeModal.tsx';
 import { MultiImportModal } from './MultiImportModal.tsx';
 import { mergeMultipleFiles } from '../services/multiImportService';
+import { localFormat } from '../services/localFormatter';
 import { loadCustomFonts as loadCustomFontsFromService, addCustomFont } from '../services/customFontService';
 import { ModelManager } from './ModelManager.tsx';
 import { SmartInfo } from './SmartInfo.tsx';
@@ -342,7 +343,9 @@ const TextEditor: React.FC<TextEditorProps> = ({
     const [imageGenStyle, setImageGenStyle] = useState(IMAGE_STYLES[0].id);
     const [imageCustomInstruction, setImageCustomInstruction] = useState("");
     const [contextSource, setContextSource] = useState<'before' | 'after' | 'around'>('around');
-    const [contextLength, setContextLength] = useState(500);
+    // A1: a kontextus hossza mostantól SZÓBAN értendő (Kiro-minta: alap 60 szó,
+    // csúszka 10–200) — korábban karakterként használtuk, ami félrevezető volt.
+    const [contextLength, setContextLength] = useState(60);
     const [promptModelId, setPromptModelId] = useState(providerSettings.defaultTextModel || providerSettings.textModel || "auto");
     const [imageModelId, setImageModelId] = useState(providerSettings.defaultImageModel || providerSettings.imageModel || "auto");
     const [refreshingModels, setRefreshingModels] = useState(false);
@@ -913,16 +916,178 @@ const TextEditor: React.FC<TextEditorProps> = ({
         };
     }, [triggerLayout]);
 
-    const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: string, frame?: string, resolution?: string, orientation?: string) => {
+// ═════════════════════════════════════════════════════════════════════════
+// KÉPPROMPT-KONTEXTUS (A1, 2026-11-08 — Kiro ImageGeneratorDialog mintája)
+// Korábban a kontextus MINDIG a dokumentum ELEJÉRŐL lett levágva N karakterrel
+// (innerText.substring(0, contextLength)) — a kurzor helye és a modálban
+// lévő „előtte/körül/utána” választó nem csinált semmit. Mostantól:
+//   • a kurzor POZÍCIÓJÁTÓL vágunk SZÓBAN mérve (contextLength = szószám),
+//   • a kivágást MONDATHATÁRRA igazítjuk (magyar nagybetűk felismerése),
+//   • a mondatvég-maximum +50 szó (Kiro-minta),
+//   • aktív kijelölés esetén továbbra is a kijelölés maga a kontextus.
+// ═════════════════════════════════════════════════════════════════════════
+type StoryContextPosition = 'before' | 'around' | 'after';
+
+const STORY_SENTENCE_START = /(?<=[.?!…]\s+)[A-ZÁÉÍÓÖŐÚÜŰ]|^[A-ZÁÉÍÓÖŐÚÜŰ]/;
+
+/** Kurzor offsetje a teljes szövegben (innerText-koordinátában); -1, ha nincs érvényes kurzor.
+ *
+ * A1/JAVÍTÁS (2026-11-08): a Range.toString() és az innerText koordináta-
+ * rendszere eltér (az innerText blokthatáronként újsort tesz, a toString nem) — rácsos
+ * tartalomnál (naptár/újság, több száz blokk) a numerikus offset több száz
+ * karaktert csúszik és a kontextus a dokumentum ROSSZ részéről vágódik ki.
+ * MEGOLDÁS: jelölő-karaktert szúrunk a kurzor helyére, az innerText-ből
+ * keressük meg, majd eltávolítjuk — így a pozíció PONTOSAN innerText-
+ * koordinátában értendő, az extractStoryContext pedig ugyanezen a szövegen fut.
+ */
+const rangeToInnerTextOffset = (root: HTMLElement, range: Range): number => {
+    try {
+        const MARK = '\u0001';
+        const r = range.cloneRange();
+        r.collapse(true);
+        const marker = document.createTextNode(MARK);
+        r.insertNode(marker);
+        const fullText = root.innerText || '';
+        const idx = fullText.indexOf(MARK);
+        marker.remove();
+        root.normalize();
+        return idx >= 0 ? idx : -1;
+    } catch {
+        return -1;
+    }
+};
+
+const getCaretTextOffset = (root: HTMLElement): number => {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return -1;
+    let range: Range | null = null;
+    try { range = sel.getRangeAt(0); } catch { return -1; }
+    if (!range || !root.contains(range.startContainer)) return -1;
+    if (range.collapsed === false) return -1; // kijelölést máshol kezeljük
+    return rangeToInnerTextOffset(root, range);
+};
+
+/** Mondathatár-igazított kontextus-kivágás a kurzor körül (Kiro extractContext). */
+const extractStoryContext = (
+    fullText: string,
+    cursorPos: number,
+    wordCount: number,
+    position: StoryContextPosition
+): string => {
+    if (!fullText.trim()) return '';
+    const clamped = Math.max(0, Math.min(cursorPos, fullText.length));
+    const beforeCursor = fullText.slice(0, clamped);
+    const afterCursor = fullText.slice(clamped);
+    let words: string[];
+    switch (position) {
+        case 'before': {
+            const allWords = beforeCursor.trim().split(/\s+/).filter(Boolean);
+            const slice = allWords.slice(-wordCount);
+            const joined = slice.join(' ');
+            const firstStart = joined.search(STORY_SENTENCE_START);
+            words = firstStart > 0 ? joined.slice(firstStart).split(/\s+/).filter(Boolean) : slice;
+            break;
+        }
+        case 'after': {
+            const allWords = afterCursor.trim().split(/\s+/).filter(Boolean);
+            const slice = allWords.slice(0, wordCount);
+            const joined = slice.join(' ');
+            const lastEnd = joined.search(/[.?!…][^.?!…]*$/);
+            if (lastEnd > 0) {
+                const endMatch = joined.slice(lastEnd).match(/^[.?!…]+/);
+                const cutAt = lastEnd + (endMatch?.[0].length ?? 1);
+                words = joined.slice(0, cutAt).split(/\s+/).filter(Boolean);
+            } else {
+                // Mondathatár-nyújtás max +50 szó (Kiro-minta)
+                const extended = [...slice];
+                const remaining = allWords.slice(wordCount, wordCount + 50);
+                for (const w of remaining) { extended.push(w); if (/[.?!…]$/.test(w)) break; }
+                words = extended;
+            }
+            break;
+        }
+        default: {
+            const half = Math.floor(wordCount / 2);
+            const bWords = beforeCursor.trim().split(/\s+/).filter(Boolean);
+            const aWords = afterCursor.trim().split(/\s+/).filter(Boolean);
+            const bSlice = bWords.slice(-half);
+            const bJoined = bSlice.join(' ');
+            const bStart = bJoined.search(STORY_SENTENCE_START);
+            const cleanBefore = bStart > 0 ? bJoined.slice(bStart).split(/\s+/).filter(Boolean) : bSlice;
+            const aSlice = aWords.slice(0, wordCount - half);
+            const aJoined = aSlice.join(' ');
+            const aLastEnd = aJoined.search(/[.?!…][^.?!…]*$/);
+            let cleanAfter: string[];
+            if (aLastEnd > 0) {
+                const endMatch = aJoined.slice(aLastEnd).match(/^[.?!…]+/);
+                const cutAt = aLastEnd + (endMatch?.[0].length ?? 1);
+                cleanAfter = aJoined.slice(0, cutAt).split(/\s+/).filter(Boolean);
+            } else {
+                const extended = [...aSlice];
+                const remaining = aWords.slice(wordCount - half, wordCount - half + 50);
+                for (const w of remaining) { extended.push(w); if (/[.?!…]$/.test(w)) break; }
+                cleanAfter = extended;
+            }
+            words = [...cleanBefore, ...cleanAfter];
+        }
+    }
+    return words.join(' ');
+};
+
+/** Felbontás + tájolás → tényleges képszélesség/magasság (A2). */
+const computeImageDims = (resolution: string, orientation: string): { width: number; height: number } => {
+    const base = parseInt((resolution || '1024x1024').split('x')[0], 10) || 1024;
+    const parts = (orientation || '1:1').split(':').map(n => parseFloat(n));
+    const rw = parts[0], rh = parts[1];
+    if (!rw || !rh) return { width: base, height: base };
+    if (rw >= rh) return { width: base, height: Math.round(base * rh / rw) };
+    return { width: Math.round(base * rw / rh), height: base };
+};
+
+/** Végleges képprompt-összeállítás (A2 — Kiro buildFinalPrompt mintája):
+ * stílus + alap prompt + minőségi jelzők + keret + bezáró instrukció. */
+const buildFinalImagePrompt = (basePrompt: string, style: string, frameId: string): string => {
+    const parts: string[] = [];
+    const styleDef = IMAGE_STYLES.find(s => s.id === style);
+    if (styleDef && styleDef.id !== 'none') parts.push(styleDef.id);
+    parts.push(basePrompt.trim());
+    parts.push(IMAGE_QUALITY_BOOSTERS);
+    const frameDef = IMAGE_FRAMES.find(f => f.id === frameId);
+    if (frameDef && frameDef.prompt) {
+        parts.push(frameDef.prompt + ', ' + FRAME_CLOSING_INSTRUCTION);
+    }
+    return parts.filter(Boolean).join(', ');
+};
+
+const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: string, frame?: string, resolution?: string, orientation?: string) => {
         if (!contentRef.current) return;
         setLoading(true);
         try {
             const selection = window.getSelection();
             let contextText = '';
             if (selection && !selection.isCollapsed && contentRef.current.contains(selection.anchorNode)) {
+                // Aktív kijelölés → a kijelölt szöveg a kontextus
                 contextText = selection.toString();
             } else {
-                contextText = contentRef.current.innerText.substring(0, contextLength) || 'Hagyományos könyv illusztráció';
+                // A1: kurzor-alapú, mondathatár-igazított kontextus-kivágás.
+                // A kurzor-offsetet az élő Selection, ennek hiányában a
+                // mentett savedRange adja.
+                const fullText = contentRef.current.innerText || '';
+                let caret = getCaretTextOffset(contentRef.current);
+                if (caret < 0 && savedRange.current && contentRef.current.contains(savedRange.current.startContainer)) {
+                    caret = rangeToInnerTextOffset(contentRef.current, savedRange.current);
+                }
+                if (caret >= 0) {
+                    contextText = extractStoryContext(fullText, caret, Math.max(10, Math.min(400, contextLength)), (contextSource || 'around') as StoryContextPosition);
+                }
+                if (!contextText.trim()) {
+                    // Ha még mindig üres (pl. üres dokumentum): az elejétől vegyünk
+                    // contextLength szót, hogy a prompt-generátor ne üres szöveggel induljon.
+                    contextText = fullText.trim().split(/\s+/).slice(0, Math.max(10, contextLength)).join(' ');
+                }
+                if (!contextText.trim()) {
+                    contextText = 'Hagyományos könyv illusztráció';
+                }
             }
             
             const prompt = await generateImagePrompt(contextText, imageGenStyle, '', '', '', promptModelId === 'auto' ? undefined : promptModelId, undefined, adultThemes, customInstruction || imageCustomInstruction);
@@ -942,8 +1107,14 @@ const TextEditor: React.FC<TextEditorProps> = ({
         // JAVÍTÁS: Mentsük el a kurzor pozícióját a kép generálás előtt
         const savedRangeForImage = savedRange.current?.cloneRange() || null;
         try {
-            const imageUrl = await generateIllustration(imagePrompt, orientation as any, undefined, imageModelId === 'auto' ? undefined : imageModelId);
-            logger.info(`Képgenerálás kész. URL: ${imageUrl.substring(0, 100)}...`, "Editor");
+            // A2 (Kiro buildFinalPrompt): a végleges prompt = stílus + alap prompt
+            // + minőségi jelzők + keret + bezáró instrukció. Korábban a modálban
+            // kiválasztott KERET és FELBONTÁS teljesen halott volt (soha nem
+            // alkalmazta őket) — mostantól valóban belekerülnek a hívásba.
+            const finalPrompt = buildFinalImagePrompt(imagePrompt, imageGenStyle, frame);
+            const dims = computeImageDims(resolution, orientation);
+            const imageUrl = await generateIllustration(finalPrompt, orientation as any, undefined, imageModelId === 'auto' ? undefined : imageModelId, dims);
+            logger.info(`Képgenerálás kész (${dims.width}x${dims.height}). URL: ${imageUrl.substring(0, 100)}...`, "Editor");
 
             if (imageUrl && (imageUrl.startsWith('http') || imageUrl.startsWith('data:image'))) {
                 const imgId = 'img_' + Date.now();
@@ -3297,6 +3468,33 @@ const TextEditor: React.FC<TextEditorProps> = ({
         executeAIAction(mode, effectiveSettings);
     };
 
+    // ─── C1 (2026-11-08): HELYI (AI-NÉLKÜLI) GYORSFORMÁZÁS ─────────────
+    // A Kiro lib/ai-actions.ts mintája: determinisztikus formázás AI-hívás
+    // nélkül — azonnal, ingyen, offline. A publikáció típusa szerint választ
+    // formázót (forgatókönyv → Hollywoodi szabvány, önéletrajz → szekciók,
+    // egyéb → markdown/címsor/lista szabályok).
+    const handleLocalFormat = useCallback(() => {
+        if (!contentRef.current || !updateProject) return;
+        const text = contentRef.current.innerText || '';
+        if (!text.trim()) {
+            showToast("Nincs formázandó szöveg a szerkesztőben!", "error");
+            return;
+        }
+        if (!window.confirm("A gyors formázás ÚJRAÉPÍTI a szöveg struktúráját (címsorok, listák, bekezdések) a beépített szabályok szerint.\nA képek és az AI-utasítás-jelölések megmaradnak, de a kézi formázások (félkövér/dölt szakaszok) elveszhetnek.\n\nFolytatod?")) {
+            return;
+        }
+        try {
+            const html = localFormat(text, config);
+            updateProject({ ...project, content: html });
+            const pubType = config.publicationType === 'SCREENPLAY' ? 'forgatókönyv' : config.publicationType === 'CV_RESUME' ? 'önéletrajz' : 'általános';
+            showToast(`Gyors formázás kész (${pubType} szabályok, 0 API-hívás).`, "success");
+            setTimeout(() => triggerLayout(true), 150);
+        } catch (e: any) {
+            logger.error(`Gyors formázás hiba: ${e?.message || e}`, "Editor");
+            showToast("Hiba a gyors formázás során: " + (e?.message || 'ismeretlen hiba'), "error");
+        }
+    }, [project, updateProject, config, showToast, triggerLayout]);
+
     const insertImageAtCursor = (url: string) => {
         const marker = contentRef.current?.querySelector('#selection-marker');
         if (marker) {
@@ -3394,6 +3592,12 @@ const TextEditor: React.FC<TextEditorProps> = ({
         // INTELLIGENS FEJEZET ÉS ALCÍM KERESÉS a valódi DOM-ban
         let headings = Array.from(contentRef.current.querySelectorAll('h1, h2, h3, h4, h5, h6')) as HTMLElement[];
 
+        // T4 (2026-11-08): a sablon-konténerekben (naptár/újság/forgatókönyv
+        // sablonrácsok) lévő „címsorok" a sablon DEKORÁCIÓI (pl. a naptár
+        // hónaponkénti évszám-H1-je), nem fejezetek — a tartalomjegyzékbe
+        // nem kerülhetnek be.
+        headings = headings.filter(h => !h.closest('.story-template-container'));
+
         // JAVÍTÁS (HIBA 1): Az intelligens detektálás most opcionális — a felhasználó
         // választhatja, hogy csak a valódi címsorokat (h1-h6) használja, vagy ha nincsenek
         // ilyen címsorok, illetve ha bekapcsolja a "Smart detect" opciót, akkor a
@@ -3403,7 +3607,10 @@ const TextEditor: React.FC<TextEditorProps> = ({
             const paragraphs = Array.from(contentRef.current.querySelectorAll('p')) as HTMLElement[];
             const detectedHeadings = paragraphs.filter(p => {
                 // Ne vegyük be azokat a bekezdéseket, amik már a TOC-ben vannak
+                // T4: a sablon-konténerekben (naptár/újság rácsok) lévő cellák
+                // sem címsorok — pl. a naptár "JANUÁR" fejléce vagy a „HÉT".
                 if (p.closest('.story-toc-container') || p.closest('.story-toc')) return false;
+                if (p.closest('.story-template-container')) return false;
 
                 const text = p.textContent?.trim() || '';
                 if (text.length < 2 || text.length > 100) return false;
@@ -3914,6 +4121,7 @@ const TextEditor: React.FC<TextEditorProps> = ({
                 aiSettings={aiSettings} 
                 setAiSettings={setAiSettings} 
                 handleAIAction={handleAIAction} 
+                handleLocalFormat={handleLocalFormat}
                 providerSettings={providerSettings} 
                 setProviderSettings={setProviderSettings} 
                 markProofreadManual={() => updateProject({ ...project, isProofread: true })}

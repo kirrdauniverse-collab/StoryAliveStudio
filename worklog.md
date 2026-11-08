@@ -659,3 +659,97 @@ HTML, TXT, MD; a képmodell-választóban FLUX (Pollinations) / Pollinations Ké
 az eredeti futtató (`run.ts`, DOM-stubokkal) a kontextusvesztés előtti
 munkamenettel együtt elveszett — a /tmp/ebook_test kimenetek a régi E-verzióval
 készültek.
+
+---
+
+## Task ID: KA1 — KIRO-VERZIÓ ELEMZÉSE (beépítés ELŐTTI leltár) (2026-11-08)
+
+**Esemény:** a felhasználó a Kiro-változat (Next.js 14, STORYALIVE_FULL_SOURCE.txt,
+125 fájl) átvizsgálását kérte: mik az átvehető hasznos elemek — BEÉPÍTÉS ELŐTT
+mutassam ki.
+
+**Elvégzett elemzés:** a Kiro-forrás 125 fájlja kinyerve (/tmp/kiro),
+kulcsfájlok átolvasva, a jelenlegi verziónak (Vite+React+Express) teljes
+képesség-felméréseExplore-agenttel. Eredmény a
+`storyalive/KIRO_VERZIO_ELEMZES.md`-ben: 17 már-fedett terület, 6 csapda
+(mock hangoskönyv/videó/közösség, sérült settings/keys route, a Kiro képproxy
+402-placeholder-JPEG-et is elfogad), és 11 beépítésre javasolt tétel
+rangsorolva. Legfontosabbak: A1 kurzor-alapú mondathatár-igazított
+képprompt-kontextus (nálunk most a dokumentum ELEJÉRŐL olvas — TextEditor.tsx:925,
+a modál kontextus-választóját figyelmen kívül hagyja), C1 AI-nélküli helyi
+formázók (forgatókönyv!), A2 keret-promptok + bezáró instrukció, B2 élő
+képmodell-lista, A4 kép újragenerálása helyben, D1 provider kulcs-URL metaadatok.
+
+**Állapot:** NINCS kódmódosítás — várakozás a felhasználó kiválasztására.
+
+---
+
+## Task T1–T5 + A1–A4/B2/D1/D2/C1/E2 — KIRO-ELEMEK BEÉPÍTÉSE: sablonok használhatóvá tétele + AI-finomítások (2026-11-08)
+
+**Felhasználói utasítás:** „vedd át ami hasznos lehet (a te változatodban a naptár
+és úgy általában minden sablon, a könyv kivételével mert az szuper, használhatatlan),
+majd alaposan teszteld" — a Kiro-verzió AI-működése kifinomultabb, de a szerkesztője
+gyengébb; a mi verziónk a funkcionalisabb alap.
+
+### GYÖKÉROK — a sablonok használhatatlansága (élőben tesztelt tény)
+A `ContentSanitizer.sanitizeContent` MINDEN DIV-et P-vé alakított és az összes
+bekezdésről letörölte az inline stílusokat (kivéve text-align). A naptár-/újság-/
+forgatókönyv-generátorok CSS-grid rácsos HTML-t állítanak elő → a beszerkesztés
+pillanatában a rácsok szétestek: a 12 havi naptár 955 szétszórt P-cellává
+(„Hét", „H", „K", „1", „2"...) zúzódott össze. A tartalomjegyzék
+(`.story-toc-container`) már eddig is kivétel volt — UGYANEZ a védelmi minta
+került a sablonokra.
+
+### T-csomag — sablonok (fájlonként)
+| Fájl | Változás |
+|---|---|
+| `ContentSanitizer.ts` | `story-template-container` kivétel: div→p konverzió, P-stílustisztítás, kép-normalizálás alól; KEEP_CLASSES bővítés (screenplay-*, resume-section) |
+| `EditorLayoutEngine.ts` | konténer-soha-nem-szöveg-osztható; isTrulyEmpty sosem töröl; text-indent nem öröklődik; T2b: túl magas konténer SZAKASZHATÁRON osztódik (top-level gyerekek mentén — a mozaik-újság 2. oldalra folytatódik, a rácsok épek) |
+| `calendarGenerator.ts` | minden naptár-hónap/hét + minden újság saját konténerbe csomagolva (page-break-after); getContentAreaPx() explicit magasság a flex 60/40-es fotós/heti naptárhoz; forgatókönyv osztály-alapú bekezdésekre váltva; BLOG/CV/SYNOPSIS értelmes starter-tartalom |
+| `TextEditorSettings.tsx` | T4b: sablonalkalmazás SEMLEGES BÁZISSAL (mirrorMargins/gutter/bleed/nightShift/columns nem öröklődik a könyvből; marginsMm → 4 margó kibontva); érthető ELRENDEZÉS-confirm; T5: AI-eseménykeresés után automatikus naptár-újrarendezés |
+| `ProjectTemplates.ts` | újság-sablonokból columns/columnGapMm eltávolítva (a motor columnCount-ja szétvágta volna a rácsokat) |
+| `TextEditor.tsx` | TOC: sablon-konténer címsorai (naptár évszám-H1) kizárva; TOC smart-detect is zárja ki |
+| `ebookExport.ts` | EPUB TOC ugyanígy zárja ki a sablon-címsorokat |
+| `types.ts` + `CalendarBinderSettings.tsx` + `aiCalendar.ts` | E2: 4 új kategória (NAMEDAYS, MOON, SCHOOL, FILM) — 16 összesen |
+| `index.css` | screenplay-*/resume-section szabályok KETTŐS selectorral (a régi `.editor-content.screenplay p{margin:0}` (0,2,1) felülírta az egyszerű (0,2,0) selectorokat) |
+
+### A-csomag — AI-finomítások (Kiro-átvétel)
+| Kód | Változás |
+|---|---|
+| A1 | `TextEditor.tsx`: extractStoryContext (Kiro extractContext mintája) — kurzor POZÍCIÓJÁTÓL, SZÓBAN mérve, mondathatár-igazítva, before/around/after; JAVÍTÁS: jelölő-karakteres (U+0001) innerText-offset mérés, mert a Range.toString() és az innerText koordinátarendszere eltér (blokthatár-újsorok) és rácsos tartalomnál több száz karaktert csúszott |
+| A2 | `ImageConstants.ts`: 21 gazdag keretprompt (11 új a Kirótól) + FRAME_CLOSING_INSTRUCTION; `TextEditor.tsx` buildFinalImagePrompt (stílus+prompt+minőség+keret+zárás); computeImageDims (felbontás×tájolás → valódi w×h); `aiImage.ts` dims paraméter; a korábban teljesen HALOTT keret- és felbontásválasztók most működnek |
+| A3 | `aiImage.ts`: prompt-tisztítás (kódkeret-jelölők, körbefogó idézőjelek, „here is/prompt:/result:" prefixek) |
+| A4 | `TextEditorImageTools.tsx`: AI újragenerálás szekció — a beszúrt kép helyben cserélődik (src-csere, alt=prompt, méret/igazítás/felirat megmarad) |
+| A2b | `aiImage.ts`: auto képmód végállapota FLUX (korábban kulcsok nélkül elbukott, pedig a Pollinations ingyenes) |
+| B2 | `aiBase.ts`: gen.pollinations.ai/image/models élő lekérés (videó-modellek szűrése, „(paid)" jelölés, dedup); flux/turbo statikus modellek mindig megmaradnak |
+| D1 | `services/ai/providerMeta.ts` (ÚJ): freeLimit/apiKeyUrl/strengths/weaknesses; SettingsModule provider-kártyákon „🔑 Kulcs beszerzése" linkek (9 db) |
+| D2 | `providerMeta.ts` suggestLargeContextModel: >2000 szó + kis kontextus → figyelmeztetés a formázás/javítás modálban |
+| C1 | `services/localFormatter.ts` (ÚJ): AI-NÉLKÜLI formázók (általános: markdown/ALLCAPS/idézet/lista; forgatókönyv: Hollywoodi szabvány screenplay-* osztályokkal; önéletrajz: resume-section); „⚡ Gyors formázás (AI nélkül)" gomb a Formázás modálban |
+| E1× | .story verziómező NEM került be (alacsony haszon/kockázat); B1 (DALL-E/Stability/HF proxy) és E3–E5 szintén nem (mock/kockázatos a Kiróban) |
+
+### Mért tények a tesztelésből
+- Naptár (klasszikus): 12 konténer, 48 cellás rács, hónaponként pontos oldal-
+  törés (1203px ciklus), 0 tükörmargó-shift; 2027-es év.
+- Fali naptár: 1 konténer, 3×4 rács. Asztali: 53 heti konténer, 7 napkártya.
+- Újság (mozaik): A3-on 1047px széles, 1084px magas — EGY oldalon (a régi
+  örökölt columns:3 szűkítette volna); szakaszhatár-osztás biztonsági háló.
+- Forgatókönyv: dialógus 139px/139px behúzás, jelenetfejléc 22.4px margó,
+  karakternév középen félkövérrel.
+- A2 végpont-teszt: 768×576-os FLUX-kép kelta kerettel, a végleges prompt =
+  stílus + leírás + minőségi jelzők + keret + bezáró instrukció.
+- A4 végpont-teszt: új prompt → helyben cserélt kép (azonos 768×576, alt frissült).
+- A1 végpont-teszt: kurzor a „Mélyinterjú…" bekezdésen → INPUT TEXT pontosan
+  a kurzor körüli szakasz („ELEMZÉS A HELYI KÖZÖSSÉGEK ÚJRAÉLÉSE Mélyinterjú…").
+- B2: 86 élő Pollinations képmodell. D1: 9 kulcsszerzési link. E2: 16 kategória.
+- Könyv-regresszió: 60 bekezdés → ~15 oldal, tükörmargó aktív (mint eddig), 0 hiba.
+- TOC naptártartalomra: 0 fejezet (a dekorációs évszámok kizárva) — helyes.
+
+### Külső változás (nem kódhiba)
+A Pollinations SZÖVEG-API névtelen hívásokra 403-at ad („Missing Turnstile
+token") — a szöveg-AI most kulcsot igényel (enter.pollinations.ai — a D1 link
+pont erre visz). A KÉP-API változatlanul működik névtelenül (FLUX tesztelve).
+A @heyputer/puter.js törött telepítése (hiányzó operations/upload) helyre lett
+állítva stub-modullal (a build tört rajta).
+
+**Verifikáció:** tsc 0 alkalmazáshiba; vite build OK; agent-browser élő
+tesztek (fenti mért tények); 0 konzolhiba / 0 kezeletlen kivétel.

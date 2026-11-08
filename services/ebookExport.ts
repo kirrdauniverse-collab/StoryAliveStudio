@@ -462,7 +462,9 @@ export const generateEbookHTML = async (project: Project, opts: EbookExportOptio
     if (opts.includeToc) {
         const tmp = document.createElement('div');
         tmp.innerHTML = content;
-        const heads = Array.from(tmp.querySelectorAll('h1, h2'));
+        // T4 (2026-11-08): a sablon-konténerek (naptár/újság rácsok) címsorai
+        // dekorációk (pl. a naptár évszáma), nem fejezetek — kizárva.
+        const heads = Array.from(tmp.querySelectorAll('h1, h2')).filter(h => !h.closest('.story-template-container'));
         const tocItems: { id: string; label: string }[] = [];
         heads.forEach((h, i) => {
             const label = (h.textContent || '').replace(/\u00AD/g, '').replace(/\s+/g, ' ').trim();

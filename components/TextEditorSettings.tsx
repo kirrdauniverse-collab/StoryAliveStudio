@@ -102,9 +102,43 @@ export const TextEditorSettings: React.FC<TextEditorSettingsProps> = ({ config, 
 
                     <div className="grid grid-cols-1 gap-1.5 max-h-[160px] overflow-y-auto pr-1 custom-scrollbar">
                         {PROJECT_TEMPLATES.map(t => (
-                            <button 
-                                key={t.id} 
-                                onClick={() => updateConfig(t.config)}
+                            <button
+                                key={t.id}
+                                onClick={() => {
+                                    // T4b (2026-11-08): SABLONALKALMAZÁS SEMLEGES BÁZISSAL.
+                                    // Korábban a sablon-config ráolvasztásos (spread) merge-jel
+                                    // ment a JELENLEGI configra — a könyv-sablon tükörmargója,
+                                    // kötési margója, kifutója, éjjeli módja és columns-beállítása
+                                    // „átöröklődött” a naptár/újság/forgatókönyv sablonokra,
+                                    // tönkretéve az elrendezésüket. Mostantól:
+                                    //   1) a marginsMm kibontható a négy egyedi margóra,
+                                    //   2) a sablon által nem definiált könyv-specifikus mezők
+                                    //      semleges alapot kapnak (tükörmargó KI, gutter 0,
+                                    //      kifutó 0, éjjeli mód KI).
+                                    // A sablon így PONTOSAN azt adja, amit a leírása ígér.
+                                    const tc: any = { ...t.config };
+                                    if (tc.marginsMm != null) {
+                                        const m = tc.marginsMm;
+                                        if (tc.marginTopMm == null) tc.marginTopMm = m;
+                                        if (tc.marginBottomMm == null) tc.marginBottomMm = m;
+                                        if (tc.marginLeftMm == null) tc.marginLeftMm = m;
+                                        if (tc.marginRightMm == null) tc.marginRightMm = m;
+                                    }
+                                    const neutral: any = {
+                                        mirrorMargins: false,
+                                        gutterMm: 0,
+                                        bleedMm: 0,
+                                        nightShift: false,
+                                        columns: 1,
+                                        columnGapMm: 5,
+                                        blankFirstPage: false,
+                                        hyphenation: false,
+                                        indentFirstLine: false,
+                                        headerText: '',
+                                        footerText: '',
+                                    };
+                                    updateConfig({ ...neutral, ...tc });
+                                }}
                                 className={`p-2 rounded-lg border text-left transition-all ${config.publicationType === t.id ? 'bg-indigo-600 border-indigo-500 shadow-lg shadow-indigo-500/20' : 'bg-[var(--ui-bg)] border-[var(--ui-border)] hover:border-indigo-400'}`}
                             >
                                 <div className={`font-bold text-[11px] ${config.publicationType === t.id ? 'text-white' : 'text-[var(--text-color)]'}`}>{t.name}</div>
@@ -114,14 +148,25 @@ export const TextEditorSettings: React.FC<TextEditorSettingsProps> = ({ config, 
                     </div>
                 </div>
 
-                {(config.publicationType === 'CALENDAR_PORTRAIT' || config.publicationType === 'CALENDAR_LANDSCAPE') && (
+                {(config.publicationType === 'CALENDAR_PORTRAIT' || config.publicationType === 'CALENDAR_LANDSCAPE' || config.publicationType === 'CALENDAR_SQUARE' || config.publicationType === 'CALENDAR_DESK' || config.publicationType === 'CALENDAR_WALL' || config.publicationType === 'CALENDAR_PLANNER') && (
                     <div className="p-3 bg-indigo-50 dark:bg-indigo-900/10 rounded-xl border border-indigo-100 dark:border-indigo-900/30">
                         <CalendarBinderSettings config={config} setConfig={(val: any) => {
+                            let next: any;
                             if (typeof val === 'function') {
-                                const next = val(config);
-                                updateConfig(next);
+                                next = val(config);
                             } else {
-                                updateConfig(val);
+                                next = val;
+                            }
+                            updateConfig(next);
+                            // T5 (2026-11-08): ha az AI eseménykeresés új eseményeket
+                            // talált (a discoveredEvents elemszáma megváltozott), a
+                            // naptár tartalma AUTOMATIKUSAN újrarendeződik — nem kell
+                            // kézzel a ✨ ELRENDEZÉS gombra kattintani.
+                            const prevCount = (config.discoveredEvents || []).length;
+                            const nextCount = (next?.discoveredEvents || []).length;
+                            if (nextCount > 0 && nextCount !== prevCount && (next.publicationType || '').startsWith('CALENDAR')) {
+                                const content = generateTemplateContent(next);
+                                updateProject({ ...project, content });
                             }
                         }} />
                     </div>
@@ -130,7 +175,13 @@ export const TextEditorSettings: React.FC<TextEditorSettingsProps> = ({ config, 
                 <div className="pt-2">
                     <button 
                         onClick={() => {
-                            if (window.confirm(translate('editor.settings.title'))) {
+                            // T4: érthető megerősítés — a művelet FELÜLÍRJA a tartalmat.
+                            const isCalendar = (config.publicationType || '').startsWith('CALENDAR');
+                            const isTemplate = ['NEWSPAPER', 'NEWSPAPER_CLASSIC', 'NEWSPAPER_MAGAZINE', 'NEWSPAPER_TABLOID', 'SCREENPLAY'].includes(config.publicationType || '');
+                            const msg = (isCalendar || isTemplate)
+                                ? `Ez a sablon ÚJRAGENERÁLJA a teljes tartalmat (${isCalendar ? 'naptárlapok a beállításaid szerint' : 'sablon-elrendezés'}) és FELÜLÍRJA a jelenlegi szöveget!\n\nFolytatod?`
+                                : `Ez a művelet lecseréli a jelenlegi tartalmat a sablon alapján generált elrendezésre.\n\nFolytatod?`;
+                            if (window.confirm(msg)) {
                                 const content = generateTemplateContent(config);
                                 updateProject({ ...project, content });
                                 // We need to trigger layout too, but updateProject will trigger it via useEffect in TextEditor

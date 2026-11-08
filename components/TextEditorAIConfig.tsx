@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Sparkles, X, Check, Wand2, AlertTriangle, Zap, RefreshCw, Wifi, Moon } from './Icons';
+import { Sparkles, X, Check, Wand2, AlertTriangle, Zap, RefreshCw, Wifi, Moon, Zap as BoltIcon } from './Icons';
 import { ModelManager } from './ModelManager';
 import { SmartInfo } from './SmartInfo';
 import { CounterInput } from './CounterInput';
 import { PROOFREAD_FORMATS } from './EditorConstants';
 import { AIEditSettings, ProviderSettings, Project } from '../types';
 import { getProviderSettings, getAvailableModels, refreshAvailableModels, saveProviderSettings, testConnection, getModelFetchStatus, resetSessionBlacklist, registerModelProvider } from '../services/ai/aiBase';
+import { suggestLargeContextModel } from '../services/ai/providerMeta';
 import { t as translate } from '../services/i18n';
 
 interface TextEditorAIConfigProps {
@@ -16,13 +17,16 @@ interface TextEditorAIConfigProps {
     aiSettings: AIEditSettings;
     setAiSettings: (settings: AIEditSettings) => void;
     handleAIAction: (mode: string, settings: AIEditSettings) => void;
+    /** C1 (2026-11-08): helyi (AI-hívás nélküli) gyorsformázás — azonnal,
+     * ingyen, offline. A formázás módban jelenik meg másodlagos gombként. */
+    handleLocalFormat?: () => void;
     markProofreadManual: () => void;
     providerSettings: ProviderSettings;
     setProviderSettings: (s: ProviderSettings) => void;
 }
 
 export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
-    project, updateProject, aiConfigMode, setAiConfigMode, aiSettings, setAiSettings, handleAIAction, markProofreadManual, providerSettings, setProviderSettings
+    project, updateProject, aiConfigMode, setAiConfigMode, aiSettings, setAiSettings, handleAIAction, handleLocalFormat, markProofreadManual, providerSettings, setProviderSettings
 }) => {
     const [availableModels, setAvailableModels] = useState<any[]>([]);
     const [refreshing, setRefreshing] = useState(false);
@@ -64,6 +68,22 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
 
     // Find currently selected model to show description
     const selectedModel = availableModels.find(m => m.id === aiSettings.forcedModel);
+
+    // D2 (2026-11-08, Kiro suggestLargeContextModel mintája): ha a szöveg
+    // hosszú és a modell kontextusa kicsi, figyelmeztetjük a felhasználót,
+    // hogy nagyobb kontextusú modellt érdemes választani (az AUTO darabolás
+    // helyett) — hosszú könyveknél jobb eredményt ad.
+    const projectWordCount = (() => {
+        try {
+            const text = (project.content || '').replace(/<[^>]*>/g, ' ');
+            return text.trim() ? text.trim().split(/\s+/).length : 0;
+        } catch { return 0; }
+    })();
+    const largeContextHint = suggestLargeContextModel(
+        aiSettings.forcedModel || providerSettings.textModel,
+        selectedModel?.contextWindow,
+        projectWordCount
+    );
 
     const { error: fetchError } = getModelFetchStatus();
 
@@ -474,10 +494,35 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
 
                     {aiConfigMode === 'format' || aiConfigMode === 'proofread' ? (
                         <>
+                            {/* D2: nagy-kontextus figyelmeztetés hosszú szövegnél */}
+                            {largeContextHint && (
+                                <div className="mb-4 p-3 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg flex items-start gap-2">
+                                    <AlertTriangle className="w-5 h-5 text-amber-500 flex-shrink-0 mt-0.5" />
+                                    <p className="text-[10px] text-amber-700 dark:text-amber-300 leading-relaxed">{largeContextHint}</p>
+                                </div>
+                            )}
                             <div>
                                 <div className="mb-4 p-3 bg-indigo-50 dark:bg-indigo-900/30 rounded-lg text-xs text-indigo-800 dark:text-indigo-200">
                                     <strong>Figyelem:</strong> A formázás módosítja a szöveget (H1, H2, gondolatjelek). Az AI nem írja át a tartalmat.
                                 </div>
+                                {/* C1: AI-NÉLKÜLI gyorsformázás — azonnal, ingyen, offline */}
+                                {aiConfigMode === 'format' && handleLocalFormat && (
+                                    <div className="mb-4 p-3 bg-emerald-50 dark:bg-emerald-900/30 border border-emerald-200 dark:border-emerald-800 rounded-lg">
+                                        <div className="flex items-center justify-between gap-3">
+                                            <div className="text-[11px] text-emerald-800 dark:text-emerald-200 leading-tight">
+                                                <strong>⚡ Gyors formázás (AI nélkül)</strong>
+                                                <div className="text-[9px] text-emerald-600 dark:text-emerald-400 mt-0.5">Azonnali, ingyenes, determinisztikus — a publikáció típusának megfelelő szabályokkal (forgatókönyv-nél Hollywoodi szabvány).</div>
+                                            </div>
+                                            <button
+                                                onClick={() => { handleLocalFormat(); setAiConfigMode(null); }}
+                                                className="flex-shrink-0 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow"
+                                                title="Nem hív AI-t — a beépített szabályok alapján formáz (markdown, címsorok, listák; forgatókönyv-nél jelenetfejléc/karakter/dialógus elrendezés)"
+                                            >
+                                                <BoltIcon className="w-3.5 h-3.5" /> Formázás most
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
                                 <label className="block text-sm font-bold text-zinc-700 dark:text-zinc-300 mb-2">{translate('bookbinder.interior.publicationType')}</label>
                                 <select className="w-full p-2 bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-600 rounded text-zinc-900 dark:text-white" value={aiSettings.formatType} onChange={(e) => setAiSettings({ ...aiSettings, formatType: e.target.value })}>
                                     {PROOFREAD_FORMATS.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}

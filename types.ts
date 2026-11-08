@@ -303,7 +303,7 @@ export type PublicationType =
     | 'COMIC_BOOK'
     | 'PHOTO_BOOK';
 
-export type CalendarEventCategory = 'ASTRONOMY' | 'CAR_MOTO' | 'EXHIBITIONS' | 'TOURS' | 'FESTIVALS' | 'CONCERTS' | 'SPORTS' | 'HISTORY' | 'TECH' | 'GASTRO' | 'NATURE' | 'ART';
+export type CalendarEventCategory = 'ASTRONOMY' | 'CAR_MOTO' | 'EXHIBITIONS' | 'TOURS' | 'FESTIVALS' | 'CONCERTS' | 'SPORTS' | 'HISTORY' | 'TECH' | 'GASTRO' | 'NATURE' | 'ART' | 'NAMEDAYS' | 'MOON' | 'SCHOOL' | 'FILM';
 
 /**
  * A naptár elrendezés stílusa — különböző vizuális megjelenések.

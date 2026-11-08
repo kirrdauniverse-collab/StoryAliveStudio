@@ -99,12 +99,26 @@ export const generateImagePrompt = async (
         return data.choices?.[0]?.message?.content || "Detailed cinematic illustration, 4k resolution";
     }, (modelId === 'auto' || !modelId) ? (getProviderSettings().textModel || 'gemini-2.0-flash-001') : modelId, signal);
 
-    const sanitizedResult = result.replace(/<[^>]*>/g, '').replace(/[\n\r]/g, ' ').trim();
+    // A3 (2026-11-08, Kiro-minta): a modellválasz tisztítása. Korábban csak a
+    // HTML-tag-eket és újsorokat távolítottuk el — a modell azonban gyakran
+    // • kódkeretbe (```...```) csomagolja a promptot,
+    // • idézőjelek közé teszi, vagy
+    // • „Here is / Image prompt: / Result:” előszöveggel indul.
+    // Ezek mind rontják a képgenerátor promptját — mostantól lekerülnek.
+    const sanitizedResult = result
+        .replace(/```[a-z]*\s*/gi, '')      // kódkeret nyitó jelölő
+        .replace(/```/g, '')                // kódkeret záró jelölő
+        .replace(/^["'`]+|["'`]+$/g, '')   // körbefogó idézőjelek/backtique-ok
+        .replace(/^(here is|here's|image prompt:|prompt:|result:|below is)\s*[:\-]?\s*/i, '') // vezető prefixek
+        .replace(/<[^>]*>/g, '')            // HTML-tag-ek (eredeti védelem)
+        .replace(/[\n\r]/g, ' ')            // újsorok (eredeti védelem)
+        .replace(/\s{2,}/g, ' ')            // dupla szóközök
+        .trim();
     logger.debug(`[GENERATED IMG PROMPT]: ${sanitizedResult}`, "AIImage");
     return sanitizedResult;
 };
 
-export const generateImage = async (prompt: string, aspectRatio: VideoAspectRatio = '1:1', signal?: AbortSignal, modelId: string = 'auto'): Promise<string> => {
+export const generateImage = async (prompt: string, aspectRatio: VideoAspectRatio = '1:1', signal?: AbortSignal, modelId: string = 'auto', dims?: { width: number; height: number }): Promise<string> => {
     const settings = getProviderSettings();
     const isMatureAllowed = settings.allowMatureContent || false;
     logger.info(`Képgenerálás indítása. Prompt: "${prompt.substring(0, 50)}...", Modell: ${modelId}`, "AIImage");
@@ -145,22 +159,30 @@ export const generateImage = async (prompt: string, aspectRatio: VideoAspectRati
                 if (lowerId.includes('turbo')) modelName = 'turbo';
                 // (a 'flux', 'pollinations-image', 'any-v5' és minden más → 'flux')
 
-                // Prompt előkészítése: max 600 karakter + biztonsági takarítás
+                // Prompt előkészítése: max 1200 karakter + biztonsági takarítás
+                // (A2: a végleges prompt most stílust, minőségi jelzőket és keret-
+                // instrukciót is tartalmaz — a régi 600-as korlát levágta volna.
+                // 1200 karakter URL-kódolva ~3600 karakter — még biztonságos.)
                 // (ugyanaz a takarítás, mint korábban — ékezetes idézőjelek,
                 // backslash, pontosvessző, sortörések eltávolítása)
-                const safePrompt = prompt.substring(0, 600)
+                const safePrompt = prompt.substring(0, 1200)
                     .replace(/Kéj/gi, 'Gyönyör')
                     .replace(/Lust/gi, 'Beauty')
                     .replace(/["'“”„«»\\;]/g, '') // Bővített idézőjel és szimbólum takarítás
                     .replace(/[\n\r\t]/g, ' ')
                     .trim();
 
-                // Képméret meghatározása az aspectRatio alapján
+                // Képméret meghatározása: ha a hívó explicit dims-t adott (A2:
+                // a modál felbontás + tájolás választója), azt használjuk;
+                // egyébként az aspectRatio-ból származtatjuk (1024-es alap).
                 // (Pollinations tetszőleges méretet elfogad, de 1024 a jó
                 // egyensúly a minőség és letöltési idő között)
                 let imgWidth = 1024;
                 let imgHeight = 1024;
-                if (aspectRatio === '16:9') { imgWidth = 1024; imgHeight = 576; }
+                if (dims && dims.width > 0 && dims.height > 0) {
+                    imgWidth = Math.round(dims.width);
+                    imgHeight = Math.round(dims.height);
+                } else if (aspectRatio === '16:9') { imgWidth = 1024; imgHeight = 576; }
                 else if (aspectRatio === '9:16') { imgWidth = 576; imgHeight = 1024; }
                 else if (aspectRatio === '21:9') { imgWidth = 1024; imgHeight = 440; }
 
@@ -346,7 +368,7 @@ export const generateImage = async (prompt: string, aspectRatio: VideoAspectRati
 
             const rawData = response.data || {};
             const part = rawData.candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData);
-            
+
             if (!part) throw new Error("Üres válasz a Gemini-től.");
 
             logger.info("Sikeres Gemini kép!", "AIImage");
@@ -355,6 +377,17 @@ export const generateImage = async (prompt: string, aspectRatio: VideoAspectRati
             if (signal?.aborted || e.message === 'ABORTED') throw new Error("ABORTED");
             logger.warn(`Gemini Kép Fallback Hiba: ${e.message}`, "AIImage");
         }
+    }
+
+    // ─── A2b (2026-11-08): AUTO mód VÉGSŐ esés — Pollinations FLUX ────────
+    // Korábban az 'auto' képmód kulcsos szolgáltatók (DALL-E / HF / Gemini)
+    // nélkül egyszerűen elbukott, pedig a Pollinations FLUX INGYENES és
+    // kulcs nélkül is működik (F1: ez az alapértelmezett képmotor). Mostantól
+    // az auto lánc végén explicit FLUX-szal próbálunk a 3-szintű fallbackgel
+    // (proxy → canvas → placeholder).
+    if (modelId === 'auto' || settings.enableAutoFallback !== false) {
+        logger.info("[A2b] Auto kép: kulcsos szolgáltatók nem elérhetők — FLUX (Pollinations) próbálkozás.", "AIImage");
+        return await generateImage(prompt, aspectRatio, signal, 'flux', dims);
     }
 
 

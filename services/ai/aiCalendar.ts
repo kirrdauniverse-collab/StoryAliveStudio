@@ -35,6 +35,10 @@ export async function discoverCalendarEvents(
     - ASTRONOMY: Eclipses, planetary alignments.
     - CAR_MOTO: Car meets, vintage rallies, motorsports.
     - ART: Gallery openings, film festivals.
+    - NAMEDAYS: The complete list of Hungarian name days (névnapok) for each month — return the most common Hungarian first names per day, at least 2-4 names per day where applicable, following the traditional Hungarian name day calendar.
+    - MOON: Moon phases for the year — new moon, first quarter, full moon, last quarter dates (calculate astronomical approximations).
+    - SCHOOL: Hungarian school calendar — first day of school, autumn/winter/spring/summer breaks, national school competitions and exam periods (írásbeli/szóbeli érettségi dates).
+    - FILM: Major film festivals and cinema events (e.g. Budapest Film Marathon, Oscar ceremony, Cannes, Berlinale, Venice — with Hungarian screening/festival dates where applicable).
 
     Return the result as a JSON array of objects:
     {
@@ -46,6 +50,7 @@ export async function discoverCalendarEvents(
 
     Return ONLY the JSON array. Do not include any other text.
     Return at least 2-3 events for each requested category across the year.
+    For NAMEDAYS and MOON, return the most important dates (for name days: focus on the most commonly celebrated names, max 2 per day).
     If exact dates for ${year} are not yet fixed, use the most likely date or typical timing.
     `;
 

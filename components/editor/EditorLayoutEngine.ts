@@ -261,8 +261,11 @@ const applyTypography = (contentEl: HTMLDivElement, indentFirstLine: boolean) =>
         const isSplit = child.getAttribute('data-layout-split') === 'true';
         const isSpecialClass = child.classList.contains('author') || child.classList.contains('note');
         const isImageOnly = !!child.querySelector('img') && text.length === 0;
+        // T2: sablon-konténerben (naptár/újság rács) NINICS szövegbehúzás —
+        // az öröklődő text-indent minden cellaszöveget eltolna.
+        const isTemplate = child.classList.contains('story-template-container');
 
-        child.style.textIndent = (indentFirstLine && !isCentered && !isHeading && !isSplit && !isSpecialClass && !isImageOnly)
+        child.style.textIndent = (indentFirstLine && !isCentered && !isHeading && !isSplit && !isSpecialClass && !isImageOnly && !isTemplate)
             ? '1.5em' : '0';
     });
 };
@@ -406,18 +409,24 @@ export const executeLayout = (
         applyBlockMirrorMargin(child, dims);
 
         // Ensure images fit within a single page content area without destroying custom styles
-        child.querySelectorAll('img').forEach(img => {
-            if (!img.style.maxWidth) img.style.maxWidth = '100%';
-            img.style.height = 'auto';
+        // T2 (2026-11-08): sablon-konténerben (naptár/újság/forgatókönyv) az
+        // egyedi képstílusok (pl. fotós naptár fejléckép height/object-fit)
+        // érintetlenek maradnak — ide csak a „normál” szövegbe szúrt képekre
+        // vonatkozó biztonsági normalizálás tartozik.
+        if (!child.classList.contains('story-template-container')) {
+            child.querySelectorAll('img').forEach(img => {
+                if (!img.style.maxWidth) img.style.maxWidth = '100%';
+                img.style.height = 'auto';
 
-            // Only constrain height if it's actually larger than a page
-            const safeMaxHeight = contentAreaHeight > 0 ? contentAreaHeight : 800;
-            img.style.maxHeight = `${safeMaxHeight}px`;
+                // Only constrain height if it's actually larger than a page
+                const safeMaxHeight = contentAreaHeight > 0 ? contentAreaHeight : 800;
+                img.style.maxHeight = `${safeMaxHeight}px`;
 
-            img.style.objectFit = 'contain';
-            if (!img.style.display || img.style.display === 'inline') img.style.display = 'block';
-            if (!img.style.margin) img.style.margin = '1.5em auto';
-        });
+                img.style.objectFit = 'contain';
+                if (!img.style.display || img.style.display === 'inline') img.style.display = 'block';
+                if (!img.style.margin) img.style.margin = '1.5em auto';
+            });
+        }
     });
 
     // Normalize empty paragraphs: remove truly empty <p> or <div> elements (no text, no <br>, no img).
@@ -439,6 +448,9 @@ export const executeLayout = (
         // HIBA JAVÍTÁS (Task 13): ha az elem maga egy media-elem (case-insensitive),
         // sosem tekinthető üresnek — sosem szabad eltávolítani.
         if (el.tagName && MEDIA_TAGS.includes(el.tagName.toUpperCase())) return false;
+        // T2 (2026-11-08): sablon-konténer (naptár/újság rács) SOSEM törölhető
+        // üresnek — a rács cellái gyakran csak vizuális elemeket tartalmaznak.
+        if (el.classList?.contains('story-template-container')) return false;
         if (el.querySelector('img')) return false;
         if (el.querySelector('br')) return false;
         return (el.textContent?.trim() ?? '') === '';
@@ -517,8 +529,55 @@ export const executeLayout = (
 
         if (rectBottom > pageContentEnd + TOL) {
             const hasImage = !!child.querySelector('img');
-            const isTextSplitable = splitableTags.has(child.tagName) && !hasImage && (child.textContent?.length ?? 0) > 15;
+            // T2 (2026-11-08): a sablon-konténerek (naptár/újság rácsok) SOSEM
+            // oszthatók szövegként — a split a rács KÖZEPÉN vágná el a
+            // cellákat/grideket. Oszthatatlan blokként toljuk a következő
+            // oldalra (és ha még mindig túl magas, túlfolyik — a generátorok
+            // oldalankénti szakasz-konténerekkel bontják a tartalmat).
+            const isTemplateContainer = child.classList.contains('story-template-container');
+            const isTextSplitable = !isTemplateContainer && splitableTags.has(child.tagName) && !hasImage && (child.textContent?.length ?? 0) > 15;
             let splitSuccessful = false;
+
+            // T2b (2026-11-08): túl magas sablon-konténer osztása SZAKASZHATÁRON
+            // (a top-level gyerekek mentén), nem karakterpozíciónál. A rácsok,
+            // cellák és keretek érintetlenek maradnak; a levált második
+            // konténer a ciklus következő körében a következő oldalra csúszik.
+            // (Pl. a mozaik-újság tartalma magasabb egy A/3 oldalnál — így a
+            // további szakaszok sértetlenül kerülnek a 2. oldalra.)
+            if (isTemplateContainer) {
+                const innerChildren = Array.from(child.children) as HTMLElement[];
+                if (innerChildren.length > 1) {
+                    const scale = contentEl.getBoundingClientRect().width / contentEl.offsetWidth || 1;
+                    const containerTop = contentEl.getBoundingClientRect().top;
+                    let splitIdx = -1;
+                    for (let k = 0; k < innerChildren.length; k++) {
+                        const r = innerChildren[k].getBoundingClientRect();
+                        const absBottom = (r.bottom - containerTop) / scale;
+                        if (absBottom > pageContentEnd - 2) { splitIdx = k; break; }
+                    }
+                    if (splitIdx > 0) {
+                        const second = child.cloneNode(false) as HTMLElement;
+                        second.removeAttribute('data-layout-fits');
+                        for (let k = splitIdx; k < innerChildren.length; k++) {
+                            second.appendChild(innerChildren[k]);
+                        }
+                        child.after(second);
+                        children = Array.from(contentEl.children) as HTMLElement[];
+                        void child.offsetHeight;
+                        const newBottom = child.offsetTop + child.offsetHeight;
+                        if (newBottom <= pageContentEnd + TOL) {
+                            splitSuccessful = true;
+                            i++;
+                            continue;
+                        }
+                        // Ha még mindig nem fér (egyetlen szakasz is túl magas),
+                        // visszacsináljuk a splitet és a push-ág viszi tovább.
+                        while (second.firstChild) child.appendChild(second.firstChild);
+                        second.remove();
+                        children = Array.from(contentEl.children) as HTMLElement[];
+                    }
+                }
+            }
 
             if (isTextSplitable) {
                 const text = child.textContent || '';

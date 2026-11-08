@@ -20,6 +20,24 @@
 /** Blokk elemek halmaza — ezek SOHA nem kerülhetnek egy inline span belsejébe. */
 const BLOCK_TAGS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'BLOCKQUOTE', 'SECTION', 'ARTICLE', 'UL', 'OL', 'TABLE', 'TR', 'TD', 'TH', 'HEADER', 'FOOTER', 'PRE', 'FIGURE', 'FIGCAPTION']);
 
+// ─────────────────────────────────────────────────────────────────────────
+// SABLON-KONTÉNER VÉDELEM (Task T1, 2026-11-08 — Kiro-elemzés után):
+// A naptár/újság/forgatókönyv sablonok CSS-grid rácsos HTML-t állítanak elő.
+// A sanitizeContent korábban MINDEN DIV-et P-vé alakított és letörölte az
+// inline stílusokat → a naptár 955 szétszórt bekezdéssé esett szét
+// (élőben teszteltük). A tartalomjegyzék (.story-toc-container) már eddig is
+// kivétel volt — UGYANEZ a védelem mostantól a .story-template-container-re
+// is érvényes: a benne lévő DIV-ek, cellák és inline stílusok érintetlenek
+// maradnak, a tördelés pedig a konténert egyetlen (oszthatatlan) blokként
+// kezeli és a page-break-after stílus alapján oldalra tördeli.
+// ─────────────────────────────────────────────────────────────────────────
+export const TEMPLATE_CONTAINER_CLASS = 'story-template-container';
+
+/** Igaz, ha az elem sablon-konténerben van (vagy maga az). */
+const isInTemplateContainer = (el: Element): boolean =>
+    el.classList?.contains(TEMPLATE_CONTAINER_CLASS) ||
+    !!el.closest?.(`.${TEMPLATE_CONTAINER_CLASS}`);
+
 /** Létrehoz egy instruction span-t a megadott attribútumokkal. */
 function makeInstructionSpan(instruction: string, type?: string): HTMLSpanElement {
     const span = document.createElement('span');
@@ -189,9 +207,12 @@ export const sanitizeContent = (html: string): string => {
 
     // 2.1 Safely convert DIVs to Ps in the DOM (to avoid corrupting Base64 in strings)
     // TOC containers and their children are exempt — they have custom generated layout
+    // T1 (2026-11-08): a SABLON-konténerek (naptár/újság/forgatókönyv rácsok) is
+    // exemptek — a div→p konverzió szétrombolná a CSS-grid rácsokat.
     const divs = Array.from(tempDiv.querySelectorAll('div'));
     divs.forEach(div => {
         if (div.classList.contains('story-toc-container') || div.closest('.story-toc-container')) return;
+        if (isInTemplateContainer(div)) return;
         const p = document.createElement('p');
         // Copy relevant styles/classes if needed
         if (div.style.textAlign) p.style.textAlign = div.style.textAlign;
@@ -217,6 +238,9 @@ export const sanitizeContent = (html: string): string => {
     paragraphs.forEach(p => {
         // Skip paragraphs inside TOC container — they have custom generated layout styles
         if (p.closest('.story-toc-container')) return;
+        // T1 (2026-11-08): a sablon-konténerek BELSŐ bekezdései (pl. forgatókönyv
+        // dialógus-behúzásai, újságcikkek) megtartják az inline stílusaikat.
+        if (isInTemplateContainer(p)) return;
         // Stílusok (pl. height: 500px, margin-top: 100px) törlése
         // Kivétel: data-layout-shift (amit a layout engine használ) és text-align
         const align = p.style.textAlign;
@@ -224,10 +248,21 @@ export const sanitizeContent = (html: string): string => {
         if (align) p.style.textAlign = align;
         
         // Osztályok törlése (kivéve author, note)
+        // T3 (2026-11-08): a forgatókönyv (screenplay-*) és önéletrajz
+        // (resume-section) sablon-osztályok is megmaradnak — a végleges
+        // formázást az index.css szabályai adják.
         const cls = p.className;
         p.removeAttribute('class');
-        if (cls.includes('author')) p.classList.add('author');
-        if (cls.includes('note')) p.classList.add('note');
+        const KEEP_CLASSES = [
+            'author', 'note',
+            'screenplay-title', 'screenplay-author', 'screenplay-page',
+            'screenplay-scene', 'screenplay-transition', 'screenplay-character',
+            'screenplay-parenthetical', 'screenplay-dialogue',
+            'resume-section'
+        ];
+        for (const keep of KEEP_CLASSES) {
+            if (cls.includes(keep)) p.classList.add(keep);
+        }
         
         // Non-breaking space hegyek és láthatatlan karakterek tisztítása
         let text = p.textContent || '';
@@ -264,6 +299,9 @@ export const sanitizeContent = (html: string): string => {
     // Képek "kiszabadítása": Ha egy P tagben csak egy IMG van, ne legyen P marginja, vagy legyen külön osztálya
     const images = Array.from(tempDiv.querySelectorAll('img'));
     images.forEach(img => {
+        // T1: sablon-konténerben lévő képek (pl. fotós naptár fejlécképe)
+        // megtartják az egyedi méretezésüket (height:100% / object-fit:cover).
+        if (isInTemplateContainer(img)) return;
         const parent = img.parentElement;
         if (parent && parent.tagName === 'P' && parent.textContent?.trim() === '') {
             parent.style.textAlign = 'center'; // Képek középre

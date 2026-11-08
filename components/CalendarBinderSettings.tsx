@@ -9,6 +9,9 @@ import { logger } from '../services/loggerService';
 interface CalendarBinderSettingsProps {
     config: BookConfiguration;
     setConfig: React.Dispatch<React.SetStateAction<BookConfiguration>>;
+    /** Opcionális visszahívás: az AI eseménykeresés sikeres végeztével hívódik
+     * (T5: a hívó így újrarendezheti a naptár tartalmát az új eseményekkel). */
+    onEventsDiscovered?: (eventCount: number) => void;
 }
 
 const CATEGORIES: { id: CalendarEventCategory, label: string }[] = [
@@ -23,10 +26,15 @@ const CATEGORIES: { id: CalendarEventCategory, label: string }[] = [
     { id: 'TECH', label: 'Technológiai bemutatók' },
     { id: 'GASTRO', label: 'Gasztro események' },
     { id: 'NATURE', label: 'Természeti jelenségek' },
-    { id: 'ART', label: 'Művészeti események' }
+    { id: 'ART', label: 'Művészeti események' },
+    // E2 (2026-11-08, Kiro-naptárkategóriák): 4 új kategória
+    { id: 'NAMEDAYS', label: 'Névnap-lista (éves)' },
+    { id: 'MOON', label: 'Holdfázisok' },
+    { id: 'SCHOOL', label: 'Iskolai naptár' },
+    { id: 'FILM', label: 'Filmfesztiválok' }
 ];
 
-export const CalendarBinderSettings: React.FC<CalendarBinderSettingsProps> = ({ config, setConfig }) => {
+export const CalendarBinderSettings: React.FC<CalendarBinderSettingsProps> = ({ config, setConfig, onEventsDiscovered }) => {
     const [isSearching, setIsSearching] = React.useState(false);
 
     const toggleCategory = (id: CalendarEventCategory) => {
@@ -60,6 +68,10 @@ export const CalendarBinderSettings: React.FC<CalendarBinderSettingsProps> = ({ 
                     includeEvents: true 
                 }));
                 logger.info(`Sikeresen beillesztve ${events.length} esemény a naptárba.`, "CalendarConfig");
+                // T5: a hívó értesítése — a naptár tartalma így azonnal
+                // újrarendezhető az új eseményekkel (nem kell kézzel újra
+                // generálni a ✨ ELRENDEZÉS gombbal).
+                onEventsDiscovered?.(events.length);
             }
         } catch (e) {
             logger.error(`Hiba az események AI keresése során: ${e}`, "CalendarConfig");

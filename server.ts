@@ -617,8 +617,10 @@ async function startServer() {
         });
       }
 
-      // 2. Prompt max 600 karakter — csonkítás ha hosszabb (biztonsági okokból)
-      const prompt = rawPrompt.length > 600 ? rawPrompt.substring(0, 600) : rawPrompt;
+      // 2. Prompt max 1200 karakter — csonkítás ha hosszabb (biztonsági okokból)
+      //     (A2, 2026-11-08: a végleges prompt most stílust + minőségi jelzőket +
+      //     keret-instrukciót is tartalmaz — a régi 600-as korlát levágta volna.)
+      const prompt = rawPrompt.length > 1200 ? rawPrompt.substring(0, 1200) : rawPrompt;
 
       // 3. Méretek: kerekítve, ésszerű határokon belül (64..2048), alapértelmezve 1024
       const parseDim = (v: any, def: number): number => {

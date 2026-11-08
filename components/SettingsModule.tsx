@@ -13,6 +13,9 @@ import {
     getRawApiKey
 } from '../services/ai/aiBase';
 import { PROVIDER_BASE_URLS } from '../services/ai/aiConstants';
+// D1 (2026-11-08): provider-metaadatok (ingyenes limit, kulcsigénylő URL,
+// erősségek/gyengeségek) a provider-státusz kártyákhoz.
+import { getProviderMeta } from '../services/ai/providerMeta';
 // TASK-5: Egyéni szolgáltatók hozzáadása a Provider Health Check listához.
 // A custom provider-ek dinamikusan kerülnek a health check-hez, így a
 // felhasználó ellenőrizni tudja, hogy a saját egyéni végpontjai is
@@ -1274,8 +1277,15 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                         'error': { label: 'Nem elérhető', bg: 'bg-red-50 dark:bg-red-900/20', text: 'text-red-600 dark:text-red-400', dot: 'bg-red-500', icon: '✗' },
                                     };
                                     const cfg = statusConfig[p.status];
+                                    // D1 (2026-11-08, Kiro-minta): provider-metaadatok —
+                                    // ingyenes limit, kulcsigénylő link, erősségek/gyengeségek.
+                                    const meta = getProviderMeta(p.id);
+                                    const metaTooltip = [
+                                        meta.strengths?.length ? `Erősség: ${meta.strengths.join(', ')}` : '',
+                                        meta.weaknesses?.length ? `Gyengeség: ${meta.weaknesses.join(', ')}` : ''
+                                    ].filter(Boolean).join(' · ');
                                     return (
-                                        <div key={p.id} className={`p-3 rounded-xl border border-slate-200 dark:border-slate-700 ${cfg.bg} transition-all hover:scale-[1.02]`}>
+                                        <div key={p.id} className={`p-3 rounded-xl border border-slate-200 dark:border-slate-700 ${cfg.bg} transition-all hover:scale-[1.02]`} title={metaTooltip}>
                                             <div className="flex items-center justify-between mb-1.5">
                                                 <span className="text-sm font-bold text-slate-700 dark:text-slate-200 truncate">{p.name}</span>
                                                 <span className={`w-2.5 h-2.5 rounded-full ${cfg.dot} flex-shrink-0`}></span>
@@ -1291,6 +1301,21 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                             )}
                                             {p.latencyMs !== undefined && p.status === 'ok' && (
                                                 <p className="text-[10px] text-emerald-500 dark:text-emerald-500/70 mt-0.5 font-mono">{p.latencyMs}ms</p>
+                                            )}
+                                            {/* D1: ingyenes limit + kulcs-szerzés link */}
+                                            {meta.freeLimit && (
+                                                <p className="text-[9px] text-slate-400 dark:text-slate-500 mt-1 leading-tight">{meta.freeLimit}</p>
+                                            )}
+                                            {meta.apiKeyUrl && (
+                                                <a
+                                                    href={meta.apiKeyUrl}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="inline-block mt-1 text-[9px] font-bold text-indigo-500 dark:text-indigo-400 hover:text-indigo-600 dark:hover:text-indigo-300 hover:underline"
+                                                    onClick={(e) => e.stopPropagation()}
+                                                >
+                                                    🔑 Kulcs beszerzése →
+                                                </a>
                                             )}
                                         </div>
                                     );

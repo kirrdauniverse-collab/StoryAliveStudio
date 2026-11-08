@@ -30,23 +30,47 @@ export const IMAGE_STYLES = [
     { id: 'double exposure photography', label: 'Dupla expozíció' }
 ];
 
+// ─── KERETEK (A2, 2026-11-08 — Kiro-változat gazdag prompt-kifejezései) ─────
+// A `prompt` mező a ténylegesen a képgenerátorba kerülő angol kifejezés.
+// A Kiro-minta szerint a buildFinalPrompt a kerethez fűzi a bezáró instrukciót:
+// „the entire image is enclosed within this frame, frame is clearly visible”
+// — ez mérhetően javítja, hogy a keret tényleg megjelenjen a képen.
 export const IMAGE_FRAMES = [
-    { id: 'none', label: 'Nincs keret' },
-    { id: 'circular frame', label: 'Kör' },
-    { id: 'heart shaped frame', label: 'Szív' },
-    { id: 'star shaped frame', label: 'Csillag' },
-    { id: 'diamond frame', label: 'Rombusz' },
-    { id: 'hexagon frame', label: 'Hatszög' },
-    { id: 'cloud shaped border', label: 'Felhő' },
-    { id: 'speech bubble frame', label: 'Szövegbuborék' },
-    { id: 'thought bubble frame', label: 'Gondolatbuborék' },
-    { id: 'ornate classic golden frame', label: 'Klasszikus aranykeret' },
-    { id: 'polaroid border with empty space at bottom', label: 'Polaroid keret' },
-    { id: 'torn paper edges', label: 'Tépett papír' },
-    { id: 'vintage film strip frame', label: 'Filmszalag' },
-    { id: 'wooden rustic frame', label: 'Rusztikus fa keret' },
-    { id: 'futuristic holographic border', label: 'Holografikus keret' }
+    { id: 'none', label: 'Nincs keret', prompt: '' },
+    // ─ Eredeti kereteink (gazdagított prompt-kifejezésekkel) ─
+    { id: 'circular', label: '⭕ Kör keret', prompt: 'circular tondo composition, round ornate frame, medallion style border' },
+    { id: 'heart', label: '❤️ Szív keret', prompt: 'heart-shaped frame, romantic rose border, love heart composition, pink floral wreath' },
+    { id: 'star', label: '⭐ Csillag keret', prompt: 'star-shaped frame, golden star border, radiating star points, glowing starburst' },
+    { id: 'diamond', label: '💎 Gyémánt keret', prompt: 'diamond-shaped frame, rhombus border, elegant geometric diamond' },
+    { id: 'hexagon', label: '⬡ Hatszög keret', prompt: 'hexagonal frame, honeycomb border, geometric hexagon' },
+    { id: 'cloud', label: '☁️ Felhő keret', prompt: 'cloud shaped border, fluffy cumulus frame, dreamy soft edges' },
+    { id: 'speech', label: '💬 Szövegbuborék', prompt: 'speech bubble frame, comic book dialogue border, tail pointing down-left' },
+    { id: 'thought', label: '💭 Gondolatbuborék', prompt: 'thought bubble frame, cloud outline with small trailing circles, comic style' },
+    { id: 'classic_gold', label: '🖼️ Klasszikus aranykeret', prompt: 'ornate golden baroque frame, museum quality framed artwork, gold leaf border' },
+    { id: 'polaroid', label: '📸 Polaroid keret', prompt: 'white polaroid border, instant photo style, handwritten caption area at bottom' },
+    { id: 'film', label: '🎞️ Filmszalag keret', prompt: 'film strip sprocket holes border, 35mm cinema frame, celluloid' },
+    { id: 'wood', label: '🪵 Rusztikus fa keret', prompt: 'rustic wooden frame, natural wood border, aged timber, knots visible' },
+    { id: 'holographic', label: '🌈 Holografikus keret', prompt: 'futuristic holographic border, iridescent light frame, prismatic edges' },
+    { id: 'torn', label: '📜 Tépett papír', prompt: 'torn paper edges, ripped parchment border, distressed deckled edges' },
+    // ─ ÚJ keretek a Kiro-változatból (11 db) ─
+    { id: 'black_minimal', label: '⬛ Egyszerű fekete keret', prompt: 'simple thin black frame, modern minimalist border' },
+    { id: 'vignette', label: '🔲 Vignetta effekt', prompt: 'dark vignette edges, soft shadow border, cinematic vignetting effect' },
+    { id: 'neon', label: '💡 Neon keret', prompt: 'neon glowing border, electric neon tube frame, cyberpunk neon outline, bright glow' },
+    { id: 'shattered', label: '🪞 Törött tükör keret', prompt: 'shattered mirror frame, broken glass border, cracked mirror shards surrounding' },
+    { id: 'wreath', label: '🌸 Virágkoszorú keret', prompt: 'floral wreath frame, flowers and leaves border, botanical illustration style' },
+    { id: 'celtic', label: '🍀 Kelta keret', prompt: 'Celtic knot border, intricate interlaced pattern, medieval illuminated manuscript' },
+    { id: 'comic', label: '💥 Képregény panel keret', prompt: 'comic book panel border, bold black lines, halftone dots in corners' },
+    { id: 'watercolor', label: '💧 Akvarell keret', prompt: 'watercolor splash border, paint splatter frame, artistic edges' },
+    { id: 'rope', label: '🪢 Kötél keret', prompt: 'rope border, nautical rope frame, twisted cord surrounding the image' },
+    { id: 'snowflake', label: '❄️ Hópehely keret', prompt: 'snowflake border, winter ice crystal frame, frozen edges' },
+    { id: 'lightning', label: '⚡ Villám keret', prompt: 'lightning bolt border, electric frame, jagged energy lines surrounding' }
 ];
+
+/** A keret-promptokhoz fűzendő bezáró instrukció (Kiro-minta). */
+export const FRAME_CLOSING_INSTRUCTION = 'the entire image is enclosed within this frame, frame is clearly visible';
+
+/** Minőségi jelzők, amiket a végleges képprompt mindig tartalmaz (Kiro-minta). */
+export const IMAGE_QUALITY_BOOSTERS = 'highly detailed, masterpiece, best quality, sharp focus';
 
 export const IMAGE_RESOLUTIONS = [
     { id: '512x512', label: 'Alacsony (512x512)' },

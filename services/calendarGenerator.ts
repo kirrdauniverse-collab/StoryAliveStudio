@@ -1,5 +1,33 @@
 import { BookConfiguration } from '../types';
 
+// ─── SABLON-KONTÉNER (Task T3, 2026-11-08) ──────────────────────────────────
+// A ContentSanitizer és az EditorLayoutEngine a .story-template-container
+// osztályú elemeket VÉDETT blokkként kezeli: a belsejükben lévő DIV-ek,
+// CSS-grid rácsok és inline stílusok érintetlenek maradnak, a tördelőmotor
+// pedig a konténert egyetlen (oszthatatlan) oldalegységként tolja tovább a
+// page-break-after stílus alapján. Így válnak használhatóvá a naptár/újság/
+// forgatókönyv sablonok (korábban a fertőtlenítő szétrombolta a rácsokat).
+const TEMPLATE_CLASS = 'story-template-container';
+
+/** A konfigurációból kiszámolja a papír tartalomterületét pixelben (96 dpi). */
+const getContentAreaPx = (config: BookConfiguration): { w: number; h: number } => {
+    const MM_TO_PX = 96 / 25.4;
+    let pw = 210, ph = 297;
+    if (config.size === 'custom') {
+        pw = config.customWidthMm || 210;
+        ph = config.customHeightMm || 297;
+    } else if (config.size === 'calendar_sq') { pw = 210; ph = 210; }
+    else if (config.size === 'a3') { pw = 297; ph = 420; }
+    else if (config.size === 'a5') { pw = 148; ph = 210; }
+    else if (config.size === 'b3') { pw = 353; ph = 500; }
+    else if (config.size === 'b4') { pw = 250; ph = 353; }
+    else if (config.size === 'b5') { pw = 176; ph = 250; }
+    const m = config.marginsMm ?? config.marginTopMm ?? 10;
+    const w = Math.round((pw - 2 * m) * MM_TO_PX);
+    const h = Math.round((ph - 2 * m) * MM_TO_PX);
+    return { w, h };
+};
+
 export const generateTemplateContent = (config: BookConfiguration): string => {
     switch (config.publicationType) {
         case 'CALENDAR_PORTRAIT':
@@ -25,7 +53,38 @@ export const generateTemplateContent = (config: BookConfiguration): string => {
         case 'SCREENPLAY':
             return generateScreenplayHtml(config);
         case 'BLOG':
-            return `<h1>Bejegyzés Címe</h1><p className="author">Szerző: ${config.defaultTextModel || 'AI'}</p><p>Kezdj el írni ide...</p>`;
+            return `<h1>Bejegyzés Címe</h1>
+            <p class="author">Szerző neve · ${new Date().toLocaleDateString('hu-HU', { year: 'numeric', month: 'long', day: 'numeric' })}</p>
+            <p><i>Rövid bevezető mondatsor — mutasd be, miről szól a bejegyzés, és miért érdemes továbbolvasni.</i></p>
+            <h2>Első alcím</h2>
+            <p>Írd ide az első fejezet gondolatait. A blog-sablon szellős, 1.6-os sorközzel és modern tipográfiával jeleníti meg a szöveget — a hosszú bekezdéseket érdemes 3-5 mondat után alcímmel tagolni.</p>
+            <h2>Második alcím</h2>
+            <p>Folytasd itt a tartalmat. Képeket a szöveg végén lévő „Kép beszúrása” gombbal illeszthetsz be, a méretüket a képeszközökkel igazíthatod a szöveghez.</p>
+            <h2>Zárszó</h2>
+            <p>Zárd le a gondolatmenetet egy összegzéssel vagy kérdéssel, ami válaszra ösztönöz.</p>`;
+        case 'CV_RESUME':
+            return `<h1 style="text-align: center;">Kovács Anna</h1>
+            <p style="text-align: center;" class="author">Frontend fejlesztő · Budapest · kovacs.anna@example.com · +36 30 123 4567</p>
+            <h2>Szakmai profil</h2>
+            <p>5+ év tapasztalattal rendelkező frontend fejlesztő, aki a felhasználói élményre és a teljesítményre összpontosít. Csapatvezetői gyakorlat agile környezetben.</p>
+            <h2>Munkatapasztalat</h2>
+            <p><b>Senior Frontend Fejlesztő</b> — TechCég Kft. (2022–)</p>
+            <ul><li>Webalkalmazás újratervezése React és TypeScript alapokon</li><li>CD-folyamatok automatizálása, kiadási idő 40%-kal csökkentve</li></ul>
+            <p><b>Frontend Fejlesztő</b> — WebStúdió Bt. (2019–2022)</p>
+            <ul><li>Több mint 20 vállalati weboldal megvalósítása</li></ul>
+            <h2>Készségek</h2>
+            <p>JavaScript / TypeScript · React · Vue · CSS-architektúra · CI/CD · Angol (C1) · Német (B2)</p>
+            <h2>Végzettség</h2>
+            <p>Programtervező informatikus — ELTE (2015–2019)</p>`;
+        case 'SYNOPSIS':
+            return `<h1 style="text-align: center;">A Könyv Címe</h1>
+            <p style="text-align: center;" class="author">Írta: Szerző Neve · Szinopszis · kb. 500 szó</p>
+            <h2>Nyitó helyzet</h2>
+            <p>Egy-három mondatban mutasd be a főhőst, a világát és azt a vágyát vagy problémát, amely a történetet elindítja.</p>
+            <h2>A cselekmény íve</h2>
+            <p>Folytasd a jelen időben, harmadik személyben. Egy jól megírt szinopszis végig a ok-okozati láncolatra épül: miért történik minden, nem csak az, hogy mi. Emeld ki a fordulópontokat és a növekvő tétet.</p>
+            <h2>Csúcspont és feloldás</h2>
+            <p>Zárd le a fő konfliktus megoldásával, és egy mondatban foglald össze, mit tanul vagy mivé válik a főhős. Végül: milyen műfaj, milyen olvasónak, miért ez a könyv most?</p>`;
         default:
             return `<h1>Új Fejezet</h1><p>Kezdj el írni ide...</p>`;
     }
@@ -278,6 +337,10 @@ const generateCalendarHtml = (config: BookConfiguration, landscape: boolean): st
         const monthName = MONTHS[m];
         const isCurrent = m === new Date().getMonth() && year === new Date().getFullYear();
 
+        // T3: minden hónap EGY védett konténerbe kerül — a tördelő a
+        // page-break-after alapján pontosan oldaltörést tesz a hónapok közé.
+        html += `<div class="${TEMPLATE_CLASS}" style="page-break-after: always;">`;
+
         html += `<div style="text-align: center; padding: 14px 0 8px 0;">
             <h1 style="margin: 0; font-size: ${landscape ? '30px' : '26px'}; font-weight: 900; letter-spacing: 2px; color: ${accentColor};">${year}.</h1>
             <div style="font-size: ${landscape ? '26px' : '20px'}; font-weight: 800; text-transform: uppercase; letter-spacing: 4px; color: #1e293b;">${monthName}</div>
@@ -345,16 +408,11 @@ const generateCalendarHtml = (config: BookConfiguration, landscape: boolean): st
         }
 
         html += `</div>`;
-        html += `<div style="page-break-after: always;"></div>`;
+        html += `</div>`; // ${TEMPLATE_CLASS} zárás (hónap konténer)
     }
 
     return html;
 };
-
-// =====================================================================
-// 2. NÉGYZETES FOTÓS NAPTÁR (CALENDAR_SQUARE)
-// — Kép fent 60%, havi naptárrács lent 40%
-// =====================================================================
 const generateCalendarSquareHtml = (config: BookConfiguration): string => {
     const year = config.calendarYear || new Date().getFullYear();
     const showNameDays = config.includeNameDays !== false;
@@ -367,6 +425,10 @@ const generateCalendarSquareHtml = (config: BookConfiguration): string => {
     const weekendColor = config.calendarWeekendColor || '#e11d48';
     const weekdayHeaders = getWeekdayHeaders(weekStart);
     const headerImage = config.calendarHeaderImage;
+    // T3: explicit tartalomterület-magasság — a flex 60/40 osztás valódi
+    // oldalarányokat adjon (a contentEl magassága auto, a height:100% magától
+    // összeesne).
+    const area = getContentAreaPx(config);
 
     let html = '';
 
@@ -377,7 +439,7 @@ const generateCalendarSquareHtml = (config: BookConfiguration): string => {
         const daysInMonth = new Date(year, m + 1, 0).getDate();
         const firstWeek = isoWeekNumber(new Date(year, m, 1));
 
-        html += `<div style="display: flex; flex-direction: column; height: 100%; page-break-after: always;">`;
+        html += `<div class="${TEMPLATE_CLASS}" style="display: flex; flex-direction: column; height: ${area.h}px; page-break-after: always;">`;
 
         // --- Kép / placeholder (felső 60%) ---
         const photoBg = headerImage
@@ -483,6 +545,8 @@ const generateCalendarDeskHtml = (config: BookConfiguration): string => {
     let html = '';
     const cursor = new Date(cursorStart);
     let weekIndex = 0;
+    // T3: explicit tartalomterület-magasság a heti lapokhoz
+    const area = getContentAreaPx(config);
 
     // Addig megyünk, amíg az év vége előtti hétre nem érünk
     while (cursor.getTime() < yearEnd.getTime()) {
@@ -501,7 +565,7 @@ const generateCalendarDeskHtml = (config: BookConfiguration): string => {
         const monthLabel = MONTHS[firstInYear.getMonth()];
         const weekNumber = isoWeekNumber(cursor);
 
-        html += `<div style="display: flex; flex-direction: column; height: 100%; padding: 14px; page-break-after: always;">`;
+        html += `<div class="${TEMPLATE_CLASS}" style="display: flex; flex-direction: column; height: ${area.h}px; padding: 14px; page-break-after: always;">`;
 
         // --- Fejléc ---
         html += `<div style="display: flex; justify-content: space-between; align-items: baseline; border-bottom: 3px solid ${accentColor}; padding-bottom: 10px; margin-bottom: 14px;">
@@ -575,7 +639,7 @@ const generateCalendarWallHtml = (config: BookConfiguration): string => {
     const weekStart: 0 | 1 = config.calendarWeekStart ?? 1;
     const weekdayHeaders = getWeekdayHeaders(weekStart);
 
-    let html = `<div style="padding: 16px; page-break-after: always;">`;
+    let html = `<div class="${TEMPLATE_CLASS}" style="padding: 16px; page-break-after: always;">`;
 
     // --- Év címe ---
     html += `<div style="text-align: center; margin-bottom: 12px;">
@@ -670,7 +734,7 @@ const generateCalendarPlannerHtml = (config: BookConfiguration): string => {
         const daysInMonth = new Date(year, m + 1, 0).getDate();
         const firstWeek = isoWeekNumber(new Date(year, m, 1));
 
-        html += `<div style="page-break-after: always; padding: 24px; min-height: 600px;">
+        html += `<div class="${TEMPLATE_CLASS}" style="page-break-after: always; padding: 24px; min-height: 600px;">
             <div style="border: 3px double ${accentColor}; padding: 16px; position: relative; min-height: 540px; background: #fdfbf7;">
                 <div style="position: absolute; top: 6px; left: 6px; right: 6px; bottom: 6px; border: 1px solid ${accentColor}; pointer-events: none;"></div>
                 <div style="position: absolute; top: 14px; left: 14px; right: 14px; bottom: 14px; border: 1px dashed ${withAlpha(accentColor, 50)}; pointer-events: none;"></div>
@@ -770,7 +834,8 @@ const generateNewspaperMosaicHtml = (config: BookConfiguration): string => {
         <div style="grid-column: span ${span}; height: ${h}px; background: ${bg}; border-radius: 10px; display: flex; align-items: center; justify-content: center; border: 1px dashed #cbd5e1; color: #94a3b8; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px;">📷 ${label}</div>`;
 
     return `
-        <div style="font-family: Georgia, 'Times New Roman', serif;">
+        <!-- Újság: NEWSPAPER MOZAIK — védett sablonkonténerben -->
+        <div class="${TEMPLATE_CLASS}" style="font-family: Georgia, 'Times New Roman', serif; page-break-after: always;">
 
         <!-- Lapterv (fejléc) -->
         <div style="text-align: center; border-bottom: 4px double #0f172a; padding-bottom: 6px; margin-bottom: 14px;">
@@ -881,8 +946,8 @@ const generateNewspaperClassicHtml = (config: BookConfiguration): string => {
         </div>`;
 
     return `
-        <!-- Újság: NEWSPAPER_CLASSIC (A/3, 4 hasáb) -->
-        <div style="font-family: 'Times New Roman', Times, serif; color: #111; background: #fdfcf8; padding: 24px 28px; border: 1px solid #d4d4d4;">
+        <!-- Újság: NEWSPAPER_CLASSIC (A/3, 4 hasáb) — védett sablonkonténerben -->
+        <div class="${TEMPLATE_CLASS}" style="font-family: 'Times New Roman', Times, serif; color: #111; background: #fdfcf8; padding: 24px 28px; border: 1px solid #d4d4d4; page-break-after: always;">
 
         <!-- Fejléc: dátum | szalagcím | 200 Ft -->
         <div style="display: flex; align-items: flex-end; justify-content: space-between; border-bottom: 3px double ${accent}; padding-bottom: 8px; margin-bottom: 6px;">
@@ -963,8 +1028,8 @@ const generateNewspaperMagazineHtml = (config: BookConfiguration): string => {
         </div>`;
 
     return `
-        <!-- Újság: NEWSPAPER_MAGAZINE (A/4, 2 hasáb) -->
-        <div style="position: relative; font-family: 'Inter', 'Helvetica Neue', Arial, sans-serif; background: #ffffff; padding: 32px 36px; color: #0f172a; overflow: hidden;">
+        <!-- Újság: NEWSPAPER_MAGAZINE (A/4, 2 hasáb) — védett sablonkonténerben -->
+        <div class="${TEMPLATE_CLASS}" style="position: relative; font-family: 'Inter', 'Helvetica Neue', Arial, sans-serif; background: #ffffff; padding: 32px 36px; color: #0f172a; overflow: hidden; page-break-after: always;">
             ${watermark}
             <div style="position: relative; z-index: 1;">
 
@@ -1033,8 +1098,8 @@ const generateNewspaperTabloidHtml = (config: BookConfiguration): string => {
         </div>`;
 
     return `
-        <!-- Újság: NEWSPAPER_TABLOID (A/3, 3 hasáb) -->
-        <div style="font-family: 'Arial Black', 'Arial Bold', Arial, sans-serif; background: #ffffff; padding: 20px 24px; color: #1a1a1a;">
+        <!-- Újság: NEWSPAPER_TABLOID (A/3, 3 hasáb) — védett sablonkonténerben -->
+        <div class="${TEMPLATE_CLASS}" style="font-family: 'Arial Black', 'Arial Bold', Arial, sans-serif; background: #ffffff; padding: 20px 24px; color: #1a1a1a; page-break-after: always;">
 
         <!-- Fejléc: dupla vörös szegély -->
         <div style="display: flex; justify-content: space-between; align-items: center; border-top: 6px solid ${accent}; border-bottom: 6px solid ${accent}; padding: 8px 0;">
@@ -1081,15 +1146,23 @@ const generateNewspaperTabloidHtml = (config: BookConfiguration): string => {
     `;
 };
 
+// --- FORGATÓKÖNYV (SCREENPLAY) — Hollywoodi szabvány, osztály-alapú stílusokkal ---
+// T3: a P elemek inline stílusait a ContentSanitizer eltávolítaná, ezért a
+// forgatókönyv bekezdések CSS-OSZTÁLYOKAT kapnak (screenplay-*), amelyek
+// (1) túlélik a fertőtlenítést, (2) az index.css-ből kapják a végleges
+// formázást, (3) hosszú forgatókönyvnél természetesen tördelődnek oldalakra
+// (nincs egy nagy oszthatatlan konténer — minden bekezdés önálló blokk).
 const generateScreenplayHtml = (config: BookConfiguration): string => {
     return `
-        <p style="text-align: right; margin-bottom: 50px;">1.</p>
-        <p><b>FADE IN:</b></p>
-        <p><b>EXT. UTCASOR - ÉJJEL</b></p>
+        <p class="screenplay-title">A FORGATÓKÖNYV CÍME</p>
+        <p class="screenplay-author">Írta: Szerző Neve</p>
+        <p class="screenplay-page">1.</p>
+        <p class="screenplay-scene"><b>FADE IN:</b></p>
+        <p class="screenplay-scene"><b>EXT. UTCASOR - ÉJJEL</b></p>
         <p>Szakadó eső. Egy alak áll a lámpafényben. Kezében egy tablettel.</p>
-        <p style="margin-left: 20%; margin-right: 20%;"><b>NARRÁTOR (O.S.)</b></p>
-        <p style="margin-left: 20%; margin-right: 20%;">A történet nem ott kezdődött, ahol gondolnánk.</p>
+        <p class="screenplay-character"><b>NARRÁTOR (O.S.)</b></p>
+        <p class="screenplay-dialogue">A történet nem ott kezdődött, ahol gondolnánk.</p>
         <p>Az alak elindul a sötétbe.</p>
-        <p style="text-align: center;"><b>FADE OUT.</b></p>
+        <p class="screenplay-transition"><b>FADE OUT.</b></p>
     `;
 };

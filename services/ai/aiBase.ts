@@ -345,15 +345,21 @@ export const getAvailableModels = (): ModelCapability[] => {
     // NEM mukodnek a text.pollinations.ai API-val — ezek hasznalhatatlanok
     // szövegkesziteshez, ezert a statikus text modelleket meg kell orizni.
     const POLLINATIONS_STATIC_TEXT_IDS = new Set(['openai', 'mistral', 'llama']);
+    // B2 (2026-11-08): a statikus KÉPMODELLEKET (flux, turbo, alias) is mindig
+    // megtartjuk — az élő lista kiegészíti, de a jól ismert belépési pontokat
+    // (és a meglévő felhasználói kiválasztásokat) nem szűrhetjük ki.
+    const POLLINATIONS_STATIC_IMAGE_IDS = new Set(['flux', 'turbo', 'pollinations-image']);
 
     ALL_STATIC_MODELS
         .filter(m => {
             // Ha a provider-hez van dinamikus modell, a statikus lista el van rejtve
-            // — KIVEVE a Pollinations statikus text modelleket (TASK 15).
+            // — KIVEVE a Pollinations statikus text modelleket (TASK 15) és a
+            // statikus képmodelleket (B2: flux/turbo mindig elérhető belépési pont).
             if (dynamicProviders.has((m.providerId || '').toLowerCase())) {
-                if ((m.providerId || '').toLowerCase() === 'pollinations' &&
-                    POLLINATIONS_STATIC_TEXT_IDS.has(m.id)) {
-                    // Pollinations statikus text modell — MINDIG tartsuk meg.
+                const pid = (m.providerId || '').toLowerCase();
+                if (pid === 'pollinations' &&
+                    (POLLINATIONS_STATIC_TEXT_IDS.has(m.id) || POLLINATIONS_STATIC_IMAGE_IDS.has(m.id))) {
+                    // Pollinations statikus text- vagy képmodell — MINDIG tartsuk meg.
                     return true;
                 }
                 return false;
@@ -991,6 +997,58 @@ export async function refreshAvailableModels(silent: boolean = false) {
     } catch (e) {
         // A Pollinations opcionális — ha elbukik, nem globális hiba
         logger.debug(`[Refresh] Pollinations modell lista nem elérhető: ${e}`, "GeminiBase");
+    }
+
+    // ─── 3b. Pollinations KÉPMODELLEK élő lekérése (B2, 2026-11-08 —
+    //     Kiro /api/ai/models mintája) ──────────────────────────────────
+    // A gen.pollinations.ai/image/models végpont visszaadja az aktuálisan
+    // elérhető képgeneráló modellket. Kiro-minta szerint:
+    //   • a VIDEÓ modelleket kiszűrjük (veo/seedance/wan/ltx/video/reel/…),
+    //   • a fizetősek a leírás „(paid)” jelölése alapján 💰-ként jelennek meg,
+    //   • duplikátumokat kihagyunk.
+    // A flux/turbo statikus modellek maradnak (lásd getAvailableModels).
+    try {
+        const imageRes = await fetch('https://gen.pollinations.ai/image/models', {
+            headers: { 'Accept': 'application/json' },
+            signal: AbortSignal.timeout(15000)
+        });
+        if (imageRes.ok) {
+            const data = await imageRes.json();
+            const list: any[] = Array.isArray(data) ? data : (data.models ?? data.data ?? []);
+            const seenIds = new Set<string>();
+            const imageModels: ModelCapability[] = [];
+            for (const m of list) {
+                const id: string = ((m.id ?? m.name ?? '') + '').toString().trim();
+                if (!id || seenIds.has(id)) continue;
+                seenIds.add(id);
+                const desc: string = m.description ?? '';
+                const isPaid = desc.includes('(paid)') || m.paid === true;
+                const lowerId = id.toLowerCase();
+                const isVideo = ['veo', 'seedance', 'wan', 'ltx', 'video', 'reel', 'p-video', 'grok-video'].some(t => lowerId.includes(t));
+                if (isVideo) continue; // videó-modellek nem kerülnek a kép-listába
+                imageModels.push({
+                    id,
+                    displayName: `${m.name || id} (Pollinations)`,
+                    description: desc || 'Pollinations képgeneráló modell (élő lista)',
+                    providerId: 'pollinations',
+                    isImagen: true,
+                    isFast: true,
+                    type: '🖼️',
+                    cost: isPaid ? '💰' : '🆓',
+                    testTask: 'image'
+                } as ModelCapability);
+            }
+            if (imageModels.length > 0) {
+                collected.push(...imageModels);
+                imageModels.forEach(m => registerModelProvider(m.id, 'pollinations'));
+                logger.info(`[Refresh] Pollinations képmodellek: ${imageModels.length} db sikeresen lekérve.`, "GeminiBase");
+            }
+        } else {
+            logger.debug(`[Refresh] Pollinations képmodell lista: HTTP ${imageRes.status}, átugorva.`, "GeminiBase");
+        }
+    } catch (e) {
+        // A képmodell-lista opcionális — ha elbukik, nem globális hiba
+        logger.debug(`[Refresh] Pollinations képmodell lista nem elérhető: ${e}`, "GeminiBase");
     }
 
     // ─── 4. Végeredmény: REPLACE vagy megtartás ────────────────────────

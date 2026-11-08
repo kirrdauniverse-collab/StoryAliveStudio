@@ -284,6 +284,75 @@ html, #root {
   margin-top: 0.5em;
   margin-bottom: 0.5em;
 }
+/* ═════════════════════════════════════════════════════════════════════════
+   FORGATÓKÖNYV ÉS ÖNÉLETRAJZ SABLON-OSZTÁLYOK (Task T3, 2026-11-08)
+   A ContentSanitizer az inline stílusokat törli a bekezdésekről, de a
+   screenplay-* / resume-section osztályokat MEGTARTJA — a végleges
+   formázást ezek a szabályok adják (Hollywoodi szabvány szerint).
+   MEGJEGYZÉS: kettős selectort használunk, mert a régebbi
+   `.editor-content.screenplay p { margin: 0 }` szabály (0,2,1) specificitása
+   felülírta az egyszerű (0,2,0) selectorokat — a második ág (0,3,1) minden
+   esetben győz.
+   ═════════════════════════════════════════════════════════════════════ */
+.editor-content .screenplay-title,
+.editor-content.screenplay p.screenplay-title {
+  text-align: center;
+  font-weight: 900;
+  font-size: 1.6em;
+  text-transform: uppercase;
+  letter-spacing: 2px;
+  margin: 3em 0 0.4em 0;
+}
+.editor-content .screenplay-author,
+.editor-content.screenplay p.screenplay-author {
+  text-align: center;
+  font-style: italic;
+  margin: 0 0 4em 0;
+}
+.editor-content .screenplay-page,
+.editor-content.screenplay p.screenplay-page {
+  text-align: right;
+  margin: 0 0 2em 0;
+}
+.editor-content .screenplay-scene,
+.editor-content.screenplay p.screenplay-scene {
+  font-weight: bold;
+  text-transform: uppercase;
+  margin-top: 1.4em;
+}
+.editor-content .screenplay-transition,
+.editor-content.screenplay p.screenplay-transition {
+  text-align: right;
+  font-weight: bold;
+  text-transform: uppercase;
+}
+.editor-content .screenplay-character,
+.editor-content.screenplay p.screenplay-character {
+  text-align: center;
+  font-weight: bold;
+  text-transform: uppercase;
+  margin-top: 1em;
+}
+.editor-content .screenplay-parenthetical,
+.editor-content.screenplay p.screenplay-parenthetical {
+  margin-left: 35%;
+  margin-right: 35%;
+  font-style: italic;
+}
+.editor-content .screenplay-dialogue,
+.editor-content.screenplay p.screenplay-dialogue {
+  margin-left: 25%;
+  margin-right: 25%;
+}
+.editor-content .resume-section,
+.editor-content p.resume-section {
+  border-bottom: 1px solid #9ca3af;
+  padding-bottom: 2px;
+  margin-top: 1.2em;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  font-size: 1.1em;
+}
 .editor-content.night-shift {
   filter: sepia(0.5) hue-rotate(-20deg) brightness(0.9);
 }
