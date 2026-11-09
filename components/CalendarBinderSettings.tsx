@@ -1,10 +1,11 @@
 import React from 'react';
 import { t as translate } from '../services/i18n';
-import { BookConfiguration, CalendarEventCategory } from '../types';
+import { BookConfiguration, CalendarEventCategory, ProviderSettings } from '../types';
 import { CounterInput } from './CounterInput';
 import { Check, Wand2, Loader2 } from './Icons';
 import { discoverCalendarEvents } from '../services/ai/aiCalendar';
 import { logger } from '../services/loggerService';
+import { ModelManager } from './ModelManager';
 
 interface CalendarBinderSettingsProps {
     config: BookConfiguration;
@@ -12,6 +13,12 @@ interface CalendarBinderSettingsProps {
     /** Opcionális visszahívás: az AI eseménykeresés sikeres végeztével hívódik
      * (T5: a hívó így újrarendezheti a naptár tartalmát az új eseményekkel). */
     onEventsDiscovered?: (eventCount: number) => void;
+    /** AI modellválasztáshoz (2026-11-09): minden AI működéshez tartozzon
+     * modellválasztó — az eseménykeresés is a ModelManager-en keresztül
+     * választ modellt, a választás a projekt config-jában (calendarAiModel)
+     * tárolódik. */
+    providerSettings?: ProviderSettings;
+    setProviderSettings?: (s: ProviderSettings) => void;
 }
 
 const CATEGORIES: { id: CalendarEventCategory, label: string }[] = [
@@ -34,8 +41,15 @@ const CATEGORIES: { id: CalendarEventCategory, label: string }[] = [
     { id: 'FILM', label: 'Filmfesztiválok' }
 ];
 
-export const CalendarBinderSettings: React.FC<CalendarBinderSettingsProps> = ({ config, setConfig, onEventsDiscovered }) => {
+export const CalendarBinderSettings: React.FC<CalendarBinderSettingsProps> = ({ config, setConfig, onEventsDiscovered, providerSettings, setProviderSettings }) => {
     const [isSearching, setIsSearching] = React.useState(false);
+
+    // A hatályos AI modell: projekt-specifikus választás → globális fő szövegmodell
+    // → 'auto'. (2026-11-09: az eseménykereséshez is modellválasztó tartozik.)
+    const calendarModel = config.calendarAiModel
+        || providerSettings?.textModel
+        || providerSettings?.defaultTextModel
+        || 'auto';
 
     const toggleCategory = (id: CalendarEventCategory) => {
         const current = config.calendarEventCategories || [];
@@ -56,7 +70,8 @@ export const CalendarBinderSettings: React.FC<CalendarBinderSettingsProps> = ({ 
             const events = await discoverCalendarEvents(
                 config.calendarYear || 2026,
                 config.calendarEventCategories,
-                config.calendarCountry || 'hu'
+                config.calendarCountry || 'hu',
+                calendarModel
             );
             
             if (events.length > 0) {
@@ -128,6 +143,37 @@ export const CalendarBinderSettings: React.FC<CalendarBinderSettingsProps> = ({ 
                 <p className="text-[10px] text-slate-500 dark:text-slate-400 mb-2">
                     Válaszd ki azokat a kategóriákat, amikről az AI információt gyűjtsön és beillessze a naptár napjaihoz.
                 </p>
+
+                {/* AI MODELLVÁLASZTÓ (2026-11-09): minden AI működéshez modellválasztó
+                    tartozik — a választás a projekt BookConfiguration-jában
+                    (calendarAiModel) tárolódik, tehát projektenként megadható. */}
+                {providerSettings && (
+                    <div className="flex flex-wrap items-center gap-2 mb-3 p-2 bg-slate-50 dark:bg-slate-800/60 rounded-lg border border-slate-200 dark:border-slate-700">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 shrink-0">🤖 AI modell:</span>
+                        <ModelManager
+                            selectedModelId={calendarModel}
+                            onSelect={(m) => {
+                                logger.info(`Naptár eseménykeresés modell: ${m.id}`, "CalendarConfig");
+                                setConfig(prev => ({ ...prev, calendarAiModel: m.id }));
+                            }}
+                            providerSettings={providerSettings}
+                            setProviderSettings={setProviderSettings}
+                            size="sm"
+                            taskType="text"
+                        />
+                        {/* Ha van projekt-specifikus választás, felajánljuk a visszaállást
+                            a globális fő szövegmodellre (calendarAiModel törlése). */}
+                        {config.calendarAiModel && (
+                            <button
+                                onClick={() => setConfig(prev => ({ ...prev, calendarAiModel: undefined }))}
+                                className="text-[9px] font-bold text-slate-400 hover:text-indigo-500 underline"
+                                title="Visszaállás a globálisan beállított fő szövegmodellre"
+                            >
+                                visszaállítás
+                            </button>
+                        )}
+                    </div>
+                )}
                 
                 <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
                     {CATEGORIES.map(cat => (

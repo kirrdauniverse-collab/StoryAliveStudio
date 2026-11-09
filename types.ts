@@ -358,6 +358,9 @@ export interface BookConfiguration {
   includeEvents?: boolean; 
   calendarEventCategories?: CalendarEventCategory[];
   calendarCountry?: string;
+  /** AI eseménykeresés modellje (2026-11-09): ha nincs beállítva, a
+   * providerSettings.textModel / defaultTextModel, végül 'auto' használódik. */
+  calendarAiModel?: string;
   /** A naptár elrendezés stílusa (classic, modern, minimal, artistic, photo) */
   calendarLayout?: CalendarLayout;
   /** Heti kezdőnap: hétfő (1) vagy vasárnap (0) */

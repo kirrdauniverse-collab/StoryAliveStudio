@@ -79,7 +79,7 @@ const NumberControl = ({ label, value, onChange, min = 0, max = 500 }: { label: 
     );
 };
 
-export const TextEditorSettings: React.FC<TextEditorSettingsProps> = ({ config, project, updateConfig, updateProject, onClose, show }) => {
+export const TextEditorSettings: React.FC<TextEditorSettingsProps> = ({ config, project, updateConfig, updateProject, onClose, show, providerSettings, setProviderSettings }) => {
     if (!show) return null;
 
     return (
@@ -174,7 +174,7 @@ export const TextEditorSettings: React.FC<TextEditorSettingsProps> = ({ config, 
                                 const content = generateTemplateContent(next);
                                 updateProject({ ...project, content });
                             }
-                        }} />
+                        }} providerSettings={providerSettings} setProviderSettings={setProviderSettings} />
                     </div>
                 )}
 

@@ -101,6 +101,7 @@ git push "https://x-access-token:<TOKEN>@github.com/kirrdauniverse-collab/StoryA
 **Állapot e dokumentum írásakor (11-09, UI1 után):**
 - A 11-08-as divergencia FELOLDVA: friss klón a d1ae1b5-ről, a HANDOFF.md rácommitolva (fa9e151) — a történet LINEÁRIS.
 - **A 11-09-én kapott token (`ghp_...ZRA`) MŰKÖDIK** — a push-ok elmennek vele. Session végén MINDIG push!
+- **M1 (2026-11-09):** mobil toolbar átrendezés (2+3. SOR egy flex-wrap konténer, zoom-csúszka order-first mobilon / md:w-full törés asztalon) + naptár eseménykereső AI modellválasztó (ModelManager mindkét belépési ponton: BookBinder→Interior és TextEditor→TextEditorSettings; választás a BookConfiguration.calendarAiModel-ben, projektenkénti; aiCalendar.discoverCalendarEvents új modelId paraméter).
 - **UI1 (2026-11-09):** zöld GLM-vízjel törölve (jobb alsó), DEBUG NAPLÓ gomb törölve (bal alsó), naplózás alapból KI (Beállítások → Rendszernapló kapcsolóval BE kapcsolható; KI állásban csak hibák rögzülnek), verzió auto a gitből (v_0.<commit-count>), csempeszámok (kbd) törölve, tsconfig exclude javítva (nextjs-wrapper) → tsc 0.
 
 ### Első push ÚJ tokennel (a történet-eltérés miatt rebase KELL előbb!)

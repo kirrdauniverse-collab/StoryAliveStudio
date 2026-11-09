@@ -5,6 +5,48 @@
 
 ---
 
+## Task ID: M1 — Mobil eszköztár-átrendezés + naptár AI modellválasztó (2026-11-09)
+
+**Felhasználói kérés (2 pont):** (1) telefonos megjelenítésben az eszköztár
+ikonjai a zoom-csúszka UTÁN következzenek, így ~3 sorban elfér minden;
+(2) a naptár eseménykeresőhöz nincs AI modellválasztó — minden AI működéshez
+modellválasztó kell.
+
+**Megvalósítás:**
+1. **Mobil toolbar (TextEditorToolbar.tsx):** a 2. és 3. SOR egyetlen
+   flex-wrap konténerbe olvadt. A zoom-csúszka csoport `order-first
+   md:order-none` — telefonon MINDEN ikon előtt áll (B/I/U, igazítások,
+   számlálók, AI-gombok, eszközikonok mind utána), asztalon a DOM-sorrend
+   marad. `hidden md:block md:w-full h-0` erőltetett törés adja vissza a
+   klasszikus asztali két sort. Zoom-csúszka mobilon keskenyebb (w-12,
+   md:w-16), betűtípus-select mobilon w-88 (md:w-110) — így az 1. SOR is
+   egy sorban fér el telefonon. MÉRÉS UTÁNI FINOMÍTÁS (élő 390×844 teszt):
+   az AI-gombok címkéi mobilon ikon-ra zsugorodnak (`hidden md:inline`,
+   title-tooltip megtartva — „Szöveg javítása (AI)" stb.), a K/SZ/O
+   számlálók mobilon `hidden md:flex` — a 390px-es nézetben így PONTOSAN
+   3 sor jön létre (toolbar 141px → 89px), asztalon minden címke és a
+   számláló látszik (regresszió-ellenőrizve 1280×800-ban).
+2. **Naptár modellválasztó:** CalendarBinderSettings.tsx — új
+   `providerSettings`/`setProviderSettings` prop + ModelManager (size="sm",
+   taskType="text") az „Események Keresése (AI)" szekcióban. A választás a
+   projekt BookConfiguration új `calendarAiModel` mezőjébe mentődik
+   (types.ts), projektenkénti modellválasztás. Hatályos modell:
+   calendarAiModel → providerSettings.textModel → defaultTextModel → 'auto';
+   „visszaállítás" gomb törli a projekt-specifikus választást.
+   aiCalendar.ts: discoverCalendarEvents új `modelId` paraméterrel
+   (alapérték 'auto'), getAIResponse-nak továbbítva.
+3. **Prop-lánc:** BookBinder.tsx → BookBinderInterior.tsx (új providerSettings
+   props) → CalendarBinderSettings; TextEditor.tsx → TextEditorSettings.tsx
+   (a destruktálásban is pótolva) → CalendarBinderSettings. Így a modellválasztó
+   MINDKÉT belépési ponton (Könyvkötő → Belül; Szerkesztő → Lapbeállítások)
+   megjelenik.
+
+**Verifikáció:** tsc 0; élő böngészős teszt 390×844 mobil nézetben (toolbar
+sorok száma + zoom-csúszka pozíció) és naptár-beállítás panelben a ModelManager
+megjelenése. Részletek a commit-üzenetben.
+
+---
+
 ## Task ID: UI1 — UI-tisztítás + automatikus verzió + napló-alapbeállítás (2026-11-09)
 
 **Felhasználói kérés (4 pont):** (1) zöld „Created by GLM" vízjel ki a jobb alsó

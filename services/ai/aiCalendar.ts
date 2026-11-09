@@ -13,6 +13,9 @@ export async function discoverCalendarEvents(
     year: number, 
     categories: CalendarEventCategory[], 
     country: string = 'hu',
+    /** A felhasználó által választott AI modell (2026-11-09, ModelManager a
+     * CalendarBinderSettings-ben). Üres string → 'auto' fallback. */
+    modelId: string = 'auto',
     signal?: AbortSignal
 ): Promise<CalendarEvent[]> {
     if (categories.length === 0) return [];
@@ -56,7 +59,7 @@ export async function discoverCalendarEvents(
 
     try {
         const response = await getAIResponse(prompt, { 
-            modelId: 'auto', 
+            modelId: modelId || 'auto', 
             signal,
             systemPrompt: "You are a specialized calendar event researcher. You provide accurate, verified event dates and titles in JSON format."
         });

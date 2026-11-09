@@ -1,18 +1,24 @@
 import { TOOLTIPS } from './tooltips';
 import { t as translate } from '../services/i18n';
 import React from 'react';
-import { BookConfiguration, Project } from '../types';
 import { PAPER_COLORS, PAPER_TYPES } from './BookBinderConstants';
-import { CalendarBinderSettings } from './CalendarBinderSettings';interface BookBinderInteriorProps {
+import { CalendarBinderSettings } from './CalendarBinderSettings';
+import { BookConfiguration, Project, ProviderSettings } from '../types';
+
+interface BookBinderInteriorProps {
     config: BookConfiguration;
     setConfig: React.Dispatch<React.SetStateAction<BookConfiguration>>;
     project?: Project;
     updateProject?: any;
     showToast?: any;
+    /** AI modellválasztóhoz (2026-11-09): a naptár eseménykeresés is
+     * ModelManager-ből választ modellt. */
+    providerSettings?: ProviderSettings;
+    setProviderSettings?: (s: ProviderSettings) => void;
 }
 
 
-export const BookBinderInterior: React.FC<BookBinderInteriorProps> = ({ config, setConfig, project, updateProject, showToast }) => {
+export const BookBinderInterior: React.FC<BookBinderInteriorProps> = ({ config, setConfig, project, updateProject, showToast, providerSettings, setProviderSettings }) => {
     const isCalendar = config.publicationType?.startsWith('CALENDAR');
     const isNewspaper = config.publicationType === 'NEWSPAPER';
 
@@ -28,7 +34,7 @@ export const BookBinderInterior: React.FC<BookBinderInteriorProps> = ({ config, 
                 <h3 className="font-bold text-2xl dark:text-white">{translate('bookbinder.interior.title')}</h3>
 
                 {isCalendar ? (
-                    <CalendarBinderSettings config={config} setConfig={setConfig} />
+                    <CalendarBinderSettings config={config} setConfig={setConfig} providerSettings={providerSettings} setProviderSettings={setProviderSettings} />
                 ) : (
                     <>
                         <div className="bg-zinc-50 dark:bg-zinc-800/50 p-4 rounded-xl border border-zinc-200 dark:border-zinc-700 flex flex-col gap-4">

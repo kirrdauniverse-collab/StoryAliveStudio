@@ -117,7 +117,7 @@ const BookBinder: React.FC<{ project: Project; updateProject: any; showToast: an
                             />
                         )}
                         {activeTab === 'interior' && (
-                            <BookBinderInterior config={config} setConfig={setConfig} project={project} updateProject={updateProject} showToast={showToast} />
+                            <BookBinderInterior config={config} setConfig={setConfig} project={project} updateProject={updateProject} showToast={showToast} providerSettings={providerSettings} setProviderSettings={setProviderSettings} />
                         )}
                         {activeTab === 'preview' && (
                             <BookBinderPreview
