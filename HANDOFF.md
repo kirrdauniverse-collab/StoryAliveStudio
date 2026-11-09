@@ -2,7 +2,7 @@
 
 > **Cél:** ezzel a fájllal bármelyik új csevegésben gond nélkül folytatható a munka.
 > **Használat:** az új csevegésben írd be: *„Olvasd el a `storyalive/HANDOFF.md` fájlt, és onnan folytassuk!"*
-> **Utolsó frissítés:** 2026-11-09 (UI1 UI-tisztítás + auto-verzió után)
+> **Utolsó frissítés:** 2026-11-09 (UI2 eszköztár-rend után — M1 order-first visszavonva, ikonok a zoom mellé)
 
 ---
 

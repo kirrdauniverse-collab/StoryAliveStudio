@@ -195,7 +195,7 @@ export const TextEditorToolbar: React.FC<TextEditorToolbarProps> = ({
                         <option key={t.attr} value={t.attr} style={t.attr === 'instruction_trigger' ? { color: '#eab308', fontWeight: 'bold' } : {}}>{t.label}</option>
                     ))}
                 </select>
-                <select value={activeFontFamily} onChange={(e) => logAndExec('fontName', e.target.value)} className="h-6 border rounded px-0.5 bg-white dark:bg-zinc-200 text-zinc-900 border-zinc-300 dark:border-zinc-400 outline-none w-[88px] md:w-[110px]" title={translate('editor.toolbar.fontFamily')}>
+                <select value={activeFontFamily} onChange={(e) => logAndExec('fontName', e.target.value)} className="h-6 border rounded px-0.5 bg-white dark:bg-zinc-200 text-zinc-900 border-zinc-300 dark:border-zinc-400 outline-none w-[110px]" title={translate('editor.toolbar.fontFamily')}>
                     {FONT_FAMILIES.map(f => <option key={f} value={f} style={{ fontFamily: f }}>{f}</option>)}
                     {/* HIBA JAVÍTÁS (2026-10-09): a felhasználó által hozzáadott
                         egyedi betűtípusok (customFonts prop) is megjelennek,
@@ -249,7 +249,7 @@ export const TextEditorToolbar: React.FC<TextEditorToolbarProps> = ({
                 </div>
             </div>
 
-            {/* 2. SOR: Félkövér, dőlt, aláhúzott, igazítások, számlálók és zoom */}
+            {/* 2. SOR: Félkövér, dőlt, aláhúzott, igazítások, számlálók, zoom + fájlkezelő→lapbeállítás ikonok */}
             <div className="flex flex-wrap gap-1 items-center">
                 <div className="flex items-center gap-0.5">
                     <button onClick={() => logAndExec('bold')} title={translate('editor.toolbar.bold')} className="w-6 h-6 flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-zinc-300 rounded text-zinc-900 font-bold text-xs">B</button>
@@ -268,9 +268,7 @@ export const TextEditorToolbar: React.FC<TextEditorToolbarProps> = ({
 
                 <div className="w-px h-4 bg-zinc-200 dark:bg-zinc-400 mx-0.5" />
 
-                {/* Karakterszámlálók: mobilon rejtve (a 3 soros célszám miatt),
-                    md+ nézetben látszanak. */}
-                <div className="hidden md:flex items-center gap-1.5 text-zinc-600 dark:text-zinc-800 font-mono text-[9px] whitespace-nowrap font-bold">
+                <div className="flex items-center gap-1.5 text-zinc-600 dark:text-zinc-800 font-mono text-[9px] whitespace-nowrap font-bold">
                     <span title="Karakterek">K: {stats?.chars || 0}</span>
                     <span className="text-zinc-300 dark:text-zinc-400">|</span>
                     <span title="Szavak">SZ: {stats?.words || 0}</span>
@@ -280,63 +278,17 @@ export const TextEditorToolbar: React.FC<TextEditorToolbarProps> = ({
 
                 <div className="w-px h-4 bg-zinc-200 dark:bg-zinc-400 mx-0.5" />
 
-                {/* MOBIL-ÁTRENDEZÉS (2026-11-09): a zoom-csúszka `order-first` révén
-                    telefonon a 2+3. SOR ÖSSZES ikonja ELŐTT áll (a felhasználói kérés:
-                    „az eszköztár ikonjai a zoom csúszka után”), így a két sor egyetlen
-                    flex-wrap konténerben ~3 sorba csomagolódik. Asztalon (md+) a
-                    `md:order-none` visszaadja a DOM-sorrendet, és az alábbi w-full
-                    törés a klasszikus 2. / 3. sort adja. */}
-                <div className="order-first md:order-none flex items-center gap-1.5 bg-zinc-100 dark:bg-zinc-200 rounded px-2 py-0.5 border border-zinc-200">
-                    <input type="range" min="30" max="200" step="10" value={zoom} onChange={(e) => setZoom(parseInt(e.target.value))} className="w-12 md:w-16 h-1 bg-zinc-300 dark:bg-zinc-400 rounded-lg appearance-none cursor-pointer accent-indigo-600" />
+                {/* ELRENDEZÉS v2 (2026-11-09): a korábbi mobil „order-first” kísérlet
+                    VISSZAVONVA — a zoom-csúszka visszaállt a klasszikus helyére (a
+                    számlálók utánra), és MELLETTE, ugyanitt kapott helyet a teljes
+                    fájlkezelő → fogaskerék ikoncsoport (mappa, kép, mentés,
+                    visszaállítás, keresés, színezés, tartalomjegyzék, újratördelés,
+                    lapbeállítások). Keskeny kijelzőn a flex-wrap természetesen töri
+                    a sort. A 3. SOR mostantól csak az AI szövegsegéd-gombokat
+                    tartalmazza. */}
+                <div className="flex items-center gap-1.5 bg-zinc-100 dark:bg-zinc-200 rounded px-2 py-0.5 border border-zinc-200">
+                    <input type="range" min="30" max="200" step="10" value={zoom} onChange={(e) => setZoom(parseInt(e.target.value))} className="w-16 h-1 bg-zinc-300 dark:bg-zinc-400 rounded-lg appearance-none cursor-pointer accent-indigo-600" />
                     <span className="text-[10px] font-mono text-zinc-600 dark:text-zinc-800 w-8 text-right font-bold">{zoom}%</span>
-                </div>
-
-                {/* md+: erőltetett sortörés — a klasszikus 2. SOR itt zárul,
-                    a 3. SOR (AI + eszközikonok) az alábbi folytatásban kezdődik. */}
-                <div className="hidden md:block md:w-full h-0" />
-
-                <div className="flex gap-1 items-center">
-                    {/* Task 17: SZÖVEG JAVÍTÁSA — gradient háttér (indigo→violet),
-                         hover scale-105, ikon group-hover:rotate-12 + scale-110,
-                         aktív állapot: animate-pulse + ring + shadow-md.
-                         Padding px-1.5 → px-2, rounded → rounded-md. */}
-                    <button
-                        onClick={() => initiateAIAction('fix')}
-                        title="Szöveg javítása (AI)"
-                        className={`group flex items-center gap-0.5 px-2 py-0.5 rounded-md font-black uppercase hover:scale-105 hover:shadow-md transition-all duration-200 text-[8px] text-white bg-gradient-to-r from-indigo-500 to-violet-600 ${activeAiMode === 'fix' ? 'animate-pulse ring-2 ring-indigo-400 shadow-md' : ''}`}
-                    >
-                        <Wand2 className="w-3 h-3 transition-transform duration-200 group-hover:rotate-12 group-hover:scale-110" /> <span className="hidden md:inline">{translate('editor.ai.improve')}</span>
-                    </button>
-                    {/* Task 17: SZÖVEG BŐVÍTÉSE — gradient háttér (emerald→teal),
-                         hover scale-105, ikon group-hover:scale-110,
-                         aktív állapot: animate-pulse + ring + shadow-md */}
-                    <button
-                        onClick={() => initiateAIAction('expand')}
-                        title="Szöveg bővítése (AI)"
-                        className={`group flex items-center gap-0.5 px-2 py-0.5 rounded-md font-black uppercase hover:scale-105 hover:shadow-md transition-all duration-200 text-[8px] text-white bg-gradient-to-r from-emerald-500 to-teal-600 ${activeAiMode === 'expand' ? 'animate-pulse ring-2 ring-emerald-400 shadow-md' : ''}`}
-                    >
-                        <Plus className="w-3 h-3 transition-transform duration-200 group-hover:scale-110" /> <span className="hidden md:inline">{translate('editor.ai.expand')}</span>
-                    </button>
-                    {/* Task 17: SZÖVEG FOLYTATÁSA — gradient háttér (amber→orange),
-                         hover scale-105, ikon group-hover:translate-x-0.5,
-                         aktív állapot: animate-pulse + ring + shadow-md */}
-                    <button
-                        onClick={() => initiateAIAction('continue')}
-                        title="Szöveg folytatása (AI)"
-                        className={`group flex items-center gap-0.5 px-2 py-0.5 rounded-md font-black uppercase hover:scale-105 hover:shadow-md transition-all duration-200 text-[8px] text-white bg-gradient-to-r from-amber-500 to-orange-600 ${activeAiMode === 'continue' ? 'animate-pulse ring-2 ring-amber-400 shadow-md' : ''}`}
-                    >
-                        <ArrowRight className="w-3 h-3 transition-transform duration-200 group-hover:translate-x-0.5" /> <span className="hidden md:inline">{translate('editor.ai.continue')}</span>
-                    </button>
-                    {/* Task 17: FORMÁZÁS — gradient háttér (blue→cyan),
-                         hover scale-105, ikon group-hover:rotate-12 + scale-110,
-                         aktív állapot: animate-pulse + ring + shadow-md */}
-                    <button
-                        onClick={() => initiateAIAction('format')}
-                        title="Formázás (AI)"
-                        className={`group flex items-center gap-0.5 px-2 py-0.5 rounded-md font-black uppercase hover:scale-105 hover:shadow-md transition-all duration-200 text-[8px] text-white bg-gradient-to-r from-blue-500 to-cyan-600 ${activeAiMode === 'format' ? 'animate-pulse ring-2 ring-blue-400 shadow-md' : ''}`}
-                    >
-                        <FileText className="w-3 h-3 transition-transform duration-200 group-hover:rotate-12 group-hover:scale-110" /> <span className="hidden md:inline">Formázás</span>
-                    </button>
                 </div>
 
                 <div className="w-px h-4 bg-zinc-200 dark:bg-zinc-400 mx-0.5" />
@@ -438,6 +390,55 @@ export const TextEditorToolbar: React.FC<TextEditorToolbarProps> = ({
                     </button>
                     <button onClick={(e) => { e.stopPropagation(); setShowSettingsMenu(!showSettingsMenu) }} title="Lap és Margó beállítások" className="p-1 hover:bg-zinc-100 dark:hover:bg-zinc-300 text-zinc-600 dark:text-zinc-800"><Settings className="w-3.5 h-3.5" /></button>
                 </div>
+
+            </div>
+
+            {/* 3. SOR: AI szövegsegédek (javítás, bővítés, folytatás, formázás) */}
+            <div className="flex flex-wrap gap-1.5 items-center">
+                <div className="flex gap-1 items-center">
+                    {/* Task 17: SZÖVEG JAVÍTÁSA — gradient háttér (indigo→violet),
+                         hover scale-105, ikon group-hover:rotate-12 + scale-110,
+                         aktív állapot: animate-pulse + ring + shadow-md.
+                         Padding px-1.5 → px-2, rounded → rounded-md. */}
+                    <button
+                        onClick={() => initiateAIAction('fix')}
+                        title="Szöveg javítása (AI)"
+                        className={`group flex items-center gap-0.5 px-2 py-0.5 rounded-md font-black uppercase hover:scale-105 hover:shadow-md transition-all duration-200 text-[8px] text-white bg-gradient-to-r from-indigo-500 to-violet-600 ${activeAiMode === 'fix' ? 'animate-pulse ring-2 ring-indigo-400 shadow-md' : ''}`}
+                    >
+                        <Wand2 className="w-3 h-3 transition-transform duration-200 group-hover:rotate-12 group-hover:scale-110" /> {translate('editor.ai.improve')}
+                    </button>
+                    {/* Task 17: SZÖVEG BŐVÍTÉSE — gradient háttér (emerald→teal),
+                         hover scale-105, ikon group-hover:scale-110,
+                         aktív állapot: animate-pulse + ring + shadow-md */}
+                    <button
+                        onClick={() => initiateAIAction('expand')}
+                        title="Szöveg bővítése (AI)"
+                        className={`group flex items-center gap-0.5 px-2 py-0.5 rounded-md font-black uppercase hover:scale-105 hover:shadow-md transition-all duration-200 text-[8px] text-white bg-gradient-to-r from-emerald-500 to-teal-600 ${activeAiMode === 'expand' ? 'animate-pulse ring-2 ring-emerald-400 shadow-md' : ''}`}
+                    >
+                        <Plus className="w-3 h-3 transition-transform duration-200 group-hover:scale-110" /> {translate('editor.ai.expand')}
+                    </button>
+                    {/* Task 17: SZÖVEG FOLYTATÁSA — gradient háttér (amber→orange),
+                         hover scale-105, ikon group-hover:translate-x-0.5,
+                         aktív állapot: animate-pulse + ring + shadow-md */}
+                    <button
+                        onClick={() => initiateAIAction('continue')}
+                        title="Szöveg folytatása (AI)"
+                        className={`group flex items-center gap-0.5 px-2 py-0.5 rounded-md font-black uppercase hover:scale-105 hover:shadow-md transition-all duration-200 text-[8px] text-white bg-gradient-to-r from-amber-500 to-orange-600 ${activeAiMode === 'continue' ? 'animate-pulse ring-2 ring-amber-400 shadow-md' : ''}`}
+                    >
+                        <ArrowRight className="w-3 h-3 transition-transform duration-200 group-hover:translate-x-0.5" /> {translate('editor.ai.continue')}
+                    </button>
+                    {/* Task 17: FORMÁZÁS — gradient háttér (blue→cyan),
+                         hover scale-105, ikon group-hover:rotate-12 + scale-110,
+                         aktív állapot: animate-pulse + ring + shadow-md */}
+                    <button
+                        onClick={() => initiateAIAction('format')}
+                        title="Formázás (AI)"
+                        className={`group flex items-center gap-0.5 px-2 py-0.5 rounded-md font-black uppercase hover:scale-105 hover:shadow-md transition-all duration-200 text-[8px] text-white bg-gradient-to-r from-blue-500 to-cyan-600 ${activeAiMode === 'format' ? 'animate-pulse ring-2 ring-blue-400 shadow-md' : ''}`}
+                    >
+                        <FileText className="w-3 h-3 transition-transform duration-200 group-hover:rotate-12 group-hover:scale-110" /> Formázás
+                    </button>
+                </div>
+
             </div>
 
             {/* Color Picker */}

@@ -5,6 +5,41 @@
 
 ---
 
+## Task ID: UI2 — Eszköztár-rend VISSZAVONÁSA + ikonok a zoom mellé (2026-11-09)
+
+**Felhasználói visszajelzés:** „Az eszköz ikonok elrendezése nem lett jó! tedd
+vissza őket ahogy voltak, majd a fájl kezelő ikonoktól a fogaskerék ikonokig
+mindet tedd a zoom mellé." — az M1 `order-first` mobil-kísérlet eredménye nem
+nyerte meg a tetszését.
+
+**Megvalósítás (TextEditorToolbar.tsx — egyetlen érintett fájl):**
+1. **M1 visszavonása ("ahogy voltak"):** a 2.+3. SOR egyesített konténere
+   visszaalakítva klasszikus, KÜLÖN 2. és 3. sorra; a zoom-csúszka
+   `order-first md:order-none` helyett vissza a természetes DOM-rendbe; a
+   `hidden md:block md:w-full h-0` erőltetett asztali törés törölve; a K/SZ/O
+   számlálók mobilon is látszanak (`hidden md:flex` → `flex`); az AI-gombok
+   címkéi mobilon is látszanak (`hidden md:inline` → mindig látható; a
+   title-tooltip megtartva); a betűtípus-select vissza egyetlen w-[110px]-re;
+   a zoom-csúszka vissza w-16-ra.
+2. **Új elrendezés ("a mappától a fogaskerékig a zoom mellé"):** a
+   fájlkezelő (mappa) → fogaskerék (lapbeállítás) ikoncsoport (mappa, kép,
+   mentés, visszaállítás, keresés, színezés, tartalomjegyzék, újratördelés,
+   lapbeállítás — 9 ikon) a ZOOM-CSÚSZKA MELLÉ költözött, elválasztóval
+   együtt. Így a 2. SOR: B/I/U | igazítások | számlálók | ZOOM + 9 ikon;
+   a 3. SOR: kizárólag az AI szövegsegéd-gombok. Ez az egyetlen csoportosítás
+   MINDEN nézetben (nincs külön mobil/asztali variáns); keskeny kijelzőn a
+   flex-wrap természetesen töri — a zoom+ikoncsoport saját wrapped sort kap.
+   A naptár AI modellválasztó (M1 2. pontja) ÉRINTETLEN maradt.
+
+**Verifikáció:** tsc 0; `bun run lint` 0; vite build OK (+ puter-stub).
+Élő böngészős teszt: 390×844-ben zoom(100%)+mind a 9 ikon egy közös sorban,
+alatta az AI-gombok címkékkel; 1280×800-ban a teljes 2. SOR egy sorban,
+nincs túlcsordulás; Fájl-menü és a Lap és Margó beállítások panel az új
+pozícióból is a megszokott módon nyílnak; zoom 150%-ra állítva funkcionálisan
+ellenőrizve; 0 konzolhiba / 0 page error. A teszt 3 üres projektje törölve.
+
+---
+
 ## Task ID: M1 — Mobil eszköztár-átrendezés + naptár AI modellválasztó (2026-11-09)
 
 **Felhasználói kérés (2 pont):** (1) telefonos megjelenítésben az eszköztár
