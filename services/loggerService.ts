@@ -50,8 +50,16 @@ class LoggerService {
   private listeners: LogListener[] = [];
   private maxLogs: number = 2000;
   private storageKey = 'story_alive_logs';
+  private enabledKey = 'story_alive_logging_enabled';
   private saveInterval: any;
   private hasUnsavedChanges = false;
+
+  // NAPLÓZÁS ALAPBÓL INAKTÍV (2026-11-09): a felhasználói kérés szerint a
+  // naplózás alapból KI van kapcsolva, a Beállítások → Rendszernapló fülön
+  // kapcsolóval kapcsolható BE. Kikapcsolva csak a HIBÁK rögzülnek (error
+  // szint — UNCAUGHT/UNHANDLED is), hogy egy váratlan összeomlás mindig
+  // diagnosztizálható legyen; az info/warn/debug/system zaj eldobjuk.
+  private enabled: boolean = false;
   
   // Deduplikációhoz
   private lastLogTime: number = 0;
@@ -68,6 +76,12 @@ class LoggerService {
   private isHooked = false;
 
   constructor() {
+    // A naplózás be/ki állapotát a localStorage-ból töltjük (alapból: KI).
+    try {
+      if (typeof localStorage !== 'undefined') {
+        this.enabled = localStorage.getItem(this.enabledKey) === 'true';
+      }
+    } catch (e) { /* sandbox-tilalom esetén marad az alapértelmezett KI */ }
     this.loadFromStorage();
     this.hookConsole(); 
     
@@ -165,6 +179,9 @@ class LoggerService {
   }
 
   private internalAdd(message: string, level: LogLevel, source: string = 'App') {
+    // Alapból inaktív naplózás: KI állásban csak a hibák rögzülnek.
+    if (!this.enabled && level !== 'error') return;
+
     // DEDUPLIKÁCIÓ: Ha ugyanaz az üzenet jön 100ms-en belül, eldobjuk (React StrictMode fix)
     const now = Date.now();
     const signature = `${level}:${source}:${message}`;
@@ -234,6 +251,22 @@ class LoggerService {
   }
 
   getLogs() { return this.logs; }
+
+  // Naplózás be/ki (Beállítások → Rendszernapló kapcsoló). Az állapot
+  // localStorage-ban perzisztens — újratöltés után is megmarad.
+  public isEnabled(): boolean { return this.enabled; }
+
+  public setEnabled(v: boolean) {
+    this.enabled = v;
+    try { localStorage.setItem(this.enabledKey, v ? 'true' : 'false'); } catch (e) { }
+    if (v) {
+      this.internalAdd('Naplózás bekapcsolva — minden esemény rögzítésre kerül.', 'system', 'Logger');
+    } else {
+      // Kikapcsoláskor egy utolsó rendszer-bejegyzés helyett konzol-üzenet
+      // (az internalAdd KI állásban erroron kívül elejtené).
+      this.originalConsole.info('%c[Logger] Naplózás kikapcsolva — csak a hibák rögzülnek tovább.', 'color: #06b6d4; font-weight: bold;');
+    }
+  }
 
   clear() {
     this.logs = [];

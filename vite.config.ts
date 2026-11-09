@@ -1,7 +1,29 @@
 import path from 'path';
 import fs from 'fs';
+import { execSync } from 'child_process';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
+
+// ============================================================================
+// VERZIÓ-INJEKTÁLÁS (2026-11-09)
+// ----------------------------------------------------------------------------
+// A bal felső sarokban látható „AI Studio v_…” címke a git-állapotból származik:
+//   __APP_VERSION__ = "0.<commit-szám>"  (a main ág teljes commit-száma)
+//   __GIT_HASH__    = rövid commit-hash (tooltip-ben)
+// Így a verzió MINDIG automatikusan követi a GitHub-állapotot, kézi karbantartás
+// nélkül. Munkafolyamat: commit → bun run build → git add dist + amend → push,
+// így a dist-ben lévő verzió pontosan a pusholt commit számát mutatja.
+// ============================================================================
+function gitInfo(args: string, fallback: string): string {
+  try {
+    return execSync(args, { cwd: __dirname, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+  } catch {
+    return fallback;
+  }
+}
+const GIT_COMMIT_COUNT = gitInfo('git rev-list --count HEAD', '0');
+const GIT_SHORT_HASH = gitInfo('git rev-parse --short HEAD', 'local');
+const APP_VERSION = `0.${GIT_COMMIT_COUNT}`;
 
 // ============================================================================
 // GATEWAY-PROXY PLUGIN
@@ -142,7 +164,9 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), gatewayProxyPlugin()],
 
     define: {
-      'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY)
+      'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY),
+      '__APP_VERSION__': JSON.stringify(APP_VERSION),
+      '__GIT_HASH__': JSON.stringify(GIT_SHORT_HASH)
     },
 
     resolve: {

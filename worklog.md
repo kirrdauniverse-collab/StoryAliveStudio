@@ -5,6 +5,50 @@
 
 ---
 
+## Task ID: UI1 — UI-tisztítás + automatikus verzió + napló-alapbeállítás (2026-11-09)
+
+**Felhasználói kérés (4 pont):** (1) zöld „Created by GLM" vízjel ki a jobb alsó
+sarokból, (2) „DEBUG NAPLÓ" gomb ki a bal alsó sarokból (naplózás maradjon a
+Beállításokból elérhetően, de alapból inaktívan), (3) verziószám a bal felső
+sarokban változzon ÉS mindig kövesse a GitHub-állapotot, (4) a modulcsempékről
+a számok le.
+
+**Megvalósítás:**
+1. **Vízjel:** App.tsx — a fixed bottom-right inline-stílusos GLM-vízjel blokk
+   teljesen törölve (glmPulse-animációra hivatkozó rész is; a keyframes maga
+   nem volt definiálva sehol).
+2. **DebugStrip:** App.tsx — a teljes komponens (~93 sor) + a renderben lévő
+   `<DebugStrip />` törölve. A naplózás EGYETLEN vezérlője most a
+   Beállítások → Rendszernapló fül.
+3. **Naplózás alapból KI:** services/loggerService.ts — új `enabled` flag
+   (alap: false), localStorage-kulcs `story_alive_logging_enabled`,
+   `isEnabled()`/`setEnabled()` publikus API. `internalAdd()` KI állásban csak
+   az `error` szintet rögzíti (UNCAUGHT/UNHANDLED Window-hibák is) — így egy
+   összeomlás mindig diagnosztizálható, de az info/warn/debug zaj eltűnik,
+   és az 5 mp-enkénti localStorage-írás is leáll. SettingsModule.tsx —
+   kapcsoló (role=switch) a Rendszernapló fejlécben („Naplózás BE/KI"),
+   üres-állapot szöveg elmagyarázza az alapbeállítást.
+4. **Automatikus verzió:** vite.config.ts — build-időben `git rev-list --count
+   HEAD` → `__APP_VERSION__` = "0.<count>", `git rev-parse --short HEAD` →
+   `__GIT_HASH__` (tooltip). App.tsx — a kézzel írt „AI Studio v_0.05" helyett
+   `AI Studio v_{__APP_VERSION__}`. MUNKAFOLYAMAT: commit → bun run build →
+   `git add dist && git commit --amend --no-edit` → push — így a dist-ben lévő
+   verzió pontosan a pusholt commit sorszámát mutatja.
+5. **Csempeszámok:** App.tsx NavBtn — a kbd badge (1–7) renderelése és prop
+   törölve a 7 modulcsempéről; a Ctrl/Alt+1..7 gyorsbillentyűk a
+   keydown-handlerben Érintetlenül működnek.
+6. **BÓNUSZ (tsc 0 visszaállítása):** tsconfig.json exclude — az elavult
+   `nextjs-integration` helyett `nextjs-wrapper` (a mappa átnevezése óta a
+   wrapper 4 TS-hibája szennyezte a lint-et; a wrapper nem része a SA
+   vite-buildnek).
+
+**Verifikáció:** `bunx tsc --noEmit` → 0 hiba; vite build OK; élő ellenőrzés:
+vízjel és DEBUG NAPLÓ gomb nem látszik, csempén nincs szám, verzió =
+v_0.<commit-szám> a tooltipben hash-sel, napló-KI állapotban a Rendszernapló
+üres + magyarázó szöveg, BE kapcsolásra él a rögzítés.
+
+---
+
 ## Task ID: R1v2 — ÚJRAÉPÍTÉS sandbox-törlés után (2026-11-06)
 
 **Esemény:** a sandbox `/home/z/my-project` tartalma törlődött (friss scaffold maradt).

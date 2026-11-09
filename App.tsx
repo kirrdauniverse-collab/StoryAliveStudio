@@ -31,7 +31,16 @@ import {
   Wand2, PenTool, BookOpen, Film, Headphones, Video, 
   Gamepad2, Sun, Moon, Settings, Bot 
 } from './components/Icons.tsx';
-import { logger, LogEntry } from './services/loggerService.ts';
+import { logger } from './services/loggerService.ts';
+
+// ────────────────────────────────────────────────────────────────────────
+// Verzió (2026-11-09): a vite.config.ts build-időben injektálja a git-állapotból
+// (fő commit-szám → látható verzió, rövid hash → tooltip). Így a bal felső
+// sarok verziója MINDIG automatikusan követi a GitHub main ágát — commit után
+// build, majd `git add dist && git commit --amend` a pontos egyezéshez.
+// ────────────────────────────────────────────────────────────────────────
+declare const __APP_VERSION__: string;
+declare const __GIT_HASH__: string;
 import { refreshAvailableModels } from './services/ai/aiBase.ts'; // Import
 import { GlobalAIMenu } from './components/GlobalAIMenu.tsx';
 import { saveStoryFile } from './services/fileService.ts';
@@ -55,9 +64,10 @@ const DEFAULT_PROJECT: Project = {
 //  - Ring effekt az aktív gomb körül (ring-2 ring-indigo-400/30)
 //  - Ikon skálázás hover-re (group-hover:scale-110)
 //  - Aktív indikátor sáv vastagítva (w-1.5) és árnyékolva (shadow-white/20)
-//  - Billentyűparancs badge (kbd elem) minden navigációs gombon (1-7)
+//  - (2026-11-09) A csempékről ELTÁVOLÍTVA a szám-badge (kbd) — a
+//    Ctrl/Alt+1..7 gyorsbillentyűk ezután is működnek (keydown-handler)
 // ────────────────────────────────────────────────────────────────────────
-const NavBtn = ({ mode, currentMode, setMode, icon, label, info, kbd }: any) => (
+const NavBtn = ({ mode, currentMode, setMode, icon, label, info }: any) => (
   <button
     onClick={() => {
         logger.info(`Nézetváltás: ${label} (${mode})`, "Navigation");
@@ -80,117 +90,12 @@ const NavBtn = ({ mode, currentMode, setMode, icon, label, info, kbd }: any) => 
     </div>
     <span className="relative z-10 font-bold text-sm tracking-wide hidden md:block">{label}</span>
 
-    {/* Billentyűparancs badge (kbd elem) — 1-7 a fő navigációs gombokon */}
-    {kbd && (
-      <kbd className={`relative z-10 ml-auto hidden md:inline-flex items-center justify-center px-1.5 py-0.5 text-[10px] font-bold rounded-md border transition-colors ${
-        currentMode === mode
-          ? 'bg-white/20 text-white border-white/30'
-          : 'bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700 group-hover:bg-indigo-50 group-hover:text-indigo-600 dark:group-hover:bg-indigo-900/40 dark:group-hover:text-indigo-300'
-      }`}>
-        {kbd}
-      </kbd>
-    )}
-
     {/* Aktív indikátor sáv — vastagítva (w-1.5) és árnyékolva (shadow-white/20) */}
     {currentMode === mode && (
        <div className="absolute right-0 top-1/2 -translate-y-1/2 w-1.5 h-8 bg-white/30 rounded-l-full shadow-[0_0_8px_rgba(255,255,255,0.4)] shadow-white/20 hidden md:block" />
     )}
   </button>
 );
-
-const DebugStrip = () => {
-  const [logs, setLogs] = useState<LogEntry[]>([]);
-  const [isOpen, setIsOpen] = useState(false);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const isAutoScroll = useRef(true);
-
-  useEffect(() => {
-    // Kezdeti betöltés
-    setLogs(logger.getLogs());
-    
-    const unsubscribe = logger.subscribe((newLogs) => {
-        setLogs(newLogs);
-    });
-    return unsubscribe;
-  }, []);
-
-  // Auto-scroll logic
-  useEffect(() => {
-      if (isOpen && scrollRef.current && isAutoScroll.current) {
-          scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-      }
-  }, [logs, isOpen]);
-
-  const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
-      const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
-      if (scrollHeight - scrollTop - clientHeight > 50) {
-          isAutoScroll.current = false;
-      } else {
-          isAutoScroll.current = true;
-      }
-  };
-
-  const handleCopy = () => {
-    const sortedLogs = [...logs].reverse();
-    const text = sortedLogs.map(l => `[${new Date(l.timestamp).toISOString()}] [${l.level.toUpperCase()}] [${l.source || 'UNK'}]: ${l.message}`).join('\n');
-    navigator.clipboard.writeText(text).then(() => alert(translate('toast.copied')));
-  };
-
-  if (!isOpen) {
-      return (
-          <button
-            onClick={() => setIsOpen(true)}
-            className="fixed bottom-0 left-0 m-2 z-[99999] bg-black/90 text-green-500 text-[10px] px-3 py-1.5 rounded border border-green-900 opacity-90 hover:opacity-100 font-mono shadow-lg hover:shadow-green-900/20 transition-all flex items-center gap-2"
-          >
-            <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse"></div>
-            DEBUG NAPLÓ
-          </button>
-      )
-  }
-
-  const visualLogs = [...logs].reverse();
-
-  return (
-    <div className="fixed bottom-0 left-0 w-full h-64 bg-black/95 text-green-500 z-[99999] border-t-2 border-green-900 flex flex-col font-mono text-[10px] shadow-[0_-10px_40px_rgba(0,0,0,0.8)]">
-        <div className="flex justify-between items-center bg-green-900/20 px-2 py-1 border-b border-green-900 backdrop-blur-sm">
-            <div className="flex items-center gap-2">
-                <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse"></div>
-                <span className="font-bold tracking-wider">SYSTEM DEBUG STREAM</span>
-                <span className="text-green-700">|</span>
-                <span className="opacity-70">{logs.length} events</span>
-            </div>
-            <div className="flex gap-2">
-                <button onClick={() => logger.clear()} className="hover:bg-red-900/50 text-red-400 hover:text-white px-2 py-0.5 rounded transition-colors uppercase font-bold text-[9px] border border-red-900/30">
-                    {translate('common.delete')}
-                </button>
-                <button onClick={handleCopy} className="hover:bg-green-900 text-green-400 hover:text-white px-2 py-0.5 rounded transition-colors uppercase font-bold text-[9px] border border-green-900/50">
-                    {translate('common.copy')}
-                </button>
-                <button onClick={() => setIsOpen(false)} className="hover:text-white px-2 text-lg leading-none bg-green-900/30 rounded">
-                    ▼ {translate('common.close')}
-                </button>
-            </div>
-        </div>
-        <div 
-            ref={scrollRef} 
-            onScroll={handleScroll}
-            className="flex-1 overflow-y-auto p-2 space-y-0.5 custom-scrollbar scroll-smooth"
-        >
-            {visualLogs.length === 0 && <div className="text-gray-600 italic p-2">Várakozás eseményekre...</div>}
-            {visualLogs.map((l) => (
-                <div key={l.id} className="whitespace-pre-wrap break-all hover:bg-white/10 p-0.5 rounded transition-colors flex gap-2 border-b border-white/5">
-                    <span className="text-gray-600 shrink-0 select-none">[{new Date(l.timestamp).toLocaleTimeString()}]</span>
-                    <span className={`font-bold shrink-0 w-12 text-center select-none ${l.level === 'error' ? 'text-red-500 bg-red-900/20' : l.level === 'warn' ? 'text-yellow-500 bg-yellow-900/20' : l.level === 'debug' ? 'text-gray-500' : 'text-blue-400 bg-blue-900/20'} rounded px-1`}>
-                        {l.level.toUpperCase()}
-                    </span>
-                    <span className="text-gray-500 shrink-0 w-24 text-right truncate select-none">[{l.source}]</span>
-                    <span className={`flex-1 ${l.level === 'error' ? 'text-red-300' : 'text-gray-300'}`}>{l.message}</span>
-                </div>
-            ))}
-        </div>
-    </div>
-  );
-};
 
 const App = () => {
   const [project, setProject] = useState<Project>(DEFAULT_PROJECT);
@@ -1715,8 +1620,6 @@ const App = () => {
             setProviderSettings={setProviderSettings}
         />
 
-        <DebugStrip />
-
         <div className="fixed top-4 right-4 z-[9999] flex flex-col gap-2 pointer-events-none">
             {/* Task 16: AI working status indicator javítása
                  - Gradient háttér (from-indigo-600/90 via-violet-600/90 to-purple-600/90)
@@ -1754,7 +1657,7 @@ const App = () => {
            <div>
              {/* Task 16: "Story Alive" cím — gradient text effekt (indigo → violet → pink) */}
              <h1 className="gradient-text font-black text-lg leading-none">Story Alive</h1>
-             <span className="text-[10px] font-bold uppercase text-indigo-500 tracking-wider">AI Studio v_0.05</span>
+             <span className="text-[10px] font-bold uppercase text-indigo-500 tracking-wider" title={`Build: ${__GIT_HASH__} — a verzió automatikusan a GitHub main ágát követi`}>AI Studio v_{__APP_VERSION__}</span>
              <div className="mt-1 flex items-center gap-1 text-[9px] font-semibold text-slate-400 dark:text-slate-500 tracking-wider">
                <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true"></span>
                <span>Created by GLM · Super Z</span>
@@ -1763,13 +1666,13 @@ const App = () => {
         </div>
 
         <div className="flex flex-row md:flex-col p-2 md:p-4 gap-2 items-center md:items-start w-full h-full overflow-x-auto md:overflow-y-auto md:overflow-x-hidden no-scrollbar">
-          <NavBtn mode={ViewMode.EDITOR} currentMode={viewMode} setMode={setViewMode} icon={<PenTool className="w-5 h-5" />} label={translate('nav.editor')} info={translate('nav.editor.info')} kbd="1" />
-          <NavBtn mode={ViewMode.AI_WRITER} currentMode={viewMode} setMode={setViewMode} icon={<Wand2 className="w-5 h-5" />} label={translate('nav.aigenerator')} info={translate('nav.aigenerator.info')} kbd="2" />
-          <NavBtn mode={ViewMode.BOOK_BINDER} currentMode={viewMode} setMode={setViewMode} icon={<BookOpen className="w-5 h-5" />} label={translate('nav.bookbinder')} info={translate('nav.bookbinder.info')} kbd="3" />
-          <NavBtn mode={ViewMode.COMIC_CREATOR} currentMode={viewMode} setMode={setViewMode} icon={<Film className="w-5 h-5" />} label={translate('nav.comic')} info={translate('nav.comic.info')} kbd="4" />
-          <NavBtn mode={ViewMode.AUDIOBOOK} currentMode={viewMode} setMode={setViewMode} icon={<Headphones className="w-5 h-5" />} label={translate('nav.audiobook')} info={translate('nav.audiobook.info')} kbd="5" />
-          <NavBtn mode={ViewMode.MOVIE_MAKER} currentMode={viewMode} setMode={setViewMode} icon={<Video className="w-5 h-5" />} label={translate('nav.movie')} info={translate('nav.movie.info')} kbd="6" />
-          <NavBtn mode={ViewMode.GAME_CREATOR} currentMode={viewMode} setMode={setViewMode} icon={<Gamepad2 className="w-5 h-5" />} label={translate('nav.game')} info={translate('nav.game.info')} kbd="7" />
+          <NavBtn mode={ViewMode.EDITOR} currentMode={viewMode} setMode={setViewMode} icon={<PenTool className="w-5 h-5" />} label={translate('nav.editor')} info={translate('nav.editor.info')} />
+          <NavBtn mode={ViewMode.AI_WRITER} currentMode={viewMode} setMode={setViewMode} icon={<Wand2 className="w-5 h-5" />} label={translate('nav.aigenerator')} info={translate('nav.aigenerator.info')} />
+          <NavBtn mode={ViewMode.BOOK_BINDER} currentMode={viewMode} setMode={setViewMode} icon={<BookOpen className="w-5 h-5" />} label={translate('nav.bookbinder')} info={translate('nav.bookbinder.info')} />
+          <NavBtn mode={ViewMode.COMIC_CREATOR} currentMode={viewMode} setMode={setViewMode} icon={<Film className="w-5 h-5" />} label={translate('nav.comic')} info={translate('nav.comic.info')} />
+          <NavBtn mode={ViewMode.AUDIOBOOK} currentMode={viewMode} setMode={setViewMode} icon={<Headphones className="w-5 h-5" />} label={translate('nav.audiobook')} info={translate('nav.audiobook.info')} />
+          <NavBtn mode={ViewMode.MOVIE_MAKER} currentMode={viewMode} setMode={setViewMode} icon={<Video className="w-5 h-5" />} label={translate('nav.movie')} info={translate('nav.movie.info')} />
+          <NavBtn mode={ViewMode.GAME_CREATOR} currentMode={viewMode} setMode={setViewMode} icon={<Gamepad2 className="w-5 h-5" />} label={translate('nav.game')} info={translate('nav.game.info')} />
           
           <div className="md:mt-auto md:pt-4 md:border-t border-slate-200 dark:border-slate-800 w-auto md:w-full flex flex-row md:flex-col gap-2">
             <button 
@@ -1836,39 +1739,6 @@ const App = () => {
         {viewMode === ViewMode.SETTINGS && <SettingsModule debugMode={debugMode} setDebugMode={setDebugMode} providerSettings={providerSettings} setProviderSettings={setProviderSettings} />}
       </main>
 
-      {/* GLM vízjel - inline stílus, hogy biztosan látható legyen függetlenül a Tailwind CDN-től */}
-      <div style={{
-        position: 'fixed',
-        bottom: '12px',
-        right: '12px',
-        zIndex: 99999,
-        pointerEvents: 'none',
-        userSelect: 'none',
-        background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-        color: '#ffffff',
-        fontSize: '11px',
-        fontWeight: 700,
-        padding: '6px 12px',
-        borderRadius: '9999px',
-        boxShadow: '0 4px 12px rgba(16, 185, 129, 0.4), 0 0 0 2px rgba(255,255,255,0.15) inset',
-        fontFamily: 'Inter, system-ui, -apple-system, sans-serif',
-        letterSpacing: '0.05em',
-        display: 'flex',
-        alignItems: 'center',
-        gap: '6px',
-        border: '1px solid rgba(255,255,255,0.2)'
-      }}>
-        <span style={{
-          display: 'inline-block',
-          width: '6px',
-          height: '6px',
-          borderRadius: '50%',
-          background: '#ffffff',
-          boxShadow: '0 0 6px #ffffff',
-          animation: 'glmPulse 1.5s ease-in-out infinite'
-        }}></span>
-        <span>Created by GLM</span>
-      </div>
     </div>
   );
 };

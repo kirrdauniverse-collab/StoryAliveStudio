@@ -2,7 +2,7 @@
 
 > **Cél:** ezzel a fájllal bármelyik új csevegésben gond nélkül folytatható a munka.
 > **Használat:** az új csevegésben írd be: *„Olvasd el a `storyalive/HANDOFF.md` fájlt, és onnan folytassuk!"*
-> **Utolsó frissítés:** 2026-11-09 (a 0feabc7-es commit után)
+> **Utolsó frissítés:** 2026-11-09 (UI1 UI-tisztítás + auto-verzió után)
 
 ---
 
@@ -61,6 +61,7 @@ Naptár-eseménykategóriák: 16 db (ASTRONOMY…FILM, lásd `types.ts` `Calenda
 | Éles mód | `NODE_ENV` nélkül is production: a `dist/` mappát szolgálja ki (nincs szükség buildhez SA_DEV-re) |
 | Dev mód | `SA_DEV=1 bun run dev` (tsx watch + Vite middleware) |
 | Build | `vite build` + postbuild `python3 patch_assets.py` (a `dist/` MINDIG frissüljön, ha a kód változott!) |
+| Verzió | **AUTOMATIKUS** (2026-11-09): a bal felső „AI Studio v_…” a build-időben a gitből származik (`v_0.<commit-szám>`, tooltip: rövid hash). Munkafolyamat: **commit → bun run build → `git add dist && git commit --amend --no-edit` → push** — így a verzió pontosan a pusholt commit sorszámát mutatja |
 | AI — szöveg/kép | **Pollinations** (névtelen alap, 86–87 élő modell lista `B2`), **FLUX/Turbo** képgenerálás (`F1/F1b`), Gemini (@google/genai), Hugging Face (videó), Google TTS (hang) |
 | AI-szolgáltatások | `services/ai/` — aiBase, aiText, aiImage, aiCalendar, aiOutline, aiSnippets, storyAnalyzer, staticRegistry (modell-regiszter), customProviders |
 | Perzisztencia — projekt | localforage (IndexedDB, böngésző) **+** szerver-oldali JSON: `config/projects/*.json` |
@@ -97,11 +98,10 @@ git push https://<TOKEN>@github.com/kirrdauniverse-collab/StoryAliveStudio.git m
 git push "https://x-access-token:<TOKEN>@github.com/kirrdauniverse-collab/StoryAliveStudio.git" main
 ```
 
-**Állapot e dokumentum írásakor (11-09):**
-- Helyi HEAD: a HANDOFF-commit (0feabc7 + HANDOFF.md), GitHub: `d1ae1b5` (= 0feabc7 +
-  ai_config timestamp commit) — a kettő **eltérült** (mindkettő 0feabc7-re épül)!
-- A 11-08-án kapott token (`ghp_...0Caf`) **érvénytelenné vált** (GitHub: „Invalid username
-  or token") → következő pushhoz ÚJ token kell a felhasználótól
+**Állapot e dokumentum írásakor (11-09, UI1 után):**
+- A 11-08-as divergencia FELOLDVA: friss klón a d1ae1b5-ről, a HANDOFF.md rácommitolva (fa9e151) — a történet LINEÁRIS.
+- **A 11-09-én kapott token (`ghp_...ZRA`) MŰKÖDIK** — a push-ok elmennek vele. Session végén MINDIG push!
+- **UI1 (2026-11-09):** zöld GLM-vízjel törölve (jobb alsó), DEBUG NAPLÓ gomb törölve (bal alsó), naplózás alapból KI (Beállítások → Rendszernapló kapcsolóval BE kapcsolható; KI állásban csak hibák rögzülnek), verzió auto a gitből (v_0.<commit-count>), csempeszámok (kbd) törölve, tsconfig exclude javítva (nextjs-wrapper) → tsc 0.
 
 ### Első push ÚJ tokennel (a történet-eltérés miatt rebase KELL előbb!)
 
@@ -221,8 +221,7 @@ sablon-kategóriák (16 naptárkategória, E2) már élnek.**
 
 ## 8. Nyitott teendők
 
-1. **Új GitHub token beszerzése a felhasználótól** (a régi érvénytelen) → a HANDOFF.md és az
-   ai_config timestamp pusholása; innentől minden session végén push.
+1. ~~Új GitHub token beszerzése a felhasználótól~~ **KÉSZ (11-09):** új token megérkezett, push működik; innentől minden session végén push.
 2. **Felhasználói sablon-átvizsgálás a vászonban** — minden publikációs sablon kipróbálása;
    hibajelentések alapján javítás.
 3. Esetleges **további könyv-finomítások** (a felhasználó „elég jó"-nak mondta, nyitott a

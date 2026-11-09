@@ -36,6 +36,8 @@ interface SettingsModuleProps {
 const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode, providerSettings, setProviderSettings }) => {
     const [activeTab, setActiveTab] = useState<'system' | 'integrations'>('system');
     const [logs, setLogs] = useState<LogEntry[]>([]);
+    // Naplózás be/ki (2026-11-09): alapból INAKTÍV, a loggerService tartja az állapotot.
+    const [logEnabled, setLogEnabled] = useState(logger.isEnabled());
     const [filter, setFilter] = useState<LogLevel | 'all'>('all');
 
     // ── HELYI MODELL (Local LLM) UI ÁLLAPOT ────────────────────────────────
@@ -1708,6 +1710,20 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                     <FileText className="w-5 h-5 text-zinc-400" />
                                     <h3 className="text-white font-bold">Rendszernapló (Logs)</h3>
                                     <span className="text-xs bg-zinc-800 text-zinc-400 px-2 py-0.5 rounded-full">{logs.length} bejegyzés</span>
+                                    {/* Naplózás be/ki kapcsoló (2026-11-09): alapból KI — a bal alsó
+                                        sarokban lévő DEBUG NAPLÓ gomb megszűnt, ez az egyetlen vezérlő. */}
+                                    <label className="flex items-center gap-2 ml-1 pl-3 border-l border-zinc-800 cursor-pointer select-none" title="Naplózás be/ki — KI állásban csak a hibák rögzülnek">
+                                        <span className="text-[10px] font-black uppercase tracking-wider text-zinc-500">Naplózás</span>
+                                        <button
+                                            onClick={() => { const nv = !logEnabled; logger.setEnabled(nv); setLogEnabled(nv); }}
+                                            role="switch"
+                                            aria-checked={logEnabled}
+                                            className={`relative w-10 h-5 rounded-full transition-colors shrink-0 ${logEnabled ? 'bg-emerald-600' : 'bg-zinc-700 hover:bg-zinc-600'}`}
+                                        >
+                                            <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform duration-200 ${logEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
+                                        </button>
+                                        <span className={`text-[10px] font-black uppercase ${logEnabled ? 'text-emerald-400' : 'text-zinc-600'}`}>{logEnabled ? 'BE' : 'KI'}</span>
+                                    </label>
                                 </div>
 
                                 <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
@@ -1737,6 +1753,12 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                     <div className="h-full flex flex-col items-center justify-center text-zinc-700">
                                         <AlertCircle className="w-12 h-12 mb-2 opacity-20" />
                                         <p>Nincs megjeleníthető bejegyzés.</p>
+                                        {!logEnabled && (
+                                            <p className="mt-2 text-xs text-zinc-600 max-w-md text-center">
+                                                A naplózás alapból inaktív — csak a hibák rögzülnek.
+                                                Kapcsold BE a fenti kapcsolóval a teljes eseménynaplózáshoz.
+                                            </p>
+                                        )}
                                     </div>
                                 )}
                                 {filteredLogs.map((log) => (
