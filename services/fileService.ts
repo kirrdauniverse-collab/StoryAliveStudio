@@ -14,6 +14,39 @@ declare global {
     }
 }
 
+// ────────────────────────────────────────────────────────────────────────
+// M2 BETÖLTÉSI ROBOSZTUSÍTÁS (2026-11-09): A pdf.js (cdnjs.cloudflare.com)
+// mostantól ASYNC <script>-tel töltődik (lásd index.html), ezért egy PDF-import
+// kezdetekor még NEM biztos, hogy jelen van. Ez a segédfüggvény 100ms-onként
+// ellenőrzi a globált (alap: max 15mp), és a worker forrását is beállítja,
+// ha még nem történt meg (az index.html-beli inline próbálkozás mellett).
+// ────────────────────────────────────────────────────────────────────────
+const waitForPdfJs = (timeoutMs = 15000): Promise<any | null> => {
+    return new Promise((resolve) => {
+        const started = Date.now();
+        const poll = () => {
+            if (window.pdfjsLib) {
+                // Biztosítjuk a worker beállítást (ha az index.html-beli timer
+                // még nem futott le — idempotens, újra beállítás ártalmatlan)
+                try {
+                    if (!window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
+                        window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+                            'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.11.338/pdf.worker.min.js';
+                    }
+                } catch (e) { /* worker beállítási hiba nem halálos */ }
+                resolve(window.pdfjsLib);
+                return;
+            }
+            if (Date.now() - started > timeoutMs) {
+                resolve(null);
+                return;
+            }
+            setTimeout(poll, 100);
+        };
+        poll();
+    });
+};
+
 /**
  * Modern mentési funkció, ami "megfordítja" a betöltést.
  * Visszajelzést ad a folyamat minden lépéséről.
@@ -587,10 +620,12 @@ const readPdfFile = (file: File): Promise<Partial<Project>> => {
         reader.onload = async (e) => {
             try {
                 const arrayBuffer = e.target?.result as ArrayBuffer;
-                if (!window.pdfjsLib) {
-                    throw new Error("A PDF feldolgozó könyvtár nem töltődött be.");
+                // M2: async CDN betöltés miatt várjunk a pdf.js globálra (max 15mp)
+                const pdfjs = await waitForPdfJs(15000);
+                if (!pdfjs) {
+                    throw new Error("A PDF feldolgozó könyvtár (cdnjs.cloudflare.com) nem töltődött be. Ellenőrizze az internetkapcsolatot, és próbálja újra.");
                 }
-                const pdf = await window.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+                const pdf = await pdfjs.getDocument({ data: arrayBuffer }).promise;
                 logger.info(`PDF dokumentum megnyitva. Oldalak száma: ${pdf.numPages}`, 'FileService');
                 
                 let fullText = '';

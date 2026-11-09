@@ -4,3 +4,4 @@ shims/
 .vite/
 *.tsbuildinfo
 .DS_Store
+.assets_prev/

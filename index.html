@@ -126,9 +126,17 @@
     <link rel="stylesheet" href="./index.css" />
     
     <!-- 8-Bit Retro téma betűtípusok — Press Start 2P (fejlécek) és VT323 (szöveg) -->
+    <!-- M2 BETÖLTÉSI ROBOSZTUSÍTÁS (2026-11-09): a Google Fonts stíluslap NEM blokkolhatja
+         a React indítását. Korábban render- és script-blokkoló volt: ha a felhasználó
+         hálózata (pl. mobilnet) lassan vagy egyáltalán nem érte el a fonts.googleapis.com
+         kiszolgálót, az alkalmazás FEL sem indult — a 8mp-es vészfigyelő ("lassú betöltés",
+         "Kényszerített betöltés" gomb) jelent meg, és a React soha nem bootolt.
+         MOST: media="print" + onload váltás — a stíluslap a háttérben töltődik, a
+         betűtípusok másodpercekkel később, cserében rögtön használható alkalmazással. -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&family=Share+Tech+Mono&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&family=Share+Tech+Mono&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+    <noscript><link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&family=Share+Tech+Mono&display=swap" rel="stylesheet" /></noscript>
 
     <!-- ERROR TRAP & POLYFILLS: Ez akadályozza meg a fehér képernyőt -->
     <script>
@@ -801,19 +809,41 @@
          Source Sans Pro, Ubuntu, Raleway, Oswald, Quicksand, Dancing Script,
          Pacifico) NEM volt betöltve, ezért nem működtek.
          MOSTANTÓL az összes betöltődik. -->
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Merriweather:ital,wght@0,300;0,400;0,700;1,400&family=Roboto:wght@300;400;500;700&family=Open+Sans:wght@300;400;600;700&family=Lato:wght@300;400;700&family=Montserrat:wght@300;400;600;700&family=Playfair+Display:ital,wght@0,400;0,700;1,400&family=JetBrains+Mono:wght@400;700&family=Outfit:wght@300;400;600;700&family=Space+Grotesk:wght@400;500;700&family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&family=Crimson+Text:ital,wght@0,400;0,600;1,400&family=Lora:ital,wght@0,400;0,700;1,400&family=PT+Serif:ital,wght@0,400;0,700;1,400&family=Source+Sans+Pro:wght@300;400;600;700&family=Ubuntu:wght@300;400;500;700&family=Raleway:wght@300;400;600;700&family=Oswald:wght@300;400;600;700&family=Quicksand:wght@400;500;700&family=Dancing+Script:wght@500;700&family=Pacifico&display=swap" rel="stylesheet">
+    <!-- M2: ez a ~26 betűcsaládos óriás stíluslap is NEM blokkoló módon töltődik
+         (ugyanaz az ok mint fent — mobilhálózaton a betöltése akár 10+ másodperc is lehet) -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Merriweather:ital,wght@0,300;0,400;0,700;1,400&family=Roboto:wght@300;400;500;700&family=Open+Sans:wght@300;400;600;700&family=Lato:wght@300;400;700&family=Montserrat:wght@300;400;600;700&family=Playfair+Display:ital,wght@0,400;0,700;1,400&family=JetBrains+Mono:wght@400;700&family=Outfit:wght@300;400;600;700&family=Space+Grotesk:wght@400;500;700&family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&family=Crimson+Text:ital,wght@0,400;0,600;1,400&family=Lora:ital,wght@0,400;0,700;1,400&family=PT+Serif:ital,wght@0,400;0,700;1,400&family=Source+Sans+Pro:wght@300;400;600;700&family=Ubuntu:wght@300;400;500;700&family=Raleway:wght@300;400;600;700&family=Oswald:wght@300;400;600;700&family=Quicksand:wght@400;500;700&family=Dancing+Script:wght@500;700&family=Pacifico&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+    <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Merriweather:ital,wght@0,300;0,400;0,700;1,400&family=Roboto:wght@300;400;500;700&family=Open+Sans:wght@300;400;600;700&family=Lato:wght@300;400;700&family=Montserrat:wght@300;400;600;700&family=Playfair+Display:ital,wght@0,400;0,700;1,400&family=JetBrains+Mono:wght@400;700&family=Outfit:wght@300;400;600;700&family=Space+Grotesk:wght@400;500;700&family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&family=Crimson+Text:ital,wght@0,400;0,600;1,400&family=Lora:ital,wght@0,400;0,700;1,400&family=PT+Serif:ital,wght@0,400;0,700;1,400&family=Source+Sans+Pro:wght@300;400;600;700&family=Ubuntu:wght@300;400;500;700&family=Raleway:wght@300;400;600;700&family=Oswald:wght@300;400;600;700&family=Quicksand:wght@400;500;700&family=Dancing+Script:wght@500;700&family=Pacifico&display=swap" rel="stylesheet"></noscript>
 
     <!-- External Libraries for Media Processing -->
     <!-- html2canvas: NEM CDN-ről — a captureService.ts csomagként bundle-öli (bun/node_modules, package.json),
          így offline is működik a fotó mód és a nyomdai PDF oldalinak rögzítése. -->
-    <script src="https://unpkg.com/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.11.338/pdf.min.js"></script>
+    <!-- M2 BETÖLTÉSI ROBOSZTUSÍTÁS (2026-11-09): mindhárom külső könyvtár async —
+         korábban klasszikus (blokkoló) scriptek voltak, így ha az unpkg.com vagy a
+         cdnjs.cloudflare.com nem volt elérhető a felhasználó hálózatán, a HTML
+         elemző ELAKADT náluk, a React modul (a dokumentum végén) soha nem futott le,
+         és az app a "lassú betöltés" vészfigyelőnél ragadt. Mindhárom könyvtár
+         csak igény használatkor kell (videó export, PDF export, PDF import),
+         a hívó oldalak futásidejű jelenlét-ellenőrzést kaptak (waitForGlobal). -->
+    <script src="https://unpkg.com/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js" async></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" async></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.11.338/pdf.min.js" async></script>
     <script>
-      // PDF.js worker beállítása a gyorsabb működéshez
-      if (typeof pdfjsLib !== 'undefined') {
-        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.11.338/pdf.worker.min.js';
-      }
+      // PDF.js worker beállítása — M2: async betöltés miatt KÉSŐBB is beállható.
+      // Ha a pdf.js még nem érhető el, 100ms-onként újrapróbáljuk (max 30s), és
+      // a worker forrását akkor állítjuk be, amikor a globál megérkezik.
+      (function () {
+        var PDF_WORKER_SRC = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.11.338/pdf.worker.min.js';
+        var attempts = 0;
+        var timer = setInterval(function () {
+          attempts++;
+          if (typeof pdfjsLib !== 'undefined' && pdfjsLib.GlobalWorkerOptions) {
+            pdfjsLib.GlobalWorkerOptions.workerSrc = PDF_WORKER_SRC;
+            clearInterval(timer);
+          } else if (attempts > 300) { // 30 mp után feladjuk (az app eközben normálisan fut)
+            clearInterval(timer);
+          }
+        }, 100);
+      })();
     </script>
   
   <!-- Import Map - FIX: Consistent React 19 versions -->

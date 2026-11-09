@@ -5,6 +5,100 @@
 
 ---
 
+## Task ID: M2.1 — Stale-cache grace period: a régi (cache-elt) index.html is elindul (2026-11-09)
+
+**Felhasználói visszajelzés (M2 után):** „Érdekes módon a previewben elindul,
+de ha új ablakba nyitom meg akkor csak a lassú betöltés figyelmeztetésig jut."
+
+**Diagnózis (élő böngészős bizonyítás):** a M2-vel felépített dist hibátlan —
+friss, üres-cache böngészőben :3001-ről KÖZVETLENÜL ÉS a Caddy-gateway
+(:81) wrapper→iframe útján is elindul (root 1 gyerek, nincs vészfigyelő,
+0 hiba, v_0.22). A különbség oka tehát NEM a kódban van: a preview-iframe
+src-je `&_t=<timestamp>` cache-bust paramétert kap (nextjs-wrapper/src/app/page.tsx),
+így MINDIG friss index.html-t tölt; az ÚJ ABLAK viszont a böngésző/gateway
+HTTP-cache-ből szolgálhatja ki a RÉGI index.html-t — ami a RÉGI, hash-elt
+asseteket hivatkozik, amiket a vite build TÖRÖLT (index-B3wulGDH.js +
+backupService-v96sv4SX.js) → modul-script 404 → React nem bootol → vészfigyelő.
+(Tehát a felhasználó új ablaka az M2 ELŐTTI HTML-t futtatta — az M2 javítás
+soha nem is jutott el hozzá.)
+
+**Megvalósítás — grace period a build-folyamatban:**
+1. `scripts/prebuild_stash.py` (ÚJ): a `bun run build` elején a `dist/assets`
+   aktuális tartalmát elmenti `.assets_prev/`-be (a package.json build scriptje
+   explicit láncolással hívja: `python3 scripts/prebuild_stash.py && vite build`).
+2. `patch_assets.py` VÉGE: GRACE-PERIOD MERGE — az `.assets_prev`-ből minden
+   fájl, ami az új buildben NINCS benne, visszakerül a `dist/assets`-be
+   (no-clobber), utána a `.assets_prev` törlődik. A regexek idempotensek,
+   a már XTransformPort-os régi fájlokat nem bántják.
+3. `.gitignore`: `.assets_prev/`. Első éles futás bizonyított: „Grace-period
+   restored: index-B3wulGDH.js / backupService-v96sv4SX.js".
+
+**Hatás:** a régi cache-elt HTML mindig talál bootolható asseteket — az app a
+RÉGI verzióval is elindul (nem brickel), és a következő normál reload már az új
+verziót tölti. Tárolási költség korlátos (max 2 generáció, ~6 MB). Verifikáció:
+tsc 0; build OK (8 fájl a dist/assets-ben, 2 generáció); a régi asset
+`curl -I :3001/assets/index-B3wulGDH.js` → 200; friss boot :3001 → v_0.22,
+0 konzolhiba. Higiénia: az élő tesztek által felírt `config/ai_config.json`
+(selectedModelId üresre tolva!) + `default-project.json` gitből visszaállítva,
+5 db üres `project-*.json` törölve; `loaded-*.json` érintetlen.
+
+**Felhasználói teendő az érintett új ablakban (EGYSZER):** hard refresh
+(Windows: Ctrl+Shift+R, Mac: Cmd+Shift+R, Android Chrome: böngészőbeállítások
+→.Adatok törlése → „Gyorsítótárazott képek és fájlok" — a localStorage-beli
+projektadat EZTŐL NEM TÖRLŐDIK). A `?reset=1` URL-t NE használja adatvesztés
+miatt — az a teljes tárhelyet tisztítja.
+
+---
+
+## Task ID: M2 — Betöltési robosztusítás: az app már CDN-kiesés esetén is elindul (2026-11-09)
+
+**Felhasználói hibajelzés:** „Nem indul csak az eröltetett betöltésig jut" —
+az app el sem indult, csak a 8 mp-es vészfigyelő overlay ("Story Alive — lassú
+betöltés" + „🚀 Projekt kényszerített betöltése" gomb) jelent meg.
+
+**Gyökérok (boot-kritikus lánc elemzése):** a React modul (index.html végi
+`<script type="module">`) ÖT blokkoló külső erőforrástól függött a dokumentum-
+sorrend miatt:
+1. `fonts.googleapis.com` retro-téma stíluslap (render- ÉS script-blokkoló),
+2. `fonts.googleapis.com` ~26 betűcsaládos óriás stíluslap (ugyanígy),
+3. `unpkg.com` ffmpeg.min.js — klasszikus, HTML-elemzőt BLOKKOLÓ script,
+4. `cdnjs.cloudflare.com` jspdf.umd.min.js — szintén blokkoló,
+5. `cdnjs.cloudflare.com` pdf.min.js — szintén blokkoló.
+Ha a felhasználó hálózatán (pl. mobilnet, korlátozó tűzfal, lassú DNS) BÁRMELYIK
+nem érkezett meg időben, az elemző ott akadt, a React soha nem futott le, a
+`#root` üresen maradt → 8 mp után jött a vészfigyelő. A szerver- és build-oldal
+rendben volt (dist hibátlan, entry script megvan, no-cache fejlécek aktívak);
+a hiba a KLIENS oldali, hálózatfüggő boot-lánc volt.
+
+**Megvalósítás:**
+1. **index.html:** mindkét Google Fonts stíluslap nem blokkoló mintára váltott
+   (`media="print"` + `onload="this.media='all'"` + `<noscript>` vész-visszaesés);
+   a három CDN-script `async` lett; a pdf.js worker-beállítás inline scriptje
+   átalakítva 100 ms-onként poll-oló, 30 mp után feladó idomítóra (az async
+   betöltés miatt a globál KÉSŐBB is megérkezhet).
+2. **services/mediaExport.ts:** új `waitForGlobal(name, timeout)` segédfüggvény
+   (100 ms poll); `loadFFmpeg` és `generateBookPDF` mostantól max 15 mp-ig várja
+   a globált, utána egyértelmű magyar hibaüzenet („…nem töltődött be. Ellenőrizze
+   az internetkapcsolatot…") — nyers ReferenceError helyett.
+3. **services/fileService.ts:** `waitForPdfJs` (100 ms poll + worker-src
+   biztosítás); a PDF-import a régi azonnali hiba helyett türelmesen vár.
+4. **components/ComicCreator.tsx:** a képregény-PDF export jsPDF-várása
+   (15 mp poll), magyar hibaüzenettel.
+
+**Verifikáció (döntő bizonyítás):** tsc 0; `bun run lint` 0; vite build OK
+(új chunk: index-CkCvWi7F.js) + patch_assets 3 fájl. Élő böngésző, VALÓDI 4,4 MB-os
+projekttel (Króm és Kéj, 314 ezer karakter): normál boot OK, v_0.22, 0 konzolhiba.
+**CDN-KIESÉS SZIMULÁCIÓJA:** friss, üres-cache böngésző-munkamenetben mindaz az
+5 külső host BLOKKOLVA (fonts.googleapis.com, fonts.gstatic.com, unpkg.com,
+cdnjs.cloudflare.com, cdn.tailwindcss.com) → az app EZZEL ELLENÉRE ELINDUL
+(`#root` gyerek 1 db, vészfigyelő NINCS, 0 page error, betűtípus-stíluslapok
+`media="print"`-en ragadnak ártalmatlanul). A régi kód ebben a helyzetben
+PERMANENSEN a „Kényszerített betöltés" képernyőn ragadt volna. Higiénia: a
+böngészős teszt által felülírt `config/projects/loaded-*.json` és
+`config/ai_config.json` visszaállítva gitből; 3 üres teszt-projekt törölve.
+
+---
+
 ## Task ID: UI2 — Eszköztár-rend VISSZAVONÁSA + ikonok a zoom mellé (2026-11-09)
 
 **Felhasználói visszajelzés:** „Az eszköz ikonok elrendezése nem lett jó! tedd

@@ -60,7 +60,7 @@ Naptár-eseménykategóriák: 16 db (ASTRONOMY…FILM, lásd `types.ts` `Calenda
 | Szerver | Express (`server.ts`, ~43K sor) — **bun** futtatja: `bun server.ts` |
 | Éles mód | `NODE_ENV` nélkül is production: a `dist/` mappát szolgálja ki (nincs szükség buildhez SA_DEV-re) |
 | Dev mód | `SA_DEV=1 bun run dev` (tsx watch + Vite middleware) |
-| Build | `vite build` + postbuild `python3 patch_assets.py` (a `dist/` MINDIG frissüljön, ha a kód változott!) |
+| Build | `python3 scripts/prebuild_stash.py && vite build` + postbuild `python3 patch_assets.py` = `bun run build` (a `dist/` MINDIG frissüljön, ha a kód változott!). M2.1 GRACE PERIOD: a build az elozo generáció assetjeit megtartja (.assets_prev stás + no-clobber visszamásolás), hogy a böngésző/gateway cache-ből kiszolgált RÉGI index.html is el tudjon indulni (ellenkező esetben a törölt hash-elt assetek 404-e miatt a felhasználó a „lassú betöltés” vészfigyelőn ragad) |
 | Verzió | **AUTOMATIKUS** (2026-11-09): a bal felső „AI Studio v_…” a build-időben a gitből származik (`v_0.<commit-szám>`, tooltip: rövid hash). Munkafolyamat: **commit → bun run build → `git add dist && git commit --amend --no-edit` → push** — így a verzió pontosan a pusholt commit sorszámát mutatja |
 | AI — szöveg/kép | **Pollinations** (névtelen alap, 86–87 élő modell lista `B2`), **FLUX/Turbo** képgenerálás (`F1/F1b`), Gemini (@google/genai), Hugging Face (videó), Google TTS (hang) |
 | AI-szolgáltatások | `services/ai/` — aiBase, aiText, aiImage, aiCalendar, aiOutline, aiSnippets, storyAnalyzer, staticRegistry (modell-regiszter), customProviders |
@@ -227,8 +227,8 @@ sablon-kategóriák (16 naptárkategória, E2) már élnek.**
    hibajelentések alapján javítás.
 3. Esetleges **további könyv-finomítások** (a felhasználó „elég jó"-nak mondta, nyitott a
    konstruktív fejlesztésre).
-4. Ha a dist/ elavul: `vite build` + `patch_assets.py` (a postbuild magától futtatja bun-nál:
-   `bun run build`).
+4. Ha a dist/ elavul: `bun run build` (a prebuild-stash + postbuild-patch + grace-period merge magától fut).
+5. **M2.1 tanulság (2026-11-09):** „previewben elindul, új ablakban nem” = a régi cache-elt index.html + törölt asset-hash 404. A grace-period ezt véglegesen kezeli, de a felhasználónak az érintett ablakban EGYSZER hard refresh (Ctrl+Shift+R) kell; a `?reset=1` URL ADATVESZTÉST okoz (teljes localStorage-törlés) — tanácsadásnál kerülni!
 
 ---
 

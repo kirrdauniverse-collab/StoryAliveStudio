@@ -592,7 +592,16 @@ const ComicCreator: React.FC<ComicCreatorProps> = ({ project, updateProject, sho
       setExportInProgress('pdf');
       try {
           const w = window as any;
-          if (!w.jspdf || !w.jspdf.jsPDF) throw new Error('jsPDF not loaded');
+          // M2: a jsPDF mostantól async CDN script — várjunk rá (max 15mp)
+          let jspdfReady = !!(w.jspdf && w.jspdf.jsPDF);
+          if (!jspdfReady) {
+              const started = Date.now();
+              while (!jspdfReady && Date.now() - started < 15000) {
+                  await new Promise(r => setTimeout(r, 100));
+                  jspdfReady = !!(w.jspdf && w.jspdf.jsPDF);
+              }
+          }
+          if (!jspdfReady) throw new Error('A jsPDF könyvtár (cdnjs.cloudflare.com) nem töltődött be. Ellenőrizze az internetkapcsolatot, és próbálja újra.');
           const { jsPDF } = w.jspdf;
           const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
           const pageW = 210, pageH = 297, margin = 10;
