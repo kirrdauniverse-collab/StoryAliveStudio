@@ -1,0 +1,267 @@
+# Story Alive — Átadási és folytatási dokumentum
+
+> **Cél:** ezzel a fájllal bármelyik új csevegésben gond nélkül folytatható a munka.
+> **Használat:** az új csevegésben írd be: *„Olvasd el a `storyalive/HANDOFF.md` fájlt, és onnan folytassuk!"*
+> **Utolsó frissítés:** 2026-11-09 (a 0feabc7-es commit után)
+
+---
+
+## 1. Kritikus tanulság — olvasd el először!
+
+**A sandbox-újraindítás gördítheti vissza a `storyalive/` mappát egy régebbi snapshotra,
+ÉS törölheti a gyökér Next.js scaffoldot.** Ez már két alkalommal megtörtént (11-07 éjjel,
+11-08 15:41). Ennek következményei:
+
+1. **Minden munkamenet végén commit + push kötelező** — a GitHub az egyetlen biztos perzisztencia.
+   A snapshot csak a „legutóbbi session végének" állapotát tartja, és a sorrend nem garantált.
+2. A push tokenje a felhasználótól kell (Personal Access Token, chatben megadva).
+   Ha a token közben lejár/visszavonásra kerül, újat kell kérni tőle.
+3. A preview-lánc helyreállítása tudásból (vagy ebből a fájlból) lefuttatható — lásd 6. fejezet.
+
+**Bizonyított eset (11-08):** a helyi `.git` a 0feabc7-re állt vissza, miközben a GitHubon
+már a d1ae1b5 volt — de tartalomveszteség nem történt, mert a d1ae1b5 csak egy ai_config
+timestamp-változás volt. A szabály ennek ellenére maradjon: **minden érdemi változás után azonnal push.**
+
+---
+
+## 2. Mi az app?
+
+**Story Alive** — átfogó kreatív író alkalmazás AI-támogatással, **magyar alapnyelvű UI-val**
+( további nyelvek: angol, német, francia — `services/i18n/` ).
+
+### A 7 modul (`components/`)
+
+| Modul | Fájl | Mit tud |
+|---|---|---|
+| TextEditor | `TextEditor.tsx` | AI-támogatott szövegszerkesztő: javítás, bővítés, folytatás, korrektúra, formázás, AI-képgenerálás, oldalankénti tördelőmotor (`components/editor/`), szakaszbeállítások |
+| BookBinder | `BookBinder*.tsx` | Könyvkötés: borító, belső oldalak, ISBN vonalkód, élő előnézet, nyomdai PDF/EPUB/FB2 export |
+| ComicCreator | `ComicCreator.tsx` | Képregény-készítés AI-illusztrációkkal |
+| AudiobookCreator | `AudiobookCreator.tsx` | Hangoskönyv-gyártás: TTS, karakterhangok, fejezetek, lépésről lépésre |
+| MovieMaker | `MovieMaker` | Filmjelenet-vizualizáció |
+| GameCreator | `GameCreator.tsx` | HTML5 játék-generálás AI-val |
+| AIGenerator | `AIGenerator.tsx` | AI íróasszisztens: történet, fordítás, elemzés |
+
+### 19 publikációs sablon (`types.ts` → `PublicationType`, sablontartalom: `components/ProjectTemplates.ts`)
+
+- **BOOK** — klasszikus könyv (fejezetújrakezdés + initiálé alapból BE)
+- **Naptár (6):** CALENDAR_PORTRAIT / LANDSCAPE / SQUARE / DESK / WALL / PLANNER
+- **Újság (4):** NEWSPAPER / NEWSPAPER_CLASSIC / NEWSPAPER_MAGAZINE / NEWSPAPER_TABLOID
+- **SCREENPLAY, BLOG, CV_RESUME, SYNOPSIS, POETRY, RECIPE, COMIC_BOOK, PHOTO_BOOK**
+
+Naptár-eseménykategóriák: 16 db (ASTRONOMY…FILM, lásd `types.ts` `CalendarEventCategory`).
+
+---
+
+## 3. Technológiai felépítés
+
+| Réteg | Technológia |
+|---|---|
+| Frontend | Vite + React 19 + TypeScript + Tailwind CSS 4 |
+| Szerver | Express (`server.ts`, ~43K sor) — **bun** futtatja: `bun server.ts` |
+| Éles mód | `NODE_ENV` nélkül is production: a `dist/` mappát szolgálja ki (nincs szükség buildhez SA_DEV-re) |
+| Dev mód | `SA_DEV=1 bun run dev` (tsx watch + Vite middleware) |
+| Build | `vite build` + postbuild `python3 patch_assets.py` (a `dist/` MINDIG frissüljön, ha a kód változott!) |
+| AI — szöveg/kép | **Pollinations** (névtelen alap, 86–87 élő modell lista `B2`), **FLUX/Turbo** képgenerálás (`F1/F1b`), Gemini (@google/genai), Hugging Face (videó), Google TTS (hang) |
+| AI-szolgáltatások | `services/ai/` — aiBase, aiText, aiImage, aiCalendar, aiOutline, aiSnippets, storyAnalyzer, staticRegistry (modell-regiszter), customProviders |
+| Perzisztencia — projekt | localforage (IndexedDB, böngésző) **+** szerver-oldali JSON: `config/projects/*.json` |
+| Perzisztencia — AI beállítások | `config/ai_config.json` a szerver `/api/save-ai-config` endpointján keresztül (atomikus írás) |
+| Puter.js | A @heyputer/puter.js 2.2.15 csomag TÖRÖTT — a `scripts/fix-puter-stub.mjs` postinstall-horog javítja (bun install után automatikus, NE töröld!) |
+| Export szolgáltatások | `services/ebookExport.ts` (EPUB), `appleBooksExport.ts` (fixált EPUB3), `textExportService.ts` (PDF/FB2/MD/HTML/TXT), `captureService.ts` (html2canvas DOM-rögzítés, EDITOR_CONTENT_CSS tükör) |
+
+### Kulcsfájlok a projektgyökérben
+
+- `App.tsx` (~98K) — fő alkalmazás, modulváltó, startup modal, projekt-érzékelés
+- `server.ts` — Express: AI-config API, projekt-mentés, statikus kiszolgálás
+- `types.ts` — minden típus (PublicationType, BookConfiguration, stb.)
+- `index.css` — teljes stíluslap (tördelőmotor + sablon CSS + initiálé)
+- **Munkanaplók:** `worklog.md` (részletes, mért adatokkal!), `MODOSITASI_NAPLO.md`,
+  `FUNCTIONAL_REGISTRY.md`, `KIRO_VERZIO_ELEMZES.md`, `VERIFICATION_CHECKLIST.md`
+
+---
+
+## 4. Git / GitHub
+
+- **Repo:** `https://github.com/kirrdauniverse-collab/StoryAliveStudio.git` (PRIVÁT, branch: `main`)
+- **Klónozás:** `git clone https://github.com/kirrdauniverse-collab/StoryAliveStudio.git`
+- **Push token nélkül NEM megy.** A felhasználó Personal Access Token-t ad chatben.
+  A token SOHA ne kerüljön commitba, és ne tároljuk véglegesen a remote URL-ben!
+
+### Push parancsok tokennel (a remote URL-et NEM kell átállítani)
+
+```bash
+cd /home/z/my-project/storyalive
+git add -A && git commit -m "leirás a változásról"
+# 1. próbálkozás (token mint felhasználónév):
+git push https://<TOKEN>@github.com/kirrdauniverse-collab/StoryAliveStudio.git main
+# ha "could not read Password" hibát ad, a token mint jelszó is átadható:
+git push "https://x-access-token:<TOKEN>@github.com/kirrdauniverse-collab/StoryAliveStudio.git" main
+```
+
+**Állapot e dokumentum írásakor (11-09):**
+- Helyi HEAD: a HANDOFF-commit (0feabc7 + HANDOFF.md), GitHub: `d1ae1b5` (= 0feabc7 +
+  ai_config timestamp commit) — a kettő **eltérült** (mindkettő 0feabc7-re épül)!
+- A 11-08-án kapott token (`ghp_...0Caf`) **érvénytelenné vált** (GitHub: „Invalid username
+  or token") → következő pushhoz ÚJ token kell a felhasználótól
+
+### Első push ÚJ tokennel (a történet-eltérés miatt rebase KELL előbb!)
+
+```bash
+cd /home/z/my-project/storyalive
+# 1. lekérés + helyi HANDOFF-commit rájátszása a GitHub-történetre:
+git pull --rebase "https://<UJ_TOKEN>@github.com/kirrdauniverse-collab/StoryAliveStudio.git" main
+# 2. utána a szokásos push:
+git push "https://<UJ_TOKEN>@github.com/kirrdauniverse-collab/StoryAliveStudio.git" main
+# (konfliktus nem várható: a HANDOFF.md nem érinti az ai_config.json-t)
+```
+
+### Commit-történet (a fontosabbak)
+
+| Commit | Dátum | Mit tartalmaz |
+|---|---|---|
+| `0feabc7` | 11-08 | **K1 KÖNYV-CSOMAG**: fejezetújrakezdés (H1 laptetőre, BOOK-ban alapból BE), initiálé (3.2em díszbetű), a HALOTT pageBreakStrictness életre keltése (1–99% keep-with-next, 100% = verseskötet-mód), puter.js-stub postinstall, könyvcímek balra zárása, i18n javítás 4 nyelven |
+| `290c6d0` | 11-08 | **T1–T5 + A/B/C/D/E**: a rossz kiadvány-sablonok GYÖKÉROKA a ContentSanitizer volt (minden DIV→P, inline stílusok törlése → naptár/újság grid-ek 955 bekezdéssé szétestettek). Javítás: `.story-template-container` védett zóna (fertőtlenítő + tördelőmotor is tiszteli), generátorok konténerbe csomagolva, forgatókönyv CSS-osztályokra váltva. AI: A1 kurzor-kontextus szóban, A2 keretpromptok (21), B2 élő modelllista, C1 AI-nélküli gyorsformázók, D1 kulcsszerzési linkek, E2 16 naptár-kategória |
+| `49c6e62` | 11-07 | **M1 MERGE**: párhuzamos vonalak (helyi F1/F1b+E1–E5 ↔ távoli B7+H1–H5) területenkénti legjobb implementációkkal |
+| `f4d514b` | 11-07 | **F1/F1b FLUX**: alapértelmezett flux modell, böngészőszerű fejlécek, okos retry (402/rate-limit várakozás), statikus placeholder-JPEG felismerés, FLUX/Turbo választó a UI-ban |
+| `f6930f0` | 11-07 | **B7 + H1–H5**: EPUB XHTML-érvényesség (xhtmlify), FB2 teljes újraírás, PDF lábléc oldalszám-stílus, Apple Books pre-paginated EPUB3 (`appleBooksExport.ts`), PDF tartalomjegyzék extra lap |
+| `8d86e5c` | 11-07 | **P1**: preview-lánc helyreállítás dokumentálása |
+| `1e66880` | 11-06 | **K1**: külső AI-jelentés kritikai ellenőrzése (5 elfogadva, 3 elutasítva), tsc 16→0 |
+| `e67cc3c` | 11-06 | **B6**: fotó mód + nyomdai PDF valós méretű ÉLŐ DOM-rögzítéssel (html2canvas bundle-ből) |
+| `571d6ac` | 11-06 | **B5**: zoom-rutin belív (WYSIWYG zoom) |
+
+Részletek, mért adatok, teszteredmények: **`worklog.md`** (időrendi, minden benne).
+
+---
+
+## 5. Adatfolyamok és perzisztencia
+
+1. **Projektek:** a böngésző localforage-ben tárolja (`current_project` kulcs); a szerver felé
+   `config/projects/*.json`-ba is ment (a `loaded-*.json` a felhasználó ~2 millió karakteres
+   VALÓDI projektje — vigyázni rá!). A startup modal „veszélyeztetett mentés" érzékeléssel indul.
+2. **AI-beállítások:** a SettingsModule minden kulcsot/modellt/paramétert a szerver
+   `/api/save-ai-config` végpontjára ír (`config/ai_config.json`, atomikus írás).
+   A `savedAt` mező MINDIG változik, ha a UI menti a beállításokat — ez önmagában nem érdemi
+   változás, nem kell mindenáron commitolni.
+3. **Kép-generálás:** Pollinations/FLUX — a 402-es rate-limit válaszra okos retry (retry-after
+   idő kivárása); a FLUX néha STATIKUS placeholder-JPEG-et ad (bitre azonos) — ez felismerésre
+   és elutasításra kerül (`F1b`).
+
+---
+
+## 6. Preview-lánc (a „vászon") és helyreállítása
+
+### A lánc architektúrája
+
+```
+böngésző (vászon/preview domain)
+   └─> platform-Caddy :81
+        ├─ /assets/*           ──> SA szerver :3001 (közvetlen)
+        ├─ ?XTransformPort=NNN ──> localhost:NNN (iframe útvonal)
+        └─ minden más          ──> Next.js wrapper :3000
+                                    └─ src/app/page.tsx: teljes képernyős iframe
+                                       src={`/?XTransformPort=3001`} → SA szerver :3001
+```
+
+- **Next.js wrapper** a gyökérben (`/home/z/my-project`): `src/app/page.tsx` (iframe oldal),
+  `src/app/api/sa/route.ts` (ÖNGYÓGYÍTÓ spawner: a /api/sa hívás elindítja a SA szervert,
+  ha nem fut), `next.config.ts` (+`/assets/*` → :3001 rewrite).
+  **Mentett másolat:** `storyalive/nextjs-wrapper/` — innen kell visszamásolni!
+- **SA szerver** (`storyalive/`): `bun server.ts`, PORT=3001, NODE_ENV=production, a `dist/`-et szolgálja.
+
+### Helyreállítás sandbox-újraindítás után (lefuttatandó sorrendben)
+
+```bash
+# 1. Ha a gyökér-scaffold hiányzik (nincs /home/z/my-project/src/app/page.tsx):
+cd /home/z/my-project
+curl -sSL https://z-cdn.chatglm.cn/fullstack/init-fullstack.sh -o /tmp/init.sh && bash /tmp/init.sh
+# (elindítja a Next.js dev szervert :3000-on, .zscripts/dev.sh daemon)
+
+# 2. Wrapper fájlok visszamásolása a mentett másolatból:
+cd /home/z/my-project
+cp storyalive/nextjs-wrapper/src/app/page.tsx src/app/page.tsx
+mkdir -p src/app/api/sa && cp storyalive/nextjs-wrapper/src/app/api/sa/route.ts src/app/api/sa/route.ts
+cp storyalive/nextjs-wrapper/next.config.ts next.config.ts
+
+# 3. SA szerver indítása (dupla-fork daemon, túléli a shell kilépését):
+python3 /home/z/my-project/storyalive/nextjs-wrapper/start-servers.py start-sa
+
+# 4. Ellenőrzés:
+python3 /home/z/my-project/storyalive/nextjs-wrapper/start-servers.py status
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:3001/      # 200 kell
+curl -s "http://localhost:3000/api/sa"                               # ok:true
+```
+
+- A Next.js :3000-et a `.zscripts/dev.sh` magától elindítja scaffold-init után — **ne futtasd kézzel**.
+- Ha a SA szerver nem fut, de a Next.js igen: az oldal /api/sa hívása magától elindítja (öngyógyítás).
+- Diagnosztika: `start-servers.py status`, `tail storyalive/sa-server.log`, `tail dev.log` (gyökér).
+
+---
+
+## 7. A kiadvány-sablonok — jelenlegi állapot
+
+A felhasználó észrevétele (11-08): „a könyv elég jó, a többi rémes — semmi hasonlóság a
+nevükkel, és néha befagyasztották a böngészőt".
+
+**A gyökérok megkeresve és javítva (T1–T5, commit `290c6d0`):** a ContentSanitizer minden
+DIV-et P-vé alakított és törölte az inline stílusokat → a CSS-grid alapú naptár/újság rácsok
+szétestettek. A `.story-template-container` most VÉDETT zóna (a fertőtlenítő és a tördelőmotor
+is tiszteletben tartja). **Verifikálva élő böngészős tesztekkel:** naptár (12/12 konténer
+laptetőn), fali/asztali naptár, újság (mozaik 1047×1084 px EGY oldalon), forgatókönyv
+(screenplay-* osztályok), könyv — 0 konzolhiba, 0 befagyás.
+
+**Könyv-csomag (K1, commit `0feabc7`):** fejezetújrakezdés, initiálé, pageBreakStrictness
+(1–99% címsorvédelem, 100% verseskötet-mód) — BOOK-ban alapból BE, kapcsolók a
+TextEditorSettingsben (csak BOOK/POETRY/RECIPE típusnál látszanak).
+
+**Következő ésszerű lépés:** a felhasználó a vászonban végigpróbálja a sablonokat
+(naptár-variánsok, újság, forgatókönyv, vers, recept, blog, önéletrajz…), és jelzi, ha
+valamelyik még mindig nem a nevéhez illő elrendezést ad. **Az AI-támogatáshoz szükséges
+sablon-kategóriák (16 naptárkategória, E2) már élnek.**
+
+---
+
+## 8. Nyitott teendők
+
+1. **Új GitHub token beszerzése a felhasználótól** (a régi érvénytelen) → a HANDOFF.md és az
+   ai_config timestamp pusholása; innentől minden session végén push.
+2. **Felhasználói sablon-átvizsgálás a vászonban** — minden publikációs sablon kipróbálása;
+   hibajelentések alapján javítás.
+3. Esetleges **további könyv-finomítások** (a felhasználó „elég jó"-nak mondta, nyitott a
+   konstruktív fejlesztésre).
+4. Ha a dist/ elavul: `vite build` + `patch_assets.py` (a postbuild magától futtatja bun-nál:
+   `bun run build`).
+
+---
+
+## 9. Buktatók, amikre figyelni kell
+
+- **ContentSanitizer:** a `.story-template-container` védett zóna — bármilyen sanitizer- vagy
+  tördelőmotor-módosításnál ellenőrizni, hogy a védelem érintetlen marad-e (a sablonok ettől
+  estek szét eredetileg!).
+- **`dist/` elavulhat:** éles módban (bun server.ts) a módosítások csak build után látszanak.
+- **A gyökér-scaffold és a storyalive/.git rollback** sandbox-újraindításkor — lásd 1. és 6. fejezet.
+- **Üres teszt-projektek:** a böngészős tesztek néha „Cím Nélküli Projekt" JSON-okat hagynak a
+  `config/projects/`-ben — törlendők commit előtt (tartalom: `<p><br></p>`).
+- **puter.js:** a csomag törött, a `scripts/fix-puter-stub.mjs` postinstall javítja —
+  `bun install` után automatikus; ha a puter-hívások hibáznak, ezzel kezdődjenek a nyomozások.
+- **ai_config.json `savedAt`:** futásidejű zaj, nem érdemi diff.
+- **pageBreakStrictness:** régebben teljesen halott mező volt (UI csúszka, motor nem olvasta) —
+  most él; módosításnál a fő tördelőciklusban döntő fejezet-törés logikát ne tedd utólagos
+  passzba (a safety-pass visszatolta volna a címeket — instrumentalizált tanulság, worklog).
+
+---
+
+## 10. Gyorsindítás új csevegésben (a felhasználónak)
+
+Írd be az új csevegésbe:
+
+> „Olvassd el a `storyalive/HANDOFF.md` fájlt! Az app a Story Alive (kreatív író alkalmazás,
+> magyar UI). A munkát a HANDOFF.md 8. fejezetében lévő nyitott teendőknél folytassuk.
+> (Ha a vászon üres/szerver leállt: a 6. fejezetben lévő helyreállítási parancsok futtatandók.)"
+
+És ha push kell, mellékelnéd az új GitHub tokenedet.
+
+---
+
+*Ezt a fájlt a 2026-11-08-as munkamenet zárásakor készítette az asszisztens. A
+részletes munkatörténet a `worklog.md`-ben (időrendi, mért adatokkal), a felhasználónak
+szánt összefoglalók a `MODOSITASI_NAPLO.md`-ben találhatók.*
