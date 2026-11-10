@@ -2,7 +2,7 @@
 
 > **Cél:** ezzel a fájllal bármelyik új csevegésben gond nélkül folytatható a munka.
 > **Használat:** az új csevegésben írd be: *„Olvasd el a `storyalive/HANDOFF.md` fájlt, és onnan folytassuk!"*
-> **Utolsó frissítés:** 2026-11-09 (UI2 eszköztár-rend után — M1 order-first visszavonva, ikonok a zoom mellé)
+> **Utolsó frissítés:** 2026-11-10 (M5 kurzor-követő nézet után — oldalváltásnál is a helyén marad a kurzor és a látómező)
 
 ---
 
@@ -106,6 +106,7 @@ git push "https://x-access-token:<TOKEN>@github.com/kirrdauniverse-collab/StoryA
 - **UI2 (2026-11-09):** M1 toolbar-visszavonás + fájlkezelő→fogaskerék ikoncsoport a zoom mellé (2. sor: B/I/U | igazítások | számlálók | zoom+9 ikon; 3. sor: AI-gombok).
 - **M2+M2.1 (2026-11-09, commit `2d3b04f`):** betöltési robosztusítás (nem blokkoló font/CDN betöltés, waitForGlobal) + stale-cache grace period (prebuild_stash + no-clobber asset-visszamásolás) — a régi cache-elt index.html is elindul.
 - **M4 BETONFAL (2026-11-10):** gépelés közben is betartatott margó — gyökérok: a characterData-gépelés nem indított tördelést (MutationObserver csak childList, handleInput nem hívott layoutot) → a betelt sornál a túlóló betűk az alsó margó alá festettek. Javítás: `detectMarginViolation()` margó-őr + handleInput futtatja festés ELŐTT, átlépésnél szinkron executeLayout (300ms throttle + javíthatatlan-flag a LAGG ellen). WYSIWYG megmarad: ugyanaz a motor → belív/PDF betűre azonos; AI-utasítás a belívben normál szín (cleanContentForExport). Élő verifikáció: 0 margó-sértés gépelés/roham/végi/undo esetén, szerkesztő↔belív 83/83 blokk betűre azonos, 0 konzolhiba.
+- **M5 KURZOR-KÖVETŐ NÉZET (2026-11-10):** „oldalváltásnál elugrik az oldal, nem látom hol gépelek; a kurzor random helyre ugrik a sorban” javítása — 3 gyökérok: (1) restoreSelection a DOM-referenciás savedRange-et preferálta, de a split (extractContents) csonkolja a szövegcsomópontot → a live Range végpontja a vágási pontra metsződik le; (2) triggerLayout MINDIG kényszerítette a scrollTop-ot (gépelés előtti érték / scrollRatio), a betonfal szinkron útja pedig nem görgetett; (3) a handleInput végi feltétel nélküli rAF restoreSelection elavult állapotot írt vissza (Selection.addRange instrumentálással bizonyítva). Javítás: `restoreSelectionPreferOffsets()` (karakter-offset, invariáns a split alatt; csak element-konténer kurzornál Range) + új `scrollCaretIntoView()` (minimális görgetés, látható kurzornál nem nyúl hozzá; üres bekezdés blokk-rect fallback) + kényszer-scroll csak programmatikus folyamatnál + betonfal-út festés ELŐTT görget + rAF restore csak elveszett kijelölésnél + saveSelection nulláz üres/kívül esetén. WYSIWYG: a tördelés változatlan → belív/PDF betűre azonos. Élő verifikáció (valódi leütésekkel, oldalhatáron ÁT): kurzor = gépelt szöveg vége (9788=9788), látható (rel 434), 0 margó-sértés, 377 eseményből 0 elavult restore; Enter 6× és undo helyes; 0 konzolhiba.
 
 ### Első push ÚJ tokennel (a történet-eltérés miatt rebase KELL előbb!)
 

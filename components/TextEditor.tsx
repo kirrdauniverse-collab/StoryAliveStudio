@@ -191,6 +191,88 @@ const TextEditor: React.FC<TextEditorProps> = ({
         }
     }, [onPageCountChange]);
 
+    // ═══════════════════════════════════════════════════════════════════
+    // M5 (2026-11-11): KURZOR-KÖVETŐ NÉZET — „tartsa a pozíciót gépelés
+    // közben, oldalszélnél is”. Háttér (felhasználói jelzés: „elugrik az
+    // oldal, nem látom hol gépelek”): (a) a triggerLayout korábban MINDIG
+    // kényszerítette a scrollTop-ot (változatlan scrollHeight-nál a régi
+    // értéket — ezzel semmissé tette a böngésző saját kurzor-követését;
+    // oldalváltásnál scroll-arányos (`ratio * newScrollHeight`) pozícióra
+    // ugrott); (b) a betonfal szinkron tördelése egyáltalán nem görgetett —
+    // a programmatikus kijelölés-visszaállítást a böngésző NEM követi
+    // görgetéssel (az csak valódi felhasználói bemenetnél fut). Most: a
+    // tördelés + kurzor-visszaállítás UTÁN minimális, azonnali görgetéssel
+    // láthatóvá tesszük a kurzor sort — ha az már látható, NEM nyúlunk a
+    // scroll pozícióhoz. A workspace scrolltere a méretezett (scale)
+    // külső konténerekből áll, tehát a scrollTop és a viewport-px 1:1-ben
+    // egyeznek — nincs szükség scale-osztásra.
+    // (A definíció a triggerLayout ELŐTT áll: a deps-tömb render időben
+    // értékelődik ki, ott a deklaráció még nem létezhetne.)
+    // ═══════════════════════════════════════════════════════════════════
+    const scrollCaretIntoView = useCallback(() => {
+        const sc = workspaceRef.current;
+        const root = contentRef.current;
+        if (!sc || !root) return;
+        const sel = window.getSelection();
+        if (!sel || sel.rangeCount === 0) return;
+        const range = sel.getRangeAt(0);
+        if (!range.collapsed) return; // csak gépelési kurzor; kijelölésnél nem nyúlunk a nézethez
+        if (!root.contains(range.startContainer)) return;
+
+        // Kurzor-rect mérése: a collapsed range gyakran üres rect-et ad,
+        // ilyenkor egy karakterrel visszabővítve mérünk (utolsó rect = sor vége).
+        const measure = (r: Range): DOMRect | null => {
+            try {
+                const rects = r.getClientRects();
+                if (rects.length > 0) return rects[rects.length - 1];
+                const br = r.getBoundingClientRect();
+                if (br && (br.height > 0 || br.width > 0)) return br;
+            } catch { /* ignore */ }
+            return null;
+        };
+        let rect = measure(range);
+        if (!rect) {
+            try {
+                const r2 = range.cloneRange();
+                if (r2.startContainer.nodeType === Node.TEXT_NODE && r2.startOffset > 0) {
+                    r2.setStart(r2.startContainer, r2.startOffset - 1);
+                } else if (r2.startContainer.nodeType === Node.ELEMENT_NODE) {
+                    const kids = r2.startContainer.childNodes;
+                    const prev = r2.startOffset > 0 ? kids[r2.startOffset - 1] : (kids.length > 0 ? kids[0] : null);
+                    if (prev) r2.selectNodeContents(prev);
+                }
+                rect = measure(r2);
+            } catch { rect = null; }
+        }
+        // Fallback: a kurzort tartalmazó blokk-elem rectje (pl. üres bekezdés).
+        if (!rect) {
+            let node: Node | null = range.startContainer;
+            while (node && node !== root) {
+                if (node.nodeType === Node.ELEMENT_NODE) {
+                    rect = (node as HTMLElement).getBoundingClientRect();
+                    break;
+                }
+                node = node.parentNode;
+            }
+            if (!rect) rect = root.getBoundingClientRect();
+        }
+        if (!rect) return;
+
+        const scRect = sc.getBoundingClientRect();
+        const EDGE = 8; // kis biztonsági sáv, hogy a sor ne a szélhez tapadjon
+        const relTop = rect.top - scRect.top;
+        const relBottom = rect.bottom - scRect.top;
+        let delta = 0;
+        if (relTop < 0) {
+            delta = relTop - EDGE;                     // kurzor a látómező FÖLÖTT → felfelé
+        } else if (relBottom > sc.clientHeight) {
+            delta = relBottom - sc.clientHeight + EDGE; // kurzor a látómező ALATT (pl. új oldal) → lefelé
+        }
+        if (delta !== 0) {
+            sc.scrollTop += delta;
+        }
+    }, []);
+
     // 3. Callbacks that don't depend on AI hook yet
     const triggerLayout = useCallback((force: boolean = false) => {
         if (!isVisible && !force) return;
@@ -215,19 +297,37 @@ const TextEditor: React.FC<TextEditorProps> = ({
                     } catch (e) {
                         logger.error(`executeLayout hiba: ${e}`, "TextEditor");
                     }
-                    if (scrollContainer) {
-                        requestAnimationFrame(() => {
-                            const newScrollHeight = scrollContainer.scrollHeight;
-                            if (newScrollHeight === savedScrollHeight) {
-                                scrollContainer.scrollTop = savedScrollTop;
-                            } else {
-                                scrollContainer.scrollTop = scrollRatio * newScrollHeight;
-                            }
-                        });
-                    }
-                    restoreSelection();
+                    // M5: layout utáni kurzor-visszaállítás karakter-offsetből —
+                    // a bekezdés-felosztás (extractContents) a savedRange
+                    // végpontjait levágja a vágási pontra („kurzor random ugrik”).
+                    restoreSelectionPreferOffsets();
                     if (mutationObserver.current) {
                         mutationObserver.current.takeRecords();
+                    }
+                    // M5: KURZOR-KÖVETŐ NÉZET. Ha a felhasználó kijelölése/kurzora
+                    // a flow-ban van, a nézet a KURZORHOZ idomul (minimális
+                    // görgetés — látható kurzornál nincs ugrás). Ez váltja ki a
+                    // régi kényszer-scrollt (savedScrollTop / ratio), ami
+                    // oldalváltásnál a látómező elrugdalozása volt.
+                    if (scrollContainer) {
+                        requestAnimationFrame(() => {
+                            const sel = window.getSelection();
+                            const caretActive = !!(sel && sel.rangeCount > 0
+                                && contentRef.current
+                                && contentRef.current.contains(sel.getRangeAt(0).startContainer));
+                            if (caretActive) {
+                                scrollCaretIntoView();
+                            } else {
+                                // Programmatikus folyamat (betöltés, csere stb.):
+                                // megtartjuk a korábbi stabil viselkedést.
+                                const newScrollHeight = scrollContainer.scrollHeight;
+                                if (newScrollHeight === savedScrollHeight) {
+                                    scrollContainer.scrollTop = savedScrollTop;
+                                } else {
+                                    scrollContainer.scrollTop = scrollRatio * newScrollHeight;
+                                }
+                            }
+                        });
                     }
                     isProgrammaticUpdate.current = false;
                     // M4 (BETONFAL): minden teljes tördelés után újramérjük a
@@ -238,7 +338,7 @@ const TextEditor: React.FC<TextEditorProps> = ({
                 }
             });
         }, 250); // JAVÍTÁS (LAGG): 100ms -> 250ms debounce — csökkenti a layout futások számát gyors gépelésnél
-    }, [dims, onPageCountChange, executeLayoutClamped, syncPageCount]);
+    }, [dims, onPageCountChange, executeLayoutClamped, syncPageCount, scrollCaretIntoView]);
 
     // 4. AI Hook (now has triggerLayout available)
     const {
@@ -539,6 +639,18 @@ const TextEditor: React.FC<TextEditorProps> = ({
 
     const saveSelection = () => {
         const sel = window.getSelection();
+        const saveRoot = contentRef.current;
+        // M5: CSAK a flow-n BELÜLI érvényes kijelölést mentjük. Ha a kijelölés
+        // üres vagy a rooton kívül van, a korábbi (most már elavult) mentett
+        // állapotokat NULLÁZZUK — különben egy későbbi `restoreSelection()` egy
+        // régóta nem létező pozícióra írná vissza a kurzort („random ugrás").
+        if (!sel || sel.rangeCount === 0 || !saveRoot || !saveRoot.contains(sel.getRangeAt(0).startContainer)) {
+            savedRange.current = null;
+            savedOffsets.current = null;
+            savedBlockInfo.current = null;
+            savedBlockElement.current = null;
+            return;
+        }
         if (sel && sel.rangeCount > 0) {
             const range = sel.getRangeAt(0);
             savedRange.current = range.cloneRange();
@@ -755,6 +867,36 @@ const TextEditor: React.FC<TextEditorProps> = ({
         }
         // (A `savedRange.current`-et már az 1) ágban kezeltük — ez volt a
         //  legpontosabb visszaállítási módszer, mostantól az első.)
+    };
+
+    // ═══════════════════════════════════════════════════════════════════
+    // M5 (2026-11-11): LAYOUT UTÁNI KURZOR-VISSZAÁLLÍTÁS — KARAKTER-OFFSET
+    // ELSŐBBSÉGGEL. Háttér (felhasználói jelzés: „a kurzor random elugrik a
+    // sorban” gépelés közben, oldalszél-nál): amikor a tördelőmotor egy
+    // bekezdést KETTÉVÁG (splitElementAt → range.extractContents), a
+    // szövegcsomópont CSONKOLÓDIK, és a DOM-szabvány szerint a bejáratott
+    // Range-végpontok automatikusan a csonkolt hosszra metsződnek le — a
+    // restoreSelection (ami a savedRange DOM-referenciát preferálja) ezért a
+    // VÁGÁSI PONTra teszi a kurzort, nem a gépelés tényleges helyére.
+    // A karakter-offset (savedOffsets) viszont invariáns a felosztás/összevonás
+    // alatt (a teljes szöveghossz nem változik; a kötőjel-artefaktokat a motor
+    // ugyanabban a futásban takarítja, mint amit létrehoz), ezért a GEPELÉSI
+    // ÚTVONALAKON (betonfal szinkron tördelés + triggerLayout) az offset-alapú
+    // visszaállítás a megbízható. Element-konténerű kurzornál (pl. üres
+    // <p><br></p> — nincs szövegcsomópont) megtartjuk a Range-alapú utat,
+    // mert az offset 0-ra képezne le (a dokumentum első szövegcsomópontja),
+    // ami a kurzort a dokumentum elejére vagdálná.
+    // ═══════════════════════════════════════════════════════════════════
+    const restoreSelectionPreferOffsets = () => {
+        const sr = savedRange.current;
+        if (sr && sr.startContainer.nodeType !== Node.TEXT_NODE) {
+            restoreSelection();
+            return;
+        }
+        if (savedOffsets.current && restoreSelectionFromOffsets(savedOffsets.current.start, savedOffsets.current.end)) {
+            return;
+        }
+        restoreSelection();
     };
 
     const fullContentReset = useCallback((html: string) => {
@@ -1452,7 +1594,13 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                     } catch (e) {
                         logger.error(`Betonfal szinkron tördelési hiba: ${e}`, "TextEditor");
                     }
-                    restoreSelection();
+                    // M5: karakter-offsetből visszaállítás (a split csonkolta
+                    // szövegcsomóponton a Range-végpont levágódna) + a kurzor
+                    // láthatóvá tétele — mind FESTÉS ELŐTT, így a felhasználó
+                    // a kész állapotot látja: a szöveg a következő oldalon
+                    // folytatódik, a nézet követi, nincs elugrás.
+                    restoreSelectionPreferOffsets();
+                    scrollCaretIntoView();
                     if (mutationObserver.current) mutationObserver.current.takeRecords();
                     isProgrammaticUpdate.current = false;
                     // Ha a motor után is átlép: javíthatatlan — throttle-üzem.
@@ -1486,11 +1634,22 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         }, 1000);
 
         handleSelectionChange();
-        // JAVÍTÁS: Kijelölés megtartása — handleInput után is visszaállítjuk
+        // JAVÍTÁS (M5): Kijelölés-megtartás — de CSAK HA a kijelölés tényleg
+        // elveszett. KORÁBBAN: feltétel nélküli `restoreSelection()` futott itt,
+        // ami gépelés közben — ha a mentett állapot közben elavult (pl. a
+        // böngésző selectionchange-e közben újrafogta a kijelölést, vagy a
+        // mentett Range/blockInfo egy korábbi pozíciót írt le) — VISSZAÍRTA a
+        // kurzort egy régi helyre („a kurzor random elugrik a sorban"), miközben
+        // a felhasználó tovább gépelt. Most: ha az élő kijelölés érvényes és a
+        // flow-ban van, NEM nyúlunk hozzá; csak az elveszett kijelölést
+        // állítjuk vissza (pl. execCommand-alapú műveletek után).
         requestAnimationFrame(() => {
-            restoreSelection();
+            const sel = window.getSelection();
+            const root = contentRef.current;
+            const caretAlive = !!(sel && sel.rangeCount > 0 && root && root.contains(sel.getRangeAt(0).startContainer));
+            if (!caretAlive) restoreSelection();
         });
-    }, [project, updateProject, pushToHistory, dims, triggerLayout, executeLayoutClamped, syncPageCount]);
+    }, [project, updateProject, pushToHistory, dims, triggerLayout, executeLayoutClamped, syncPageCount, scrollCaretIntoView]);
 
     const handleKeyDown = (e: React.KeyboardEvent) => {
         // ENTER gomb kezelése: tiltjuk a layout-ot rövidebb ideig, hogy a böngésző

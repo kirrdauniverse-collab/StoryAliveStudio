@@ -5,6 +5,76 @@
 
 ---
 
+## Task ID: M5 — KURZOR-KÖVETŐ NÉZET: oldalváltásnál sem ugrik el sem a kurzor, sem a látómező (2026-11-10)
+
+**Felhasználói jelzés:** „Amikor a gépelés eléri az oldal utolsó sorának sor végét
+és a következő oldalra vált, elugrik az oldal, nem látom hol gépelek. Illetve a
+kurzor sem a megfelelő helyen folytatja a gépelést, hanem random elugrik a sorban.
+Tehát tartani kell a kurzor és az oldal pozícióit gépelés közben a megfelelő helyen,
+akár oldalváltásnál is!"
+
+**Gyökérok (kódbizonyítékkal, mind a TextEditor.tsx-ben):**
+1. **Kurzor-ugrás („random elugrik a sorban"):** a `restoreSelection` a
+   `savedRange` DOM-referenciát preferálta. Amikor a tördelőmotor oldalt váltva
+   KETTÉVÁGJA a bekezdést (`splitElementAt` → `range.extractContents()`), a
+   szövegcsomópont csonkolódik, és a DOM-szabvány szerint a bejáratott (live)
+   Range-végpontok automatikusan a csonkolt hosszra metsződnek le → a visszaállított
+   kurzor a VÁGÁSI PONTra kerül, nem a gépelés helyére. A karakter-offset
+   (`savedOffsets`) ezzel szemben invariáns a felosztás/összevonás alatt (a teljes
+   szöveghossz nem változik; a kötőjel-artefaktokat a motor ugyanabban a futásban
+   takarítja, mint amit létrehoz).
+2. **Nézet-ugrás („elugrik az oldal"):** (a) a `triggerLayout` MINDIG kényszerítette
+   a scrollTop-ot: változatlan scrollHeight-nál a gépelés ELŐTTI értéket írta vissza
+   (ezzel semmissé tette a böngésző saját kurzor-követését), oldalváltásnál
+   scroll-arányos `scrollRatio * newScrollHeight` pozícióra ugrott, ami a lap hosszától
+   függően bárhol landolhatott; (b) az M4 betonfal SZINKRON tördelése egyáltalán nem
+   görgetett — a programmatikus kijelölés-visszaállítást a böngésző NEM követi
+   görgetéssel (a böngésző csak valódi felhasználói bemenetnél görget a kurzorhoz),
+   így a kurzor a következő oldalra került, a látómező viszont a régiben maradt.
+3. **Elavult-állapot visszairás (ritka, de vad „random ugrás"):** a `handleInput`
+   végén feltétel nélkül futó `requestAnimationFrame(() => restoreSelection())`
+   akkor is visszaírta a mentett kijelölést, ha az közben elavult (pl. a böngésző
+   selectionchange-e újrafogta a kijelölést a tördelés DOM-mutációi után) — élő
+   nyomozással (Selection.addRange + selectionchange instrumentálás) bizonyított,
+   hogy az elavult visszaállítások ebből a keretből jöttek; további rés: a
+   `saveSelection` üres/rooton kívüli kijelölésnél NEM frissítette, de NEM is
+   nullázta a mentett ref-eket, így egy régi `savedBlockInfo` később is
+   visszaállítható maradt.
+
+**Javítás — M5 (TextEditor.tsx):**
+| # | Hely | Változás |
+|---|---|---|
+| 1 | Új `restoreSelectionPreferOffsets()` | Layout-utáni kurzor-visszaállítás KARAKTER-OFFSETBŐL (`restoreSelectionFromOffsets`) — csak element-konténerű kurzornál (pl. üres `<p><br></p>`, ahol az offset 0-ra képezne le) marad a Range-alapú `restoreSelection()`. Használja: a betonfal szinkron útja ÉS a `triggerLayout`. |
+| 2 | Új `scrollCaretIntoView()` | A tördelés + kurzor-visszaállítás UTÁN minimális, azonnali görgetéssel láthatóvá teszi a kurzor sort: a látómezőn kívüli kurzornál `workspace.scrollTop += delta` (csak amennyit kell; látható kurzornál NEM nyúl a scrollhoz). Collapsed-range null-rect esetén egy karakterrel visszabővítve, majd a blokk-elem rectjével mér (üres bekezdés). A workspace scrolltere a scale-elt külső konténerekből áll → scrollTop : viewport-px 1:1, nincs scale-osztás. Definíció a `triggerLayout` ELŐTT (deps-tömb render időben értékelődik). |
+| 3 | `triggerLayout` | A régi kényszer-scroll (savedScrollTop / scrollRatio) MOSTANTÓL csak programmatikus folyamatnál fut (nincs kurzor a flow-ban: betöltés, csere stb.). Kurzorral a nézet a kurzorhoz idomul (1. pont + scrollCaretIntoView). Restore: `restoreSelectionPreferOffsets()`. |
+| 4 | `handleInput` betonfal ága | `restoreSelectionPreferOffsets() + scrollCaretIntoView()` — mindkettő FESTÉS ELŐTT fut (szinkron út), tehát a felhasználó a kész, görgetett állapotot látja: a szöveg a következő oldalon folytatódik, a nézet követi. |
+| 5 | `handleInput` végi rAF | A feltétel nélküli `restoreSelection()` CSAK akkor fut, ha az élő kijelölés tényleg elveszett (nincs Range vagy a flow-n kívül van) — élő, érvényes kurzornál nem írja felül azt elavult mentéssel. |
+| 6 | `saveSelection` | Üres vagy rooton kívüli kijelölésnél a négy mentett ref (savedRange/savedOffsets/savedBlockInfo/savedBlockElement) NULLÁZÓDIK — a későbbi restore-ok nem írnak vissza régóta nem létező pozíciót. |
+
+**WYSIWYG hatás:** NINCS — a tördelés ugyanaz az `executeLayout` maradt; a javítás
+kizárólag a kijelölés-visszaállítást és a görgetést érinti, a DOM-geometriát nem,
+tehát a belív (B5 natív) és a nyomdai PDF/fotó (B6) by construction betűre azonos
+marad; az AI-utasítás-színezés a belívben továbbra is normál színű.
+
+**Verifikáció (élő böngésző, valódi leütésekkel — agent-browser, A5 lap, új
+projektben ~9240 karakter + 4 gépelési adag az oldalhatáron ÁT):**
+- gépelés oldalváltás közben: `caretOff = docLen = 9788` (a kurzor pontosan a
+  gépelt szöveg végén), `caretVisible = true` (rel 434), `pageCount` növekedett a
+  határon, `violation = null` (betonfal érintetlen), 377 instrumentált
+  kijelölés-eseményből 0 elavult visszaállítás (lag > 400 karakter: 0 db);
+- a javítás ELŐTTI build ugyanebben a forgatókönyvben: kurzor ~1700–10600
+  közé ugrott vissza, a beírt szöveg a dokumentum elejéhez közel landolt (élő
+  nyomozás: `Yn ← Tl` = restoreSelection ← restoreSelectionPreferOffsets
+  element-ág + a handleInput végi feltétel nélküli rAF restore);
+- Enter a dokumentum végén (6×): kurzor látható maradt (üres bekezdés null-rect
+  fallback működik), 0 sértés;
+- undo (Ctrl+Z): a gépelt adag helyesen visszavonódott (9788 → 9240), kurzor a
+  flow-ban maradt, 0 sértés;
+- 0 konzolhiba; a felhasználó élő állapotai (ai_config, default-project,
+  loaded-*.json) érintetlenek; 8 üres/mesterkélt mai teszt-projekt törölve.
+
+---
+
 ## Task ID: M4 — BETONFAL: gépelés közben is betartatott alsó/felső margó (2026-11-10)
 
 **Felhasználói jelzés:** „Most betöltéskor jól álltak az oldalak és a szöveg is,
