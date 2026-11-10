@@ -201,11 +201,15 @@ const TextEditor: React.FC<TextEditorProps> = ({
     // ugrott); (b) a betonfal szinkron tördelése egyáltalán nem görgetett —
     // a programmatikus kijelölés-visszaállítást a böngésző NEM követi
     // görgetéssel (az csak valódi felhasználói bemenetnél fut). Most: a
-    // tördelés + kurzor-visszaállítás UTÁN minimális, azonnali görgetéssel
-    // láthatóvá tesszük a kurzor sort — ha az már látható, NEM nyúlunk a
-    // scroll pozícióhoz. A workspace scrolltere a méretezett (scale)
-    // külső konténerekből áll, tehát a scrollTop és a viewport-px 1:1-ben
-    // egyeznek — nincs szükség scale-osztásra.
+    // tördelés + kurzor-visszaállítás UTÁN azonnali görgetéssel tesszük
+    // láthatóvá a kurzor sort. M5.1: a korábbi MINIMÁLIS görgetés (8px
+    // biztonsági sáv) helyett KOMFORT-ZÓNA működik — a látómező felső és
+    // alsó 15%-a védett sáv, a kurzor legalább ekkora távolságra marad a
+    // megjelenítő széleitől (felhasználói kérés: „legalább 10-30% maradjon
+    // a megjelenítő alsó és felső szélétől, az üres lapon is”). A workspace
+    // scrolltere a méretezett (scale) külső konténerekből áll, tehát a
+    // scrollTop és a viewport-px 1:1-ben egyeznek — nincs szükség
+    // scale-osztásra.
     // (A definíció a triggerLayout ELŐTT áll: a deps-tömb render időben
     // értékelődik ki, ott a deklaráció még nem létezhetne.)
     // ═══════════════════════════════════════════════════════════════════
@@ -259,14 +263,24 @@ const TextEditor: React.FC<TextEditorProps> = ({
         if (!rect) return;
 
         const scRect = sc.getBoundingClientRect();
-        const EDGE = 8; // kis biztonsági sáv, hogy a sor ne a szélhez tapadjon
+        // M5.1 (2026-11-11): KOMFORT-ZÓNA — felhasználói kérés: „a kurzor (és
+        // persze az oldal) ne gördüljön ki egészen a megjelenítő szélére,
+        // legalább 10-30% maradjon a megjelenítő alsó és felső szélétől, ha
+        // lehet az üres lapon is”. A látómező felső és alsó 15%-a (a kért
+        // 10-30% sáv közepe; minimum 24px) védett sáv: ha a kurzor beleesik
+        // (vagy kiesik a látómezőből), annyit görgetünk, hogy a kurzor pontosan
+        // a védett sáv határán legyen — így soha nem tapad a megjelenítő
+        // széléhez („ha lehet, az üres lapon is”). Üres lapon / üres
+        // bekezdésen is működik, mert ott is a fenti blokk-elem
+        // fallback-rect adja a mérést.
+        const MARGIN = Math.max(24, Math.round(sc.clientHeight * 0.15));
         const relTop = rect.top - scRect.top;
         const relBottom = rect.bottom - scRect.top;
         let delta = 0;
-        if (relTop < 0) {
-            delta = relTop - EDGE;                     // kurzor a látómező FÖLÖTT → felfelé
-        } else if (relBottom > sc.clientHeight) {
-            delta = relBottom - sc.clientHeight + EDGE; // kurzor a látómező ALATT (pl. új oldal) → lefelé
+        if (relTop < MARGIN) {
+            delta = relTop - MARGIN;                                // kurzor a felső védett sávban vagy fölötte → felfelé
+        } else if (relBottom > sc.clientHeight - MARGIN) {
+            delta = relBottom - (sc.clientHeight - MARGIN);         // alsó védett sávban vagy alatta (pl. új oldal) → lefelé
         }
         if (delta !== 0) {
             sc.scrollTop += delta;
@@ -640,6 +654,19 @@ const TextEditor: React.FC<TextEditorProps> = ({
     const saveSelection = () => {
         const sel = window.getSelection();
         const saveRoot = contentRef.current;
+        // M5.1 (2026-11-11): GYÖKÉR-SZINTŰ KURZOR = TÖRDELÉSI ARTÉFAKT. Amikor a
+        // tördelőmotor oldalváltáskor blokkokat költöztet (root-gyerek <p>-k
+        // eltávolítása/újrahelyezése), a böngésző az élő kijelölést a GYÖKÉRRE
+        // szorítja (startContainer === root). Élő nyomozás (selectionchange +
+        // MutationObserver): ez az állapot azonnal bekerül a mentésbe, mert a
+        // `root.contains(root)` igaz — így elpusztítja az utolsó EGÉSZSÉGES
+        // mentést, amiből a restore a gépelt pozícióra visszallitana; a kurzor
+        // ettől ragad a vágási pontra / gyökérre („random elugrik a sorban").
+        // Mostantól gyökér-szintű kurzornál NEM írjuk felül a mentett,
+        // egészséges állapotot — a restore abból gyógyít.
+        if (sel && sel.rangeCount > 0 && saveRoot && sel.getRangeAt(0).startContainer === saveRoot) {
+            return;
+        }
         // M5: CSAK a flow-n BELÜLI érvényes kijelölést mentjük. Ha a kijelölés
         // üres vagy a rooton kívül van, a korábbi (most már elavult) mentett
         // állapotokat NULLÁZZUK — különben egy későbbi `restoreSelection()` egy
@@ -889,7 +916,14 @@ const TextEditor: React.FC<TextEditorProps> = ({
     // ═══════════════════════════════════════════════════════════════════
     const restoreSelectionPreferOffsets = () => {
         const sr = savedRange.current;
-        if (sr && sr.startContainer.nodeType !== Node.TEXT_NODE) {
+        // M5.1 (2026-11-11): a Range-alapú út CSAK valódi blokk-konténer kurzor-
+        // nálm marad (üres <p><br></p>, ahol az offset-út 0-ra kerekítene le).
+        // A GYÖKÉRRE szorított kurzor (tördelési artéfakt, startContainer ===
+        // root) NEM ilyen: a restoreSelection a gyökér-range-et írná vissza,
+        // a kurzor a vágási ponton ragadna. Ott a karakter-offset út az
+        // utolsó egészséges mentésből állítja vissza a gépelt pozíciót.
+        if (sr && sr.startContainer.nodeType !== Node.TEXT_NODE
+            && sr.startContainer !== contentRef.current) {
             restoreSelection();
             return;
         }
@@ -1617,6 +1651,18 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
             }
         }
 
+        // M5.1 (2026-11-11): KOMFORT-ZÓNA GÖRGETÉS MINDEN GÉPELÉSI INPUTRA.
+        // Felhasználói kérés: „a kurzor (és persze az oldal) ne gördüljön ki
+        // egészen a megjelenítő szélére, legalább 10-30% maradjon a megjelenítő
+        // alsó és felső szélétől, ha lehet az üres lapon is". A M5 görgetés
+        // csak layout-utakon futott (betonfal / debounce-olt triggerLayout) —
+        // az oldal KÖZEPÉN gépelve nincs layout, így egyedül a böngésző natív
+        // kurzor-követése élt, ami a kurzort PONTOSAN a látómező széléig
+        // görgeti. Itt, minden gépelési input után a komfort-zónás görgetés
+        // húzza vissza a kurzort a védett sáv határára (mid-flow kurzornál
+        // delta=0, tehát olcsó; betonfal-úton már futott, ott idempotens).
+        scrollCaretIntoView();
+
         // JAVÍTÁS (LAGG): A project content frissítés debounce-olva 300ms-re.
         // Korábban minden leütésnél updateProject volt hívva, ami React re-render-t
         // váltott ki az egész App-on (beleértve a TextEditor-t is), ami újra
@@ -1646,8 +1692,16 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         requestAnimationFrame(() => {
             const sel = window.getSelection();
             const root = contentRef.current;
-            const caretAlive = !!(sel && sel.rangeCount > 0 && root && root.contains(sel.getRangeAt(0).startContainer));
-            if (!caretAlive) restoreSelection();
+            // M5.1 (2026-11-11): a GYÖKÉRRE szorított kurzor (tördelési
+            // artéfakt) nem élő, érvényes gépelési kurzor — korábban a
+            // `root.contains(root)` igaz volt, ezért NEM elveszettnek nézte,
+            // és bent hagyta a gyökéren. Most: elveszettnek minősül, és az
+            // utolsó egészséges mentésből (karakter-offset) áll vissza.
+            const liveRange = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+            const caretAlive = !!(sel && liveRange && root
+                && root.contains(liveRange.startContainer)
+                && liveRange.startContainer !== root);
+            if (!caretAlive) restoreSelectionPreferOffsets();
         });
     }, [project, updateProject, pushToHistory, dims, triggerLayout, executeLayoutClamped, syncPageCount, scrollCaretIntoView]);
 

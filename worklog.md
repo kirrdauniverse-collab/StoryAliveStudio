@@ -5,6 +5,76 @@
 
 ---
 
+## Task ID: M5.1 — KOMFORT-ZÓNA görgetés + gyökérre-szorított kurzor gyógyítása (2026-11-11)
+
+**Felhasználói jelzés:** „Igen, most jobb, csak annyit változtass már, hogy oldal
+gördülésnél a kurzor (és persze az oldal) ne gördüljön ki egészen a megjelenítő
+szélére. Legalább egy 10–30% maradjon a megjelenítő alsó és felső szélétől, ha
+lehet az üres lapon is."
+
+**Két párhuzamos probléma derült ki élő nyomozásból (agent-browser, valódi leütések):**
+
+1. **Szélhez-tapadás (a kérés tárgya):** a M5 `scrollCaretIntoView` csak layout-utakon
+   futott (betonfal szinkron út + debounce-olt `triggerLayout`). Az oldal KÖZEPÉN
+   gépelve nincs layout (nincs margó-sértés), így egyedül a böngésző NATÍV
+   kurzor-követése élt — ami a kurzort PONTOSAN a látómező széléig görgeti (mért:
+   relBot 475–476 / clientH 476, azaz 1px-re a széltől).
+2. **Kurzor-degeneráció (M5 maradvány-hiba, ugyanabban a nyomozásban):** ~3600
+   karakternél (1→2 oldal határ) a kurzor a gyökérre szorul (`DIV@1`), ettől a
+   gépelés a dokumentum KÖZEPÉRE folytatódik (a vágási pontra, off 1775 ≈ az 1.
+   oldal kapacitása), a nézet rossz irányba görget, a canvas min-heightje pedig
+   oldalankénti 874px helyett szabadon nő. A/B teszt (stash + rebuild): az M5
+   baseline PONTOSAN ugyanígy degenerál — nem az új görgetés okozta. Élő
+   instrumentálás (selectionchange + MutationObserver): a tördelőmotor oldal-
+   váltáskor root-gyerek `<p>`-ket költöztet; a böngésző az élő kijelölést a
+   GYÖKÉRRE szorítja; a `root.contains(root)` igaz, ezért (a) a `saveSelection`
+   EZZEL felülírta az utolsó EGÉSZSÉGES mentést (a gyökér-kurzor átszűkült az
+   M5 guardon), (b) a `restoreSelectionPreferOffsets` element-konténer ága a
+   Range-alapú utat választotta és a gyökér-range-et írta vissza, (c) a
+   handleInput végi rAF `caretAlive` ellenőrzése szintén érvényesnek nézte.
+
+**Javítás (TextEditor.tsx, 5 pont):**
+1. `scrollCaretIntoView` — KOMFORT-ZÓNA: a korábbi `EDGE = 8px` minimális
+   görgetés helyett a látómező felső és alsó **15%-a (a kért 10–30% sáv közepe,
+   minimum 24px) védett sáv**: `MARGIN = max(24, round(clientHeight * 0.15))`;
+   ha a kurzor a sávba esik (vagy kiesik), annyit görget, hogy pontosan a sáv
+   határa kerüljön — felül és alul, üres bekezdés/üres lap fallback-rectjénél is.
+2. `saveSelection` — gyökér-szintű kurzor (`startContainer === root`) esetén
+   NEM írja felül a mentett állapotot (a clamped állapot nem a felhasználó
+   szándéka; az utolsó egészséges mentés marad a gyógyítás forrása).
+3. `restoreSelectionPreferOffsets` — a Range-alapú út CSAK valódi blokk-
+   konténer kurzornál (üres `<p><br></p>`) marad; gyökér-konténer esetén a
+   karakter-offset út fut (a gyökér-range visszaírása a vágási pontra ragadta
+   volna a kurzort).
+4. handleInput végi rAF — a gyökérre szorított kurzor mostantól „elveszettnek"
+   minősül (`startContainer !== root` feltétel), és
+   `restoreSelectionPreferOffsets()` gyógyít az utolsó egészséges mentésből.
+5. `handleInput` — a komfort-zónás görgetés MOSTANTÓL MINDEN GÉPELÉSI INPUTRA
+   fut (nem csak layout-utakon): a böngésző natív szélig görgetése után ez
+   húzza vissza a kurzort a védett sáv határára (mid-flow kurzornál delta=0 →
+   olcsó; betonfal-úton már futott, ott idempotens).
+
+**WYSIWYG:** NINCS tördelési változás — az `executeLayout` érintetlen, a
+javítások kizárólag a kijelölés mentését/visszaállítását és a scrollTop-ot
+érintik → a belív (B5 natív) és a nyomdai PDF/fotó (B6) by construction
+betűre azonos; AI-utasítás a belívben normál színű.
+
+**Verifikáció (élő böngésző, valódi leütésekkel, új projektben ~5200 karakter,
+oldalhatáron ÁT — a korábbi degenerációs pont mindkét irányban megtévesztés-
+mentesen átvan gépelve):** minden burstben `off == docLen` (kurzor = gépelt
+szöveg vége), 0 gyökér-kurzor, 0 elveszett kijelölés; komfort-zóna: relBot
+konzekvensen 405 = clientH(476) − MARGIN(71) — pontosan 15% tartalék az alsó
+széltől (korábban 475/476); lapváltások: canvas min-height 874 → 1748 → 2622 →
+3496 (4 oldal); Enter 6× a dokumentum végén (üres bekezdések, element-konténer
+kurzor P@0) + üres lapra gépelés: látható kurzor, zona OK; 0 konzolhiba.
+
+**Higiénia:** 9 db mai üres/teszt projekt JSON törölve (3 db a felhasználó
+margó-tesztjéből maradt üres sablon + 6 db a nyomozási tesztek szövegei);
+`ai_config.json` timestamp-zaj visszaállítva gitből; `loaded-1767973645973.json`
+(a felhasználó ~5M karakteres valódi könyve) ÉRINTETLEN maradt.
+
+---
+
 ## Task ID: M5 — KURZOR-KÖVETŐ NÉZET: oldalváltásnál sem ugrik el sem a kurzor, sem a látómező (2026-11-10)
 
 **Felhasználói jelzés:** „Amikor a gépelés eléri az oldal utolsó sorának sor végét
