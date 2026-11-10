@@ -1117,3 +1117,51 @@ export const emergencyAlignToGrid = (contentEl: HTMLDivElement, dims: LayoutDime
         }
     } catch { /* best effort — soha nem dobhat */ }
 };
+
+// ═══════════════════════════════════════════════════════════════════
+// M4 (2026-11-10): BETONFAL-ŐR — olcsó ellenőrzés, hogy a tördelt
+// állapotban lóg-e bármely elem a felső/alsó margóba vagy a lapok közti
+// résbe. Háttér: a GÉPELÉS characterData-mutáció — nem strukturális —,
+// a régi kód ilyenkor NEM rendezett újra (a MutationObserver csak
+// childList-re, a handleInput pedig sehogyan nem hívott layoutot), így
+// ha egy sor betelt és a böngésző automatikusan tördelt, a túlóló sor
+// betűi a margó alá festettek, egészen a következő teljes tördelésig
+// (Enter, paszta, formázás). A TextEditor minden input-eseménynél
+// (a böngésző FESTÉSE ELŐTT) ezt a mérést hívja: ha átlépés van,
+// AZONNAL lefuttatja a teljes executeLayout-ot — a böngésző tehát csak
+// a kész, tördelt állapotot rajzolja ki, a margó "betonfal": rajta
+// kívül csak a fejléc és a lábléc élhet (azok nem a folyamelem részei).
+// A számítás PONTOSAN a 7d/2 VÉGSŐ MARGÓ-GARANCIA passz képleteit
+// tükrözi (kerekített méretek, TOL=2, data-layout-fits figyelmen kívül).
+// Olcsó: egy force-reflow + cache-elt offsetTop/offsetHeight olvasások —
+// maga a böngésző is ugyanezt a layoutot számolja a festéshez.
+// ═══════════════════════════════════════════════════════════════════
+export const detectMarginViolation = (
+    contentEl: HTMLDivElement,
+    dims: LayoutDimensions
+): boolean => {
+    try {
+        const roundPx = (v: number) => Math.round(v);
+        const pageH = roundPx(dims.pageHeightPx);
+        const mTopR = roundPx(dims.mTop);
+        const mBottom = roundPx(dims.mBottom);
+        const cycleHeight = pageH + GAP_SIZE;
+        const TOL = 2;
+        const children = contentEl.children;
+        for (let ci = 0; ci < children.length; ci++) {
+            const child = children[ci] as HTMLElement;
+            if (child.offsetHeight === 0) continue;
+            const rTop = child.offsetTop;
+            const rBot = rTop + child.offsetHeight;
+            const pIdx = Math.floor(rTop / cycleHeight);
+            const pEnd = pIdx * cycleHeight + pageH - mBottom;
+            const relTop = rTop % cycleHeight;
+            if (relTop < mTopR - TOL) return true;                    // felső margóba lóg
+            if (rBot > pEnd + TOL) return true;                       // alsó margóba / következő lap területére lóg
+            if (relTop > pageH - mBottom + TOL && relTop < cycleHeight - 2) return true; // lapok közti résben lakik
+        }
+        return false;
+    } catch {
+        return false; // sosem dobhat — a gépelés sosem akadhat el miatta
+    }
+};

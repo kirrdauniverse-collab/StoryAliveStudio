@@ -26,7 +26,7 @@ import { SmartInfo } from './SmartInfo.tsx';
 import { PROJECT_TEMPLATES, getTemplateById } from './ProjectTemplates.ts';
 import { EditorRuler } from './EditorRuler.tsx';
 import { TextEditorSidebar } from './TextEditorSidebar.tsx';
-import { executeLayout, applyBlockMirrorMargin, roundLayoutDimensions, emergencyAlignToGrid, LayoutDimensions } from './editor/EditorLayoutEngine.ts';
+import { executeLayout, applyBlockMirrorMargin, roundLayoutDimensions, emergencyAlignToGrid, detectMarginViolation, LayoutDimensions } from './editor/EditorLayoutEngine.ts';
 import { sanitizeContent, cleanPasteHtml, wrapRangeWithInstruction } from './editor/ContentSanitizer.ts';
 import { executeSearch, executeReplace, clearSearchHighlights, persistSearchHighlightStyles, getSearchMatches, scrollToMatch, smartReplace, markSuggestionsInDom, replaceByMarker, SearchMatchInfo } from './editor/SearchManager.ts';
 import { ProviderSettings, BookConfiguration, Project, AIFixSuggestion } from '../types.ts';
@@ -86,6 +86,14 @@ const TextEditor: React.FC<TextEditorProps> = ({
     // így sosem rajzolja ki a tördelés NÉLKÜLI állapotot (lassú gépen ez
     // másodpercekig látszott volna: "a szöveg átlépi a margót a szerkesztőben").
     const pendingLayoutClamp = useRef(false);
+    // M4 (BETONFAL): gépelés közbeni szinkron margó-őrség állapotai —
+    // lastWallRunAt: utolsó szinkron tördelés időbélyege (throttle),
+    // wallUnfixable: a motor által javíthatatlan túlfolyás (pl. lapnál magasabb,
+    // oszthatatlan konténer) — ilyenkor nem fut kulcsonként a motor, hanem a
+    // normál debounce-olt tördelés; a flag minden teljes tördelés után újra
+    // mérésre frissül (triggerLayout végén).
+    const lastWallRunAt = useRef(0);
+    const wallUnfixable = useRef(false);
     const savedRange = useRef<Range | null>(null);
     // JAVÍTÁS: Külön ref az instruction modal kijelölésének mentésére.
     // Amikor a felhasználó megnyitja az instruction modal-t, a kijelölést
@@ -172,6 +180,17 @@ const TextEditor: React.FC<TextEditorProps> = ({
         }, 8000);
     }, []);
 
+    // M4: oldalszám-szinkron — a triggerLayout ÉS a betonfal szinkron tördelése
+    // is ezt használja, hogy a pageCount state mindig a motor futása után frissüljön.
+    const syncPageCount = useCallback((count: number) => {
+        if (pageCountRef.current !== count) {
+            logger.debug(`Oldalszám változás: ${pageCountRef.current} -> ${count}`, "TextEditor");
+            pageCountRef.current = count;
+            setPageCount(count);
+            onPageCountChange?.(count);
+        }
+    }, [onPageCountChange]);
+
     // 3. Callbacks that don't depend on AI hook yet
     const triggerLayout = useCallback((force: boolean = false) => {
         if (!isVisible && !force) return;
@@ -192,14 +211,7 @@ const TextEditor: React.FC<TextEditorProps> = ({
                     isProgrammaticUpdate.current = true;
                     saveSelection();
                     try {
-                        executeLayoutClamped(contentRef.current, (count) => {
-                            if (pageCountRef.current !== count) {
-                                logger.debug(`Oldalszám változás: ${pageCountRef.current} -> ${count}`, "TextEditor");
-                                pageCountRef.current = count;
-                                setPageCount(count);
-                                onPageCountChange?.(count);
-                            }
-                        });
+                        executeLayoutClamped(contentRef.current, syncPageCount);
                     } catch (e) {
                         logger.error(`executeLayout hiba: ${e}`, "TextEditor");
                     }
@@ -218,10 +230,15 @@ const TextEditor: React.FC<TextEditorProps> = ({
                         mutationObserver.current.takeRecords();
                     }
                     isProgrammaticUpdate.current = false;
+                    // M4 (BETONFAL): minden teljes tördelés után újramérjük a
+                    // javíthatatlan-üzem flaget — ha a motor után is átlép valami
+                    // (oszthatatlan, lapnál magasabb elem), a gépelési őrség
+                    // throttle-üzemre vált; ha tiszta, vissza a normál üzemmódra.
+                    wallUnfixable.current = detectMarginViolation(contentRef.current, dims);
                 }
             });
         }, 250); // JAVÍTÁS (LAGG): 100ms -> 250ms debounce — csökkenti a layout futások számát gyors gépelésnél
-    }, [dims, onPageCountChange]);
+    }, [dims, onPageCountChange, executeLayoutClamped, syncPageCount]);
 
     // 4. AI Hook (now has triggerLayout available)
     const {
@@ -1404,7 +1421,54 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         const txt = contentRef.current.innerText || "";
         // Stats azonnal frissül — ez olcsó
         setStats({ chars: txt.length, words: txt.trim() === "" ? 0 : txt.trim().split(/\s+/).length });
-        
+
+        // ═══ M4 (2026-11-10) BETONFAL: szinkron margó-őrség gépelés közben ═══
+        // A gépelés characterData-mutáció — a régi kód csak Enter/pasztá/formázás
+        // után rendezett újra, így ha egy sor betelt és a böngésző automatikusan
+        // tördelt, a túlóló betűk a margó alá festettek, mire a következő teljes
+        // tördelés kijavította volna őket ("a begépelt betűk a margó alá mennek").
+        // Most: minden input után — még a böngésző FESTÉSE ELŐTT — olcsó mérés
+        // fut; ha bármely elem az alsó/felső margóba vagy a lapok közti résbe lóg,
+        // a teljes tördelőmotor AZONNAL lefut, tehát a böngésző csak a kész,
+        // tördelt állapotot rajzolja ki. A margó betonfal: rajta kívül csak a
+        // fejléc és a lábléc élhet (azok nem a folyamelem részei). A tördelés
+        // ugyanaz az executeLayout, mint betöltéskor → a belív/mentés geometria
+        // betűre azonos marad. (Enter-nél kihagyjuk — az új bekezdés kurzor-
+        // pozicionálása érzékeny, azt a 300ms-es triggerLayout kezeli.)
+        if (!isEnterPressed.current) {
+            const violated = detectMarginViolation(contentRef.current, dims);
+            if (violated) {
+                const now = Date.now();
+                if (wallUnfixable.current) {
+                    // A motor nem tudja javítani (pl. lapnál magasabb, oszthatatlan
+                    // konténer) — ne fusson kulcsonként; a normál tördelés kezeli.
+                    triggerLayout();
+                } else if (now - lastWallRunAt.current >= 300) {
+                    lastWallRunAt.current = now;
+                    isProgrammaticUpdate.current = true;
+                    saveSelection();
+                    try {
+                        executeLayoutClamped(contentRef.current, syncPageCount);
+                    } catch (e) {
+                        logger.error(`Betonfal szinkron tördelési hiba: ${e}`, "TextEditor");
+                    }
+                    restoreSelection();
+                    if (mutationObserver.current) mutationObserver.current.takeRecords();
+                    isProgrammaticUpdate.current = false;
+                    // Ha a motor után is átlép: javíthatatlan — throttle-üzem.
+                    if (detectMarginViolation(contentRef.current, dims)) {
+                        wallUnfixable.current = true;
+                        triggerLayout();
+                    }
+                } else {
+                    // Throttle-ablakban ne szinkron fussunk újra, de a normál
+                    // debounce-olt tördelés így is garantált — egyetlen átlépés
+                    // sem maradhat bent.
+                    triggerLayout();
+                }
+            }
+        }
+
         // JAVÍTÁS (LAGG): A project content frissítés debounce-olva 300ms-re.
         // Korábban minden leütésnél updateProject volt hívva, ami React re-render-t
         // váltott ki az egész App-on (beleértve a TextEditor-t is), ami újra
@@ -1426,7 +1490,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         requestAnimationFrame(() => {
             restoreSelection();
         });
-    }, [project, updateProject, pushToHistory, dims]);
+    }, [project, updateProject, pushToHistory, dims, triggerLayout, executeLayoutClamped, syncPageCount]);
 
     const handleKeyDown = (e: React.KeyboardEvent) => {
         // ENTER gomb kezelése: tiltjuk a layout-ot rövidebb ideig, hogy a böngésző

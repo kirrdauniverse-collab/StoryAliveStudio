@@ -98,11 +98,14 @@ git push https://<TOKEN>@github.com/kirrdauniverse-collab/StoryAliveStudio.git m
 git push "https://x-access-token:<TOKEN>@github.com/kirrdauniverse-collab/StoryAliveStudio.git" main
 ```
 
-**Állapot e dokumentum írásakor (11-09, UI1 után):**
+**Állapot e dokumentum írásakor (11-10, M4 után):**
 - A 11-08-as divergencia FELOLDVA: friss klón a d1ae1b5-ről, a HANDOFF.md rácommitolva (fa9e151) — a történet LINEÁRIS.
 - **A 11-09-én kapott token (`ghp_...ZRA`) MŰKÖDIK** — a push-ok elmennek vele. Session végén MINDIG push!
 - **M1 (2026-11-09):** mobil toolbar átrendezés (2+3. SOR egy flex-wrap konténer, zoom-csúszka order-first mobilon / md:w-full törés asztalon) + naptár eseménykereső AI modellválasztó (ModelManager mindkét belépési ponton: BookBinder→Interior és TextEditor→TextEditorSettings; választás a BookConfiguration.calendarAiModel-ben, projektenkénti; aiCalendar.discoverCalendarEvents új modelId paraméter).
 - **UI1 (2026-11-09):** zöld GLM-vízjel törölve (jobb alsó), DEBUG NAPLÓ gomb törölve (bal alsó), naplózás alapból KI (Beállítások → Rendszernapló kapcsolóval BE kapcsolható; KI állásban csak hibák rögzülnek), verzió auto a gitből (v_0.<commit-count>), csempeszámok (kbd) törölve, tsconfig exclude javítva (nextjs-wrapper) → tsc 0.
+- **UI2 (2026-11-09):** M1 toolbar-visszavonás + fájlkezelő→fogaskerék ikoncsoport a zoom mellé (2. sor: B/I/U | igazítások | számlálók | zoom+9 ikon; 3. sor: AI-gombok).
+- **M2+M2.1 (2026-11-09, commit `2d3b04f`):** betöltési robosztusítás (nem blokkoló font/CDN betöltés, waitForGlobal) + stale-cache grace period (prebuild_stash + no-clobber asset-visszamásolás) — a régi cache-elt index.html is elindul.
+- **M4 BETONFAL (2026-11-10):** gépelés közben is betartatott margó — gyökérok: a characterData-gépelés nem indított tördelést (MutationObserver csak childList, handleInput nem hívott layoutot) → a betelt sornál a túlóló betűk az alsó margó alá festettek. Javítás: `detectMarginViolation()` margó-őr + handleInput futtatja festés ELŐTT, átlépésnél szinkron executeLayout (300ms throttle + javíthatatlan-flag a LAGG ellen). WYSIWYG megmarad: ugyanaz a motor → belív/PDF betűre azonos; AI-utasítás a belívben normál szín (cleanContentForExport). Élő verifikáció: 0 margó-sértés gépelés/roham/végi/undo esetén, szerkesztő↔belív 83/83 blokk betűre azonos, 0 konzolhiba.
 
 ### Első push ÚJ tokennel (a történet-eltérés miatt rebase KELL előbb!)
 

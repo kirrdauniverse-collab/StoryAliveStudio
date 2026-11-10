@@ -5,6 +5,58 @@
 
 ---
 
+## Task ID: M4 — BETONFAL: gépelés közben is betartatott alsó/felső margó (2026-11-10)
+
+**Felhasználói jelzés:** „Most betöltéskor jól álltak az oldalak és a szöveg is,
+de gépeléskor, miután megtelt a sor és automatikusan új sort kezdett a szerkesztő,
+póker arccal vitte a begépelt betűket a margó alá." Követelmény (M3-ból folytatva):
+a margó „betonfal" — rajta kívül csak a fejléc és a lábléc kerülhet; a belív és a
+mentések a szerkesztővel betűre azonos elrendezésűek; az AI-utasítás-színezés
+egyetlen engedélyezett eltérés (belívben normál szín).
+
+**Gyökérok (kódbizonyítékkal):** a GÉPELÉS characterData-mutáció — strukturális
+változásnak számító childList NEM keletkezik. A régi kódban (1) a MutationObserver
+csak childList + img-src mutációra indított layoutot (TextEditor.tsx — characterData
+nem volt kezelve), (2) a `handleInput` (onInput) EGYÁLTALÁN nem hívott tördelést
+(csak stats + debounced projekt-mentés), (3) a 300ms-es debounced `updateProject`
+utáni külső szinkron effekt fókuszban kihagyta magát (isFocused). Eredmény: ha a
+felhasználó az oldal alján gépelt és a sor betelt (a böngésző automatikusan tördelt),
+a bekezdés egy sornyal mélyebben ért véget — az alsó margó alá festve —, és SEMMI
+nem rendezett újra egészen a következő Enter/paszta/formázásig. Betöltéskor viszont
+az executeLayout lefut, ezért „betöltéskor jól állt".
+
+**Javítás — M4 betonfal (2 réteg):**
+| Réteg | Fájl | Változás |
+|---|---|---|
+| Betonfal-őr | EditorLayoutEngine.ts | ÚJ export: `detectMarginViolation(contentEl, dims)` — olcsó mérés, ami PONTOSAN a 7d/2 végső margó-garancia passz képleteit tükrözi (kerekített pageH/mTop/mBottom, TOL=2, data-layout-fits figyelmen kívül): felső-margó-sértés, alsó-margó/túlfolyás, lapok-közti-rés-lakó. Egy force-reflow + cache-elt offsetTop/offsetHeight olvasások — a böngésző ugyanazt a layoutot számolja a festéshez is, így a hatása gyakorlatilag nulla. |
+| Szinkron betartatás | TextEditor.tsx | `handleInput` (onInput) minden input-eseménynél — a böngésző FESTÉSE ELŐTT — meghívja az őrt; ha átlépés van, AZONNAL lefuttatja a teljes `executeLayoutClamped`-et (saveSelection/restoreSelection + takeRecords + isProgrammaticUpdate-védelem), tehát a böngésző csak a kész, tördelt állapotot rajzolja ki: a túlóló sor a következő oldalra csúszik, MIELŐTT látszana. Védelem: 300ms-es throttle (`lastWallRunAt`), és `wallUnfixable` flag — ha a motor futása UTÁN is átlép valami (oszthatatlan, lapnál magasabb elem), a flaget a minden triggerLayout-futás végén újrámért érték tartja, és a gépelés nem futtat kulcsonként motort (LAGG-védelem). Enter-nél kihagyjuk (isEnterPressed — a kurzorpozicionálás érzékeny, azt a 300ms-es triggerLayout kezeli). A `syncPageCount` onCount-callback kiemelve, hogy mindkét út (triggerLayout + betonfal) ugyanúgy frissítse az oldalszámot. |
+| html-rögzítés sorrend | TextEditor.tsx | A `handleInput` a `const html = contentRef.current.innerHTML` rögzítést MEGTARTotta a betonfal-blokk ELŐTT — a projektbe mentett tartalom ugyanaz a pre-tördelés HTML maradt, mint eddig (a motor minden betöltéskor újrarendez, idempotens). |
+
+**Miért marad a WYSIWYG betűre azonos:** a betonfal NEM új tördelést ad —
+ugyanazt az executeLayout-ot futtatja, csak GEPELÉS KÖZBEN is, a festés előtt.
+A belív (B5 natív zoom-rutin) és a nyomdai PDF/fotó mód (B6 buildPageNode) ugyanennek
+a motornak a kimenetét fogyasztja → a geometria by construction azonos. Az
+AI-utasítás-színezés a belívben továbbra is tiltott (cleanContentForExport kibontja
+a span[data-instruction]/instruction-highlight/instruction-video spaneket — a szöveg
+megmarad, a szín a környező betűk normál színe lesz).
+
+**Verifikáció (valódi böngésző, agent-browser, v_0.24-build):**
+- Betöltés (45 bekezdés, A5, 20mm margó, blankFirstPage): 0 margó-sértés.
+- Gépelés az 1. tartalmi oldal UTOLSÓ blokkjának végén (blokk alja 694/1574, határ
+  707/1592 — kevesebb, mint egy sornyi hely): valódi leütésekkel (CDP Input) —
+  a beírt szöveg bement, a túlóló sor átcsúszott a következő oldalra, UTÁNA mérve:
+  **0 margó-sértés** (a festés előtti szinkron tördelés látható átmenet nélkül dolgozott).
+- Hosszú gyors gépelési roham (több sortörés + oldalhatár-átcsúszás): 0 sértés.
+- Dokumentum VÉGÉN gépelés (új oldal keletkezés: 6→7 oldal): 0 sértés.
+- Középső bekezdésben gépelés (a későbbi blokkok tolódnak): 0 sértés.
+- Undo (Ctrl+Z): helyesen visszavont, 0 sértés.
+- Kurzor: a szöveget követte a lapváltáskor (splitElementAt MOVOLja a node-okat,
+  a savedRange identity-alapú → a kurzor a beírt szöveg után maradt).
+- WYSIWYG paritás: a látható szerkesztő 83 blokkos tördelt DOM-ja és a belív natív
+  lap DOM-ja blokkonként (tag + data-layout-split + marginTop) BETŰRE AZONOS
+  (83/83, első eltérő index: nincs), szöveghossz 59202 = 59202 karakter.
+- 0 konzolhiba a teljes szekvenciában (szerkesztés, nézetváltások, belív-generálás).
+
 ## Task ID: M2.1 — Stale-cache grace period: a régi (cache-elt) index.html is elindul (2026-11-09)
 
 **Felhasználói visszajelzés (M2 után):** „Érdekes módon a previewben elindul,
