@@ -5,6 +5,74 @@
 
 ---
 
+## Task ID: M6 — Beállításpanel duplikációk: „Intelligens sortörés" helyreállítása + fejléc-igazítás tisztítása (2026-11-11)
+
+**Felhasználói jelzés:** „A beállításokban kétszer szerepel az intelligens szó
+elválasztás. Korábban az egyik csúszka »intelligens sortörés« volt, ahol lehetett
+a kényszerítést változtatni. Ellenőrizd a másik csúszkák működését is, és cseréld
+a duplikált csúszkát »Intelligens sortörés« csúszkára a hozzá tartozó rutinnal!
+Egyébként találtam másik duplikációt is: a fejléc elhelyezésénél kétszer szerepel
+a középre igazítás, de az egyik csak működik. A rosszat töröld!"
+
+**Nyomozás (kód + élő böngésző):**
+
+1. A Lap és Margó panel Elrendezés szakaszában 3 csúszka volt:
+   (a) `pageBreakStrictness` = „Intelligens oldaltörés" — élő rutin (K1),
+   (b) `lineBreakStrictness` — ÉLŐ RUTIN, DE ROSSZ CÍMKÉN: a EditorLayoutEngine
+       320–331 valósággal kezeli (0–29%: `overflow-wrap:anywhere` +
+       `word-break:break-all` — laza; 30–69%: `break-word` — normál; 70–100%:
+       `normal` — szavak egyben tartása), a panel viszont „Szóelválasztás"-nak
+       írta ki → ez a hiányzó „Intelligens sortörés" csúszka,
+   (c) `hyphenationStrength` — HALOTT VEZÉRLŐ: sehol nincs fogyasztó (csak a
+       saját UI-ja + types.ts deklaráció), a valódi szóelválasztás-erő a
+       `hyphenation` kapcsoló (`lang="hu"` + `hyphens:auto`) → ez a duplikátum.
+2. Fejléc-igazítás legördülő: az `inner` opció „Sorkizárt"-ként, az `outer`
+   opció „Középre zárt"-ként volt felcímkézve — így KÉT „Középre zárt" szerepelt.
+   Az `outer` NEM halott: a könyvkötési KÜLSŐ-MARGÓ igazítás (tükrözött margóknál
+   páros/páratlan oldalon a kötés ellentétére igazít; tükrözés nélkül balra zár —
+   ezért látszott „nem működő középre"-nek). Az `inner` a belső-margó párja.
+3. Minden MÁS vezérlő (32 konfigmező) fogyasztó-ellenőrzése: mindegyik élő
+   (fogyasztófájl-számolás: blankFirstPage 12, nightShift 14, indentFirstLine 11,
+   lineSpacing 10, smartBreaks 9, customWidth/Height 8, bleedMm 7, stb.).
+
+**Javítás:**
+
+- `components/TextEditorSettings.tsx`: a `lineBreakStrictness` csúszka felcímkézve
+  „Intelligens sortörés"-re (új i18n kulcsok `editor.settings.layout.lineBreaks` /
+  `.desc`, 4 nyelven: hu / en / de / fr); a HALOTT `hyphenationStrength` csúszka
+  TÖRÖLVE (+ a `types.ts`-ből a halott mező is) → a „Szóelválasztás" pontosan 1×
+  marad (a jelölőnégyzet).
+- Fejléc-igazítás: `inner` → „Belső margóhoz", `outer` → „Külső margóhoz"
+  (új i18n kulcsok 4 nyelven) → „Középre zárt" pontosan 1×, mind az 5 opció
+  őszintén címkézett és működik. Élő rutin EGYIKET sem töröltük — az outer/inner
+  margó-igazítás (könyvkötési funkció) megmaradt.
+- WYSIWYG: NINCS tördelési változás — kizárólag UI-címkék + halott vezérlő törlése;
+  a `lineBreakStrictness` rutinja (már eddig is futott) változatlan → a belív
+  (B5 natív) és a nyomdai PDF/fotó (B6) by construction betűre azonos; AI-utasítás
+  a belívben normál színű.
+
+**Verifikáció (élő böngésző, :3001, „Lap és Margó beállítások" panel):**
+
+- Címkék: „Szóelválasztás" 1× (jelölőnégyzet); csúszkák: INTELLIGENS OLDALTÖRÉS +
+  INTELLIGENS SORTÖRÉS; a halott harmadik csúszka nincs sehol.
+- Fejléc-legördülő: `left: Balra zárt | center: Középre zárt | right: Jobbra
+  zárt | inner: Belső margóhoz | outer: Külső margóhoz` — nincs duplikátum.
+- Sortörés-kényszerítés FUNKCIONÁLISAN (élő DOM, computed style): 0% →
+  `overflow-wrap:anywhere` + `word-break:break-all`; 100% → `normal`/`normal`;
+  vissza 50% → `break-word` (alap); a % kijelzés mindhárom lépésben él.
+- Fejléc-igazítás FUNKCIONÁLISAN: center → mindkét lap fejléce
+  `justify-content:center`; outer → külső szél (`flex-end`, tükrözött margó BE,
+  páratlan lap); a lábléc rögzítetten középen (külön, helyes viselkedés).
+- `tsc --noEmit` 0 hiba; build OK; 0 konzolhiba; agent-browser `errors` üres.
+
+**Higiénia:** `config/ai_config.json` + `config/projects/default-project.json`
+(a teszt által írt 1 mező) gitből visszaállítva; 3 db teszt `project-*.json`
+törölve; `loaded-1767973645973.json` (a felhasználó ~5M karakteres valódi könyve)
+ÉRINTETLEN. Docs: worklog.md M6 bejegyzés, MODOSITASI_NAPLO.md, HANDOFF.md
+állapotsor + M6 pont + token-állapot sor frissítve.
+
+---
+
 ## Task ID: M5.1 — KOMFORT-ZÓNA görgetés + gyökérre-szorított kurzor gyógyítása (2026-11-11)
 
 **Felhasználói jelzés:** „Igen, most jobb, csak annyit változtass már, hogy oldal

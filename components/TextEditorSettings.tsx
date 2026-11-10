@@ -314,21 +314,12 @@ export const TextEditorSettings: React.FC<TextEditorSettingsProps> = ({ config, 
 
                     <div>
                         <div className="flex justify-between items-center mb-1">
-                            <label className="text-[10px] font-black text-zinc-500 uppercase">{translate('editor.settings.layout.hyphenation')}</label>
+                            <label className="text-[10px] font-black text-zinc-500 uppercase">{translate('editor.settings.layout.lineBreaks')}</label>
                             <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400">{config.lineBreakStrictness ?? 50}%</span>
                         </div>
                         <input type="range" min="0" max="100" value={config.lineBreakStrictness ?? 50} onChange={(e) => updateConfig({ lineBreakStrictness: parseInt(e.target.value) })} className="w-full accent-indigo-600" />
-                        <p className="text-[9px] text-zinc-400">{translate('editor.settings.layout.hyphenation.desc')}</p>
+                        <p className="text-[9px] text-zinc-400">{translate('editor.settings.layout.lineBreaks.desc')}</p>
                     </div>
-
-                    <div>
-                        <div className="flex justify-between items-center mb-1">
-                            <label className="text-[10px] font-black text-zinc-500 uppercase">{translate('editor.settings.layout.hyphenation')}</label>
-                            <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400">{config.hyphenationStrength ?? 50}%</span>
-                        </div>
-                        <input type="range" min="0" max="100" value={config.hyphenationStrength ?? 50} onChange={(e) => updateConfig({ hyphenationStrength: parseInt(e.target.value) })} className="w-full accent-indigo-600" />
-                        <p className="text-[9px] text-zinc-400">{translate('editor.settings.layout.hyphenation.desc')}</p>
-</div>
                  </div>
 
                  <div className="pt-2 border-t border-zinc-200 dark:border-zinc-700 mt-2 space-y-3">
@@ -383,8 +374,8 @@ export const TextEditorSettings: React.FC<TextEditorSettingsProps> = ({ config, 
                                  <option value="left">{translate('editor.settings.typography.align.left')}</option>
                                  <option value="center">{translate('editor.settings.typography.align.center')}</option>
                                  <option value="right">{translate('editor.settings.typography.align.right')}</option>
-                                 <option value="inner">{translate('editor.settings.typography.align.justify')}</option>
-                                 <option value="outer">{translate('editor.settings.typography.align.center')}</option>
+                                 <option value="inner">{translate('editor.settings.typography.align.inner')}</option>
+                                 <option value="outer">{translate('editor.settings.typography.align.outer')}</option>
                              </select>
                          </div>
 

@@ -341,7 +341,6 @@ export interface BookConfiguration {
   smartBreaks?: boolean;
   pageBreakStrictness?: number;
   lineBreakStrictness?: number;
-  hyphenationStrength?: number;
   indentDialogues?: boolean;
   fontFamily?: string;
   fontSize?: number;
