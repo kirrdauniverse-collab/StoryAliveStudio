@@ -3888,6 +3888,12 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         // nem kerülhetnek be.
         headings = headings.filter(h => !h.closest('.story-template-container'));
 
+        // M7 (2026-11-12): a TARTALOMJEGYZÉK SAJÁT címe (a generált
+        // .story-toc-container belső h1-je) NEM fejezet — különben minden
+        // újragenerálás (pl. a menü új Frissítés gombja) betette a jegyzékbe
+        // önmagát („Tartalomjegyzék … Tartalomjegyzék" sor).
+        headings = headings.filter(h => !h.closest('.story-toc-container') && !h.closest('.story-toc'));
+
         // JAVÍTÁS (HIBA 1): Az intelligens detektálás most opcionális — a felhasználó
         // választhatja, hogy csak a valódi címsorokat (h1-h6) használja, vagy ha nincsenek
         // ilyen címsorok, illetve ha bekapcsolja a "Smart detect" opciót, akkor a

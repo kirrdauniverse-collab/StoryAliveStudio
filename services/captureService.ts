@@ -79,6 +79,9 @@ export interface BuildPageNodeOptions {
     project: Project;
     paperColor: string;
     textColor: string;
+    /** M7: auto-elválasztási pontok (collectHyphenationPoints) — a klónba
+     *  valódi '-' kerül, így a html2canvas is megrajzolja a kötőjeleket. */
+    hyphenPoints?: HyphenPoint[];
 }
 
 // Ugyanaz a tükörmargó-számítás, mint a NativePage-ben — hogy a header/footer
@@ -174,6 +177,17 @@ export function buildPageNode(opts: BuildPageNodeOptions): HTMLDivElement {
     wrapperClone.style.left = '0';
     wrapperClone.style.margin = '0';
 
+    // ─── M7 (2026-11-12): AZ ELVÁLASZTÁSI PONTOK BEVITELE A KLÓNBA ───────
+    // Az élő wrapper auto-elválasztásos (hyphens:auto) — a festett kötőjelek
+    // nem részei a szövegnek, a html2canvas ezért nem rajzolja meg őket. A
+    // klónba valódi '-' karaktert írunk a mért törési pontokra és a klón
+    // elválasztását manual-ra állítjuk → ugyanazok a sorok, de látható
+    // kötőjelekkel (a festett és a beillesztett kötőjel szélessége azonos,
+    // ezért a blokkokon belüli újratorgás glífusra azonos sorokat ad).
+    if (opts.hyphenPoints && opts.hyphenPoints.length > 0) {
+        applyHyphenationPoints(wrapperClone, opts.hyphenPoints);
+    }
+
     // ─── B7 (2026-11-07): BLOKK-PÖCÍTEZÉS (frozen layout) ────────────────
     // A html2canvas a klónt ÚJRA tördeti a saját iframe-jében. Ha ott bármi
     // másképp mért (pl. egy egyedi betűtípus a klónban később érkezik meg,
@@ -265,12 +279,208 @@ export function buildPageNode(opts: BuildPageNodeOptions): HTMLDivElement {
 }
 
 // ══════════════════════════════════════════════════════════════════════
+// M7 (2026-11-12): AUTO-ELVÁLASZTÁS MEGŐRZÉSE A RÖGZÍTÉSBEN
+// ──────────────────────────────────────────────────────────────────────
+// A html2canvas a szöveget a DOM-ból kiolvasott TARTALOM alapján festi Range-
+// rectekkel. A CSS `hyphens: auto` kötőjele viszont FESTÉSI szintű: NINCS benne
+// a szövegtartalomban, ezért a html2canvas SOHA nem rajzolja meg — az élő
+// böngésző „könyv-” kötőjelű sorát a PDF-ben kötőjel nélküli „könyv” mutatta,
+// a következő sor elején pedig egy karakternyi csúszás/lyuk keletkezett (a
+// festett, de szövegben nem létező kötőjel szélessége).
+//
+// MEGOLDÁS: a tördelt, ÉLŐ wrapperből KIOLVASSUK a böngésző tényleges
+// elválasztási pontjait (minden szóhatáron átnyúló sortörés = auto-elválasztás),
+// majd az oldal-klónban VALÓDI '-' karaktert szúrunk be pontosan ezeken a
+// helyeken, és a klón CSS-elválasztását `manual`-ra állítjuk. A klón így a
+// mért layouttal GLYFH-RA azonos sorokat tördel (a beillesztett kötőjel ugyanolyan
+// széles, mint a festett volt), a kötőjel pedig a szöveg részeként MEGJELENI.
+// Az élő wrapper érintetlen marad (auto) — a mérés/belív nem változik.
+// ══════════════════════════════════════════════════════════════════════
+
+export interface HyphenPoint {
+    /** A szöveg-csomóponthoz vezető út (child-indexek, a wrapper gyökerétől). */
+    path: number[];
+    /** Karakter-offset a csomópontban: ide kerül a látható '-' (a következő sor első betűje ELÉ). */
+    offset: number;
+    /** true: a törés ELŐTTI karakter U+00AD (soft hyphen) → ezt valódi '-'-re cseréljük. */
+    replaceShy?: boolean;
+}
+
+/** Child-index út a gyökértől a megadott csomópontig (klónban azonos útvonal). */
+function textNodePath(root: Node, node: Node): number[] {
+    const path: number[] = [];
+    let cur: Node | null = node;
+    while (cur && cur.parentNode && cur.parentNode !== root) {
+        const parent = cur.parentNode;
+        let idx = 0;
+        let sib = parent.firstChild;
+        while (sib && sib !== cur) { idx++; sib = sib.nextSibling; }
+        path.unshift(idx);
+        cur = parent;
+    }
+    if (cur && cur.parentNode === root) {
+        let idx = 0;
+        let sib = root.firstChild;
+        while (sib && sib !== cur) { idx++; sib = sib.nextSibling; }
+        path.unshift(idx);
+    }
+    return path;
+}
+
+/**
+ * Végigjárja az ELTÖRDELT, auto-elválasztásos wrapper minden szöveg-csomópontját,
+ * és visszaadja azokat a pontokat, ahol a böngésző egy SZÓT osztott két sorra
+ * (= auto-elválasztás; a szóköznél/írásjelnél lévő törések nem azok).
+ * Csak olvas — a layoutot nem változtatja meg.
+ */
+export function collectHyphenationPoints(wrapper: HTMLElement): HyphenPoint[] {
+    const points: HyphenPoint[] = [];
+    try {
+        const cs = getComputedStyle(wrapper);
+        const hyph = String((cs as any).hyphens || (cs as any).webkitHyphens || 'manual');
+        if (hyph !== 'auto') return points;
+        // break-all (lineBreakStrictness 0–29%) esetén a böngésző bárhol, kötőjel
+        // NÉLKÜL töri a szavakat — a szerkesztőben sem látszik kötőjel, itt tehát
+        // nem szúrhatunk be hamisat. Ilyen konfignál nincs beavatkozás.
+        if ((cs.wordBreak || '') === 'break-all') return points;
+
+        const isWordChar = (ch: string) => !!ch && /[\p{L}\p{N}]/u.test(ch);
+
+        // break-word vésztörés kiszűréséhez: a szó önmagában szélesebb-e, mint a hasáb
+        const measureCanvas = document.createElement('canvas');
+        const mctx = measureCanvas.getContext('2d');
+
+        const walker = document.createTreeWalker(wrapper, NodeFilter.SHOW_TEXT, {
+            acceptNode: (n) => {
+                const p = n.parentElement;
+                if (!p) return NodeFilter.FILTER_REJECT;
+                const tag = p.tagName;
+                if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEXTAREA') return NodeFilter.FILTER_REJECT;
+                return (n.nodeValue && n.nodeValue.trim().length > 1) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+            }
+        });
+
+        let tn: Text | null;
+        while ((tn = walker.nextNode() as Text | null)) {
+            const text = tn.nodeValue || '';
+            const full = document.createRange();
+            full.selectNodeContents(tn);
+            const rects = full.getClientRects();
+            if (!rects || rects.length < 2) continue;
+
+            // sor-tetők (egy sorhoz több rect is tartozhat — inline elemek)
+            const lineTops: number[] = [];
+            for (let r = 0; r < rects.length; r++) {
+                const top = rects[r].top;
+                if (lineTops.length === 0 || top - lineTops[lineTops.length - 1] > 2) lineTops.push(top);
+            }
+            if (lineTops.length < 2) continue;
+
+            const charTop = (i: number): number => {
+                const r = document.createRange();
+                r.setStart(tn!, i);
+                r.setEnd(tn!, i + 1);
+                return r.getBoundingClientRect().top;
+            };
+            // Az első karakter indexe, ami a k-adik sorra esik (bináris keresés —
+            // a karakter-tetők a szöveg mentén monoton nőnek)
+            const boundaryOf = (k: number): number => {
+                const target = lineTops[k];
+                if (charTop(text.length - 1) < target - 2) return -1;
+                let lo = 0, hi = text.length - 1;
+                while (lo < hi) {
+                    const mid = (lo + hi) >> 1;
+                    if (charTop(mid) >= target - 2) hi = mid; else lo = mid + 1;
+                }
+                return lo;
+            };
+
+            const parentEl = tn.parentElement || wrapper;
+            const st = getComputedStyle(parentEl);
+            const colW = parentEl.clientWidth || wrapper.clientWidth;
+            if (mctx) mctx.font = `${st.fontStyle} ${st.fontWeight} ${st.fontSize} ${st.fontFamily}`;
+
+            for (let k = 1; k < lineTops.length; k++) {
+                const b = boundaryOf(k);
+                if (b <= 0) continue;
+                const prev = text[b - 1];
+                const next = text[b];
+                if (prev === '\u00AD') {
+                    // soft-hyphen törés: a festett kötőjel a rögzítésben nem jelenne meg → valódi '-' cseréljük
+                    points.push({ path: textNodePath(wrapper, tn), offset: b - 1, replaceShy: true });
+                    continue;
+                }
+                if (!isWordChar(prev) || !isWordChar(next)) continue;       // szóköz/írásjel — nem elválasztás
+                if (prev === '-' || prev === '\u2010' || prev === '\u2011') continue; // már van kötőjel a sor végén
+                // break-word vésztörés (a szó nagyobb, mint az egész hasáb): a szerkesztő
+                // SEM rajzolt rá kötőjelet → kihagyjuk, hogy a PDF se mutasson hamisat
+                if (mctx) {
+                    let ws = b - 1;
+                    while (ws > 0 && isWordChar(text[ws - 1])) ws--;
+                    let we = b;
+                    while (we < text.length && isWordChar(text[we])) we++;
+                    const word = text.slice(ws, we);
+                    if (word.length > 1 && mctx.measureText(word).width > colW + 1) continue;
+                }
+                points.push({ path: textNodePath(wrapper, tn), offset: b });
+            }
+        }
+    } catch { /* hiba esetén üres lista — a rögzítés a régi módon fut tovább */ }
+    return points;
+}
+
+/**
+ * A collectHyphenationPoints pontjainak bevitele egy wrapper-KLÓNBA: a megadott
+ * szöveg-csomópontokba valódi '-' kerül a törési pontokra (U+00AD pedig '-'-re
+ * cserélődik), és a klón CSS-elválasztása manual-ra áll — így a klónt újratorgáló
+ * html2canvas pontosan a mért sorokat kapja, a kötőjelekkel EGYÜTT.
+ */
+export function applyHyphenationPoints(clone: HTMLElement, points: HyphenPoint[]): void {
+    if (!points || points.length === 0) return;
+    try {
+        const byNode = new Map<string, HyphenPoint[]>();
+        for (const p of points) {
+            const key = p.path.join(',');
+            const list = byNode.get(key);
+            if (list) list.push(p); else byNode.set(key, [p]);
+        }
+        byNode.forEach(group => {
+            let node: Node | null = clone;
+            for (const idx of group[0].path) {
+                if (!node || node.nodeType !== Node.ELEMENT_NODE) { node = null; break; }
+                node = node.childNodes[idx] || null;
+            }
+            if (!node || node.nodeType !== Node.TEXT_NODE) return;
+            const tn = node as Text;
+            // csökkenő offset — a korábbi pozíciók érvényesek maradnak
+            group.sort((a, b) => b.offset - a.offset);
+            for (const p of group) {
+                try {
+                    if (p.replaceShy) tn.deleteData(p.offset, 1);
+                    tn.insertData(p.offset, '-');
+                } catch { /* egy pont hibája nem állítja le az egészet */ }
+            }
+        });
+        // A klón auto-elválasztása KI: a törések a beillesztett valódi kötőjeleknél
+        // és a szóközöknél jönnek létre — pontosan ott, ahol a mért layout.
+        // (Az index.css .hyphenate szabálya !important → inline important kell.)
+        clone.style.setProperty('hyphens', 'manual', 'important');
+        clone.style.setProperty('-webkit-hyphens', 'manual', 'important');
+    } catch { /* klón marad változatlanul — korábbi viselkedés */ }
+}
+
+// ══════════════════════════════════════════════════════════════════════
 // H5 (2026-11-08): TARTALOMJEGYZÉK-OLDAL — a PDF és az Apple Books (FXL)
 // export közösen használja. KULCS-DIZÁJN: a tartalomjegyzék NEM a tördelt
 // tartalom része, hanem KÜLÖN EXTRA oldal a tartalom ELŐTT — így a
 // tartalomoldalakon sütött oldalszámok pontosan a belívvel maradnak
 // (PAGE-[001] = első tartalomoldal), és a jegyzék a NYOMTATOTT számokra
 // hivatkozik (a láblécben látottakkal egyezően).
+// M7 (2026-11-12): ha a tartalom SZEREPelt in-flow .story-toc-container-t
+// tartalmaz (a TOC menüben generált jegyzék, a felhasználó által választott
+// helyen — elején vagy „szöveg után” a végén), az a tördelt lapok része, és
+// a külön jegyzék-oldal DUPLIKÁCIÓ + rossz hely lenne — ilyenkor az extra
+// oldal ELKIMARAD (a belívvel betűre azonos megjelenésért).
 // ══════════════════════════════════════════════════════════════════════
 
 export interface TocEntry {
@@ -281,10 +491,16 @@ export interface TocEntry {
 }
 
 /**
- * A már ELTÖRDELT wrapperben megkeresi a h1/h2 címsorokat, és kiszámolja,
+ * A már ELTÖRDELT wrapperben megkeresi a h1–h6 címsorokat, és kiszámolja,
  * melyik fizikai oldalra estek (offsetTop / oldal-ciklusmagasság — ugyanaz
  * a képlet, mint a buildPageNode oldalkivágása). A nyomtatott oldalszám a
  * startPageNumber + fizikai index (a lábléccel azonos képlet).
+ *
+ * M7 (2026-11-12): (a) a címkészlet h1–h6-ra bővült — ugyanaz, amit a
+ * szerkesztő TOC-generátora címsorként kezel (a felhasználó fejezetei gyakran
+ * h3-asak); (b) a .story-toc-container BELSŐ címsorai (a generált jegyzék
+ * „Tartalomjegyzék" címe) és a .story-template-container dekoráció-címsorai
+ * (T4) NEM kerülhetnek a jegyzékbe.
  */
 export function collectHeadingPages(
     wrapper: HTMLElement,
@@ -294,7 +510,8 @@ export function collectHeadingPages(
 ): TocEntry[] {
     const entries: TocEntry[] = [];
     try {
-        wrapper.querySelectorAll('h1, h2').forEach(h => {
+        wrapper.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach(h => {
+            if (h.closest('.story-toc-container') || h.closest('.story-template-container')) return;
             const label = (h.textContent || '')
                 .replace(/\u00AD/g, '')   // soft-hyphen maradványok törlése
                 .replace(/\s+/g, ' ')

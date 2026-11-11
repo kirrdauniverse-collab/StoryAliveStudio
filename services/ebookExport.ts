@@ -103,7 +103,7 @@ const parseDataUrl = (dataUrl: string): { base64Data: string; mimeType: string; 
     return { base64Data: m[2], mimeType, ext };
 };
 
-const parseContent = (html: string): { chapters: Chapter[]; images: { name: string; dataUrl: string; base64Data: string; mimeType: string }[] } => {
+const parseContent = (html: string, fallbackFirstTitle?: string): { chapters: Chapter[]; images: { name: string; dataUrl: string; base64Data: string; mimeType: string }[] } => {
     // H1 (2026-11-08): XML 1.0-ban tiltott vezérlőkarakterek itt, egy helyen törlődnek
     const doc = new DOMParser().parseFromString(stripInvalidXmlChars(html || ''), 'text/html');
     const images: { name: string; dataUrl: string; base64Data: string; mimeType: string }[] = [];
@@ -128,19 +128,32 @@ const parseContent = (html: string): { chapters: Chapter[]; images: { name: stri
     doc.body.querySelectorAll('[class]').forEach(n => n.removeAttribute('class'));
     doc.body.querySelectorAll('[contenteditable], [spellcheck]').forEach(n => n.removeAttribute('contenteditable'));
 
+    // M7 (2026-11-12): a szerkesztőben GENERÁLT tartalomjegyzék (.story-toc-container)
+    // nem kerülhet az e-könyvbe: a benne süttött oldalszámok a PAPÍR lapszámai —
+    // egy átújratorgó (reflowable) EPUB/FB2 olvasóban értelmetlenek. A valódi
+    // navigációt a nav.xhtml / toc.ncx (és az opcionális látható tocpage) adja.
+    doc.body.querySelectorAll('.story-toc-container, .story-toc').forEach(n => n.remove());
+
     const chapters: Chapter[] = [];
     let current: Chapter = { title: '', body: '' };
     Array.from(doc.body.children).forEach(node => {
         const tag = node.tagName;
-        if (tag === 'H1' || tag === 'H2') {
-            if (current.body.trim()) chapters.push(current);
+        // M7 (2026-11-12): MINDEN címsor (h1–h6) fejezetet kezd — ugyanaz a címfogalom,
+        // mint a szerkesztő TOC-generátorában (a felhasználó fejezetei gyakran h3-asak;
+        // korábban csak h1/h2 számított fejezethatárnak, ettől az EPUB-ban ELTŰNTEK
+        // a fejezetek — a teljes könyv EGY fejezetbe zúzódott). A sablon-konténerek
+        // (naptár/újság rácsok) dekoráció-címsorai (T4) NEM fejezetek — azok a
+        // tartalom részei maradnak.
+        const isHeading = /^H[1-6]$/.test(tag);
+        if (isHeading && !(node as HTMLElement).closest('.story-template-container')) {
+            if (current.body.trim() || current.title.trim()) chapters.push(current);
             current = { title: node.textContent?.trim() || 'Fejezet', body: '' };
         } else {
             current.body += (node as HTMLElement).outerHTML || '';
         }
     });
-    if (current.body.trim() || chapters.length === 0) chapters.push(current);
-    chapters.forEach((ch, i) => { if (!ch.title) ch.title = `${i + 1}. fejezet`; });
+    if (current.body.trim() || current.title.trim() || chapters.length === 0) chapters.push(current);
+    chapters.forEach((ch, i) => { if (!ch.title) ch.title = (i === 0 && fallbackFirstTitle) ? fallbackFirstTitle : `${i + 1}. fejezet`; });
     return { chapters, images };
 };
 
@@ -198,7 +211,7 @@ export const generateEPUB = async (project: Project, opts: EbookExportOptions = 
     const title = opts.title || config?.coverTitle || project.title || 'Cím nélkül';
     const author = opts.author || config?.coverAuthor || project.author || '';
     const lang = opts.lang || 'hu';
-    const { chapters, images } = parseContent(cleanContentForExport(project.content || ''));
+    const { chapters, images } = parseContent(cleanContentForExport(project.content || ''), title);
 
     const zip = new JSZip();
     zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
@@ -380,7 +393,7 @@ export const generateFB2 = async (project: Project, opts: EbookExportOptions = {
     const title = opts.title || config?.coverTitle || project.title || 'Cím nélkül';
     const author = opts.author || config?.coverAuthor || project.author || '';
     const lang = opts.lang || 'hu';
-    const { chapters } = parseContent(cleanContentForExport(project.content || ''));
+    const { chapters } = parseContent(cleanContentForExport(project.content || ''), title);
 
     // ── Fejezetek → <section> listák (minden section legyen nem-üres!) ──
     const sections = chapters.map(ch => {

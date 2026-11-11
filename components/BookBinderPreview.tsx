@@ -5,7 +5,7 @@ import { Loader2, BookOpen, RefreshCw, FileText, ArrowRight, AlertTriangle, Zoom
 import { SIZES, MM_TO_PX, PAPER_COLORS, GAP_SIZE } from './BookBinderConstants';
 import { executeLayout, roundLayoutDimensions, LayoutDimensions } from './editor/EditorLayoutEngine';
 import { PrintExportDialog } from './PrintExportDialog';
-import { buildPageNode, captureNode } from '../services/captureService';
+import { buildPageNode, captureNode, collectHyphenationPoints } from '../services/captureService';
 import { cleanContentForExport } from '../components/editor/ContentSanitizer';
 
 interface BookBinderPreviewProps {
@@ -162,6 +162,11 @@ const paperColor = config.paperColor || '#ffffff';
             let calculatedPageCount = 1;
             await executeLayout(wrapper, dims, (count) => { calculatedPageCount = count; });
 
+            // M7 (2026-11-12): fotó módnál az auto-elválasztás kötőjelei a klónokba
+            // bevitt valódi '-' karakterekkel jelennek meg (a html2canvas a CSS-festésű
+            // kötőjelet nem tudja rajzolni) — a fotó így a natív belívvel glífusra azonos.
+            const hyphenPoints = config.hyphenation ? collectHyphenationPoints(wrapper) : [];
+
             // Renderelt mód: nincs html2canvas — a NativePage a DOM-ban rendereli pontosan a szerkesztő beállításaival.
             // Fotó mód: oldalanként NATÍV rögzítés (SVG foreignObject) — a tördelőmotor már
             // elrendezte a tartalmat, így nincs újrarenderelés/újratördelés (gyors + pixel-pontos).
@@ -181,7 +186,8 @@ const paperColor = config.paperColor || '#ffffff';
                             dims, pageIndex: p, cycleHeight, wrapper,
                             config, project,
                             paperColor: config.paperColor || '#ffffff',
-                            textColor: baseTextColor
+                            textColor: baseTextColor,
+                            hyphenPoints
                         });
                         // Kerekítés NÉLKÜL: az SVG viewBox és a vágódiv is a nyers dims-t használja,
                         // így nincs szubpixeles levágás az oldal szélén.

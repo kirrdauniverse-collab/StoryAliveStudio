@@ -5,6 +5,124 @@
 
 ---
 
+## Task ID: M7 — Export-hibák: PDF-elválasztás, TOC-elhelyezés, TOC-menü bezárás/frissítés, EPUB-fejezetek (2026-11-12)
+
+**Felhasználói jelzés:** „Na, pár hiba (amúgy egész jó): 1 A belív nagyon jó és
+tökéletesen pontos a szerkesztővel, de a PDF mentésben a szó elválasztások hibásak!
+Kiviszi a szavakat teljesen a margóig kötőjel nélkül, majd a következő sorban kihagy
+egy karakternyi helyet és onnan folytatja az elválasztott szót. Tehát hiányzik a
+kötőjel és felesleges rés van az új sorban az elválasztott szóban, de csak a PDF
+mentésben! 2 Szintén a PDF mentésben a tartalomjegyzéket berakta az első és hátsó
+boritó közé! A tartalomjegyzék beállításaiban a szöveg után új sorba volt bekapcsolva!
+3 Nem lehet a tartalomjegyzék menüt bezárni és jó lenne bele egy frissítés gomb is!
+4 Az EPUB mentésben nem voltak fejezetek (talán a tartalomjegyzék rutin hibájából)"
+
+**1. PDF-ELVÁLASZTÁS (kötőjel hiányzik + karakternyi hézag) — gyökéoka és javítás:**
+
+- ÉLŐ REPRODUKCIÓ (ideiglenes `dist/__hyphentest.html` + az app node_modulesából
+  töltött html2canvas UMD): az ÉLŐ böngésző `hyphens:auto`-val „könyv-"/„igé-"
+  kötőjelekkel tördel, a html2canvas-rögzítés viszont NEM rajzol kötőjelet, és a
+  következő sor elején eltűnik/megcsúszik egy karakter — pontosan a felhasználó
+  leírása. A html2canvas (1.4.1) a szöveget a DOM TARTALMA + Range-rectek alapján
+  festi; a CSS auto-elválasztás kötőjele viszont FESTÉSI szintű (nincs benne a
+  szövegben) → sosem kerül rá vászonra, és a festett kötőjel fantom-szélessége
+  elcsúsztatja a következő sor kezdetét.
+- JAVÍTÁS (captureService.ts): `collectHyphenationPoints(wrapper)` — a tördelt,
+  ÉLŐ wrapper szöveg-csomópontjaiból kiolvassa a böngésző TÉNYLEGES törési pontjait
+  (minden szóhatáron átnyúló sortörés; bináris kereséssel a sorhatárokon; csak-olvas,
+  a layoutot nem változtatja). Szűrők: szóköz/írásjel előtti törés nem elválasztás;
+  meglévő kötőjel (U+2010/2011/'-') előtti törést nem bővítjük; U+00AD soft-hyphen
+  törésnél a soft hyphent cseréljük valódi '-'-ra; `word-break:break-all` konfignál
+  (lineBreakStrictness 0–29%) NEM szúrunk be kötőjelet (ott a szerkesztő sem mutat);
+  break-word vésztörés (a szó szélesebb, mint a hasáb — canvas measureText) szintén
+  kihagyásra kerül. `applyHyphenationPoints(clone, points)` — az oldal-klónba
+  VALÓDI '-' karakter kerül a mért pontokra, és a klón elválasztása
+  `hyphens: manual !important` (inline) → a klón a mért layouttal glífusra azonos
+  sorokat tördel (a beillesztett kötőjel ugyanolyan széles, mint a festett volt),
+  a kötőjel pedig a szöveg részeként MEGJELENI. Az élő wrapper érintetlen (auto).
+- BEKÖTÉS: `buildPageNode` új `hyphenPoints` opciója → a PDF (mediaExport,
+  generateBookPDF), a fotó-módú belív (BookBinderPreview) és az Apple Books FXL
+  (appleBooksExport) azonos láncán javul. Az SVG-vésztartalék útvonal is helyes
+  (valódi kötőjel a szövegben).
+- ELŐNY: nem újraimplementáljuk a magyar elválasztást — a böngésző szótárát
+  kérdezzük le a saját layoutjából → WYSIWYG marad.
+
+**2. PDF TOC-HELY („berakta az első és hátsó borító közé") — gyökéoka és javítás:**
+
+- A H5-vonal a PDF-be EGY KÜLÖN, újraépített jegyzék-oldalt tett, MINDIG a
+  előlap UTÁN (mediaExport 533–537 régi sorrend), függetlenül attól, hogy a
+  felhasználó a TOC-menüben HOL határozta meg a jegyzéket („Könyv végére — szöveg
+  után, új oldalon"). A tartalom SZEREPelt in-flow `.story-toc-container`-e ráadásul
+  a tördelt lapok része is maradt → a jegyzék rossz helyen ÉS duplán jelenhetett meg.
+- JAVÍTÁS (mediaExport + appleBooksExport): ha a tartalom tartalmaz
+  `.story-toc-container`-t, az extra jegyzék-oldal ELKIMARAD (a belívvel betűre
+  azonos, egyetlen jegyzék a felhasználó által választott helyen). TOC-blokk
+  NÉLKÜLI könyvnél az extra lap megmarad, de a sorrend mostantól: előlap →
+  hátlap(afterFront) → jegyzék → tartalom — a jegyzék SOHA nem kerül a két borító
+  közé. `collectHeadingPages`: h1–h6 (ugyanaz a címfogalom, mint a TOC-generátor —
+  a felhasználó fejezetei h3-asak), és a `.story-toc-container` /
+  `.story-template-container` belső címsorai kiszűrve (T4-tükör).
+
+**3. TOC-MENÜ bezárása + Frissítés (TextEditorToolbar):**
+
+- Gyökéoka: a legördülő panel a TOC GOMBJÁN BELÜL volt (gombban select/input =
+  érvénytelen HTML); a böngészők a select-kattintások egy részét a gombra is
+  átirányították → a menü önmagát nyitogatta vissza, nem lehetett bezárni.
+- JAVÍTÁS: a panel a gomb TESTVÉRE (relative wrapper), (a) X-gomb a fejlécben,
+  (b) kattintás a menün KÍVÜL bezár (document mousedown + ref-contains),
+  (c) FRISSÍTÉS gomb: újragenerálja a jegyzéket a PILLANATNYI beállításokkal,
+  és a menü NYITVA MARAD (az eredmény azonnal látszik).
+- BÓNUSZ-HIBA, amit a teszt felszínre hozott: a `handleGenerateTOC` címsor-keresése
+  (h1–h6) nem zárta ki a `.story-toc-container` BELSŐ h1-jét → minden
+  ÚJRAgenerálás (mostantól a Frissítéssel is) betette a jegyzékbe ÖNMAGÁT
+  („Tartalomjegyzék … Tartalomjegyzék" sor). Javítva: a címsor-lista szűri a
+  story-toc(-container) leszármazottakat (ugyanaz, mint a smart-detect út és a
+  collectHeadingPages).
+
+**4. EPUB-FEJEZETEK — gyökéoka és javítás (ebookExport.parseContent):**
+
+- A fejezethatár CSAK `H1|H2` volt — a felhasználó fejezetei (mint az ő valódi
+  könyvében is, élőben kimérve: h3 „N. fejezet: …" címkék) NEM indítottak fejezetet
+  → a teljes könyv EGY fejezetbe zúzódott. Továbbá az utolsó, szerkesztőben
+  generált TOC-blokk h1-je („Tartalomjegyzék") külön, majdnem üres fejezetet nyitott.
+- JAVÍTÁS: fejezethatár = MINDEN h1–h6 (`.story-template-container` dekorációs
+  címsorai kivéve — T4-tükör); a `.story-toc-container` / `.story-toc` blokk
+  KISZŰRÉSRE kerül az e-könyvből (a papír-lapszámok reflowable EPUB/FB2-ben
+  értelmetlenek — a navigációt a nav.xhtml/toc.ncx adja); az üres-törzsű, csak
+  című chunk (pl. a h1 címsor) MEGMARAD (korábban a címszöveg ELVESZETT); az első,
+  cím nélküli chunk a könyv címét kapja (fallbackFirstTitle). Az FB2 ugyanezt a
+  parseContent-út használja → az is javul.
+
+**WYSIWYG:** a tördelőmotor (executeLayout) és a mérés érintetlen; a PDF/fotó
+klónjai csak annyiban módosulnak, hogy a mért elválasztási pontokba valódi kötőjel
+kerül → a sorok glífusra azonosak, de a kötőjel látszik. AI-utasítás a belívben
+változatlanul normál színű (cleanContentForExport).
+
+**Verifikáció (élő böngésző :3001, v_0.27 bundle):**
+
+1. REPRO: a fenti tesztoldalon a html2canvas-kép mutatta a hibát (kötőjel nélkül,
+   eltűnő karakter); a javítás UTÁN a valódi app captureNode-kimenetén (fotó-módú
+   belív, A5, lang=hu) a kötőjelek MEGJELENNEK: „közérthető-", „kapacitás-",
+   „dönt-éshozatali", „leg-", „zig-", „számítá-" — folytatólagos sorok hézag NÉLKÜL.
+2. TOC: a jegyzék a szöveg VÉGÉN (in-flow, break-before:page), az EXPORT3/4-es
+   jsPDF-hívásnaplóban az előlap-kép UTÁN KÖZVETLENÜL a tartalomoldal-ciklus jön
+   (nincs jegyzék-kép a borítók között) → szuppresszió működik.
+3. TOC-menü: X-gomb bezár; kattintás a menün kívül bezár; Frissítés újragenerál
+   (3 fejezet + cím + alcím = 5 sor), a menü nyitva marad; az önmaga-bejegyzés a
+   javítás után NEM jelenik meg („5 fejezet/alcím" info sor helyes).
+4. EPUB: valódi export letöltve és kicsomagolva → 5 fejezet (chapter1–5.xhtml):
+   „A digitális álmok titkai" (h1, címszöveg megmaradt), „Egy regény próbája" (h2),
+   „1./2./3. fejezet: …" (h3!) — nav.xhtml és spine rendben, a beágyazott
+   TOC-blokk nincs benne.
+5. tsc 0 hiba; a teljes PDF-export (300 DPI, előlap+hátlap) lefut — 35 MB PDF.
+
+**Higiénia:** 5 db teszt `project-*.json` törölve; `ai_config.json` +
+`default-project.json` gitből visszaállítva; `loaded-1767973645973.json` (a
+felhasználó ~5M karakteres valódi könyve) ÉRINTETLEN. A repro-ideiglenes fájlok
+(`dist/__hyphentest.html`, `dist/__h2c.js`) törölve.
+
+---
+
 ## Task ID: M6 — Beállításpanel duplikációk: „Intelligens sortörés" helyreállítása + fejléc-igazítás tisztítása (2026-11-11)
 
 **Felhasználói jelzés:** „A beállításokban kétszer szerepel az intelligens szó

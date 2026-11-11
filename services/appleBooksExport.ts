@@ -21,7 +21,7 @@ import { Project, BookConfiguration } from '../types';
 import { saveFile } from './fileService';
 import { logger } from './loggerService';
 import { executeLayout, roundLayoutDimensions, LayoutDimensions } from '../components/editor/EditorLayoutEngine';
-import { buildPageNode, captureNode, collectHeadingPages, buildTocPageNode, TocEntry } from './captureService';
+import { buildPageNode, captureNode, collectHeadingPages, buildTocPageNode, collectHyphenationPoints, TocEntry } from './captureService';
 import { cleanContentForExport } from '../components/editor/ContentSanitizer';
 import { SIZES, MM_TO_PX, GAP_SIZE } from '../components/BookBinderConstants';
 
@@ -155,6 +155,10 @@ export const generateAppleBooksEPUB = async (
         await executeLayout(wrapper, dims, (count) => { calculatedPageCount = count; });
         const cycleHeight = dims.pageHeightPx + GAP_SIZE;
 
+        // M7 (2026-11-12): auto-elválasztási pontok — a rögzítés klónjaiba valódi
+        // '-' kerül, így a kötőjelek megjelennek (lásd captureService M7 komment).
+        const hyphenPoints = config.hyphenation ? collectHyphenationPoints(wrapper) : [];
+
         // ── 5. Oldalak lefotózása (a fotó mód azonos láncán) ──────────
         const pageW = Math.round(dims.pageWidthPx);
         const pageH = Math.round(dims.pageHeightPx);
@@ -165,7 +169,8 @@ export const generateAppleBooksEPUB = async (
             try {
                 const pageNode = buildPageNode({
                     dims, pageIndex: i, cycleHeight, wrapper,
-                    config, project, paperColor, textColor: baseTextColor
+                    config, project, paperColor, textColor: baseTextColor,
+                    hyphenPoints
                 });
                 const dataUrl = await captureNode(pageNode, pageW, pageH, 2, imageCache);
                 pageJpegs.push(dataUrl ? await pngDataUrlToJpegBase64(dataUrl) : null);
@@ -177,17 +182,22 @@ export const generateAppleBooksEPUB = async (
         // ── 6. Tartalomjegyzék-oldal (H5, opcionális) ─────────────────
         // A címsorok fizikai oldalának mérésével — az oldalszámok a láblécben
         // sütött (formázott) számokkal egyeznek, mert a TOC KÜLÖN extra oldal.
+        // M7 (2026-11-12): ha a tartalom SZEREPelt in-flow .story-toc-container-t
+        // (a felhasználó által választott helyen — pl. „szöveg után" a végén),
+        // az a lapképek RÉSZE — az extra jegyzék-oldal DUPLIKÁCIÓ lenne, ezért
+        // mostantól ELKIMARAD. A címsor-mérés (tocEntries) ettől függetlenül fut:
+        // a navigációs oldal-címkékhez kell (a jegyzék saját — konténerben lévő —
+        // címe a collectHeadingPages szűrése miatt nem szúródik be).
+        const contentHasToc = !!wrapper.querySelector('.story-toc-container');
         let tocPageJpeg: string | null = null;
         let tocEntries: TocEntry[] = [];
-        if (opts.includeToc) {
-            tocEntries = collectHeadingPages(wrapper, cycleHeight, config.startPageNumber || 1, calculatedPageCount);
-            if (tocEntries.length > 0) {
-                try {
-                    const tocNode = buildTocPageNode({ dims, config, entries: tocEntries, paperColor, textColor: baseTextColor });
-                    const tocPng = await captureNode(tocNode, pageW, pageH, 2);
-                    tocPageJpeg = tocPng ? await pngDataUrlToJpegBase64(tocPng) : null;
-                } catch { /* TOC nélkül megy tovább */ }
-            }
+        tocEntries = collectHeadingPages(wrapper, cycleHeight, config.startPageNumber || 1, calculatedPageCount);
+        if (opts.includeToc && !contentHasToc && tocEntries.length > 0) {
+            try {
+                const tocNode = buildTocPageNode({ dims, config, entries: tocEntries, paperColor, textColor: baseTextColor });
+                const tocPng = await captureNode(tocNode, pageW, pageH, 2);
+                tocPageJpeg = tocPng ? await pngDataUrlToJpegBase64(tocPng) : null;
+            } catch { /* TOC nélkül megy tovább */ }
         }
 
         // ── 7. Borító (JPEG-re konvertálva) ───────────────────────────

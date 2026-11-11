@@ -2,7 +2,7 @@ import React, { useRef } from 'react';
 import {
     Bold, Italic, Underline, AlignLeft, AlignCenter, AlignRight, AlignJustify, Palette,
     Undo, Redo, FileText, Settings, RotateCw, Folder,
-    Plus, ImagePlus, Search, Save, Wand2, ArrowRight, Upload, Trash2, Layers, ListTree, Code, Loader2
+    Plus, ImagePlus, Search, Save, Wand2, ArrowRight, Upload, Trash2, Layers, ListTree, Code, Loader2, X, RefreshCw
 } from './Icons';
 import { TEXT_TYPES, SCREENPLAY_TEXT_TYPES, FONT_FAMILIES, FONT_SIZES, LINE_SPACINGS, COLORS } from './EditorConstants';
 import { TOOLTIPS } from './tooltips';
@@ -118,6 +118,31 @@ export const TextEditorToolbar: React.FC<TextEditorToolbarProps> = ({
     const [tocShowInfo, setTocShowInfo] = React.useState(true);
     const [tocInfoPlacement, setTocInfoPlacement] = React.useState<'top' | 'bottom'>('bottom');
     const [tocSmartDetect, setTocSmartDetect] = React.useState(true);
+    // ── M7 (2026-11-12): TOC MENÜ BEZÁRHATÓSÁGA ─────────────────────────
+    // Korábban a legördülő panel a TOC GOMBJÁN BELÜL volt (érvénytelen HTML:
+    // select/input gombban), és a böngészők a select-kattintások egy részét
+    // a gombra is átirányították — ettől a menü nem lehetett bezárni (a gomb
+    // újra kinyitotta, amit épp bezárt). Mostantól a panel a gomb TESTVÉRE,
+    // van X-bezárás, kattintásra a menön kívül bezárul, és van Frissítés gomb.
+    const tocMenuRootRef = useRef<HTMLDivElement>(null);
+    React.useEffect(() => {
+        if (!showTocMenu) return;
+        const onDocMouseDown = (e: MouseEvent) => {
+            if (tocMenuRootRef.current && !tocMenuRootRef.current.contains(e.target as Node)) {
+                setShowTocMenu(false);
+            }
+        };
+        document.addEventListener('mousedown', onDocMouseDown);
+        return () => document.removeEventListener('mousedown', onDocMouseDown);
+    }, [showTocMenu]);
+
+    // Frissítés: újragenerálás a PILLANATNYI beállításokkal — a menü nyitva marad,
+    // így a frissítés eredménye (oldalszámok, címek) azonnal látszik a szerkesztőben.
+    const handleTocRefresh = () => {
+        if (!onGenerateTOC) return;
+        logger.info("Tartalomjegyzék frissítése a mostani beállításokkal...", "TextEditorToolbar");
+        onGenerateTOC(tocPlacement, tocStyle, tocFontFamily, tocFontSize, tocAlignment, tocNewPage, tocShowInfo, tocInfoPlacement, tocSmartDetect);
+    };
     const longPressTimer = useRef<any>(null);
     const isLongPress = useRef(false);
 
@@ -322,11 +347,21 @@ export const TextEditorToolbar: React.FC<TextEditorToolbarProps> = ({
 
                     <button onClick={() => { clearHighlights(); setShowSearchModal(true); }} title={translate('editor.edit.find')} className="p-1 hover:bg-zinc-100 dark:hover:bg-zinc-300 text-blue-600"><Search className="w-3.5 h-3.5" /></button>
                     <button ref={paletteBtnRef} onClick={(e) => togglePalette(e)} title={translate('editor.toolbar.textColor')} className="p-1 hover:bg-zinc-100 dark:hover:bg-zinc-300 rounded flex items-center justify-center"><Palette className="w-3.5 h-3.5 text-red-500" /></button>
-                    <button onClick={() => setShowTocMenu(v => !v)} title="Tartalomjegyzék generálása" className="p-1 hover:bg-zinc-100 dark:hover:bg-zinc-300 text-teal-600 relative">
-                        <ListTree className="w-3.5 h-3.5" />
+                    {/* ── M7 (2026-11-12): TOC MENÜ — mostantól BEZÁRHATÓ ──
+                        A panel a gomb TESTVÉRE (korábban a <button> BELSEJÉBEN
+                        volt: érvénytelen HTML, a select-kattintások a gombot
+                        is aktiválták — ettől nem lehetett bezárni). Új: X-gomb,
+                        kattintás a menün kívül → bezár, Frissítés gomb. */}
+                    <div ref={tocMenuRootRef} className="relative">
+                        <button onClick={(e) => { e.stopPropagation(); setShowTocMenu(v => !v); }} title="Tartalomjegyzék generálása" className="p-1 hover:bg-zinc-100 dark:hover:bg-zinc-300 text-teal-600">
+                            <ListTree className="w-3.5 h-3.5" />
+                        </button>
                         {showTocMenu && (
                             <div className="absolute top-6 left-0 z-[300] bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 shadow-xl rounded-lg p-2 flex flex-col gap-1.5 w-44 text-left" onClick={e => e.stopPropagation()}>
-                                <p className="text-[9px] font-black uppercase text-zinc-400">Elhelyezés</p>
+                                <div className="flex items-center justify-between">
+                                    <p className="text-[9px] font-black uppercase text-zinc-400">Elhelyezés</p>
+                                    <button onClick={() => setShowTocMenu(false)} title="Menü bezárása" className="p-0.5 rounded hover:bg-zinc-100 dark:hover:bg-zinc-700 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"><X className="w-3 h-3" /></button>
+                                </div>
                                 <select value={tocPlacement} onChange={e => setTocPlacement(e.target.value as any)} className="w-full p-1 text-xs border rounded bg-white dark:bg-zinc-800 dark:text-white">
                                     <option value="start">Könyv elejére</option>
                                     <option value="end">Könyv végére</option>
@@ -368,13 +403,14 @@ export const TextEditorToolbar: React.FC<TextEditorToolbarProps> = ({
                                         <option value="bottom">Alul</option>
                                     </select>
                                 )}
-                                <button onClick={() => { onGenerateTOC?.(tocPlacement, tocStyle, tocFontFamily, tocFontSize, tocAlignment, tocNewPage, tocShowInfo, tocInfoPlacement, tocSmartDetect); setShowTocMenu(false); }} className="mt-1 w-full py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded text-xs font-black">Generálás</button>
+                                <button onClick={handleTocRefresh} disabled={!onGenerateTOC} className="mt-1 w-full py-1.5 bg-teal-50 dark:bg-teal-900/40 hover:bg-teal-100 dark:hover:bg-teal-900/70 text-teal-700 dark:text-teal-300 border border-teal-500/40 rounded text-xs font-black flex items-center justify-center gap-1.5 disabled:opacity-40" title="Újragenerálás a mostani beállításokkal — az oldalszámok és címek frissülnek (a menü nyitva marad)"><RefreshCw className="w-3 h-3" /> Frissítés</button>
+                                <button onClick={() => { onGenerateTOC?.(tocPlacement, tocStyle, tocFontFamily, tocFontSize, tocAlignment, tocNewPage, tocShowInfo, tocInfoPlacement, tocSmartDetect); setShowTocMenu(false); }} className="w-full py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded text-xs font-black">Generálás</button>
                                 {onRemoveTOC && (
                                     <button onClick={() => { onRemoveTOC?.(); setShowTocMenu(false); }} className="mt-1 w-full py-1.5 bg-red-500 hover:bg-red-600 text-white rounded text-xs font-black" title="Törli a szövegből az összes tartalomjegyzéket">Tartalomjegyzék törlése</button>
                                 )}
                             </div>
                         )}
-                    </button>
+                    </div>
                     {/* HIBA JAVÍTÁS (2026-10-12, Kényszerített újratördelés):
                         Új gomb a TOC és a Settings közé. Ha van kijelölt
                         szövegrész, csak azt tördeli újra; ha nincs, a teljes

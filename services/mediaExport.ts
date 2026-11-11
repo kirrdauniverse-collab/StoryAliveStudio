@@ -1,7 +1,7 @@
 import { AudioSegment, VideoAspectRatio, Project, BookConfiguration, TextOnCoverConfig, formatPageNumber } from '../types';
 import { SAMPLE_RATE, stripHtml } from './geminiService';
 import { logger } from './loggerService';
-import { buildPageNode, captureNode, collectHeadingPages, buildTocPageNode } from './captureService';
+import { buildPageNode, captureNode, collectHeadingPages, buildTocPageNode, collectHyphenationPoints } from './captureService';
 import { saveFile } from './fileService';
 import { executeLayout, roundLayoutDimensions, LayoutDimensions } from '../components/editor/EditorLayoutEngine';
 import { GAP_SIZE } from '../components/BookBinderConstants';
@@ -298,9 +298,25 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
 
     const cycleHeight = dims.pageHeightPx + GAP_SIZE;
 
+    // ── M7 (2026-11-12): AUTO-ELVÁLASZTÁSI PONTOK BEGYŰJTÉSE ──────────────
+    // A html2canvas a CSS auto-elválasztás festett kötőjelét nem tudja megrajzolni
+    // (nem része a szövegnek) — a PDF-ben a sorvégek kötőjel nélkül álltak, a
+    // következő sor elején pedig egy karakternyi hézag volt. Az élő, eltördelt
+    // wrapperből kiolvassuk a böngésző tényleges törési pontjait; az oldal-klónokba
+    // (buildPageNode) valódi '-' kerül, a kötőjelek így MEGJELENNEK, a sorok
+    // pedig a belívvel glifusra azonosak maradnak.
+    const hyphenPoints = useHyphenation ? collectHyphenationPoints(wrapper) : [];
+
     // ── H5 (2026-11-08): TARTALOMJEGYZÉK-OLDAL lefotózása (külön extra lap) ──
+    // M7 (2026-11-12): ha a tartalom SZEREPelt in-flow .story-toc-container-t
+    // (a felhasználó a TOC menüben generált jegyzéket — pl. „Könyv végére —
+    // szöveg után, új oldalon" beállítással), az a tördelt lapok RÉSZE és a
+    // belívvel betűre azonos helyen jelenik meg. Ilyenkor a külön újraépített
+    // jegyzék-oldal DUPLIKÁCIÓ lenne, és rossz helyre kerülne (a borító utánra) —
+    // ezért mostantól ELKIMARAD. Csak TOC-blokk nélküli könyvnél készül extra lap.
+    const contentHasToc = !!wrapper.querySelector('.story-toc-container');
     let tocData: string | null = null;
-    if (opts.includeToc) {
+    if (opts.includeToc && !contentHasToc) {
         const tocEntries = collectHeadingPages(wrapper, cycleHeight, config.startPageNumber || 1, calculatedPageCount);
         if (tocEntries.length > 0) {
             try {
@@ -528,22 +544,26 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
         coverDrawn = true;
     }
 
-    // H5: tartalomjegyzék-oldal a borító UTÁN, a tartalom ELŐTT (extra lap —
-    // a tartalom oldalszámozása változatlanul a belívvel egyezik).
-    if (tocData) {
-        if (coverDrawn) doc.addPage();
-        doc.addImage(tocData, 'PNG', 0, 0, sizeDef.w, sizeDef.h);
-        coverDrawn = true;
-    }
-
     // Hátlap a PDF-be — pozíciótól függően
     // 'afterFront' = az előlap után (közvetlenül), 'atEnd' = a szöveg végére (a ciklus után)
+    // M7: ez a blokk a jegyzék ELŐTT fut — így a jegyzék SOHA nem kerül az
+    // előlap és a hátlap KÖZÉ (a felhasználó jelzése: „berakta az első és hátsó
+    // borító közé"). Sorrend: előlap → hátlap(afterFront) → [jegyzék] → tartalom.
     let backCoverAfterFront = false;
     if (backCoverData && opts.backCoverPosition === 'afterFront') {
         if (coverDrawn) doc.addPage();
         doc.addImage(backCoverData, 'JPEG', 0, 0, sizeDef.w, sizeDef.h, undefined, 'FAST');
         coverDrawn = true;
         backCoverAfterFront = true;
+    }
+
+    // H5: tartalomjegyzék-oldal (csak in-flow TOC-blokk NÉLKÜLI könyvnél — lásd
+    // fent) — a borítók UTÁN, a tartalom ELŐTT (extra lap — a tartalom
+    // oldalszámozása változatlanul a belívvel egyezik).
+    if (tocData) {
+        if (coverDrawn) doc.addPage();
+        doc.addImage(tocData, 'PNG', 0, 0, sizeDef.w, sizeDef.h);
+        coverDrawn = true;
     }
 
     // Oldalankénti NATÍV rögzítés (SVG foreignObject): a tördelőmotor már elrendezte
@@ -560,7 +580,8 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
 
         const pageNode = buildPageNode({
             dims, pageIndex: i, cycleHeight, wrapper,
-            config, project, paperColor, textColor: baseTextColor
+            config, project, paperColor, textColor: baseTextColor,
+            hyphenPoints
         });
         const dataUrl = await captureNode(pageNode, pageW, pageH, pdfScale, imageCache);
         if (dataUrl) doc.addImage(dataUrl, 'PNG', 0, 0, sizeDef.w, sizeDef.h);
