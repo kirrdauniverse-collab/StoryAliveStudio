@@ -32,7 +32,7 @@ type EbookFormat = 'pdf' | 'epub' | 'fb2' | 'apple' | 'html' | 'txt' | 'md';
 const EBOOK_FORMATS: { id: EbookFormat; label: string; desc: string }[] = [
     { id: 'pdf', label: 'E-BOOK PDF', desc: 'Képernyőre optimalizált PDF, kifutó nélkül' },
     { id: 'epub', label: 'EPUB', desc: 'Szabványos e-könyv (Kindle, Tolino, olvasók)' },
-    { id: 'apple', label: 'APPLE BOOKS', desc: 'Fixált oldalképes EPUB3 — nyomdai hű megjelenítés iPhone/iPad/Mac-en (az .ibooks-ot az Apple 2020-ban megszüntette)' },
+    { id: 'apple', label: 'APPLE BOOKS', desc: 'Fixált oldalképes EPUB3 Apple eszközökre — képernyőbarát margókkal (nyomdai tükörmargó és hézagok nélkül)' },
     { id: 'fb2', label: 'FB2', desc: 'FictionBook XML — FBReader, CoolReader, Calibre (Apple Books NEM támogatja)' },
     { id: 'html', label: 'HTML', desc: 'Formázott önálló weblap, bárhol megnyitható' },
     { id: 'txt', label: 'TXT', desc: 'Egyszerű szöveg — maximális kompatibilitás' },

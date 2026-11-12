@@ -17,9 +17,12 @@ interface BookBinderPreviewProps {
     paginatedImages: string[];
     setPaginatedImages: (imgs: string[]) => void;
     activeTab: string;
+    /** M9 (2026-11-13): a „Formázottként megjelölés” pipához — a projekt
+     *  isProofread zászlaját állítja (a szülő BookBinder kapja az App-ból). */
+    updateProject: any;
 }
 
-export const BookBinderPreview: React.FC<BookBinderPreviewProps> = ({ project, config, setConfig, previewDirty, setPreviewDirty, paginatedImages, setPaginatedImages, activeTab }) => {
+export const BookBinderPreview: React.FC<BookBinderPreviewProps> = ({ project, config, setConfig, previewDirty, setPreviewDirty, paginatedImages, setPaginatedImages, activeTab, updateProject }) => {
     const [loading, setLoading] = useState(false);
     const [progress, setProgress] = useState(0);
     const [currentSpread, setCurrentSpread] = useState(0);
@@ -34,6 +37,17 @@ export const BookBinderPreview: React.FC<BookBinderPreviewProps> = ({ project, c
     const isMounted = useRef(false);
 
     const isFormatted = project.isProofread;
+
+    // M9 (2026-11-13): „Formázottként megjelölés” — a felhasználó kérése:
+    // ha a tartalom formázás nélkül is végleges, egy pipával felülírható a
+    // „Formázás szükséges” elzárás (ugyanaz a jelzés, mint a szerkesztő
+    // Kihagyás-lehetősége: markProofreadManual → isProofread = true).
+    // A flag a KÖVETKEZŐ szerkesztési lépésnél (handleInput) visszaáll
+    // false-ra, tehát a jelölés csak a mostani előnézetet engedi át —
+    // nem veszik el a védelem.
+    const markAsFormatted = useCallback(() => {
+        updateProject((p: any) => ({ ...p, isProofread: true }));
+    }, [updateProject]);
 
     const generateBookImages = useCallback(async () => {
         if (!project.content || !paginationMeasureRef.current || !isMounted.current) return;
@@ -262,6 +276,14 @@ const paperColor = config.paperColor || '#ffffff';
                             <p className="text-red-500/80 dark:text-red-300/80">
                                 {translate('bookbinder.preview.formattingRequired.desc')}
                             </p>
+                            {/* M9 (2026-11-13): felülírási lehetőség — a felhasználó
+                                kérése: „jó lenne ha felajánlaná a formázottként
+                                megjelölést egy pipával” */}
+                            <label className="mt-5 inline-flex items-center gap-2 cursor-pointer bg-white dark:bg-slate-800 border border-red-200 dark:border-red-900 rounded-lg px-4 py-2.5 hover:border-indigo-400 dark:hover:border-indigo-600 transition-colors">
+                                <input type="checkbox" checked={false} onChange={markAsFormatted} className="w-4 h-4 text-indigo-600 rounded focus:ring-indigo-500" />
+                                <span className="text-sm font-bold text-slate-700 dark:text-slate-200">{translate('bookbinder.preview.markFormatted')}</span>
+                            </label>
+                            <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-2">{translate('bookbinder.preview.markFormatted.hint')}</p>
                         </div>
                     ) : (
                         <>

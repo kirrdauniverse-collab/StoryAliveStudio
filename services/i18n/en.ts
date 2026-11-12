@@ -1004,6 +1004,8 @@ export const en: TranslationDictionary = {
         'bookbinder.preview.contentChanged': 'Content has changed!',
         'bookbinder.preview.formattingRequired': 'Formatting Required',
         'bookbinder.preview.formattingRequired.desc': 'To generate the book preview, please format the document in the editor first.',
+        'bookbinder.preview.markFormatted': 'Mark as formatted',
+        'bookbinder.preview.markFormatted.hint': 'If the content is final, check this to allow the preview without formatting.',
         'bookbinder.preview.notFormatted': 'The document is not yet formatted, the preview will not be perfect.',
         'bookbinder.preview.paginating': 'Generating pages...',
         'bookbinder.preview.printSave': 'Print / Save',

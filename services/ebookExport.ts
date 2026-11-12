@@ -3,7 +3,7 @@ import { Project } from '../types';
 import { saveFile } from './fileService';
 import { stripHtml } from './geminiService';
 import { logger } from './loggerService';
-import { cleanContentForExport } from '../components/editor/ContentSanitizer';
+import { cleanContentForExport, stripLayoutArtifactsForEbook } from '../components/editor/ContentSanitizer';
 
 export interface EbookExportOptions {
     title?: string;
@@ -105,7 +105,10 @@ const parseDataUrl = (dataUrl: string): { base64Data: string; mimeType: string; 
 
 const parseContent = (html: string, fallbackFirstTitle?: string): { chapters: Chapter[]; images: { name: string; dataUrl: string; base64Data: string; mimeType: string }[] } => {
     // H1 (2026-11-08): XML 1.0-ban tiltott vezérlőkarakterek itt, egy helyen törlődnek
-    const doc = new DOMParser().parseFromString(stripInvalidXmlChars(html || ''), 'text/html');
+    // M9 (2026-11-13): a tördelőmotor nyomai (data-layout-shift-* + px margók —
+    // tükörmargózás és oldaltoló üreshézagok) ITT szűrődnek ki, egy helyen az
+    // EPUB és FB2 út számára. A felhasználó szándékos formázásai megmaradnak.
+    const doc = new DOMParser().parseFromString(stripInvalidXmlChars(stripLayoutArtifactsForEbook(html || '')), 'text/html');
     const images: { name: string; dataUrl: string; base64Data: string; mimeType: string }[] = [];
     let counter = 0;
     doc.body.querySelectorAll('img').forEach(img => {
@@ -472,7 +475,8 @@ export const generateEbookHTML = async (project: Project, opts: EbookExportOptio
     const title = opts.title || config?.coverTitle || project.title || 'Cím nélkül';
     const author = opts.author || config?.coverAuthor || project.author || '';
     const lang = opts.lang || 'hu';
-    let content = cleanContentForExport(project.content || '');
+    // M9: tördelőmotor-nyomok (tükörmargó + oldaltoló rések) kiszűrése a HTML exportból is
+    let content = stripLayoutArtifactsForEbook(cleanContentForExport(project.content || ''));
 
     // Tartalomjegyzék-opció (H5+E5, 2026-11-08): a h1/h2 címsorok horgonyt (id)
     // kapnak, a tartalom elé pedig egy KATTINTHATÓ TOC-kerül kerül — a tartalom

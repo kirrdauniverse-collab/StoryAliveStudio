@@ -129,6 +129,7 @@ const BookBinder: React.FC<{ project: Project; updateProject: any; showToast: an
                                 paginatedImages={paginatedImages}
                                 setPaginatedImages={setPaginatedImages}
                                 activeTab={activeTab}
+                                updateProject={updateProject}
                             />
                         )}
                     </div>

@@ -191,7 +191,13 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
     // tördelt → SZŰKEBB szövegoszlop, más sortörések, mint a szerkesztőben
     // (WYSIWYG sértülés — a felhasználó gyanúja jogos volt). A gutter mostantól
     // MINDIG a könyvbeállításból jön, minden exporttípusnál.
-    const gutter = config.gutterMm ?? 0;
+    // M9 (2026-11-13) FELÜLÍRÁS a felhasználó kérésére: a nyomdai fogalmak
+    // (kötéstáv, tükörmargó, kifutó) CSAK a nyomdai ('print') PDF-be valók —
+    // az E-BOOK és egyszerű PDF képernyőre készül, ott félrevezető üres
+    // margósávokat adnak. A nyomdai út VÁLTOZATLAN (a belívvel pixel-pontos
+    // egyezés megmarad).
+    const gutter = isPrint ? (config.gutterMm ?? 0) : 0;
+    const bleed = isPrint ? (config.bleedMm || 0) : 0;
 
     // JAVÍTÁS (HIBA 1): A nyomdai PDF mentésnek PIXEL-PONTOSAN egyeznie kell a belívvel.
     // A belív a config.hyphenation beállítást használja, de a PDF export eddig mindig
@@ -210,12 +216,12 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
     const dims: LayoutDimensions = roundLayoutDimensions({
         pageWidthPx: sizeDef.w * mmToPx,
         pageHeightPx: sizeDef.h * mmToPx,
-        mTop: ((config.marginTopMm ?? 20) + (config.bleedMm || 0)) * mmToPx,
-        mBottom: ((config.marginBottomMm ?? 20) + (config.bleedMm || 0)) * mmToPx,
-        mLeft: ((config.marginLeftMm ?? 20) + (config.bleedMm || 0)) * mmToPx,
-        mRight: ((config.marginRightMm ?? 20) + (config.bleedMm || 0)) * mmToPx,
+        mTop: ((config.marginTopMm ?? 20) + bleed) * mmToPx,
+        mBottom: ((config.marginBottomMm ?? 20) + bleed) * mmToPx,
+        mLeft: ((config.marginLeftMm ?? 20) + bleed) * mmToPx,
+        mRight: ((config.marginRightMm ?? 20) + bleed) * mmToPx,
         gutter: gutter * mmToPx,
-        mirrorMargins: config.mirrorMargins || false,
+        mirrorMargins: isPrint ? (config.mirrorMargins || false) : false,
         startPageNumber: config.startPageNumber || 1,
         blankFirstPage: config.blankFirstPage || false,
         columns: config.columns,

@@ -22,8 +22,27 @@ import { saveFile } from './fileService';
 import { logger } from './loggerService';
 import { executeLayout, roundLayoutDimensions, LayoutDimensions } from '../components/editor/EditorLayoutEngine';
 import { buildPageNode, captureNode, collectHeadingPages, buildTocPageNode, collectHyphenationPoints, TocEntry } from './captureService';
-import { cleanContentForExport } from '../components/editor/ContentSanitizer';
+import { cleanContentForExport, stripLayoutArtifactsForEbook } from '../components/editor/ContentSanitizer';
 import { SIZES, MM_TO_PX, GAP_SIZE } from '../components/BookBinderConstants';
+
+// M9 (2026-11-13): EPUBCheck-szigorú segédek — UGYANAZOK, mint az ebookExport
+// E1 javításai (az Apple EPUB-ban még a régi, hibás formák voltak):
+// (a) dc:identifier — az urn:uuid: után ÉRVÉNYES UUID kell (a régi
+//     `${Date.now()}-storyalive` nem UUID → Sigil/Books figyelmeztetés);
+// (b) dcterms:modified — pontosan YYYY-MM-DDTHH:MM:SSZ (ezredmásodperc NEM kell).
+const makeUuid = (): string => {
+    try {
+        if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+            return crypto.randomUUID();
+        }
+    } catch { /* nem böngésző környezet */ }
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+        const r = (Math.random() * 16) | 0;
+        const v = c === 'x' ? r : (r & 0x3) | 0x8;
+        return v.toString(16);
+    });
+};
+const epubTimestamp = (): string => new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 
 export interface AppleBooksExportOptions {
     title?: string;
@@ -87,12 +106,17 @@ export const generateAppleBooksEPUB = async (
     const dims: LayoutDimensions = roundLayoutDimensions({
         pageWidthPx: sde.w * MM_TO_PX,
         pageHeightPx: sde.h * MM_TO_PX,
-        mTop: ((config.marginTopMm ?? 20) + (config.bleedMm || 0)) * MM_TO_PX,
-        mBottom: ((config.marginBottomMm ?? 20) + (config.bleedMm || 0)) * MM_TO_PX,
-        mLeft: ((config.marginLeftMm ?? 20) + (config.bleedMm || 0)) * MM_TO_PX,
-        mRight: ((config.marginRightMm ?? 20) + (config.bleedMm || 0)) * MM_TO_PX,
-        gutter: (config.gutterMm ?? 0) * MM_TO_PX,
-        mirrorMargins: config.mirrorMargins || false,
+        // M9 (2026-11-13): az e-könyv NEM visz nyomdai fogalmakat — kifutó,
+        // kötéstáv és tükörmargó NÉLKÜL tördel (felhasználói kérés: „ezek nem
+        // kellenének az ebook formátumokba, csak a PDF-be, de azoknál is a
+        // nyomdaiakba kizárólag"). A lapképek így képernyőbarát, szimmetrikus
+        // margóval készülnek.
+        mTop: (config.marginTopMm ?? 20) * MM_TO_PX,
+        mBottom: (config.marginBottomMm ?? 20) * MM_TO_PX,
+        mLeft: (config.marginLeftMm ?? 20) * MM_TO_PX,
+        mRight: (config.marginRightMm ?? 20) * MM_TO_PX,
+        gutter: 0,
+        mirrorMargins: false,
         startPageNumber: config.startPageNumber || 1,
         blankFirstPage: config.blankFirstPage || false,
         columns: config.columns,
@@ -119,7 +143,7 @@ export const generateAppleBooksEPUB = async (
     wrapper.className = `content-wrapper editor-content ${pubType}${config.hyphenation ? ' hyphenate' : ''}`;
     wrapper.style.cssText = `width:${dims.pageWidthPx}px; box-sizing:border-box; font-family:${commonFontFamily}; font-size:${commonFontSize}pt; line-height:${commonLineHeight};`;
     wrapper.style.setProperty('--editor-text-color', baseTextColor);
-    wrapper.innerHTML = cleanContentForExport((project.content || '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g, "")).trim();
+    wrapper.innerHTML = stripLayoutArtifactsForEbook(cleanContentForExport((project.content || '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g, ""))).trim();
     container.appendChild(wrapper);
     wrapper.querySelectorAll('img').forEach(img => {
         img.style.maxWidth = '100%';
@@ -255,16 +279,31 @@ export const generateAppleBooksEPUB = async (
         oebps.file('nav.xhtml',
             `<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="${xmlEscape(lang)}" xml:lang="${xmlEscape(lang)}">\n<head><title>Tartalom</title></head>\n<body><nav epub:type="toc"><h1>Tartalomjegyzék</h1><ol>\n${navItems.map(n => `<li><a href="${n.href}">${xmlEscape(n.label)}</a></li>`).join('\n')}\n</ol></nav></body>\n</html>`);
 
+        // M9: érvényes UUID (E1-mintára) — a régi `${Date.now()}-storyalive`
+        // nem UUID formátum volt (EPUBCheck-hiba). EGY közös UUID megy az
+        // NCX dtb:uid-jába ÉS az OPF dc:identifier-be (azonosan hatalmaznak).
+        const uid = makeUuid();
+
+        // M9 (2026-11-13): toc.ncx — EPUB 2-kompatibilis tartalomjegyzék.
+        // A felhasználó hibajelzése (Sigil/Apple Books): „The NCX file is not
+        // present in this EPUB.” Az EPUB3 nav.xhtml ÖNMAGÁBAN NEM elég — sok
+        // olvasó és validátor (Sigil, régebbi Books-ágon átmenetek) NCX-et vár.
+        // Ugyanazok a bejegyzések, mint a nav.xhtml-ben (borító/TOC-oldal + lapok).
+        const ncxXml = `<?xml version="1.0" encoding="utf-8"?>\n<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">\n<head><meta name="dtb:uid" content="urn:uuid:${uid}"/><meta name="dtb:depth" content="1"/><meta name="dtb:totalPageCount" content="0"/><meta name="dtb:maxPageNumber" content="0"/></head>\n<docTitle><text>${xmlEscape(title)}</text></docTitle>\n<docAuthor><text>${xmlEscape(author)}</text></docAuthor>\n<navMap>\n${navItems.map((n, i) => `<navPoint id="nav${i + 1}" playOrder="${i + 1}"><navLabel><text>${xmlEscape(n.label)}</text></navLabel><content src="${n.href}"/></navPoint>`).join('\n')}\n</navMap>\n</ncx>`;
+        oebps.file('toc.ncx', ncxXml);
+
         // 8c. csomagleíró (OPF) — a rendition tulajdonságok teszik „fixálttá”
         const manifest = [
             '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>',
+            '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>',
             ...(coverJpeg ? ['<item id="cover-image" href="images/page0.jpg" media-type="image/jpeg" properties="cover-image"/>'] : []),
             ...writtenPageIds.map(f =>
                 `<item id="p${f}" href="page${f}.xhtml" media-type="application/xhtml+xml"/>`)
         ].join('\n    ');
 
+        // M9: a uid a fentebb (NCX előtt) készül — itt már csak felhasználásra kerül.
         oebps.file('content.opf',
-            `<?xml version="1.0" encoding="utf-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="${xmlEscape(lang)}">\n  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n    <dc:identifier id="uid">urn:uuid:${new Date().getTime()}-storyalive</dc:identifier>\n    <dc:title>${xmlEscape(title)}</dc:title>\n    <dc:creator>${xmlEscape(author)}</dc:creator>\n    <dc:language>${xmlEscape(lang)}</dc:language>\n    <meta property="dcterms:modified">${new Date().toISOString()}</meta>\n    <meta property="rendition:layout">pre-paginated</meta>\n    <meta property="rendition:orientation">portrait</meta>\n    <meta property="rendition:spread">portrait</meta>\n  </metadata>\n  <manifest>\n    ${manifest}\n  </manifest>\n  <spine>\n    ${spineItems.join('\n    ')}\n  </spine>\n</package>`);
+            `<?xml version="1.0" encoding="utf-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="${xmlEscape(lang)}">\n  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n    <dc:identifier id="uid">urn:uuid:${uid}</dc:identifier>\n    <dc:title>${xmlEscape(title)}</dc:title>\n    <dc:creator>${xmlEscape(author)}</dc:creator>\n    <dc:language>${xmlEscape(lang)}</dc:language>\n    <meta property="dcterms:modified">${epubTimestamp()}</meta>\n    <meta property="rendition:layout">pre-paginated</meta>\n    <meta property="rendition:orientation">portrait</meta>\n    <meta property="rendition:spread">portrait</meta>\n  </metadata>\n  <manifest>\n    ${manifest}\n  </manifest>\n  <spine toc="ncx">\n    ${spineItems.join('\n    ')}\n  </spine>\n</package>`);
 
         // ── 9. Mentés ─────────────────────────────────────────────────
         onProgress?.(96);

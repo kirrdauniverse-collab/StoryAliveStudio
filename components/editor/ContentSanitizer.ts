@@ -448,3 +448,52 @@ export const cleanContentForExport = (html: string): string => {
     });
     return tempDiv.innerHTML;
 };
+
+// ─────────────────────────────────────────────────────────────────────────
+// M9 (2026-11-13): E-KÖNYV TISZTÍTÓ — a tördelőmotor nyomdai nyomai ki.
+//
+// A szerkesztő tördelőmotora a szerkesztett DOM-ra inline stílusokat és
+// data-* attribútumokat ír (tükörmargó: data-layout-shift-l/r + px
+// margin-left/right; oldaltolás: nagy px margin-top). Ezek a mentéssel a
+// project.content-be is beéghetnek. A NYOMDAI PDF/belív út ÚJRATÖRDEL,
+// így ott ártalmatlanok — de az átfolyó (reflowable) e-könyv exportok
+// (EPUB, FB2, HTML) NEM tördelnek újra: a beégetett ±px margók ott
+// TÜKÖRMARGÓZÁSKÉNT és ÓRIÁSI ÜRES HELYEKKÉNT jelentek meg (felhasználói
+// hibajelzés, M9: „a tükörmargózás és az oldalak közti nagy üres
+// elválasztások” az EPUB-ban).
+//
+// Ez a tisztító CSAK a motor saját jeleit veszi ki:
+//  - data-layout-shift-l / data-layout-shift-r / data-layout-split /
+//    data-layout-fits attribútumok,
+//  - inline margin-top/right/bottom/left, HA px-ben van ÉS NEM !important.
+// A felhasználó SZÁNDÉKOS formázásai MEGMARADNAK (pl. margin-left: 4em
+// !important idézetbehúzás, padding-left: 8px !important, text-align,
+// színek, betűtípusok). A nyomdai PDF út ezt NEM hívja — ott a tartalom
+// a belívvel pixel-pontosan egyezik.
+// ─────────────────────────────────────────────────────────────────────────
+export const stripLayoutArtifactsForEbook = (html: string): string => {
+    if (!html) return '';
+    const tempDiv = document.createElement('div');
+    tempDiv.innerHTML = html;
+    const all = Array.from(tempDiv.querySelectorAll('*')) as HTMLElement[];
+    all.forEach(el => {
+        // 1. A tördelőmotor saját attribútumai — sosem a felhasználó tartalma
+        el.removeAttribute('data-layout-shift-l');
+        el.removeAttribute('data-layout-shift-r');
+        el.removeAttribute('data-layout-split');
+        el.removeAttribute('data-layout-fits');
+        // 2. Motor-margók: csak px, csak !important NÉLKÜL (a felhasználó
+        //    formázásai em/% és/vagy !important — azok megmaradnak)
+        const st = el.style;
+        (['margin-top', 'margin-right', 'margin-bottom', 'margin-left'] as const).forEach(prop => {
+            const val = st.getPropertyValue(prop);
+            const prio = st.getPropertyPriority(prop);
+            if (val && /px\s*$/i.test(val.trim()) && prio !== 'important') {
+                st.removeProperty(prop);
+            }
+        });
+        // Üresre zsugorodott style attribútum törlése (tisztább XML)
+        if (st.length === 0) el.removeAttribute('style');
+    });
+    return tempDiv.innerHTML;
+};

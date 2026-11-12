@@ -1091,6 +1091,8 @@ export const hu: TranslationDictionary = {
         'bookbinder.preview.contentChanged': 'A tartalom megváltozott!',
         'bookbinder.preview.formattingRequired': 'Formázás szükséges',
         'bookbinder.preview.formattingRequired.desc': 'A könyv előnézetének generálásához előbb formázd meg a dokumentumot a szerkesztőben.',
+        'bookbinder.preview.markFormatted': 'Formázottként megjelölés',
+        'bookbinder.preview.markFormatted.hint': 'Ha a tartalom végleges, ezzel a pipával az előnézet formázás nélkül is engedélyezett.',
         'bookbinder.preview.notFormatted': 'A dokumentum még nincs formázva, az előnézet nem lesz tökéletes.',
         'bookbinder.preview.paginating': 'Oldalak generálása folyamatban...',
         'bookbinder.preview.printSave': 'Nyomtatás / Mentés',

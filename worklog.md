@@ -1500,3 +1500,58 @@ javítja (gap-elemek igazításával együtt, max 6 kör).
 
 **Verifikáció:** tsc 0 app-hiba; vite build OK (+ postinstall puter-stub);
 élő böngészős tesztek dev ÉS éles builden; 0 konzolhiba / 0 page error.
+
+---
+
+## M9 — E-KÖNYV TISZTA: motor-nyomok ki, NCX belé, pipa a formázás-felülírásra (2026-11-13)
+
+**Felhasználói jelzés:** „Időnként nem enged belívet készíteni mert nincs formázva a tartalom,
+ilyenkor jó lenne ha felajánlaná a formázottként megjelölést egy pipával! A hagyományos epub
+szépen megnyílt, de láttam benne a tükörmargózást és az oldalak közti nagy üres elválasztásokat.
+Szerintem ezek nem kellenének az ebook formátumokba, csak a PDF-be, de azoknál is a nyomdaiba
+kizárólag! Az apple ebookkal volt egy kis gond: The NCX file is not present in this EPUB."
+
+### Gyökéranalízis (a felhasználó valós projektjén mérve)
+A tördelőmotor a szerkesztő ÉLŐ DOM-jára ír: `data-layout-shift-l/r` attribútumok + px margók
+(tükörmargó-differenciál ±15px; oldaltolás `margin-top: 263–444px`). Ezek a mentéssel a
+`project.content`-be beéghetnek — a valós fájlban **109 data-layout-shift** és **60×−15px /
+49×+15px margin-left**, illetve 444/267/266/265/263px margin-top találtatott. A NYOMDAI PDF/belív
+út újratördel (ártalmatlan), de az EPUB/FB2/HTML NEM tördel újra → a beégetett margók a
+e-könyvben tükörmargózást és óriási üres hézagokat mutattak.
+
+### Javítások
+1. **`stripLayoutArtifactsForEbook`** (ContentSanitizer.ts, új export): DOM-alapú tisztító —
+   kiveszi a `data-layout-shift-l/r/split/fits` attribútumokat és az inline
+   margin-top/right/bottom/left-et, HA px ÉS NEM !important. A szándékos formázások
+   (margin-left: 4em !important idézetbehúzás, padding-left: 8px !important) MEGMARADNAK.
+   Bekötve: `parseContent` (EPUB + FB2 egy helyen) + `generateEbookHTML`.
+2. **PDF-geometria M9-felülírás** (mediaExport.ts): kifutó (bleed), kötéstáv (gutter) és
+   tükörmargó CSAK a nyomdai ('print') PDF-ben; E-BOOK és egyszerű PDF képernyő-geometria
+   (bleed 0, gutter 0, mirrorMargins false). A nyomdai út változatlan → belív-egyezés megmarad.
+3. **Apple EPUB (appleBooksExport.ts):** (a) `toc.ncx` hozzáadva (navPoint-onként a lapok,
+   dtb:uid = OPF-fel azonos UUID) + manifest-item + `<spine toc="ncx">` — a Sigil
+   „The NCX file is not present" hiba megszűnik; (b) `dc:identifier` érvényes UUID
+   (`crypto.randomUUID`, E1-minta) a `${Date.now()}-storyalive` helyett;
+   (c) `dcterms:modified` ezredmásodperc-mentes (EPUBCheck); (d) a lapképek mostantól
+   NYOMDAI FOGALMAK NÉLKÜL tördelnek (gutter 0, mirrorMargins false, kifutó 0) —
+   képernyőbarát margók; (e) a tartalomba stripLayoutArtifactsForEbook.
+4. **„Formázottként megjelölés" pipa** (BookBinder.tsx + BookBinderPreview.tsx + i18n hu/en):
+   a piros „Formázás szükséges" blokkban jelölőnégyzet — pipára `isProofread = true`
+   (funkcionális updateProject), a blokk átadja a helyet az „Előnézet újragenerálása"
+   képernyőnek; a flag a következő szerkesztési lépésnél visszaáll (a védelem nem vész el).
+5. PrintExportDialog: APPLE BOOKS leírás frissítve (képernyőbarát, nyomdai hézagok nélkül).
+
+### Élő verifikáció (éles dist-build, agent-browser)
+- **EPUB (reflowable):** 2 fejezetes tesztkönyv beégetett nyomokkal (data-layout-shift + 444px
+  margin-top + ±15px margin-left) → export után: data-layout-shift **0**, px margin-top **0**,
+  px margin-left **0**; a `margin-left: 4em !important` idézet **megmaradt**; toc.ncx + nav.xhtml
+  + érvényes UUID + ms-mentes timestamp.
+- **Apple EPUB (fixált):** 16 fájl, `toc.ncx` LÉTEZIK (4 navPoint), OPF+NCX azonos UUID,
+  `spine toc="ncx"`, timestamp `2026-11-12T17:05:32Z` (ms nélkül).
+- **Pipa:** üres projektnél a piros blokk tartós → pipa megjelenik; kattintásra
+  „A tartalom megváltozott! / Előnézet újragenerálása" → a letiltás feloldva.
+- **Konzol:** 0 hiba (a Pollinations modelllista-hálózati log előzetes, nem M9).
+- **Higiénia:** 5 üres tesztprojekt törölve; `loaded-*.json` és a valós projekt byte-ra érintetlen.
+- **Mentés a módosítás ELŐTT:** backups/storyalive-m8-v0.29-ba3ea54-20261112-164017.tar.gz +
+  projektmásolat + helyi ág `backup/m8-v0.29-20261112-164017` + TÁVOLI GitHub ág ugyanazon néven.
+- tsc 0; build OK (puter-stub postinstall a sandbox-recycle után újrafuttatva).

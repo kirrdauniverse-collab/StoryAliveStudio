@@ -197,3 +197,23 @@ oldalanként ~0.3 px drift → a 10+. oldalon 3–7 px → félbevágott betűk.
   AI-utasítás színezés, ami csak a szerkesztőben él). Verifikálva: 41 oldalas
   projekten 0 margó-átlépés, képernyő-pozíció == tördelt pozíció, tiszta
   margósávok natív ÉS fotó módban.
+
+## M9 — E-könyv motor-nyom-tisztítás + Apple NCX + formázottként-megjelölés pipa (2026-11-13)
+- **ContentSanitizer.ts** — új `stripLayoutArtifactsForEbook()`: a tördelőmotor nyomai
+  (data-layout-shift-l/r/split/fits + px inline margók !important nélkül) kiszűrése;
+  szándékos formázások (em/%, !important) megóvása. Hívó: ebookExport parseContent (EPUB+FB2),
+  generateEbookHTML, appleBooksExport.
+- **mediaExport.ts** — bleed/gutter/mirrorMargins csak 'print' típusnál; E-BOOK és egyszerű
+  PDF képernyő-geometria. Nyomdai út változatlan (belív-egyezés megmarad).
+- **appleBooksExport.ts** — toc.ncx (4 navPoint, dtb:uid = OPF-UUID), manifest + spine
+  toc="ncx"; érvényes UUID crypto.randomUUID-val; dcterms:modified ms nélkül; lapképek
+  nyomdai fogalmak (gutter/tükörmargó/kifutó) nélkül tördelve.
+- **BookBinder.tsx / BookBinderPreview.tsx** — updateProject átadás + „Formázottként
+  megjelölés" pipa a piros „Formázás szükséges" blokkban (isProofread=true; a következő
+  szerkesztés visszaállítja).
+- **i18n hu/en** — bookbinder.preview.markFormatted(.hint) kulcsok.
+- **PrintExportDialog.tsx** — APPLE BOOKS formátumleírás frissítve.
+- Verifikáció: élő export-tesztek (EPUB: 0 motor-nyom, 4em !important megmarad; Apple:
+  toc.ncx OK, UUID OK, ms-mentes timestamp OK); pipa élőben tesztelve (piros blokk →
+  újragenerálás képernyő); tsc 0; 0 konzolhiba. Mentés a módosítás előtt: tarball + git ág
+  + GitHub ág backup/m8-v0.29-20261112-164017.
