@@ -1622,3 +1622,34 @@ valódi projekt (loaded-1767973645973.json — a felhasználó írása, 314 KB �
   Szerkesztő → vissza Játéksufni: a nehézség MEGMARADT (M10 előtt alaphelyzetbe állt);
   a szerveroldali project JSON-ban gameState.difficulty = "EXTREME" mind az 5 új mezővel.
 - tsc 0; bun test 8/8 zöld (42 assert); build OK (grace-period rendben).
+
+## M11 (2026-11-13) — STORY BIBLE KÖZPONTOSÍTÁS + TEXTEDITOR-BONTÁS 1. LÉPÉS
+
+Felhasználói megbízás: „Mindkettő, a CLI most hagyd!" (a javasolt Story Bible-központosítás ÉS
+a TextEditor-bontás; CI/pipeline kihagyva). Előtte teljes mentés: backup/m10-pre-m11-v0.31-c257056-20261112-200314
+(tarball + projektmásolat + helyi és GitHub ág).
+
+### 1. STORY BIBLE KÖZPONTOSÍTÁS (ChatGPT-audit „közös Story Bible" javaslata)
+ÚJ services/storyBibleService.ts: buildStoryBibleContext(bible) — tömört szöveg-kontextus
+a Story Bible-ból (karakterek [főszereplő-jelöléssel + vizuális leírással], helyszínek,
+cselekménypontok, világ-megjegyzések); üres bible esetén üres string (a prompt változatlan).
+Injektálva a modulok AI-promptjaiba — a közös karakter-/helyszín-világ konzisztenciájáért:
+- GameCreator: elemzés-prompt, küldetés-prompt, tárgy-prompt ÉS buildAugmentedInstruction
+  (a játékkód/társasjáték-szabály generálás) — 4 pont;
+- ComicCreator: fullInstruction (a képregény-forgatókönyv generálás) — 1 pont;
+- AudiobookCreator: karakterfelismerés-prompt (+ közben javítva egy régi elírás: „Elemzd" →
+  „Elemezd") — 1 pont;
+- MovieMaker: NEM érintett — már eleve analyzeStoryForBible(project.content,
+  project.storyBible) úton bővíti a bibliát; az AI Író modul a bibliát szerkeszti (forrás).
+
+### 2. TEXTEDITOR-BONTÁS 1. LÉPÉS (Grok-audit „kis lépésekben" terv)
+A kurzor-kontextus gépezet (StoryContextPosition, STORY_SENTENCE_START,
+rangeToInnerTextOffset, getCaretTextOffset, extractStoryContext — a komponens GYÖKERÉBEN
+definált, tisztán DOM/szöveg-függvények; a Kiro-mintájú mondathatár-igazított kivágás) új
+helyre költözött: components/editor/utils/storyContextUtils.ts (byte-ra azonos kód, csak a
+helye + exportja új). TextEditor.tsx: 4605 → 4503 sor. A bontás mintája ezzel megvan — a
+további lépések (image-utils, history-hook, selection-hook) biztonságosan folytathatók.
+
+### Verifikáció
+tsc 0; bun test 8/8 zöld (42 assert); build OK; a tiszta függvények kikerülése a komponensből
+viselkedés-azonos (pure függvények, nincs state-/ref-zár).

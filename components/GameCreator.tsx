@@ -11,6 +11,7 @@ import {
 import { ModelManager } from './ModelManager';
 import { logger } from '../services/loggerService';
 import { t as translate } from '../services/i18n';
+import { buildStoryBibleContext } from '../services/storyBibleService';
 
 interface GameCreatorProps {
     project: Project;
@@ -336,6 +337,10 @@ const GameCreator: React.FC<GameCreatorProps> = ({ project, updateProject, showT
 
     const buildAugmentedInstruction = (): string => {
         const parts: string[] = [];
+        // M11: a Story Bible kontextusa ELŐRE kerül — a generált játék a
+        // közös karakter-/helyszín-világot használja (konzisztencia).
+        const bibleCtx = buildStoryBibleContext(project.storyBible);
+        if (bibleCtx) parts.push(bibleCtx.trim());
         if (customInstruction) parts.push(customInstruction);
         const diff = DIFFICULTY_LEVELS.find(d => d.id === difficulty);
         if (diff) {
@@ -385,8 +390,9 @@ const GameCreator: React.FC<GameCreatorProps> = ({ project, updateProject, showT
             const modelId = (settings.coderModel || settings.textModel || selectedModel || 'gemini-2.0-flash-001') as string;
             const ai = getAiClient();
 
+            const bibleCtx = buildStoryBibleContext(project.storyBible);
             const prompt = `Elemezd a következő történetet játékkészítés céljából.
-JSON formátumban válaszolj, amely PONTOSAN megfelel a következő struktúrának:
+${bibleCtx}JSON formátumban válaszolj, amely PONTOSAN megfelel a következő struktúrának:
 {
   "summary": "Rövid összefoglaló a történetről (2-3 mondat)",
   "characters": [
@@ -512,8 +518,9 @@ HELYSZÍNEK: ${analysis.locations.map(l => l.name).join(', ') || 'nincs'}
 ERŐFORRÁSOK: ${analysis.resources.map(r => r.name).join(', ') || 'nincs'}
 ` : '';
 
+            const bibleCtx = buildStoryBibleContext(project.storyBible);
             const prompt = `A történet alapján generálj küldetéseket egy játékhoz.
-A választott nehézségi szint: ${difficulty} — ez befolyásolja a küldetések nehézségének eloszlását.
+${bibleCtx}A választott nehézségi szint: ${difficulty} — ez befolyásolja a küldetések nehézségének eloszlását.
 ${analysisContext}
 JSON formátumban válaszolj: egy tömb, ami 4-7 küldetést tartalmaz, amelyek a történet fő cselekményszálait követik:
 [
@@ -592,8 +599,9 @@ ISMERT KARAKTEREK: ${analysis.characters.map(c => c.name).join(', ') || 'nincs'}
 TÖRTÉNET ERŐFORRÁSAI: ${analysis.resources.map(r => `${r.name} (${r.description})`).join('; ') || 'nincs'}
 ` : '';
 
+            const bibleCtx = buildStoryBibleContext(project.storyBible);
             const prompt = `A történet alapján generálj tárgyakat és varázstárgyakat egy játékhoz.
-${analysisContext}
+${bibleCtx}${analysisContext}
 JSON formátumban válaszolj: egy tömb, ami 5-10 tárgyat tartalmaz:
 [
   {

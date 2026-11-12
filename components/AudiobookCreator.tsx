@@ -14,6 +14,7 @@ import {
 } from './Icons';
 import { ModelManager } from './ModelManager';
 import { logger } from '../services/loggerService';
+import { buildStoryBibleContext } from '../services/storyBibleService';
 
 // ════════════════════════════════════════════════════════════════════════
 // ÚJ TÍPUSOK — AI Stúdió funkciókhoz
@@ -412,8 +413,9 @@ const AudiobookCreator: React.FC<AudiobookCreatorProps> = ({ project, updateProj
         logger.info('Karakterfelismerés indítása...', 'AudiobookAI');
 
         try {
-            const prompt = `Elemzd a következő irodalmi szöveget és azonosítsd a szereplőket.
-Minden karakterhez add meg a következőket:
+            const bibleCtx = buildStoryBibleContext(project.storyBible);
+            const prompt = `Elemezd a következő irodalmi szöveget és azonosítsd a szereplőket.
+${bibleCtx}Minden karakterhez add meg a következőket:
 - name: a karakter neve (pontosan úgy, ahogy a szövegben szerepel — pl. "János", "Anna néni")
 - age: becsült életkor kategória (child/young/adult/old)
 - gender: nem (male/female/unknown)

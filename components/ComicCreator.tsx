@@ -4,6 +4,7 @@ import { generateComicScript, generateImage } from '../services/geminiService';
 // Új AI-segítők importálása (a meglévő generateComicScript/generateImage NEM lettek módosítva)
 import { getAiClient, runWithFallback, extractJson, getProviderSettings } from '../services/geminiService';
 import { logger } from '../services/loggerService';
+import { buildStoryBibleContext } from '../services/storyBibleService';
 import { 
     Comic, Wand2, Loader2, Trash2, ArrowRight, Play, RefreshCw, 
     AlertTriangle, Settings, Check, Layout, Palette, Image as ImageIcon,
@@ -419,7 +420,10 @@ const ComicCreator: React.FC<ComicCreatorProps> = ({ project, updateProject, sho
           dynamic: ' A panelek legyenek dinamikusak, átlós elrendezésűek: nagy panelek a feszült, fontos pillanatoknak, kisebb panelek az átvezetőkre.',
           manga: ' A panelek manga stílusúak legyenek: függőleges olvasás, jobb→bal sorrend, éles fekete-fehér kontraszt.',
       };
-      let fullInstruction = customInstruction.trim();
+      // M11: a Story Bible kontextusa a képregény-forgatókönyvbe kerül — a
+      // panelek a közös karakter-/helyszín-világot használják.
+      const bibleCtx = buildStoryBibleContext(project.storyBible);
+      let fullInstruction = (bibleCtx ? bibleCtx.trim() + ' ' : '') + customInstruction.trim();
       if (panelLayout !== 'classic') {
           fullInstruction = (fullInstruction ? fullInstruction + ' ' : '') + layoutHints[panelLayout].trim();
       }
