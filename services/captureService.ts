@@ -514,6 +514,7 @@ export function collectHeadingPages(
             if (h.closest('.story-toc-container') || h.closest('.story-template-container')) return;
             const label = (h.textContent || '')
                 .replace(/\u00AD/g, '')   // soft-hyphen maradványok törlése
+                .replace(/\u2060/g, '')   // M8: gondolatjel-ragasztás maradvány törlése
                 .replace(/\s+/g, ' ')
                 .trim();
             if (!label) return;

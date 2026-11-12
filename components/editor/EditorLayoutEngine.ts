@@ -217,6 +217,60 @@ const findWordBoundary = (text: string, splitPos: number): number => {
     return 0;
 };
 
+// ═══════════════════════════════════════════════════════════════════
+// M8 (2026-11-12): PÁRBESZÉD-GONDOLATJEL-VÉDELEM
+// ---------------------------------------------------------------------
+// A párbeszédet bevezető nagykötőjel (– / —) nem maradhat egyedül a sor
+// végén: sorkizárt (justify) szövegnél a szó és a kötőjel közti tér
+// szétnyúlik („szó …… –” sorok), a párbeszéd szövege pedig új sorba kerül.
+// A böngésző törésszabálya (UAX #14, B2 osztály) a kötőjel UTÁN törést
+// enged — CSS-ből ez NEM tiltható (élő mérés: az NBSP után a Chromium is
+// tör; text-wrap: pretty/balance nem segít). Megoldás: a motor minden
+// tördelésnél a szövegcsomópontokban "– " → "–\u2060\u00A0" párt
+// injektál — a WORD JOINER (U+2060) tiltja a törést közvetlenül a
+// kötőjel után, az NBSP (U+00A0) adja a látható szóközt. A kötőjel így
+// a KÖVETKEZŐ sor elejére kerül a szavával (helyes magyar tipográfia).
+//   • Determinisztikus és idempotens → a kurzor-visszaállítás
+//     karakteroffsetjei konzisztensek maradnak; a végállapot a
+//     betöltés→tördelés körben is mindig ugyanaz.
+//   • A belív/PDF-klónok a ragasztást ÖRÖKLIK (cloneNode) → WYSIWYG
+//     marad; a html2canvas a U+2060-át 0 tintával rajzolja (mérve:
+//     azonos tintapixel-szám), a PDF-ben semmi nem látszik belőle.
+//   • A Keresés (SearchManager) és az EPUB/FB2 szövegkinyerés az
+//     ebookExport-ban a \u2060-ot kiszűri; a TOC-címkék is tisztítva
+//     (captureService.collectHeadingPages).
+//   • A mentett tartalomban a pár megmarad (a DOM-mal való pontos
+//     innerhtml-egyezés miatt), körútban veszélytelen.
+//   • Oldalhatár-vágásnál a findWordBoundary NEM tekinti az NBSP-t
+//     töréspontnak → a „kötőjel+szó” egység oldalon belül marad.
+//   • Szavanközi kötőjel („króm-gecit”), tartomány („1960–70”) és
+//     bekezdésvégi kötőjel nem érintett (minta: kötőjel+SZÓKÖZ+betű).
+// ═══════════════════════════════════════════════════════════════════
+
+/** M8: a korábban injektált gondolatjel-ragasztás visszavonása (eredeti szöveg). */
+const stripDialogueDashGlue = (root: Element) => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let tn;
+    while ((tn = walker.nextNode())) {
+        const t = tn.textContent;
+        if (t && t.indexOf('\u2060') >= 0) {
+            tn.textContent = t.replace(/\u2060\u00A0/g, ' ').replace(/\u2060/g, '');
+        }
+    }
+};
+
+/** M8: „– szó” → „–\u2060\u00A0szó” ragasztás minden szövegcsomópontban (mérés ELŐTT). */
+const applyDialogueDashGlue = (root: Element) => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let tn;
+    while ((tn = walker.nextNode())) {
+        const t = tn.textContent;
+        if (t && /[–—] /.test(t)) {
+            tn.textContent = t.replace(/([–—]) (?=\S)/g, '$1\u2060\u00A0');
+        }
+    }
+};
+
 // Apply mirror margins to all children based on their FINAL page positions.
 // Uses DIFFERENTIAL margins (targetL - symmetricPad) so the text width
 // stays constant; only the left/right offset changes.
@@ -345,7 +399,13 @@ export const executeLayout = (
         const styleAny = contentEl.style as any;
         styleAny.webkitHyphens = 'auto';
         styleAny.hyphenateCharacter = 'auto';
-        styleAny.hyphenateLimitChars = '5 3 2';
+        // M8 (2026-11-12): '5 3 2' → '5 2 2' (böngésző-alapértelmezés). A '3'
+        // (minimum 3 karakter a kötőjel ELŐTT) túl szigorú volt: hétköznapi
+        // szavak egyetlen töréspontja is kiesett (élő mérés a valódi könyv
+        // 60 leggyakoribb 9+ betűs szaván: "mosollyal", "mélyebbre" NEM
+        // választódott el; '5 2 2'-vel MIND elválasztható, és a mérésen
+        // 49%-kal több elválasztott sor jött: 1634 vs 1097 / 5366 sor).
+        styleAny.hyphenateLimitChars = '5 2 2';
         // The lang="hu" + hyphens:auto combo tells the browser to apply Hungarian rules
         // (e.g. "sz" → "sz-sz", "gy" → "gy-gy", etc.)
     } else {
@@ -374,6 +434,9 @@ export const executeLayout = (
     };
     // First clean hyphens, then merge split nodes.
     resetHyphenationArtifacts(contentEl);
+    // M8: a gondolatjel-ragasztást ELŐSZÖR visszavonjuk — az eredeti
+    // szövegen merge-elünk és mérünk, az injektálás a merge UTÁN következik.
+    stripDialogueDashGlue(contentEl);
 
     // Now merge split nodes
     contentEl.querySelectorAll('[data-layout-split="true"]').forEach(node => {
@@ -401,6 +464,14 @@ export const executeLayout = (
             node.removeAttribute('data-layout-split');
         }
     });
+
+    // M8: gondolatjel-ragasztás BEINJEKTÁLÁSA az eredeti szöveg visszaállítása
+    // és a split-merge után, de MINDEN mélységi mérés ELŐTT — a ragasztás a
+    // sortöréseket változtatja, tehát a lapozásnak már a ragasztott állapotot
+    // kell látnia. A 7e végső takarítás (resetHyphenationArtifacts) CSAK a
+    // \u00AD-ot szűri — a ragasztás a végállapotban bent marad (a böngésző
+    // így festi ki a sorokat; a klónok is így öröklik).
+    applyDialogueDashGlue(contentEl);
 
     // ===== 3. RESET ALL ELEMENT MARGINS TO CLEAN STATE =====
     const allChildren = Array.from(contentEl.children) as HTMLElement[];

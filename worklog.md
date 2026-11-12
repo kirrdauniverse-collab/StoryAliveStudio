@@ -5,6 +5,100 @@
 
 ---
 
+## Task ID: M8 — Elválasztási limit + párbeszéd-gondolatjel védelem a szerkesztőben (2026-11-12)
+
+**Felhasználói jelzés:** „Néhány helyen észrevettem, hogy nem választja el a
+szavait, pedig biztonságban el lehetne választani őket. Hiába állítok bármilyen
+opciót, hiába húzom a csúszkát akkor se választja el őket. Megérteném ha valami
+idegen vagy speciális szavak lennének, de hétköznapi szavak. Illetve néhány
+helyen a párbeszédhez használt hosszú kötőjel furcsán van elhelyezve: A sor
+elején ott az utolsó mondat utolsó szava, majd a teljes további sor üres, de a
+legvégén ott a párbeszéd kezdetét jelző hosszú kötőjel, majd új sorban a
+párbeszéd. De mindenesetre a mostani állapotról készíts egy biztonsági mentést!"
+
+**0. BIZTONSÁGI MENTÉS (a felhasználó kérésére, MIELŐTT bármit nyúltunk volna):**
+teljes tarball `backups/storyalive-m7-v0.28-56bdeb1-*.tar.gz` (forrás+dist+.git),
+projektfájlok másolata `backups/projects-*/` (a valódi könyvvel), helyi git tag
+`backup/m7-v0.28-*`, és TÁVOLI GitHub ág `backup/m7-v0.28-56bdeb1` (off-site).
+
+**1. NEM ELVÁLASZTOTT HÉTKÖZNAPI SZAVAK — gyökérok és javítás:**
+
+- A csúszka („Intelligens sortörés", lineBreakStrictness) NEM az elválasztás
+  erőssége — a törési szigorsság (anywhere+break-all / break-word / normal);
+  ezért nem segített. A szóelválasztást a `hyphenation` jelölőnégyzet (lang="hu"
+  + hyphens:auto) és a `hyphenate-limit-chars` LIMIT adja.
+- ÉLŐ MÉRÉS a valódi könyv 60 leggyakoribb 9+ betűs szaván (Liberation Serif,
+  A5-os szövegtükör, lang=hu): a beállított `'5 3 2'` (min. 3 betű a kötőjel
+  ELŐTT) MINDEN szónál szigorúbb volt a böngésző-alapértelmezésnél —
+  „mosollyal" és „mélyebbre" EGYETLEN töréspontja is kiesett. `'5 2 2'`-vel
+  (Chrome-alapértelmezés) mind a 60 elválasztható.
+- Teljes szöveges mérés (a valódi könyv 38 gondolatjeles bekezdése + 4
+  reprodukáló, 26 szélesség): '5 2 2'-vel 49%-kal több elválasztott sor
+  (1634 vs 1097 / 5366).
+- **Javítás (EditorLayoutEngine.ts):** `hyphenateLimitChars '5 3 2' → '5 2 2'`.
+
+**2. GONDOLATJEL A SOR VÉGÉN (szó …… – üres sor + párbeszéd új sorban) — gyökérok és javítás:**
+
+- A könyv párbeszédjele **– (U+2013 nagykötőjel)**, szóközökkel körülvéve
+  (a valódi szövegben 96 db, ebből 29 bekezdéskezdi). A böngésző törésszabálya
+  (UAX #14 B2 osztály) a kötőjel UTÁN törést enged; sorkizárt (justify) szövegnél
+  a törés a sort „utolsó szó …… –"-ra nyújtja (a szóköz nyúlik) — pontosan a
+  jelzett tünet. Élő mérés: a tünet MINDEN mért szélességen jelentkezett
+  (124 sorvégű kötőjel a scanben, szélességenként 2–8).
+- CSS-ből NEM megoldható (élőben tesztelve): az NBSP UTÁN a Chromium is tör
+  (ismert sajátosság), a `text-wrap: pretty` (8→6) és `balance` (7) nem
+  megoldás. A WJ a kötőjel UTÁNI szóköz után már késő — a törés a kötőjel és a
+  szóköz közé esik.
+- **Működő ragasztás (élőben mérve): „– " → „–\u2060\u00A0"** (WORD JOINER
+  közvetlenül a kötőjel után + NBSP mint látható szóköz): a sorvégű kötőjel
+  9 → 1 (az 1 a forrásszöveg szóköz-nélküli „árát–vagy" esete, ami nem
+  tipográfiai hiba). A kötőjel a KÖVETKEZŐ sor elejére kerül a szavával —
+  helyes magyar tipográfia (a beszédet bevezető gondolatjel nem maradhat a
+  sor végén).
+- **Beépítés (EditorLayoutEngine.ts):** `stripDialogueDashGlue` + 
+  `applyDialogueDashGlue` — minden tördelés elején visszavonjuk, a split-merge
+  után, MINDEN mélységi mérés ELŐTT újra injektáljuk (a ragasztás a
+  sortöréseket változtatja, a lapozásnak a ragasztott állapotot kell látnia).
+  A 7e végső takarítás (resetHyphenationArtifacts) csak a \u00AD-ot szűri —
+  a ragasztás a végállapotban bent marad.
+- **Biztonsági megfontolások (mind élőben/méréssel ellenőrizve):**
+  - Determinisztikus és idempotens → a kurzor-visszaállítás karakteroffsetjei
+    konzisztensek (strip −1 + inject +1 = nettó 0; restoreSelectionPreferOffsets
+    a végállapoton fut); a betöltés→tördelés kör is ugyanezt az állapotot adja.
+  - characterData-mutáció NEM indít tördelést (a MutationObserver csak
+    childList-re reagél) → nincs loop.
+  - A mentett tartalomban a pár megmarad (a `project.content !== innerHTML`
+    összehasonlítás pontos egyezése miatt) — körútban veszélytelen; a gépelés
+    a ragasztásba belőve is kecsesen viselkedik (a strip/injektálás visszaállítja,
+    legrosszabb esetben az adott kötőjel nem kap ragasztást).
+  - A belív/PDF-klónok a ragasztást ÖRÖKLIK (buildPageNode cloneNode(true)) →
+    WYSIWYG marad; a html2canvas a U+2060-át 0 tintával rajzolja (a saját
+    node_modules-példányméréssel: azonos tartalomnál azonos tintapixel-szám
+    17009=17009) → a PDF-ben semmi nem látszik belőle.
+  - Oldalhatár-vágásnál a findWordBoundary NEM tekinti az NBSP-t töréspontnak →
+    a „kötőjel+szó" egység oldalon belül marad; szavanközi kötőjel
+    („króm-gecit"), tartomány („1960–70") és bekezdésvégi kötőjel nem érintett
+    (a minta: kötőjel+SZÓKÖZ+betű).
+  - A Keresés a \u2060-ot minden módban kiszűri (SearchManager: normalizeForFuzzy,
+  ignoreWhitespace-kompresszió, fuzzy osztály, html-normalizáló — élőben
+  tesztelve: „ujjai – amikben" megtalálható a ragasztott szövegben); az
+    EPUB/FB2 szövegkinyerés (ebookExport, 3 hely) és a TOC-címkék
+    (captureService.collectHeadingPages) is kiszűrik.
+
+**Verifikáció (élő böngésző, :3001, éles dist-build, a VALÓDI könyvvel):**
+- A valódi könyv .story-ként új ID-val betöltve (m8test-verify; a felhasználó
+  fájlja byte-ra azonos maradt a backupkal, a tesztfájl a mérés után törölve).
+- Ragasztás a DOM-ban: 79 pár (minden „– szó" minta), lang=hu,
+  hyphens=auto, limit='5 2 2'.
+- Teljes könyv sorvég-mérés (238 sor): **sorvégi kötőjel: 0** (a tünet megszűnt),
+  **91 sor elválasztva** (38% — pl. „szellőzőv-entilátor", „magab-iztos").
+- Margó-garancia: 110 elem, 0 sértés (felső/alsó margó + lóköz), 16 oldal.
+- Fotó-módú belív-előnézet: oldalak hibátlanul renderelődnek, 0 konzolhiba.
+- Keresés a ragasztott kifejezésre: talál („ujjai – amikben", 1 találat).
+- tsc 0; build OK (puter-stub postinstall után).
+
+---
+
 ## Task ID: M7 — Export-hibák: PDF-elválasztás, TOC-elhelyezés, TOC-menü bezárás/frissítés, EPUB-fejezetek (2026-11-12)
 
 **Felhasználói jelzés:** „Na, pár hiba (amúgy egész jó): 1 A belív nagyon jó és

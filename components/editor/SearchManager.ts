@@ -10,8 +10,8 @@ export interface SearchResult {
 // --- HELPER: Szöveg normalizálása összehasonlításhoz ---
 const normalizeForFuzzy = (str: string): string => {
     return str.toLowerCase()
-        .replace(/[\s\n\r\t\u00A0]+/g, '')
-        .replace(/[.,;!?"'”„«»(){}\[\]\-\u00AD]/g, ''); // \u00AD a soft hyphen (&shy;)
+        .replace(/[\s\n\r\t\u00A0\u2060]+/g, '')
+        .replace(/[.,;!?"'”„«»(){}\[\]\-\u00AD\u2060]/g, ''); // \u00AD soft hyphen; \u2060 M8 gondolatjel-ragasztás
 };
 
 // --- HELPER: HTML Normalizálás (Attribútumok nélkül) ---
@@ -21,7 +21,7 @@ const normalizeHtmlForSearch = (html: string): string => {
             const tagName = tag.match(/<\/?\w+/);
             return tagName ? tagName[0] + '>' : tag;
         })
-        .replace(/\s+/g, '')
+        .replace(/[\s\u2060]+/g, '') // M8: \u2060 (gondolatjel-ragasztás) is tiltakozó zaj
         .trim();
 };
 
@@ -101,7 +101,7 @@ const findTextRangeStrategy = (root: HTMLElement, searchText: string, ignoreWhit
                     normalizedHaystack += cleanChar;
                     mapping.push(i);
                 }
-            } else if (!/[\s\n\r\t\u00A0.,;!?"'”„«»(){}\[\]\-\u00AD]/.test(char)) {
+            } else if (!/[\s\n\r\t\u00A0.,;!?"'”„«»(){}\[\]\-\u00AD\u2060]/.test(char)) { // M8: \u2060 is kiszűrve
                 normalizedHaystack += cleanChar;
                 mapping.push(i);
             }
@@ -111,11 +111,11 @@ const findTextRangeStrategy = (root: HTMLElement, searchText: string, ignoreWhit
         return createRangeFromIndices(nodes, mapping[foundIdx], mapping[foundIdx + searchTarget.length - 1] + 1);
 
     } else if (ignoreWhitespace) {
-        const compressedSearch = searchTarget.replace(/\s/g, '');
+        const compressedSearch = searchTarget.replace(/[\s\u2060]/g, ''); // M8: \u2060 (gondolatjel-ragasztás) is zaj
         let compressedHaystack = "";
         let mapping: number[] = [];
         for (let i = 0; i < fullText.length; i++) {
-            if (!/\s/.test(fullText[i])) {
+            if (!/[\s\u2060]/.test(fullText[i])) {
                 compressedHaystack += fullText[i];
                 mapping.push(i);
             }

@@ -358,7 +358,7 @@ const fb2Blocks = (root: Element): string[] => {
                 break;
             }
             case 'H1': case 'H2': case 'H3': case 'H4': case 'H5': case 'H6': {
-                const t = (el.textContent || '').replace(/\u00AD/g, '').replace(/\s+/g, ' ').trim();
+                const t = (el.textContent || '').replace(/\u00AD/g, '').replace(/\u2060/g, '').replace(/\s+/g, ' ').trim();
                 if (t) out.push(`<p><strong>${xmlEscape(t)}</strong></p>`);
                 break;
             }
@@ -486,7 +486,7 @@ export const generateEbookHTML = async (project: Project, opts: EbookExportOptio
         const heads = Array.from(tmp.querySelectorAll('h1, h2')).filter(h => !h.closest('.story-template-container'));
         const tocItems: { id: string; label: string }[] = [];
         heads.forEach((h, i) => {
-            const label = (h.textContent || '').replace(/\u00AD/g, '').replace(/\s+/g, ' ').trim();
+            const label = (h.textContent || '').replace(/\u00AD/g, '').replace(/\u2060/g, '').replace(/\s+/g, ' ').trim();
             if (!label) return;
             if (!h.id) h.id = `sa-fej-${i + 1}`;
             tocItems.push({ id: h.id, label });
@@ -575,7 +575,7 @@ export const generateEbookTXT = async (project: Project, opts: EbookExportOption
         tmp.innerHTML = cleanContentForExport(project.content || '');
         const items: string[] = [];
         tmp.querySelectorAll('h1, h2').forEach(h => {
-            const label = (h.textContent || '').replace(/\u00AD/g, '').replace(/\s+/g, ' ').trim();
+            const label = (h.textContent || '').replace(/\u00AD/g, '').replace(/\u2060/g, '').replace(/\s+/g, ' ').trim();
             if (label) items.push(label);
         });
         if (items.length > 1) {
