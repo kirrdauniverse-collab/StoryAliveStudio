@@ -473,12 +473,78 @@ export interface AudioSegment {
   imageStyleOverride?: ImageStyle;
 }
 
+// ════════════════════════════════════════════════════════════════════════
+// M10 (2026-11-12, MODULVÁLTÁS-ADATMEGŐRZÉS): a hangoskönyv AI Stúdió
+// eredményei (karakterfelismerés, bekezdés-elemzés, fejezetek, zenei
+// javaslatok, előkészített szöveg) korábban CSAK lokális useState-ben éltek
+// → modulváltásnál / újratöltésnél ELVESZTEK. A típusaik ide költöztek,
+// hogy az AudiobookState tartósan perzisztálhassa őket. Az
+// AudiobookCreator import-aliasolással használja őket
+// (AudioEmotionType as EmotionType stb.) — a komponens kódja változatlan.
+// ════════════════════════════════════════════════════════════════════════
+export type AudioEmotionType = 'neutral' | 'happy' | 'sad' | 'angry' | 'fear' | 'surprise' | 'anticipation';
+export type AudioPacingType = 'slow' | 'medium' | 'fast';
+export type AudioMusicMoodType = 'neutral' | 'tense' | 'melancholic' | 'comic' | 'epic' | 'romantic';
+export type AudioMusicStyleType = 'classical' | 'ambient' | 'cinematic' | 'folk';
+export type AudioMusicVolumeType = 'low' | 'medium' | 'high';
+
+export interface AudioDetectedCharacter {
+    id: string;
+    name: string;
+    age: string;
+    gender: 'male' | 'female' | 'unknown';
+    role: string;
+    voiceSuggestion: string;
+    sampleSentence: string;
+    occurrences: number;
+}
+
+export interface AudioParagraphAnalysis {
+    index: number;
+    text: string;
+    emotion: AudioEmotionType;
+    pacing: AudioPacingType;
+    pacingReason: string;
+}
+
+export interface AudioChapterInfo {
+    id: string;
+    title: string;
+    startIndex: number;
+    endIndex: number;
+    estimatedMinutes: number;
+    startText: string;
+}
+
+export interface AudioMusicSuggestion {
+    chapterId: string;
+    chapterTitle: string;
+    mood: AudioMusicMoodType;
+    style: AudioMusicStyleType;
+    volume: AudioMusicVolumeType;
+    description: string;
+}
+
+export interface AudioPreparedText {
+    cleaned: string;
+    changes: string[];
+    narratorSegmentCount: number;
+    dialogueSegmentCount: number;
+}
+
 export interface AudiobookState {
   step: 'ANOMALY_CHECK' | 'SETTINGS' | 'PLAYER';
   segments: AudioSegment[];
   voiceSettings: VoiceSettings;
   videoSettings: VideoSettings;
   anomalies: Anomaly[];
+  // M10: AI Stúdió eredmények perzisztálása (korábban lokálisak voltak)
+  detectedCharacters?: AudioDetectedCharacter[];
+  paragraphAnalyses?: AudioParagraphAnalysis[];
+  chapters?: AudioChapterInfo[];
+  musicSuggestions?: AudioMusicSuggestion[];
+  preparedText?: AudioPreparedText | null;
+  preparedTextOverride?: string | null;
 }
 
 export interface ComicPanel {
@@ -491,12 +557,42 @@ export interface ComicPanel {
   status: 'pending' | 'loading' | 'success' | 'error' | 'retrying';
 }
 
+// M10 (2026-11-12, MODULVÁLTÁS-ADATMEGŐRZÉS): a képregény-modul
+// karakterfelismerés / hangulatelemzés / buborékstílusok eredményei korábban
+// CSAK lokális useState-ben éltek → modulváltásnál elvesztek. A típusaik ide
+// költöztek; a ComicCreator import-aliasolással használja őket.
+export type ComicBubbleStyle = 'classic' | 'manga' | 'shout' | 'whisper';
+export type ComicMoodType = 'somber' | 'cheerful' | 'action' | 'romantic' | 'mysterious' | 'humorous' | 'epic';
+
+export interface ComicDetectedCharacter {
+    id: string;
+    name: string;
+    appearance: string;
+    role: string;
+    occurrences: number;
+    source: 'ai' | 'heuristic';
+}
+
+export interface ComicMoodAnalysis {
+    mood: ComicMoodType;
+    confidence: number;
+    description: string;
+    suggestedStyleId: string;
+    keywords: string[];
+    source: 'ai' | 'heuristic';
+}
+
 export interface ComicState {
   step: 'SCRIPT' | 'SETTINGS' | 'PRODUCTION';
   panels: ComicPanel[];
   style: string;
   layout: 'grid' | 'strip' | 'masonry';
   bookStyle?: string;
+  // M10: perzisztált AI-eredmények és felhasználói beállítások
+  panelLayout?: 'classic' | 'filmstrip' | 'dynamic' | 'manga';
+  characters?: ComicDetectedCharacter[];
+  moodAnalysis?: ComicMoodAnalysis | null;
+  panelBubbleStyles?: Record<string, ComicBubbleStyle>;
 }
 
 
@@ -517,10 +613,28 @@ export interface MovieScene {
   visualPrompt?: string;
 }
 
+// M10 (2026-11-12, MODULVÁLTÁS-ADATMEGŐRZÉS): tempó-elemzés eredménye
+// korábban lokális useState-ben élt a MovieMaker-ben.
+export interface MoviePacingResult {
+    sceneId: string;
+    sceneNumber: number;
+    level: 'slow' | 'medium' | 'fast';
+    score: number;
+    reason: string;
+}
+
 export interface MovieState {
   step: 'ANALYZE' | 'SCRIPT' | 'SETTINGS' | 'PRODUCTION';
   scenes: MovieScene[];
   style: string;
+  // M10: kameramozgás/zene-metaadat, forgatókönyv-formátum, elemzési
+  // eredmények és generálási beállítások (korábban lokálisak voltak)
+  sceneMeta?: Record<string, { cameraMovement: string; musicMood: string; }>;
+  scriptFormat?: string;
+  pacingResults?: MoviePacingResult[] | null;
+  autoStyle?: string | null;
+  aspectRatio?: '16:9' | '9:16' | '21:9';
+  shotType?: string;
 }
 
 export type GameCategory = 'DIGITAL' | 'ANALOG';
@@ -535,6 +649,53 @@ export interface GameAsset {
   imageUrl?: string;
 }
 
+// ════════════════════════════════════════════════════════════════════════
+// M10 (2026-11-12, MODULVÁLTÁS-ADATMEGŐRZÉS): a játékkészítő helyi
+// típusai ide költöztek, hogy a GameState tartósan perzisztálhassa őket
+// (elemzés / karakterek / küldetések / tárgyak / nehézség). A GameCreator
+// import-aliasolással használja őket (GameStoryCharacter as StoryCharacter
+// stb.) — a komponens kódja változatlan maradt.
+// ════════════════════════════════════════════════════════════════════════
+export type GameDifficulty = 'EASY' | 'NORMAL' | 'HARD' | 'EXTREME';
+
+export interface GameStoryCharacter {
+    name: string;
+    description: string;
+    strength: number;      // 1-10
+    agility: number;       // 1-10
+    intelligence: number;  // 1-10
+    charisma: number;      // 1-10
+}
+
+export interface GameStoryConflict { title: string; description: string; }
+export interface GameStoryLocation { name: string; description: string; }
+export interface GameStoryResource { name: string; description: string; }
+
+export interface GameStoryAnalysis {
+    summary: string;
+    characters: GameStoryCharacter[];
+    conflicts: GameStoryConflict[];
+    locations: GameStoryLocation[];
+    resources: GameStoryResource[];
+}
+
+export interface GameQuest {
+    name: string;
+    description: string;
+    objective: string;
+    reward: string;
+    difficulty: GameDifficulty;
+}
+
+export type GameRarity = 'COMMON' | 'UNCOMMON' | 'RARE' | 'EPIC' | 'LEGENDARY';
+
+export interface GameItem {
+    name: string;
+    description: string;
+    effect: string;
+    rarity: GameRarity;
+}
+
 export interface GameState {
   category: GameCategory;
   digitalGenre: DigitalGenre;
@@ -545,6 +706,12 @@ export interface GameState {
   rules: string;
   assets: GameAsset[];
   status: 'idle' | 'generating' | 'ready' | 'error';
+  // M10: elemzés/karakterek/küldetések/tárgyak (korábban lokálisak voltak)
+  difficulty?: GameDifficulty;
+  analysis?: GameStoryAnalysis | null;
+  characters?: GameStoryCharacter[];
+  quests?: GameQuest[];
+  items?: GameItem[];
 }
 
 export interface AIEditSettings {
@@ -625,6 +792,15 @@ export interface Project {
   // modell használata.
   aiModels?: Record<string, string>;
 }
+
+/**
+ * M10 (2026-11-12): funkcionális projektfrissítés típusa. A modulok így a
+ * legfrissebb projekt-állapotból számolhatják az új projektet:
+ *   updateProject(prev => ({ ...prev, gameState }))
+ * — az elavult (stale) `project` pillanatkép többé nem írhat felül frissebb
+ * adatot. A régi `updateProject(project)` hívások változatlanul működnek.
+ */
+export type ProjectUpdate = (p: Project | ((prev: Project) => Project)) => void;
 
 export interface StorySettings {
   genre: string;

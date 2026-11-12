@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { t as translate } from '../services/i18n';
-import { Project, AudiobookState, AudioSegment, Anomaly, VoiceSettings, VideoSettings } from '../types';
+import { Project, AudiobookState, AudioSegment, Anomaly, VoiceSettings, VideoSettings, AudioDetectedCharacter as DetectedCharacter, AudioParagraphAnalysis as ParagraphAnalysis, AudioChapterInfo as ChapterInfo, AudioMusicSuggestion as MusicSuggestion, AudioPreparedText as PreparedTextResult, AudioEmotionType as EmotionType, AudioPacingType as PacingType, AudioMusicMoodType as MusicMoodType, AudioMusicStyleType as MusicStyleType, AudioMusicVolumeType as MusicVolumeType, ProjectUpdate } from '../types';
 import { findAnomalies, applyAnomalyCorrections, chunkText } from '../services/audiobookUtils';
 import { stripHtml, getAIResponse, generateSpeech, extractJson } from '../services/geminiService';
 import { AudiobookStepReview } from './AudiobookStepReview';
@@ -17,57 +17,10 @@ import { logger } from '../services/loggerService';
 
 // ════════════════════════════════════════════════════════════════════════
 // ÚJ TÍPUSOK — AI Stúdió funkciókhoz
+// (M10: ezek a típusok a types.ts-be költöztek — Audio* néven —, hogy az
+//  AudiobookState perzisztálhassa az AI Stúdió eredményeit; az import-
+//  aliasok a komponens kódját változatlanul hagyják.)
 // ════════════════════════════════════════════════════════════════════════
-
-type EmotionType = 'neutral' | 'happy' | 'sad' | 'angry' | 'fear' | 'surprise' | 'anticipation';
-type PacingType = 'slow' | 'medium' | 'fast';
-type MusicMoodType = 'neutral' | 'tense' | 'melancholic' | 'comic' | 'epic' | 'romantic';
-type MusicStyleType = 'classical' | 'ambient' | 'cinematic' | 'folk';
-type MusicVolumeType = 'low' | 'medium' | 'high';
-
-interface DetectedCharacter {
-    id: string;
-    name: string;
-    age: string;
-    gender: 'male' | 'female' | 'unknown';
-    role: string;
-    voiceSuggestion: string;
-    sampleSentence: string;
-    occurrences: number;
-}
-
-interface ParagraphAnalysis {
-    index: number;
-    text: string;
-    emotion: EmotionType;
-    pacing: PacingType;
-    pacingReason: string;
-}
-
-interface ChapterInfo {
-    id: string;
-    title: string;
-    startIndex: number;
-    endIndex: number;
-    estimatedMinutes: number;
-    startText: string;
-}
-
-interface MusicSuggestion {
-    chapterId: string;
-    chapterTitle: string;
-    mood: MusicMoodType;
-    style: MusicStyleType;
-    volume: MusicVolumeType;
-    description: string;
-}
-
-interface PreparedTextResult {
-    cleaned: string;
-    changes: string[];
-    narratorSegmentCount: number;
-    dialogueSegmentCount: number;
-}
 
 // ════════════════════════════════════════════════════════════════════════
 // METAADATOK — Érzelmek, Tempók, Zenei hangulatok
@@ -233,7 +186,7 @@ const extractArrayFromAIResponse = (response: string, keys: string[]): any[] => 
 
 interface AudiobookCreatorProps {
     project: Project;
-    updateProject: (p: Project) => void;
+    updateProject: ProjectUpdate;
     showToast: (msg: string, type: 'success' | 'error' | 'info') => void;
     debugMode: boolean; // Receive global debug mode
     providerSettings: any;
@@ -276,11 +229,13 @@ const AudiobookCreator: React.FC<AudiobookCreatorProps> = ({ project, updateProj
     }, [providerSettings?.audioModel, providerSettings?.defaultAudioModel]);
 
     // ─── AI STÚDIÓ ÁLLAPOTOK ──────────────────────────────────────────────
-    const [detectedCharacters, setDetectedCharacters] = useState<DetectedCharacter[]>([]);
-    const [paragraphAnalyses, setParagraphAnalyses] = useState<ParagraphAnalysis[]>([]);
-    const [chapters, setChapters] = useState<ChapterInfo[]>([]);
-    const [musicSuggestions, setMusicSuggestions] = useState<MusicSuggestion[]>([]);
-    const [preparedText, setPreparedText] = useState<PreparedTextResult | null>(null);
+    // M10: az AI Stúdió eredményei a projektből inicializálódnak → modulváltás
+    // vagy újratöltés után is megmaradnak a korábban kinyert adatok.
+    const [detectedCharacters, setDetectedCharacters] = useState<DetectedCharacter[]>(project.audiobookState?.detectedCharacters || []);
+    const [paragraphAnalyses, setParagraphAnalyses] = useState<ParagraphAnalysis[]>(project.audiobookState?.paragraphAnalyses || []);
+    const [chapters, setChapters] = useState<ChapterInfo[]>(project.audiobookState?.chapters || []);
+    const [musicSuggestions, setMusicSuggestions] = useState<MusicSuggestion[]>(project.audiobookState?.musicSuggestions || []);
+    const [preparedText, setPreparedText] = useState<PreparedTextResult | null>(project.audiobookState?.preparedText || null);
 
     const [isDetectingCharacters, setIsDetectingCharacters] = useState(false);
     const [isAnalyzingParagraphs, setIsAnalyzingParagraphs] = useState(false);
@@ -292,17 +247,21 @@ const AudiobookCreator: React.FC<AudiobookCreatorProps> = ({ project, updateProj
     const [activeAIStudioTab, setActiveAIStudioTab] = useState<AIStudioTab>('characters');
     const [aiStudioExpanded, setAiStudioExpanded] = useState<boolean>(true);
 
-    const [preparedTextOverride, setPreparedTextOverride] = useState<string | null>(null);
+    const [preparedTextOverride, setPreparedTextOverride] = useState<string | null>(project.audiobookState?.preparedTextOverride || null);
 
     const audioPreviewRef = useRef<HTMLAudioElement | null>(null);
 
-    // Sync state back to project (existing behavior, untouched)
+    // Sync state back to project — M10: funkcionális frissítés (az elavult
+    // `project` pillanatkép többé nem írhat felül frissebb adatot), és az AI
+    // Stúdió eredményei (karakterek, bekezdés-elemzések, fejezetek, zenei
+    // javaslatok, előkészített szöveg és annak kézi felülírása) is a projektbe
+    // perzisztálódnak → modulváltás vagy újratöltés után sem vesznek el.
     useEffect(() => {
-        updateProject({
-            ...project,
-            audiobookState: { step, segments, voiceSettings, videoSettings, anomalies }
-        });
-    }, [step, segments, voiceSettings, videoSettings, anomalies]);
+        updateProject(prev => ({
+            ...prev,
+            audiobookState: { step, segments, voiceSettings, videoSettings, anomalies, detectedCharacters, paragraphAnalyses, chapters, musicSuggestions, preparedText, preparedTextOverride }
+        }));
+    }, [step, segments, voiceSettings, videoSettings, anomalies, detectedCharacters, paragraphAnalyses, chapters, musicSuggestions, preparedText, preparedTextOverride]);
 
     // A projekt tartalmának lekérése — előkészített szöveggel vagy anélkül
     const effectiveContent = useMemo(() => {

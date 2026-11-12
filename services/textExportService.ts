@@ -160,7 +160,7 @@ const SOURCE_PATHS = [
   { path: '/components/editor/EditorLayoutEngine.ts', label: 'Editor layout engine' },
   { path: '/components/editor/ContentSanitizer.ts', label: 'Content sanitizer' },
   { path: '/components/editor/SearchManager.ts', label: 'Search manager' },
-  { path: '/components/editor/EditorTestHarness.ts', label: 'Editor test harness' },
+  { path: '/scripts/editor_test/EditorTestHarness.ts', label: 'Editor test harness' },
   { path: '/components/editor/utils/layoutUtils.ts', label: 'Layout utilities' },
   // Services
   { path: '/services/loggerService.ts', label: 'Logger service' },

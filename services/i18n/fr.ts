@@ -41,6 +41,8 @@ export const fr: TranslationDictionary = {
         'app.newProject': 'Nouveau projet',
         'app.openProject': 'Ouvrir un projet',
         'app.saveProject': 'Enregistrer le projet',
+        'app.serverSaveError': 'Échec de la sauvegarde serveur — votre copie navigateur est sûre',
+        'app.serverSaveError.hint': "La copie de sauvegarde côté serveur n'a pas été mise à jour. Votre sauvegarde navigateur (IndexedDB) est intacte — réessayez d'enregistrer ou exportez le projet.",
         'app.exportProject': 'Exporter le projet',
         'app.importProject': 'Importer un projet',
         'app.untitledProject': 'Projet sans titre',

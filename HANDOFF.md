@@ -2,7 +2,7 @@
 
 > **Cél:** ezzel a fájllal bármelyik új csevegésben gond nélkül folytatható a munka.
 > **Használat:** az új csevegésben írd be: *„Olvasd el a `storyalive/HANDOFF.md` fájlt, és onnan folytassuk!"*
-> **Utolsó frissítés:** 2026-11-13 (M9 után — e-könyv motor-nyom-tisztítás `stripLayoutArtifactsForEbook` + Apple EPUB toc.ncx/UUID/timestamp + PDF-geometria: nyomdai fogalmak csak 'print' módban + „Formázottként megjelölés" pipa a Könyvkötő előnézetben; mentés a módosítás előtt: backups/ tarball + GitHub backup/m8-v0.29-20261112-164017 ág)
+> **Utolsó frissítés:** 2026-11-13 (M10 után — modulváltás-adatmegőrzés a 4 alkotói modulban [a lokális useState-adatok mostantól a projektbe perzisztálódnak] + funkcionális updateProject [stale-closure védelem, ProjectUpdate típus] + látható szerver-mentés-hiba jelzés [jobb-alsó piros jelvény, i18n 4 nyelven] + első tesztcsomag [bun test, tests/ebookExport.test.ts: 8 teszt/42 assert az EPUB/FB2 strukturális regressziókra, mind zöld] + EditorTestHarness a scripts/editor_test/-be költözött; mentés a módosítás előtt: backups tarball + GitHub backup/m9-pre-m10-v0.30-bfba8eb-20261112-193925 ág)
 
 ---
 

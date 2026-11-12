@@ -29,7 +29,7 @@ import GameCreator from './components/GameCreator.tsx';
 import SettingsModule from './components/SettingsModule.tsx';
 import { 
   Wand2, PenTool, BookOpen, Film, Headphones, Video, 
-  Gamepad2, Sun, Moon, Settings, Bot 
+  Gamepad2, Sun, Moon, Settings, Bot, AlertCircle
 } from './components/Icons.tsx';
 import { logger } from './services/loggerService.ts';
 
@@ -108,6 +108,9 @@ const App = () => {
 
   const [viewMode, setViewMode] = useState<ViewMode>(ViewMode.EDITOR);
   const [isAiWorking, setIsAiWorking] = useState(false);
+  // M10: a szerver-oldali mentés (config/projects/<id>.json) legutolsó kísérlete
+  // sikertelen-e — látható jelzés a korábbi csendes .catch(() => {}) helyett.
+  const [serverSaveError, setServerSaveError] = useState(false);
   const [showStartupModal, setShowStartupModal] = useState(true);
   const [hasStoredContent, setHasStoredContent] = useState(false);
   const [startupCountdown, setStartupCountdown] = useState<number | null>(null);
@@ -1220,11 +1223,21 @@ const App = () => {
             // A projekt tartalom szerverre mentése, hogy ha az IndexedDB törlődik,
             // a szerverről vissza lehessen állítani. Csendes hiba — nem blokkolja a UI-t.
             try {
+                // M10: a szerver-oldali mentés hibája többé NEM csendes —
+                // a böngészőbeli (IndexedDB) mentés épségben van, de a
+                // szerver-oldali másolat elavulhat. A jelzés újabb sikeres
+                // mentésnél automatikusan eltûnik.
                 fetch('/api/save-project', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ project })
-                }).catch(() => {}); // csendes hiba — ne zavarja a felhasználót
+                }).then(r => {
+                    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                    setServerSaveError(false);
+                }).catch(() => {
+                    setServerSaveError(true);
+                    logger.warn('Szerver-oldali projektmentés sikertelen — a böngészőbeli mentés épségben megvan.', 'App');
+                });
             } catch {}
         } catch (e: any) {
             console.error("Hiba az automatikus mentéskor:", e);
@@ -1592,7 +1605,13 @@ const App = () => {
     return () => window.removeEventListener('keydown', handler);
   }, []);
 
-  const updateProject = (p: Project) => setProject(p);
+  // M10: a updateProject mostantól FUNKCIONÁLIS formát is elfogad:
+  //   updateProject(prev => ({ ...prev, gameState }))
+  // A régi `updateProject(project)` hívások változatlanul mûködnek. A
+  // funkcionális forma az elavult-zár (stale closure) hibát szünteti meg:
+  // a párhuzamos/async frissítések a legfrissebb projekt-állapotból számolnak.
+  const updateProject = (p: Project | ((prev: Project) => Project)) =>
+    setProject(prev => (typeof p === 'function' ? p(prev) : p));
 
   return (
     <div className="flex flex-col md:flex-row h-screen w-screen bg-[var(--workspace-bg)] text-[var(--workspace-text)] overflow-hidden font-sans transition-colors duration-300">
@@ -1607,7 +1626,19 @@ const App = () => {
             countdown={startupCountdown}
         />
         <input type="file" ref={fileInputRef} className="hidden" accept=".json,.story,.docx,.txt,.pdf" onChange={handleFileImport} title={translate('common.import')} />
-        
+
+        {/* M10: látható jelzés, ha a szerver-oldali mentési másolat nem frissült */}
+        {serverSaveError && (
+          <div
+            className="fixed bottom-3 right-3 z-[300] flex items-center gap-2 px-3 py-2 rounded-xl bg-red-600/95 text-white text-xs font-bold shadow-lg shadow-red-900/40"
+            role="alert"
+            title={translate('app.serverSaveError.hint')}
+          >
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            {translate('app.serverSaveError')}
+          </div>
+        )}
+
         <StartupWizard 
             isOpen={showWizard} 
             onClose={(dontShowAgain) => {

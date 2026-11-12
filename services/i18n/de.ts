@@ -41,6 +41,8 @@ export const de: TranslationDictionary = {
         'app.newProject': 'Neues Projekt',
         'app.openProject': 'Projekt öffnen',
         'app.saveProject': 'Projekt speichern',
+        'app.serverSaveError': 'Server-Speicherung fehlgeschlagen — die Browser-Kopie ist sicher',
+        'app.serverSaveError.hint': 'Die serverseitige Sicherungskopie wurde nicht aktualisiert. Ihre Browser-Speicherung (IndexedDB) ist intakt — versuchen Sie erneut zu speichern oder exportieren Sie das Projekt.',
         'app.exportProject': 'Projekt exportieren',
         'app.importProject': 'Projekt importieren',
         'app.untitledProject': 'Unbenanntes Projekt',

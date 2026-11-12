@@ -1555,3 +1555,70 @@ e-könyvben tükörmargózást és óriási üres hézagokat mutattak.
 - **Mentés a módosítás ELŐTT:** backups/storyalive-m8-v0.29-ba3ea54-20261112-164017.tar.gz +
   projektmásolat + helyi ág `backup/m8-v0.29-20261112-164017` + TÁVOLI GitHub ág ugyanazon néven.
 - tsc 0; build OK (puter-stub postinstall a sandbox-recycle után újrafuttatva).
+
+
+## M10 (2026-11-13) — MODULVÁLTÁS-ADATMEGŐRZÉS + FUNKCIONÁLIS updateProject + MENTÉS-JELZÉS + TESZT-ALAP
+
+Felhasználói megbízás: „amit úgy gondolsz, hogy hasznos lenne a fejlesztésben, végezd el
+kódolási szinten! Szabad kezet kapsz, de feltétlenül készíts előtte egy biztonsági másolatot!"
+(a négy külső modell-audit — Mistral/Grok/ChatGPT/Claude — konszenzus-értékelése után a
+legértékesebb javítások beépítése). Előtte TELJES BIZTONSÁGI MENTÉS:
+backups/storyalive-m9-pre-m10-v0.30-bfba8eb-20261112-193925.tar.gz + projektmásolat +
+helyi ág backup/m9-pre-m10-v0.30-bfba8eb-20261112-193925 + TÁVOLI GitHub ág ugyanazon
+néven (újrafelhasználható szkript: scripts/backup_sa.sh <cimke>).
+
+### 1. MODULVÁLTÁS-ADATMEGŐRZÉS (ChatGPT-audit fő jelzése — VALÓS adatvesztés)
+A 4 alkotói modul a felhasználó által létrehozott adatok egy részét CSAK lokális useState-ben
+tartotta; a nézet elhagyásakor a komponens lecsatlakozott, az adat ELVESZETT:
+- GameCreator: difficulty, analysis, characters, quests, items
+- ComicCreator: characters (karakterfelismerés), moodAnalysis, panelBubbleStyles, panelLayout
+- MovieMaker: sceneMeta (kamera/zene), scriptFormat, pacingResults, autoStyle, aspectRatio, shotType
+- AudiobookCreator: detectedCharacters, paragraphAnalyses, chapters, musicSuggestions,
+  preparedText, preparedTextOverride (a felhasználó KÉZI szöveg-felülírása!)
+Javítás: a helyi típusok a types.ts-be költöztek (Audio*/Comic*/Movie*/Game* előtaggal; az
+összetevők import-aliasolással használják — a komponens-kód változatlan), a modul-state
+típusok opcionális mezőkkel bővültek, a useState-ek a projektből inicializálódnak, és a
+meglévő szinkron-effekt mostantól ezeket is a projektbe írja → a debounced
+projekt-mentési lánc (localforage + szerver) automatikusan viszi őket.
+
+### 2. FUNKCIONÁLIS updateProject (stale-closure védelem)
+App.tsx: `updateProject = (p: Project) => setProject(p)` → mostantól
+`Project | ((prev: Project) => Project)` formát is elfogad (types.ts: ProjectUpdate).
+A 4 modul szinkron-effektje és a MovieMaker storyBible-hívása funkcionális formában ír
+(`updateProject(prev => ({ ...prev, gameState: { ... } }))`) — a párhuzamos/async
+AI-befejezések többé nem írhatnak felül frissebb projekt-állapotot elavult pillanatképből.
+A régi hívásmód változatlanul működik (visszafelé kompatibilis).
+
+### 3. MENTÉS-ÁLLAPOT JELZÉS (csendes hiba megszüntetése)
+Az autosave `/api/save-project` hívásának `.catch(() => {})` csendes hibája látható
+jelzésre váltott: `serverSaveError` állapot + rögzített jobb-alsó piros jelvény
+(i18n 4 nyelven: app.serverSaveError / .hint) + logger.warn. Sikeres mentésnél
+automatikusan eltűnik. A böngészőbeli (IndexedDB) mentés továbbra is elsődleges.
+
+### 4. TESZT-ALAP (mind a 4 audit #1 konszenzusa: „nincs teszt")
+package.json: `"test": "bun test"`; tests/ebookExport.test.ts — strukturális regressziós
+tesztek az e-könyv vonalra (bun natív tesztfuttató + jsdom globál-injektálás a dinamikus
+import ELŐTT; a saveFile URL.createObjectURL-stubbal elkapott Blob-on vizsgál — lemezre
+semmi nem íródik). 8 teszt / 42 assert, mind zöld: mimetype első-bejegyzés+STORE,
+container.xml, toc.ncx (navPoint-szám, dtb:uid = OPF dc:identifier — Sigil/Apple, M9),
+OPF manifest+spine toc="ncx", manifest-href integritás, M9 motor-nyom-tisztítás (a
+!important szándékos formázás megmarad), szimmetrikus EPUB CSS-margó, FB2
+BOM-mentesség+gyökér+nincs-üres-section. Megjegyzés: a tsconfig a tests/-et kizárja (a
+teszt a bun alatt fut); a @heyputer/puter.js node_modules-sérülés ismert (postinstall
+hook: node scripts/fix-puter-stub.mjs futtatása újratelepítés után).
+
+### 5. HIGIÉNIA
+components/editor/EditorTestHarness.ts → scripts/editor_test/ (Claude-audit: fs/
+child_process import a bundle-útvonalon + keménykódolt Windows-út = build-kockázat;
+semmi nem importálta, a textExportService listapath-ja frissítve). 2 üres „Cím Nélküli"
+tesztprojekt törölve; ai_config.json + default-project.json gitből visszaállítva; a
+valódi projekt (loaded-1767973645973.json — a felhasználó írása, 314 KB → 4,9 MB!)
+ÉRINTETLENÜL commitolva (GitHub = az egyetlen biztos perzisztencia).
+
+### Élő verifikáció (éles dist-build, agent-browser)
+- App boot :81 → „Story Alive", 0 konzolhiba; minden modul (Könyvkötő, Képregény,
+  Hangoskönyv, Filmes, Játéksufni) hibátlanul nyílik és vált.
+- **Adatmegőrzés e2e**: új tesztprojekt → Játéksufni → nehézség „Extrém" kiválasztva →
+  Szerkesztő → vissza Játéksufni: a nehézség MEGMARADT (M10 előtt alaphelyzetbe állt);
+  a szerveroldali project JSON-ban gameState.difficulty = "EXTREME" mind az 5 új mezővel.
+- tsc 0; bun test 8/8 zöld (42 assert); build OK (grace-period rendben).

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Project, MovieState, MovieScene, ProviderSettings, StoryBible } from '../types';
+import { Project, MovieState, MovieScene, ProviderSettings, StoryBible, MoviePacingResult as PacingResult, ProjectUpdate } from '../types';
 import { analyzeStoryForBible, generateMovieScriptFromBible, generateVideo, generateImage, generateVisualPrompt } from '../services/geminiService';
 import { generateHuggingFaceVideo } from '../services/externalAPIs';
 import { logger } from '../services/loggerService';
@@ -14,7 +14,7 @@ import { t as translate } from '../services/i18n';
 
 interface MovieMakerProps {
   project: Project;
-  updateProject: (p: Project) => void;
+  updateProject: ProjectUpdate;
   showToast: (msg: string, type: 'success' | 'error' | 'info') => void;
   debugMode: boolean;
   providerSettings: ProviderSettings;
@@ -166,13 +166,7 @@ const SHOT_TYPE_PROMPTS: Record<string, string> = {
 };
 
 // === NEW: Pacing Analysis (Feature 4) ===
-interface PacingResult {
-    sceneId: string;
-    sceneNumber: number;
-    level: 'slow' | 'medium' | 'fast';
-    score: number;
-    reason: string;
-}
+// (PacingResult a M10-től a types.ts-ben él: MoviePacingResult — perzisztencia)
 
 const PACING_META = {
     slow: { label: 'Lassú', color: '#22c55e', bgColor: 'rgba(34,197,94,0.15)' },
@@ -294,7 +288,9 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
   // === NEW: Felvétel Típus (Smart Feature 2) — alapértelmezetten 'close-up' ===
   // A SETTINGS lépésben választható ki, a generateOneScene a SHOT_TYPE_PROMPTS
   // megfelelő leírását beépíti a vizuális promptba.
-  const [shotType, setShotType] = useState<string>('close-up');
+  // M10: a generálási beállítások a projektből inicializálódnak → modulváltás
+  // vagy újratöltés után is megmaradnak.
+  const [shotType, setShotType] = useState<string>(project.movieState?.shotType || 'close-up');
   const [isProcessing, setIsProcessing] = useState(false);
   // HIBA JAVÍTÁS (2026-10-04): A selectedModel induláskor a
   // providerSettings.videoModel-ből inicializálódjon — ne 'auto'-ból.
@@ -309,26 +305,29 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
     }
   }, [providerSettings?.videoModel, providerSettings?.defaultVideoModel]);
   const [activeMood, setActiveMood] = useState(MOVIE_MOODS[0].id);
-  const [aspectRatio, setAspectRatio] = useState<'16:9' | '9:16' | '21:9'>('16:9');
+  const [aspectRatio, setAspectRatio] = useState<'16:9' | '9:16' | '21:9'>(project.movieState?.aspectRatio || '16:9');
 
-  // === NEW: Enhanced state for new features ===
+  // === NEW: Enhanced state for new features (M10: mind perzisztált) ===
   const [selectedSceneId, setSelectedSceneId] = useState<string | null>(null);
-  const [sceneMeta, setSceneMeta] = useState<Record<string, { cameraMovement: string; musicMood: string; }>>({});
-  const [scriptFormat, setScriptFormat] = useState<string>('hollywood');
-  const [pacingResults, setPacingResults] = useState<PacingResult[] | null>(null);
+  const [sceneMeta, setSceneMeta] = useState<Record<string, { cameraMovement: string; musicMood: string; }>>(project.movieState?.sceneMeta || {});
+  const [scriptFormat, setScriptFormat] = useState<string>(project.movieState?.scriptFormat || 'hollywood');
+  const [pacingResults, setPacingResults] = useState<PacingResult[] | null>(project.movieState?.pacingResults || null);
   const [pacingLoading, setPacingLoading] = useState(false);
-  const [autoStyle, setAutoStyle] = useState<string | null>(null);
+  const [autoStyle, setAutoStyle] = useState<string | null>(project.movieState?.autoStyle || null);
   const [autoStyleLoading, setAutoStyleLoading] = useState(false);
   const [storyboardLoading, setStoryboardLoading] = useState(false);
 
   const timelineRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    updateProject({
-      ...project,
-      movieState: { step, scenes, style }
-    });
-  }, [step, scenes, style]);
+    // M10: funkcionális frissítés + a kameramozgás/zene-metaadat, a
+    // forgatókönyv-formátum, a tempó-elemzés, az auto-stílus és a generálási
+    // beállítások perzisztálása → modulváltás vagy újratöltés után megmaradnak.
+    updateProject(prev => ({
+      ...prev,
+      movieState: { step, scenes, style, sceneMeta, scriptFormat, pacingResults, autoStyle, aspectRatio, shotType }
+    }));
+  }, [step, scenes, style, sceneMeta, scriptFormat, pacingResults, autoStyle, aspectRatio, shotType]);
 
   // === NEW: Auto-populate scene meta (camera movement + music mood) when scenes change ===
   useEffect(() => {
@@ -382,7 +381,7 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
       try {
           logger.info("Történet elemzése a Story Bible-höz...", "MovieMaker");
           const bible = await analyzeStoryForBible(project.content, project.storyBible, "Fókuszálj a vizuális elemekre a filmhez!");
-          updateProject({ ...project, storyBible: bible });
+          updateProject(prev => ({ ...prev, storyBible: bible }));
           setStep('SCRIPT');
           showToast("Elemzés kész! Kinyertük a karaktereket és helyszíneket.", 'success');
       } catch (e: any) {

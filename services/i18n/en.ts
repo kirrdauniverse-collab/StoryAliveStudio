@@ -35,6 +35,8 @@ export const en: TranslationDictionary = {
         'app.newProject': 'New Project',
         'app.openProject': 'Open Project',
         'app.saveProject': 'Save Project',
+        'app.serverSaveError': 'Server save failed — your browser copy is safe',
+        'app.serverSaveError.hint': 'The server-side backup copy was not updated. Your browser (IndexedDB) save is intact — try saving again, or export the project.',
         'app.exportProject': 'Export Project',
         'app.importProject': 'Import Project',
         'app.untitledProject': 'Untitled Project',

@@ -41,6 +41,8 @@ export const hu: TranslationDictionary = {
         'app.newProject': 'Új Projekt',
         'app.openProject': 'Projekt Megnyitása',
         'app.saveProject': 'Projekt Mentése',
+        'app.serverSaveError': 'Szerver-mentés sikertelen — a böngészőbeli mentés épségben megvan',
+        'app.serverSaveError.hint': 'A szerver-oldali biztonsági másolat nem frissült. A böngészőbeli (IndexedDB) mentés ép — próbáld újra menteni, vagy exportáld a projektet.',
         'app.exportProject': 'Projekt Exportálása',
         'app.importProject': 'Projekt Importálása',
         'app.untitledProject': 'Cím Nélküli Projekt',

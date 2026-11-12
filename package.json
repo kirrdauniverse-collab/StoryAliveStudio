@@ -11,6 +11,7 @@
     "postbuild": "python3 patch_assets.py",
     "preview": "vite preview",
     "lint": "tsc --noEmit",
+    "test": "bun test",
     "postinstall": "node scripts/fix-puter-stub.mjs"
   },
   "dependencies": {

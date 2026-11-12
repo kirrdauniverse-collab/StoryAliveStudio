@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Project, ComicState, ComicPanel } from '../types';
+import { Project, ComicState, ComicPanel, ComicDetectedCharacter as DetectedCharacter, ComicMoodAnalysis as MoodAnalysis, ComicBubbleStyle as BubbleStyle, ComicMoodType as MoodType, ProjectUpdate } from '../types';
 import { generateComicScript, generateImage } from '../services/geminiService';
 // Új AI-segítők importálása (a meglévő generateComicScript/generateImage NEM lettek módosítva)
 import { getAiClient, runWithFallback, extractJson, getProviderSettings } from '../services/geminiService';
@@ -17,7 +17,7 @@ import JSZip from 'jszip';
 
 interface ComicCreatorProps {
   project: Project;
-  updateProject: (p: Project) => void;
+  updateProject: ProjectUpdate;
   showToast: (msg: string, type: 'success' | 'error' | 'info') => void;
   debugMode: boolean;
   providerSettings: any;
@@ -38,9 +38,8 @@ const COMIC_STYLE_PRESETS = [
 
 // ════════════════════════════════════════════════════════════════════════
 // ÚJ KONSTANSOK — Beszédbuborék stílusok (4 típus)
+// (A BubbleStyle típus a M10-től a types.ts-ben él: ComicBubbleStyle)
 // ════════════════════════════════════════════════════════════════════════
-type BubbleStyle = 'classic' | 'manga' | 'shout' | 'whisper';
-
 const BUBBLE_STYLES: { id: BubbleStyle; label: string; prompt: string; icon: string; accent: string }[] = [
     { id: 'classic', label: 'Klasszikus', prompt: 'classic white comic speech bubble with bold black outline, traditional comic book lettering', icon: '💬', accent: 'border-zinc-300' },
     { id: 'manga', label: 'Manga', prompt: 'manga style angular speech bubble, screentone texture, dynamic Japanese manga aesthetic', icon: '💢', accent: 'border-emerald-500' },
@@ -50,9 +49,8 @@ const BUBBLE_STYLES: { id: BubbleStyle; label: string; prompt: string; icon: str
 
 // ════════════════════════════════════════════════════════════════════════
 // ÚJ KONSTANSOK — Hangulat presetek (mood analysis)
+// (A MoodType típus a M10-től a types.ts-ben él: ComicMoodType)
 // ════════════════════════════════════════════════════════════════════════
-type MoodType = 'somber' | 'cheerful' | 'action' | 'romantic' | 'mysterious' | 'humorous' | 'epic';
-
 const MOOD_PRESETS: { id: MoodType; label: string; emoji: string; suggestedStyleId: string; description: string; color: string }[] = [
     { id: 'somber',     label: 'Komor',       emoji: '🌑', suggestedStyleId: 'noir',      description: 'Sötét, melankolikus, tragikus történet',     color: '#1f2937' },
     { id: 'cheerful',   label: 'Vidám',        emoji: '☀️', suggestedStyleId: 'marvel',    description: 'Fényes, pozitív, energikus történet',         color: '#fbbf24' },
@@ -64,26 +62,10 @@ const MOOD_PRESETS: { id: MoodType; label: string; emoji: string; suggestedStyle
 ];
 
 // ════════════════════════════════════════════════════════════════════════
-// ÚJ TÍPUSOK
+// ÚJ TÍPUSOK — DetectedCharacter és MoodAnalysis a M10-től a types.ts-ben
+// él (ComicDetectedCharacter / ComicMoodAnalysis), a GameState-perzisztencia
+// miatt; az import-aliasok a komponens kódját változatlanul hagyják.
 // ════════════════════════════════════════════════════════════════════════
-interface DetectedCharacter {
-    id: string;
-    name: string;
-    appearance: string;
-    role: string;
-    occurrences: number;
-    source: 'ai' | 'heuristic';
-}
-
-interface MoodAnalysis {
-    mood: MoodType;
-    confidence: number;
-    description: string;
-    suggestedStyleId: string;
-    keywords: string[];
-    source: 'ai' | 'heuristic';
-}
-
 interface BatchProgress {
     current: number;
     total: number;
@@ -233,7 +215,7 @@ const ComicCreator: React.FC<ComicCreatorProps> = ({ project, updateProject, sho
   // elrendezéséhez. A generálásnál (handleGenerateScript) a prompt-ba
   // kerül, így a panelLayout nem egy halott state, hanem ténylegesen
   // befolyásolja a forgatókönyv generálását.
-  const [panelLayout, setPanelLayout] = useState<'classic' | 'filmstrip' | 'dynamic' | 'manga'>('classic');
+  const [panelLayout, setPanelLayout] = useState<'classic' | 'filmstrip' | 'dynamic' | 'manga'>(project.comicState?.panelLayout || 'classic');
   const [isProcessing, setIsProcessing] = useState(false);
   // HIBA JAVÍTÁS (2026-10-04): A selectedModel induláskor a
   // providerSettings.imageModel-ből inicializálódjon — ne 'auto'-ból.
@@ -250,16 +232,16 @@ const ComicCreator: React.FC<ComicCreatorProps> = ({ project, updateProject, sho
   const [activePreset, setActivePreset] = useState<string>('marvel');
 
   // === ÚJ ÁLLAPOTOK ===
-  // 1. Karakter felismerés
-  const [characters, setCharacters] = useState<DetectedCharacter[]>([]);
+  // 1. Karakter felismerés (M10: a projektből inicializálódik → modulváltás után megmarad)
+  const [characters, setCharacters] = useState<DetectedCharacter[]>(project.comicState?.characters || []);
   const [isDetectingCharacters, setIsDetectingCharacters] = useState(false);
 
-  // 2. Hangulatelemzés
-  const [moodAnalysis, setMoodAnalysis] = useState<MoodAnalysis | null>(null);
+  // 2. Hangulatelemzés (M10: perzisztált)
+  const [moodAnalysis, setMoodAnalysis] = useState<MoodAnalysis | null>(project.comicState?.moodAnalysis || null);
   const [isAnalyzingMood, setIsAnalyzingMood] = useState(false);
 
-  // 5. Beszédbuborék stílusok panelenként (panel id -> BubbleStyle)
-  const [panelBubbleStyles, setPanelBubbleStyles] = useState<Record<string, BubbleStyle>>({});
+  // 5. Beszédbuborék stílusok panelenként (panel id -> BubbleStyle; M10: perzisztált)
+  const [panelBubbleStyles, setPanelBubbleStyles] = useState<Record<string, BubbleStyle>>(project.comicState?.panelBubbleStyles || {});
 
   // 4. Kötegelt generálás progress
   const [batchProgress, setBatchProgress] = useState<BatchProgress>({ current: 0, total: 0, isRunning: false, failedIds: [] });
@@ -271,11 +253,14 @@ const ComicCreator: React.FC<ComicCreatorProps> = ({ project, updateProject, sho
   const [exportInProgress, setExportInProgress] = useState<ExportType | null>(null);
 
   useEffect(() => {
-    updateProject({
-      ...project,
-      comicState: { step, panels, style, layout: layoutMode }
-    });
-  }, [step, panels, style, layoutMode]);
+    // M10: funkcionális frissítés (elavult `project` pillanatkép helyett) +
+    // a karakterfelismerés / hangulatelemzés / buborékstílusok / panel-
+    // elrendezés perzisztálása → modulváltás vagy újratöltés után megmaradnak.
+    updateProject(prev => ({
+      ...prev,
+      comicState: { step, panels, style, layout: layoutMode, panelLayout, characters, moodAnalysis, panelBubbleStyles }
+    }));
+  }, [step, panels, style, layoutMode, panelLayout, characters, moodAnalysis, panelBubbleStyles]);
 
   // ════════════════════════════════════════════════════════════════════
   // SEGÉDFÜGGVÉNYEK (a komponensen belül)

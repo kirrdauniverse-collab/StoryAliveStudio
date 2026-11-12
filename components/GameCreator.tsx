@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Project, GameState, GameCategory, DigitalGenre, AnalogGenre, GameAsset, GameModel, ProviderSettings } from '../types';
+import { Project, GameState, GameCategory, DigitalGenre, AnalogGenre, GameAsset, GameModel, ProviderSettings, GameDifficulty as Difficulty, GameStoryCharacter as StoryCharacter, GameStoryAnalysis as StoryAnalysis, GameQuest, GameItem, GameRarity as Rarity, ProjectUpdate } from '../types';
 import { generateGameCode, generateTabletopRules, generateIllustration, getAiClient, runWithFallback, extractJson, getProviderSettings } from '../services/geminiService';
 import {
     Gamepad2, Dices, Code, Layers, Play, Loader2, Download,
@@ -14,7 +14,7 @@ import { t as translate } from '../services/i18n';
 
 interface GameCreatorProps {
     project: Project;
-    updateProject: (p: Project) => void;
+    updateProject: ProjectUpdate;
     showToast: (msg: string, type: 'success' | 'error' | 'info') => void;
     debugMode: boolean;
     providerSettings: ProviderSettings;
@@ -39,59 +39,9 @@ const ANALOG_GENRES: { id: AnalogGenre, label: string, icon: string, desc: strin
 ];
 
 // ===================================================================
-// ÚJ TÍPUSTOK — helyben definiálva (types.ts módosítása nélkül)
+// TÍPUSOK — a GameState-perzisztencia (M10) miatt a types.ts-be
+// költöztek; az import-aliasok a komponens kódját változatlanul hagyják
 // ===================================================================
-
-type Difficulty = 'EASY' | 'NORMAL' | 'HARD' | 'EXTREME';
-
-interface StoryCharacter {
-    name: string;
-    description: string;
-    strength: number;      // 1-10
-    agility: number;       // 1-10
-    intelligence: number;  // 1-10
-    charisma: number;      // 1-10
-}
-
-interface StoryConflict {
-    title: string;
-    description: string;
-}
-
-interface StoryLocation {
-    name: string;
-    description: string;
-}
-
-interface StoryResource {
-    name: string;
-    description: string;
-}
-
-interface StoryAnalysis {
-    summary: string;
-    characters: StoryCharacter[];
-    conflicts: StoryConflict[];
-    locations: StoryLocation[];
-    resources: StoryResource[];
-}
-
-interface GameQuest {
-    name: string;
-    description: string;
-    objective: string;
-    reward: string;
-    difficulty: Difficulty;
-}
-
-type Rarity = 'COMMON' | 'UNCOMMON' | 'RARE' | 'EPIC' | 'LEGENDARY';
-
-interface GameItem {
-    name: string;
-    description: string;
-    effect: string;
-    rarity: Rarity;
-}
 
 type TabId = 'analysis' | 'characters' | 'quests' | 'items' | 'preview' | 'code' | 'rules';
 
@@ -346,11 +296,13 @@ const GameCreator: React.FC<GameCreatorProps> = ({ project, updateProject, showT
 
     // --- ÚJ state ---
     const [activeTab, setActiveTab] = useState<TabId>('preview');
-    const [difficulty, setDifficulty] = useState<Difficulty>('NORMAL');
-    const [analysis, setAnalysis] = useState<StoryAnalysis | null>(null);
-    const [characters, setCharacters] = useState<StoryCharacter[]>([]);
-    const [quests, setQuests] = useState<GameQuest[]>([]);
-    const [items, setItems] = useState<GameItem[]>([]);
+    // M10: a perzisztált mezők a projektből inicializálódnak → modulváltás
+    // vagy újratöltés után is megmaradnak a korábban generált eredmények.
+    const [difficulty, setDifficulty] = useState<Difficulty>(project.gameState?.difficulty || 'NORMAL');
+    const [analysis, setAnalysis] = useState<StoryAnalysis | null>(project.gameState?.analysis || null);
+    const [characters, setCharacters] = useState<StoryCharacter[]>(project.gameState?.characters || []);
+    const [quests, setQuests] = useState<GameQuest[]>(project.gameState?.quests || []);
+    const [items, setItems] = useState<GameItem[]>(project.gameState?.items || []);
     const [isAnalyzing, setIsAnalyzing] = useState(false);
     const [isGeneratingQuests, setIsGeneratingQuests] = useState(false);
     const [isGeneratingItems, setIsGeneratingItems] = useState(false);
@@ -358,8 +310,15 @@ const GameCreator: React.FC<GameCreatorProps> = ({ project, updateProject, showT
     const logEndRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
-        updateProject({ ...project, gameState });
-    }, [gameState]);
+        // M10: funkcionális frissítés — a legfrissebb projekt-állapotból
+        // számolunk; az elavult `project` pillanatkép többé nem írhat felül
+        // frissebb adatot. A difficulty/elemzés/karakterek/küldetések/tárgyak
+        // is a gameState-be perzisztálódnak → modulváltás után sem vesznek el.
+        updateProject(prev => ({
+            ...prev,
+            gameState: { ...gameState, difficulty, analysis, characters, quests, items }
+        }));
+    }, [gameState, difficulty, analysis, characters, quests, items]);
 
     useEffect(() => {
         if (logEndRef.current) {
