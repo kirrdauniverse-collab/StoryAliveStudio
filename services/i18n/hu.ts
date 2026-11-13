@@ -415,6 +415,9 @@ export const hu: TranslationDictionary = {
         'editor.settings.layout': 'Elrendezés',
         'editor.settings.layout.hyphenation': 'Szóelválasztás',
         'editor.settings.layout.hyphenation.desc': 'Szavak automatikus elválasztása sor végén.',
+        // M12 (2026-11-13): kényszerített szóelválasztás csúszka
+        'editor.settings.layout.hyphenationForce': 'Kényszerített szóelválasztás',
+        'editor.settings.layout.hyphenationForce.desc': 'A böngésző szótára helyett a magyar szótagolási szabályok szerint minden szabályos töréspontra lágy kötőjel kerül. 0% = csak a böngésző szótára; magasabb érték = több töréspont, rövidebb szavak (a szabályok betartásával).',
         'editor.settings.layout.lineBreaks': 'Intelligens sortörés',
         'editor.settings.layout.lineBreaks.desc': 'Sortörés-kényszerítés: alacsony értéknél a hosszú szavak bárhol eltörhetnek, magas értéknél a szavak egyben maradnak.',
         'editor.settings.layout.indentFirstLine': 'Első sor behúzása',

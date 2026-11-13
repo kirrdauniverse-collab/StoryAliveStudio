@@ -379,6 +379,9 @@ export const de: TranslationDictionary = {
         'editor.settings.layout': 'Layout',
         'editor.settings.layout.hyphenation': 'Silbentrennung',
         'editor.settings.layout.hyphenation.desc': 'Automatische Silbentrennung am Zeilenende.',
+        // M12 (2026-11-13): erzwungene Silbentrennung (Schieberegler)
+        'editor.settings.layout.hyphenationForce': 'Erzwungene Silbentrennung',
+        'editor.settings.layout.hyphenationForce.desc': 'Statt nur dem Browser-Wörterbuch markiert die ungarische Silbentrennung jeden regelkonformen Trennpunkt mit einem weichen Trennstrich. 0% = nur Browser-Wörterbuch; höhere Werte = mehr Trennpunkte und kürzere Wörter (regelkonform).',
         'editor.settings.layout.lineBreaks': 'Intelligenter Zeilenumbruch',
         'editor.settings.layout.lineBreaks.desc': 'Zeilenumbruch-Striktheit: bei niedrigen Werten können lange Wörter überall brechen, bei hohen Werten bleiben Wörter unversehrt.',
         'editor.settings.typography.align.inner': 'Innenrandbündig',

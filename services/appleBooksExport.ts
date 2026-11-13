@@ -122,6 +122,9 @@ export const generateAppleBooksEPUB = async (
         columns: config.columns,
         columnGapMm: config.columnGapMm,
         hyphenation: config.hyphenation,
+        // M12: kényszerített szóelválasztás (csúszka) — a lapképek ugyanazt a
+        // töréspontkészletet használják, mint a szerkesztő (WYSIWYG)
+        hyphenationForce: config.hyphenationForce,
         indentFirstLine: config.indentFirstLine,
         pageBreakStrictness: config.pageBreakStrictness,
         lineBreakStrictness: config.lineBreakStrictness

@@ -5,6 +5,121 @@
 
 ---
 
+## Task ID: M12 — Statisztika-visszaállítás + kényszerített szóelválasztás (csúszka) + NBSP-blob-gyógyítás (2026-11-13)
+
+**Felhasználói jelzés:** „Újraindítás után, a tartalom megtartását választva, nem
+számolja a karaktereket, szavakat és oldalakat, amíg nincs változtatás. Ez apró hiba,
+de javítani kell! A szavak elválasztása most se az igazi, kihagy néhány szót, kellene
+egy csúszka a kényszerített szóelválasztásra, ami jobban átnézné a lehetséges szó
+elválasztásokat, persze a szabályok betartásával! Illetve több helyen előfordul, hogy
+feleslegesen kezd új sort a szöveg, tehát egy vagy több szó után új sort kezd akkor is,
+ha bőven lenne hely további szavaknak. Ezt is finomítsd."
+
+**0. BIZTONSÁGI MENTÉS (a védett szabály szerint, MIELŐTT bármit nyúltunk volna):**
+teljes tarball `backups/storyalive-m11-pre-m12-v0.32-0fa6339-*.tar.gz` (forrás+dist+.git),
+projektfájlok másolata `backups/projects-20261113-062819/` (a valódi könyvvel), helyi
+git ág + TÁVOLI GitHub ág `backup/m11-pre-m12-v0.32-0fa6339-20261113-062819` (off-site).
+
+**1. K/SZ/O NULLA ÚJRAINDÍTÁS UTÁN — gyökérok és javítás:**
+- Élő reprodukció (valódi könyv-másolattal, új ID-val — az eredeti fájl érintetlen):
+  újratöltés + „Tartalom megtartása" után a tartalom betöltött (18 950 karakter a
+  DOM-ban), de K: 0, SZ: 0 — az első gépelésig.
+- Gyökérok (élő mérés): a **`innerText` rejtett elemen üres string** — az M3-as
+  `beginContentSwap()` a tördelés idejére `visibility:hidden`-re állítja a flow-t, és
+  az init-effekt UTÁNA olvasta az innerText-et → 0/0 stats.
+- **Javítás (TextEditor.tsx):** új robusztus `refreshStats()` — mérés előtt a rejtett
+  flow-t szinkron láthatóvá teszi (egy JS blokk, nincs villanás), és az innerTextből
+  a vezérlőkaraktereket (U+00AD M12-lágykötőjel, U+2060 M8-ragasztás) KISZŰRI. Minden
+  stats-író helyen ez fut: inicializálás (beginContentSwap ELŐTT), külső tartalom-szinkron
+  (TOC-generálás — eddig itt nem is frissült!), undo/redo (eddig szintén nem!), gépelés,
+  képbefűzés, AI-utasítás-mentés.
+
+**2. KÉNYSZERÍTETT SZÓELVÁLASZTÁS — CSÚSZKA („a szabályok betartásával"):**
+- Gyökérok: a böngésző `hyphens:auto`-ja a hyph-hu minta-szótárral dolgozik, ami
+  szavakat HAGY KI (összetett/új szavak, képzett szavak; a könyv sci-fi szókincse
+  különösen érintett) — a felhasználó látja: „kihagy néhány szót".
+- **ÚJ modul: `components/editor/hungarianHyphenation.ts`** — magyar szótagoló motor
+  (AkH 12., 174–179. szabály):
+  - minden magánhangzó szótagot nyit; két magánhangzó közötti egyetlen egyszerű
+    mássalhangzó az ÚJ szótag elejére kerül (ta-ka-rás); több mássalhangzónál a határ
+    az UTOLSÓ egység előtt (al-ka-lom, asz-tal, küz-de-lem);
+  - a digráfok (cs, dz, gy, ly, ny, sz, ty, zs) és a dzs trigráf SOSEM vághatók ketté
+    (egységként tokenizálva);
+  - KÉTELMÉSŰ/KETTŐZENDŐ eseteket KIHAGY: önálló digráf két magánhangzó között
+    (vá-szon vs hosz-szú — szótár nélkül nem eldönthető), kettőzött mássalhangú/
+    digráf (cc, ssz, nny, ggy… — koc-cintanak, hosz-szú kettőzéssel írandó, lágy
+    kötőjellel nem ábrázolható);
+  - a szabályos pontokba **lágy kötőjel (U+00AD)** kerül — a böngésző ezeket a saját
+    szótárával EGYÜTT használja (unió: minden elérhető töréspont közül a sorra
+    legjobban illeszkedőt választja);
+  - a szavak ELEMEKRE ÁTNYÚLHATNAK (színező/font-spanok vághatják őket) — a motor
+    blokkonként ÖSSZEFŰZÖTT szövegen számol, a beszúrásokat a megfelelő
+    szövegcsomópontokba tükrözi.
+- **Csúszka: `hyphenationForce` (0–100)** — „Kényszerített szóelválasztás" a
+  Szóelválasztás jelölőnégyzet alatt (i18n 4 nyelven); a szint a minimum-betűszabályt
+  vezérli: 1–33 enyhe (minWord 7, 3/3), 34–66 közepes (6, 3/2), 67–100 erős (5, 2/2 —
+  a böngésző-határral azonos). 0 = kikapcsolva (a mostani viselkedés).
+- Bekötés: `executeLayout` 2b lépés — az M8-ragasztás után, MINDEN mélységi lapozási
+  mérés ELŐTT → a belív/PDF/Apple-EPUB-klónok ugyanazt öröklik (WYSIWYG marad; a
+  4 dims-készítő átviszi: TextEditor, BookBinderPreview, mediaExport [csak 'print'],
+  appleBooksExport). A régi 7e végső `resetHyphenationArtifacts()` TÖRÖLVE — kiürítette
+  volna az injektált lágy kötőjeleket a végállapotból; a 2. lépés eleji cleanup már
+  minden elavult U+00AD-ot eltávolít futásonként (determinista + idempotens → a
+  kurzor-offsetek stabilak, M5/M8-minta).
+- Tisztítás az exportokban/találatokban: `cleanContentForExport` (EPUB/FB2/txt/md/
+  docx/html) és a `stripHtml` (TTS/AI-kontextus/hosszmérés) kiszűri az U+00AD-ot; a
+  PDF-út (M7 collectHyphenationPoints) a sorvégi lágy kötőjelet VALÓDI kötőjelre
+  cseréli a klónokban; Keresés (SearchManager) és TOC-címkék (captureService) már
+  szűrték; a refreshStats is szűri (a K/SZ számláló a valódi szöveget méri).
+
+**3. FELESLEGESEN KORÁN KEZDETT ÚJ SOROK — gyökérok és javítás:**
+- Élő nyomozás a valódi könyvön: a sorok geometriai mérése alapján a korai
+  sorvégű bekezdések hátterében **összeragasztott szófutamok** álltak — a SZÍNEZŐ
+  funkció a szóközöket `&nbsp;` (U+00A0) entitásként írja be (hogy az egykarakteres
+  span ne collapsoljon), a színezett szakaszokban így MINDEN szóköz törhetetlen lett:
+  a könyvben egy **88 szóból álló, 573 karakteres összeragasztott blob** volt, amit a
+  böngésző nem tudott törni → a környező sorok hatalmas résekkel (a mért 3 valódi
+  rés 210–320px) korán értek véget.
+- **Javítás: `normalizeWordGlueNbsp(root)`** az `executeLayout` 2. lépésében (a
+  resetHyphenationArtifacts után): a blokkok összefűzött szövegében megkeresi a
+  NEM VÉDETT NBSP-ekkel összeragasztott szófutamokat, és a **3+ szavas futamok**
+  ragasztóit normál szóközzé alakítja. Az M8 gondolatjel-ragasztás (U+2060-tal
+  védett) NBSP-ei érintetlenek; az 1–2 szavas szándékos ragasztások („ez\u00A0az",
+  „6.\u00A0oldal") megtartva; az átalakítás HOSSZMEGTARTÓ (1→1 karakter → a kurzor-
+  offsetek stabilak) és idempotens — a javítás a mentett tartalomba is beég.
+
+**4. Első igazi unit-tesztcsomag a motorhoz:** `tests/hungarianHyphenation.test.ts` —
+28 teszt / 33 assert: AkH 175/a és 175/b szabályok (ta-ka-rás, asz-tal, köz-nyelv,
+titokban→ti-tok-ban, szabadság→sza-bad-ság), szomszédos magánhangzók, szóvégi fürtök
+(minAfter), a kétértelmű/kettőzendő kihagyások (hosszú, vászon, legyen, búcsú, rosszabb,
+meggyes, koccintanak), hosszú szó digráf-védelemmel, mentesített szavak (explicit
+kötőjel, szám), csúszka-sávok. A jsdom-injektálás kiegészült NodeFilter-rel (a
+cleanContentForExport lágykötőjel-tisztítása miatt) — **36/36 teszt zöld** (8 EPUB/FB2
++ 28 elválasztás), tsc 0.
+
+**5. Verifikáció (élő böngésző, ÉLES dist-build, a valódi könyv MÁSOLATÁVAL — új
+ID-val, az eredeti fájl byte-ra azonos maradt):**
+- **Hiba 1 GYÓGYULT:** újratöltés + „Tartalom megtartása" → K: 18871, SZ: 2777,
+  O: 16 AZONNAL (előtte K: 0, SZ: 0); újratöltés-determinizmus: 18878/2780 stabil,
+  a beírt teszt-karakter átélte a mentés/betöltés kört.
+- **Hiba 3 GYÓGYULT:** a 88 szavas blob ELTŰNT — összeragasztott futamok száma 94→80,
+  mindegyik 2 szavas (a védett M8 párbeszéd-ragasztás), maxWords: 2, több-szavas
+  futam: 0; totalNbsp 292→136.
+- **Hiba 2 működik:** csúszka 100%-ra → 2212 lágy kötőjel injektálódott; a hasított
+  szavak MINDEN töréspontja szabályos magyar szótaghatár (szellő|zó|ven|ti|lá|to|rok,
+  fosz|fo|resz|ká|ló, selyem|ru|há|ban, amik|ben — egy digráf sincs elvágva);
+  elválasztott szavak száma 93→98; a K/SZ számláló a 2212 kötőjeltől ÉRINTETLEN
+  (K: 18871 előtte/utána — a refreshStats szűri); gépelés lágykötőjeles szó közepén:
+  a beszúrás pontosan a kurzorhoz került, a kötőjelek determinisztikusan újrainjektálódtak
+  („ma|ga|bizX|tos"), semmi károsodás; 0 konzolhiba; a Könyvkötő-előnézet (belív)
+  hibátlanul renderel az új motorral; oldalak: 16 stabil.
+
+**Higiénia:** a 3 tesztprojekt-fájl (m11test-*, project-*) törölve a config/projects-ből;
+ai_config.json gitből visszaállítva; a dev-segédszkript törölve; a felhasználó valódi
+könyve (loaded-1767973645973.json, 4,9 MB) ÉRINTETLENÜL.
+
+---
+
 ## Task ID: M8 — Elválasztási limit + párbeszéd-gondolatjel védelem a szerkesztőben (2026-11-12)
 
 **Felhasználói jelzés:** „Néhány helyen észrevettem, hogy nem választja el a

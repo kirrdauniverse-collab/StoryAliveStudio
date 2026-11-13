@@ -338,6 +338,12 @@ export interface BookConfiguration {
   columns?: number;
   columnGapMm?: number;
   hyphenation?: boolean;
+  // M12 (2026-11-13): kényszerített szóelválasztás erőssége (csúszka 0–100).
+  // 0/undefined = csak a böngésző beépített elválasztása; >0 = a tördelőmotor
+  // a magyar szótagolási szabályok (AkH 174–179) szerint lágy kötőjeleket
+  // (U+00AD) injektál minden szabályos töréspontba — a csúszka a minimum
+  // betűszámot vezérli a kötőjel előtt/utána és a minimum szóhosszt.
+  hyphenationForce?: number;
   smartBreaks?: boolean;
   pageBreakStrictness?: number;
   lineBreakStrictness?: number;

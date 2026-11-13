@@ -279,6 +279,21 @@ export const TextEditorSettings: React.FC<TextEditorSettingsProps> = ({ config, 
                         <input type="checkbox" checked={config.hyphenation || false} onChange={(e) => updateConfig({ hyphenation: e.target.checked })} className="rounded text-indigo-600 focus:ring-indigo-500 w-4 h-4" />
                         <span className="text-xs font-bold text-zinc-700 dark:text-zinc-300">{translate('editor.settings.layout.hyphenation')}</span>
                         </label>
+                        {/* M12 (2026-11-13): KÉNYSZERÍTETT SZÓELVÁLASZTÁS CSÚSZKA — csak
+                            bekapcsolt szóelválasztásnál jelenik meg. A böngésző
+                            szótára mellé a magyar szótagolási szabályok szerint
+                            lágy kötőjelek (U+00AD) jelölik a töréspontokat; a
+                            csúszka a minimum-betűszabályt vezérli (0% = kikapcsolva). */}
+                        {!!config.hyphenation && (
+                            <div className="pl-7 pr-1 py-1">
+                                <div className="flex justify-between items-center mb-1">
+                                    <label className="text-[10px] font-black text-zinc-500 uppercase">{translate('editor.settings.layout.hyphenationForce')}</label>
+                                    <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400">{config.hyphenationForce ?? 0}%</span>
+                                </div>
+                                <input type="range" min="0" max="100" step="1" value={config.hyphenationForce ?? 0} onChange={(e) => updateConfig({ hyphenationForce: parseInt(e.target.value) })} className="w-full accent-indigo-600" />
+                                <p className="text-[9px] text-zinc-400 leading-snug">{translate('editor.settings.layout.hyphenationForce.desc')}</p>
+                            </div>
+                        )}
 <label className="flex items-center gap-2 cursor-pointer p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded transition-colors" title={translate('editor.settings.layout.indentFirstLine.desc')}>
                          <input type="checkbox" checked={config.indentFirstLine || false} onChange={(e) => updateConfig({ indentFirstLine: e.target.checked })} className="rounded text-indigo-600 focus:ring-indigo-500 w-4 h-4" />
                          <span className="text-xs font-bold text-zinc-700 dark:text-zinc-300">{translate('editor.settings.layout.indentFirstLine')}</span>

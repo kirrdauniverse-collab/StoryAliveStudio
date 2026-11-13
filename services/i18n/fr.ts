@@ -379,6 +379,9 @@ export const fr: TranslationDictionary = {
         'editor.settings.layout': 'Mise en page',
         'editor.settings.layout.hyphenation': 'Césure',
         'editor.settings.layout.hyphenation.desc': 'Couper automatiquement les mots en fin de ligne.',
+        // M12 (2026-11-13) : césure forcée (curseur)
+        'editor.settings.layout.hyphenationForce': 'Césure forcée',
+        'editor.settings.layout.hyphenationForce.desc': "Au lieu du seul dictionnaire du navigateur, les règles de syllabation hongroises marquent chaque point de coupure valide d'un tiret conditionnel. 0 % = dictionnaire du navigateur seul ; valeurs plus élevées = plus de points de coupure et des mots plus courts (règles respectées).",
         'editor.settings.layout.lineBreaks': 'Coupure de ligne intelligente',
         'editor.settings.layout.lineBreaks.desc': "Rigidité de la coupure : aux valeurs basses les mots longs peuvent se couper n'importe où, aux valeurs hautes les mots restent entiers.",
         'editor.settings.typography.align.inner': 'Marge intérieure',

@@ -2,7 +2,7 @@
 
 > **Cél:** ezzel a fájllal bármelyik új csevegésben gond nélkül folytatható a munka.
 > **Használat:** az új csevegésben írd be: *„Olvasd el a `storyalive/HANDOFF.md` fájlt, és onnan folytassuk!"*
-> **Utolsó frissítés:** 2026-11-13 (M11 után — Story Bible központosítás [services/storyBibleService.ts: buildStoryBibleContext, injektálva a GameCreator 4 promptjába, ComicCreator forgatókönyvébe, Audiobook karakterfelismerésébe — MovieMaker már eleve bibliát bővít] + TextEditor-bontás 1. lépése [kurzor-kontextus gépezet → components/editor/utils/storyContextUtils.ts, TextEditor 4605→4503 sor, viselkedés-azonos] ; előtte mentés: GitHub backup/m10-pre-m11-v0.31-c257056-20261112-200314 ág)
+> **Utolsó frissítés:** 2026-11-13 (M12 után — Statisztika-visszaállítás [robusztus refreshStats: az innerText rejtett elemen üres volt — K/SZ 0 maradt újraindítás+tartalom-megtartás után; most minden stats-író helyen fut] + kényszerített szóelválasztás csúszka [ÚJ components/editor/hungarianHyphenation.ts: AkH 174–179 szótagoló, lágy kötőjel U+00AD injektálás, digráfvédelem, kétértelmű/kettőzendő kihagyások; hyphenationForce 0–100 csúszka a Szóelválasztás alatt; mind a 4 dims-készítő átviszi → WYSIWYG] + NBSP-blob-gyógyítás [a színező &nbsp;-jei 88 szavas törhetetlen blobot ragasztottak — normalizeWordGlueNbsp a 3+ szavas futamokat oldja] ; előtte mentés: GitHub backup/m11-pre-m12-v0.32-0fa6339-20261113-062819 ág)
 
 ---
 

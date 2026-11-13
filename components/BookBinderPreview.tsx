@@ -87,6 +87,9 @@ export const BookBinderPreview: React.FC<BookBinderPreviewProps> = ({ project, c
                 columns: config.columns,
                 columnGapMm: config.columnGapMm,
                 hyphenation: config.hyphenation,
+                // M12: kényszerített szóelválasztás — a belív-előnézet ugyanazt
+                // a töréspontkészletet használja, mint a szerkesztő (WYSIWYG)
+                hyphenationForce: config.hyphenationForce,
                 indentFirstLine: config.indentFirstLine,
                 pageBreakStrictness: config.pageBreakStrictness,
                 lineBreakStrictness: config.lineBreakStrictness

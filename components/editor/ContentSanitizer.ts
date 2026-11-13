@@ -431,6 +431,19 @@ export const cleanContentForExport = (html: string): string => {
     if (!html) return '';
     const tempDiv = document.createElement('div');
     tempDiv.innerHTML = html;
+    // M12 (2026-11-13): a kényszerített szóelválasztás lágy kötőjelei (U+00AD)
+    // a TÖRDELÉS műtermékei — a szövegalapú exportokból (EPUB/FB2/txt/md/docx/
+    // html) ki kell szűrni őket. (A belív-előnézet ezt követően ÚJRATÖRDEL az
+    // executeLayout-tal, ami visszainjektálja őket → WYSIWYG marad; a
+    // PDF/Apple-EPUB utak a nyers tartalomból tördelnek ugyanígy.)
+    const hyphWalker = document.createTreeWalker(tempDiv, NodeFilter.SHOW_TEXT);
+    let htn: Node | null;
+    while ((htn = hyphWalker.nextNode())) {
+        const t = (htn as Text).textContent;
+        if (t && t.indexOf('\u00AD') >= 0) {
+            (htn as Text).textContent = t.replace(/\u00AD/g, '');
+        }
+    }
     const spans = Array.from(tempDiv.querySelectorAll('span[data-instruction], span.instruction-highlight, span.instruction-video')) as HTMLElement[];
     spans.forEach(span => {
         // Mindegy, hogy audio vagy video, a belívben (PDF) csak a szín/jelölés

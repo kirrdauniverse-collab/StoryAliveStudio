@@ -37,6 +37,10 @@ const w = dom.window as unknown as Record<string, any>;
 (globalThis as any).document = w.document;
 (globalThis as any).DOMParser = w.DOMParser;
 (globalThis as any).Node = w.Node;
+// M12: a cleanContentForExport lágykötőjel-tisztítása createTreeWalker-t
+// (NodeFilter) használ — a jsdom-ban ez is a window-on él.
+(globalThis as any).NodeFilter = w.NodeFilter;
+(globalThis as any).createTreeWalker = w.document.createTreeWalker.bind(w.document);
 (globalThis as any).Image = w.Image;
 (globalThis as any).navigator = w.navigator;
 (globalThis as any).localStorage = w.localStorage;

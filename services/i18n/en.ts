@@ -366,6 +366,9 @@ export const en: TranslationDictionary = {
         'editor.settings.layout': 'Layout',
         'editor.settings.layout.hyphenation': 'Hyphenation',
         'editor.settings.layout.hyphenation.desc': 'Auto-break words at the end of lines.',
+        // M12 (2026-11-13): forced hyphenation slider
+        'editor.settings.layout.hyphenationForce': 'Forced hyphenation',
+        'editor.settings.layout.hyphenationForce.desc': 'Instead of the browser dictionary alone, Hungarian syllabification rules mark every rule-valid break point with a soft hyphen. 0% = browser dictionary only; higher values = more break points and shorter words (rules still enforced).',
         'editor.settings.layout.lineBreaks': 'Smart Line Breaks',
         'editor.settings.layout.lineBreaks.desc': 'Line-break strictness: at low values long words may break anywhere, at high values words stay intact.',
         'editor.settings.typography.align.inner': 'Inner margin',

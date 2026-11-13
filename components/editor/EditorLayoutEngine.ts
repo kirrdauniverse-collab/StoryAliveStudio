@@ -1,4 +1,6 @@
 import { GAP_SIZE } from '../EditorConstants';
+// M12 (2026-11-13): magyar szótagoló szóelválasztó + NBSP-blob normalizáló
+import { applyForcedHyphenation, normalizeWordGlueNbsp } from './hungarianHyphenation';
 
 // Hungarian digraphs (single letters made of two characters).
 // When hyphenating Hungarian text, these must never be split.
@@ -46,6 +48,11 @@ export interface LayoutDimensions {
     columns?: number;
     columnGapMm?: number;
     hyphenation?: boolean;
+    // M12 (2026-11-13): kényszerített szóelválasztás erőssége (csúszka 0–100,
+    // 0 = kikapcsolva — csak a böngésző szótára). A motor a magyar szótagolási
+    // szabályok szerint lágy kötőjeleket (U+00AD) injektál minden szabályos
+    // töréspontba; a böngésző ezeket a saját szótárával együtt használja.
+    hyphenationForce?: number;
     smartBreaks?: boolean;
     pageBreakStrictness?: number;
     lineBreakStrictness?: number;
@@ -434,6 +441,17 @@ export const executeLayout = (
     };
     // First clean hyphens, then merge split nodes.
     resetHyphenationArtifacts(contentEl);
+    // M12 (2026-11-13): a színező funkció szóközei NBSP-ként (&nbsp;) íródnak
+    // be — a színezett szakaszok így TÖRTHETETLEN szófutamokká (a valódi
+    // könyvben 88 szavas / 573 karakteres blob) ragasztották össze a szöveget,
+    // és a böngésző nem tudta törni → a környező sorok hatalmas résekkel korán
+    // értek véget (felhasználói jelzés: „feleslegesen kezd új sort… pedig bőven
+    // lenne hely további szavaknak"). Ez a normalizáló a 3+ szavas futamok
+    // ragasztó NBSP-eit szóközzé alakítja — az M8 gondolatjel-ragasztás
+    // (U+2060-tal védett) NBSP-ei érintetlenek maradnak. Hosszmegtartó
+    // átalakítás → a kurzor-offsetek stabilok; a javítás a mentett tartalomba
+    // is beég (idempotens).
+    normalizeWordGlueNbsp(contentEl);
     // M8: a gondolatjel-ragasztást ELŐSZÖR visszavonjuk — az eredeti
     // szövegen merge-elünk és mérünk, az injektálás a merge UTÁN következik.
     stripDialogueDashGlue(contentEl);
@@ -468,10 +486,24 @@ export const executeLayout = (
     // M8: gondolatjel-ragasztás BEINJEKTÁLÁSA az eredeti szöveg visszaállítása
     // és a split-merge után, de MINDEN mélységi mérés ELŐTT — a ragasztás a
     // sortöréseket változtatja, tehát a lapozásnak már a ragasztott állapotot
-    // kell látnia. A 7e végső takarítás (resetHyphenationArtifacts) CSAK a
-    // \u00AD-ot szűri — a ragasztás a végállapotban bent marad (a böngésző
-    // így festi ki a sorokat; a klónok is így öröklik).
+    // kell látnia. A 2. lépés eleji cleanup CSAK a \u00AD-ot szűri — a
+    // ragasztás a végállapotban bent marad (a böngésző így festi ki a
+    // sorokat; a klónok is így öröklik).
     applyDialogueDashGlue(contentEl);
+
+    // ===== 2b. M12: KÉNYSZERÍTETT SZÓELVÁLASZTÁS ========================
+    // A böngésző hyph-hu szótára szavakat hagy ki (összetett/új szavak,
+    // színező/font-spanokba vágott szavak — felhasználói jelzés: „a szavak
+    // elválasztása most se az igazi, kihagy néhány szót"). A magyar
+    // szótagolási szabályok (AkH 174–179) szerint minden szabályos
+    // töréspontba lágy kötőjel (U+00AD) kerül — a mélységi lapozási
+    // mérések ELŐTT, hogy a sortörések már a bővített törési
+    // pontkészlettel számoljanak (belív/PDF/belövő klónok ugyanezt öröklik
+    // → WYSIWYG marad). A csúszka (hyphenationForce 0–100) a
+    // minimum-betűszabályt vezérli; 0 = kikapcsolva.
+    if (hyphenation && (dims.hyphenationForce ?? 0) > 0) {
+        applyForcedHyphenation(contentEl, dims.hyphenationForce!);
+    }
 
     // ===== 3. RESET ALL ELEMENT MARGINS TO CLEAN STATE =====
     const allChildren = Array.from(contentEl.children) as HTMLElement[];
@@ -1065,8 +1097,15 @@ export const executeLayout = (
         if (!clamped) break;
     }
 
-    // ===== 7e. FINAL HYPHENATION ARTIFACT CLEANUP =====
-    resetHyphenationArtifacts(contentEl);
+    // ===== 7e. M12: INJEKTÁLT LÁGY KÖTŐJELEK MEGŐRZÉSE ==================
+    // KORÁBBAN itt egy második resetHyphenationArtifacts() futott, ami a
+    // VÉGSŐ állapotból is kiszedte az U+00AD-ot — az M12 kényszerített
+    // szóelválasztásának injektált lágy kötőjeleit is, tehát a böngésző
+    // nélkülük törte volna a sorokat. A 2. lépés eleji cleanup már minden
+    // elavult/külső U+00AD-ot eltávolít minden futás elején — a végállapotban
+    // EZÉRT csak a most injektált, szabályos kötőjelek maradnak.
+    // (A findWordBoundary az U+00AD-ot töréspontként kezeli → az
+    // oldalhatár-vágás is a szabályos pontokra eshet.)
 
     // ===== 7e/2. K1 VÉGSŐ FEJEZET-INTEGRITÁS (2026-11-08) =====
     // A tükörmargó-reflow (7) és a pozíció-korrekciók ritkán felboríthatják a

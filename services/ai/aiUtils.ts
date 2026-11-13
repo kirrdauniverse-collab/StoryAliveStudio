@@ -25,7 +25,12 @@ export const stripHtml = (html: string): string => {
     if (typeof document === 'undefined') return html;
     const tmp = document.createElement("DIV");
     tmp.innerHTML = html;
-    return tmp.textContent || tmp.innerText || "";
+    // M12 (2026-11-13): a tördelőmotor vezérlőkaraktereit kiszűrjük a kinyert
+    // szövegből — nem tartoznak a valódi tartalomhoz:
+    //   • U+00AD lágy kötőjel (M12 kényszerített szóelválasztás),
+    //   • U+2060 word joiner (M8 gondolatjel-ragasztás).
+    // (TTS felolvasás, AI-kontextus, txt/md export, hosszmérés.)
+    return (tmp.textContent || tmp.innerText || "").replace(/[\u00AD\u2060]/g, '');
 };
 
 export const simplifyHtmlForAI = (html: string): string => {

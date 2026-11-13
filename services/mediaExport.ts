@@ -227,6 +227,10 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
         columns: config.columns,
         columnGapMm: config.columnGapMm,
         hyphenation: useHyphenation,
+        // M12: kényszerített szóelválasztás (csúszka) — CSAK a nyomdai
+        // (print) úton, a belívvel azonos töréspontkészlettel (WYSIWYG);
+        // az e-könyv út reflowable, az olvasó saját elválasztását használja.
+        hyphenationForce: useHyphenation ? (config.hyphenationForce ?? 0) : 0,
         indentFirstLine: config.indentFirstLine,
         pageBreakStrictness: config.pageBreakStrictness,
         lineBreakStrictness: config.lineBreakStrictness

@@ -143,6 +143,10 @@ const TextEditor: React.FC<TextEditorProps> = ({
         columns: config.columns,
         columnGapMm: config.columnGapMm,
         hyphenation: config.hyphenation,
+        // M12 (2026-11-13): kényszerített szóelválasztás (csúszka) — a magyar
+        // szótagoló motor lágy kötőjelei a belívvel/szerkesztővel azonos
+        // töréspontkészletet adják (WYSIWYG).
+        hyphenationForce: config.hyphenationForce,
         indentFirstLine: config.indentFirstLine,
         smartBreaks: config.smartBreaks,
         pageBreakStrictness: config.pageBreakStrictness,
@@ -470,6 +474,34 @@ const TextEditor: React.FC<TextEditorProps> = ({
         forcedModel: 'auto', mode: 'fix'
     });
     const [stats, setStats] = useState({ chars: 0, words: 0 });
+    // ═══ M12 (2026-11-13): ROBUSZTUS STATS-SZÁMÍTÓ ═══
+    // Hiba (felhasználói jelzés: „újraindítás után, a tartalom megtartását
+    // választva, nem számolja a karaktereket, szavakat... amíg nincs változás"):
+    // az init-effekt a beginContentSwap() ELREJTÉSE (visibility:hidden, M3
+    // villanásmentes tördelés) UTÁN olvasta az innerText-et — a Chromium az
+    // innerText-et REJTETT elemen ÜRES STRING-ként adja vissza (élő mérés),
+    // így a betöltött tartalom statsza 0/0 maradt az első gépelésig.
+    // Ez a segéd: (1) mérés előtt a rejtett flow-t szinkron láthatóvá teszi
+    // (nincs újrarisztolás — egy JS blokkban fut), (2) a tördelőmotor
+    // injektálta vezérlőkaraktereket (U+00AD lágy kötőjel a M12 kényszerített
+    // szóelválasztásból, U+2060 az M8 gondolatjel-ragasztásból) KISZŰRI, hogy
+    // a K/SZ számlálók a VALÓDI szöveget mérjék.
+    const refreshStats = useCallback(() => {
+        const el = contentRef.current;
+        if (!el) return;
+        let txt = '';
+        const wasHidden = el.style.visibility === 'hidden';
+        if (wasHidden) el.style.visibility = '';
+        try {
+            txt = el.innerText || '';
+        } finally {
+            if (wasHidden) el.style.visibility = 'hidden';
+        }
+        // M8 (U+2060) + M12 (U+00AD) vezérlőkarakterek nem tartoznak a
+        // valódi karakterszámhoz.
+        const clean = txt.replace(/[\u00AD\u2060]/g, '');
+        setStats({ chars: clean.length, words: clean.trim() === '' ? 0 : clean.trim().split(/\s+/).length });
+    }, []);
     const [showInstructionModal, setShowInstructionModal] = useState(false);
     const [currentInstruction, setCurrentInstruction] = useState('');
     const [editingInstructionNode, setEditingInstructionNode] = useState<HTMLElement | null>(null);
@@ -560,10 +592,11 @@ const TextEditor: React.FC<TextEditorProps> = ({
                 if (prev.bookSettings) newProject.bookSettings = prev.bookSettings;
                 updateProject(newProject);
                 triggerLayout(true);
+                refreshStats();
             }
             showToast(translate('editor.toolbar.undo'), "info");
         }
-    }, [project, updateProject, triggerLayout, showToast]);
+    }, [project, updateProject, triggerLayout, showToast, refreshStats]);
 
     const handleRedo = useCallback(() => {
         if (historyIndexRef.current < historyRef.current.length - 1) {
@@ -577,10 +610,11 @@ const TextEditor: React.FC<TextEditorProps> = ({
                 if (next.bookSettings) newProject.bookSettings = next.bookSettings;
                 updateProject(newProject);
                 triggerLayout(true);
+                refreshStats();
             }
             showToast(translate('editor.toolbar.redo'), "info");
         }
-    }, [project, updateProject, triggerLayout, showToast]);
+    }, [project, updateProject, triggerLayout, showToast, refreshStats]);
 
 
     // Derived values for rendering
@@ -988,11 +1022,12 @@ const TextEditor: React.FC<TextEditorProps> = ({
             contentRef.current.innerHTML = project.content || '<p><br></p>';
             contentRef.current.innerHTML = sanitizeContent(contentRef.current.innerHTML);
             initialContentSet.current = true;
+            // M12: a stats-ot a beginContentSwap() ELŐTT olvassuk — az
+            // innerText rejtett (visibility:hidden) elemen üres lenne, és
+            // a tartalom-megtartás után 0/0 stats maradt az első gépelésig.
+            refreshStats();
             beginContentSwap();
             triggerLayout();
-            // Frissítsük a statisztikákat a betöltött tartalom alapján
-            const txt = contentRef.current.innerText || "";
-            setStats({ chars: txt.length, words: txt.trim() === "" ? 0 : txt.trim().split(/\s+/).length });
             return;
         }
 
@@ -1019,9 +1054,13 @@ const TextEditor: React.FC<TextEditorProps> = ({
             beginContentSwap();
             isProgrammaticUpdate.current = false;
             triggerLayout(true);
+            // M12: a külső tartalom-változás (pl. TOC-generálás) után is
+            // frissüljön a K/SZ számláló — korábban csak az első betöltéskor
+            // és gépelésnél számoltuk újra.
+            refreshStats();
         }
         isHistoryChange.current = false;
-    }, [project.content, project.id, triggerLayout, showInstructionModal]);
+    }, [project.content, project.id, triggerLayout, showInstructionModal, refreshStats]);
 
     // Initial history push
     useEffect(() => {
@@ -1314,8 +1353,9 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                     try {
                         saveSelection();
                         const html = contentRef.current.innerHTML;
-                        const txt = contentRef.current.innerText || "";
-                        setStats({ chars: txt.length, words: txt.trim() === "" ? 0 : txt.trim().split(/\s+/).length });
+                        // M12: közös robusztus stats-számító (rejtett flow és
+                        // vezérlőkarakterek kezelésével)
+                        refreshStats();
                         // Közvetlen project frissítés — a debounced handleInput helyett,
                         // mert az isProgrammaticUpdate miatt early-return-ölne.
                         updateProject({ ...project, content: html, lastModified: Date.now(), isProofread: false });
@@ -1493,9 +1533,8 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         }
 
         const html = contentRef.current.innerHTML;
-        const txt = contentRef.current.innerText || "";
-        // Stats azonnal frissül — ez olcsó
-        setStats({ chars: txt.length, words: txt.trim() === "" ? 0 : txt.trim().split(/\s+/).length });
+        // Stats azonnal frissül — ez olcsó (M12: közös robusztus számító)
+        refreshStats();
 
         // ═══ M4 (2026-11-10) BETONFAL: szinkron margó-őrség gépelés közben ═══
         // A gépelés characterData-mutáció — a régi kód csak Enter/pasztá/formázás
@@ -2711,8 +2750,8 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         // MutationObserver/`handleInput` közbeavatkozzon a DOM írás közben.
         if (contentRef.current) {
             const html = contentRef.current.innerHTML;
-            const txt = contentRef.current.innerText || "";
-            setStats({ chars: txt.length, words: txt.trim() === "" ? 0 : txt.trim().split(/\s+/).length });
+            // M12: közös robusztus stats-számító
+            refreshStats();
             // Közvetlen project frissítés — a debounced handleInput helyett,
             // mert az isProgrammaticUpdate miatt nem futna le.
             updateProject({ ...project, content: html, lastModified: Date.now(), isProofread: false });
