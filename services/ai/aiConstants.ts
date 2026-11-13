@@ -270,9 +270,20 @@ export const callPollinations = async (options: PollinationsCallOptions): Promis
 
     // Body a Gemini specifikáció szerint: messages, model, seed.
     // A seed paraméter cache-busting-hoz és rate limit enyhítéshez.
+    // M14 (2026-11-13): legacy modellnév-térkép — a Pollinations Classic API
+    // ingyenes szintjéről a "mistral" és "llama" nevek ELTŰNTEK (404/403);
+    // a régi projektekben/beállításokban mentett modellnevek továbbra is
+    // működjenek: az élő "openai" (openai-fast / GPT-OSS 20B) modellre térünk.
+    const LEGACY_POLLINATIONS_MAP: Record<string, string> = {
+        'mistral': 'openai',
+        'llama': 'openai',
+        'openai-large': 'openai',
+        'openai-fast': 'openai',
+    };
+    const effectiveModel = LEGACY_POLLINATIONS_MAP[model] || model || 'openai';
     const body: any = {
         messages,
-        model: model || 'openai',
+        model: effectiveModel,
         seed: seed ?? Math.floor(Math.random() * 1000000),
         temperature,
     };
@@ -292,6 +303,63 @@ export const callPollinations = async (options: PollinationsCallOptions): Promis
     };
     if (apiKey && apiKey.trim().length > 0) {
         headers['Authorization'] = `Bearer ${apiKey.trim()}`;
+    }
+
+    // M14 (2026-11-13, élőben mérve): BÖNGÉSZŐBŐL a Pollinations a 2026-os
+    // Turnstile-szabálya miatt 403-at ad ("Missing Turnstile token") — a
+    // böngésző minden cross-origin POST-hoz Origin fejlécet küld, a Pollinations
+    // pedig a böngészős kérésektől Turnstile-tokent követel. A SA szerver
+    // /api/pollinations-proxy végpontja ugyanezt a kérést SZERVEROLDALRÓL
+    // (Origin fejléc nélkül) küldi — az ingyenes AI így is működik.
+    // Stratégia: böngészőben ELŐSZÖR a proxyt próbáljuk; ha a proxy nem
+    // elérhető (pl. tisztán statikus telepítés), a régi közvetlen út marad.
+    const isBrowser = typeof window !== 'undefined';
+    if (isBrowser) {
+        try {
+            const proxyBody = {
+                messages,
+                model: effectiveModel,
+                seed: body.seed,
+                temperature: body.temperature,
+                maxTokens: maxTokens && maxTokens > 0 ? maxTokens : undefined,
+                stop: stop && Array.isArray(stop) && stop.length > 0 ? stop : undefined,
+                apiKey: apiKey && apiKey.trim().length > 0 ? apiKey.trim() : undefined,
+            };
+            const proxyRes = await fetch('/api/pollinations-proxy', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(proxyBody),
+                signal,
+            });
+            // A proxy CSAK akkor számít elérhetőnek, ha a végpont létezik (nem
+            // 404/HTML-fallback) — bármilyen valódi Pollinations-válasz (200
+            // vagy 4xx/529) a proxy útján jött, adjuk tovább változatlanul.
+            const contentType = proxyRes.headers.get('content-type') || '';
+            if (contentType.includes('application/json') || contentType.includes('text/plain')) {
+                const latencyMs = Date.now() - start;
+                const text = await proxyRes.text();
+                if (proxyRes.ok) {
+                    return { text, status: proxyRes.status, latencyMs, ok: true };
+                }
+                // A proxy 502-je (szerver nem éri el a Pollinationst) vagy
+                // 4xx-e: a Pollinations maga is hibás lehet (429) — a 429-es
+                // rate-limit választ TOVÁBB adjuk (a hívó fallback-ol);
+                // az 502/404 esetén próbálkozunk a közvetlen úttal.
+                if (proxyRes.status === 429) {
+                    return { text, status: 429, latencyMs, ok: false, errorText: text || proxyRes.statusText };
+                }
+                if (proxyRes.status !== 502 && proxyRes.status !== 404) {
+                    return { text, status: proxyRes.status, latencyMs, ok: false, errorText: text || proxyRes.statusText };
+                }
+                // 502/404 → esés vissza a közvetlen hívásra (lent)
+            }
+        } catch (e: any) {
+            // AbortSignal miatt megszakítás — továbbdobjuk, ne kezeljük hibaként.
+            if (e?.name === 'AbortError' || e?.message === 'ABORTED') {
+                throw e;
+            }
+            // hálózati hiba a proxy felé (pl. statikus hosting) → közvetlen út
+        }
     }
 
     try {

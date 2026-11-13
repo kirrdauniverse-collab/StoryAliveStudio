@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-11-12T20:02:23.343Z",
+  "savedAt": "2026-11-13T15:31:20.888Z",
   "providerSettings": {
     "videoProvider": "HUGGING_FACE",
     "audioProvider": "GOOGLE_TTS",
@@ -19,6 +19,6 @@
   },
   "apiKeys": {},
   "modelSettings": {},
-  "selectedModelId": "",
+  "selectedModelId": "auto",
   "lastModels": {}
 }

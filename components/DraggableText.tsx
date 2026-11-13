@@ -19,10 +19,17 @@ export const DraggableText: React.FC<DraggableTextProps> = ({ id, text, config, 
     const [containerWidth, setContainerWidth] = useState(0);
 
     useEffect(() => {
-        if (containerRef.current) {
-            const updateWidth = () => setContainerWidth(containerRef.current!.getBoundingClientRect().width);
+        // M14-javítás (élőben talált hiba): a régi kód a callbackben
+        // `containerRef.current!`-et használt — a ResizeObserver a lecsatlakozás
+        // pillanatában is lőhet (React 18 a refet null-ra állítja, mielőtt a
+        // cleanup lefutna) → „Cannot read properties of null (reading
+        // 'getBoundingClientRect')" és a RAF-lánc a fő szálon akadt el.
+        // Most a lokális `el`-t fogjuk (mint BookBinderPreview), null-checkkel.
+        const el = containerRef.current;
+        if (el) {
+            const updateWidth = () => { if (el.isConnected) setContainerWidth(el.getBoundingClientRect().width); };
             const ro = new ResizeObserver(() => window.requestAnimationFrame(updateWidth));
-            ro.observe(containerRef.current);
+            ro.observe(el);
             updateWidth();
             return () => ro.disconnect();
         }

@@ -299,84 +299,153 @@ export const executeSearch = (container: HTMLElement, text: string, isCaseSensit
     // ── H2 (2026-11-13): vezérlőkarakter-tűrő keresés ────────────────────────
     // A tördelőmotor VÉGLEGES részeként él a szövegben a lágy kötőjel (U+00AD,
     // M12 kényszerített szóelválasztás) és a WORD JOINER (U+2060, M8
-    // párbeszéd-ragasztás). Korábban a keresés a NYERS szövegcsomópont-tartalmat
-    // hasonlította, így ha egy szó töréspontot kapott („Koccin­ta­nak”), a
-    // felhasználó a tiszta „Koccintanak” keresésre NULLA találatot kapott —
-    // annak ellenére, hogy a szó ott van a képernyőn.
+    // párbeszéd-ragasztás). Ezeket a keresés KISZŰRI a keresett szövegből ÉS a
+    // szövegcsomópontokból is (indextérképpel visszatérítve).
     //
-    // MOST: a keresett szöveg ÉS a szövegcsomópontok tartalma is
-    // vezérlőkarakter-mentesített másolaton egyezik; a találatok pozícióit egy
-    // indextérképpel visszafordítjuk az EREDETI szövegre, így a kiemelő span a
-    // valós (vezérlőkaraktert is tartalmazó) szövegrészt fogja át — a tördelés
-    // és a kurzor sem sérül. Kiegészítés: szövegcsomópontonként korábban csak az
-    // ELŐFORDULÁST találtuk meg (regex.exec egyszer); most a csomópont ÖSSZES
-    // előfordulása kiemelésre kerül, visszafele sorrendben csomagolva.
-    const stripCtrl = (s: string): string => s.replace(/[\u00AD\u2060]/g, '');
+    // ── M14 (2026-11-13): KERESZT-CSOMÓPONTOS KERESÉS ────────────────────────
+    // A tördelőmotor oldaltörésnél a blokkokat KÉT csomópontra vághatja
+    // (splitElementAt + findWordBoundary: a vágás szóköznél vagy LÁGY KÖTŐJELNÉL
+    // esik — így egy szó két szövegcsomópontba kerülhet: „Koccin\u00AD” | „tanak”).
+    // A korábbi, csomópontonkénti keresés ezeket a szavakat NEM találta.
+    //
+    // MOST: a teljes szöveget egy ÖSSZEFŰZÖTT másolatban keressük:
+    //   • ugyanazon blokkon belül a csomópontok közvetlenül illeszkednek
+    //     (színezett span-ek határán átnyúló szavak is megtalálhatók);
+    //   • a tördelőmotor folytatás-blokkja (data-layout-split="true", közvetlen
+    //     testvér) szintén közvetlenül illeszkedik — az oldaltörésnél kettévágott
+    //     szó így összeáll;
+    //   • minden EGYÉB blokthatárra \n elválasztó kerül (a keresett szöveg sosem
+    //     tartalmaz újsort → fals egyezés lehetetlen);
+    //   • NBSP → szóköz normálás (az M8 párbeszéd-ragasztás utáni „– szó”
+    //     keresés is működik).
+    // A találatokat csomópontonkénti SZAKASZOKRA bontjuk; minden szakasz saját
+    // kiemelő span-t kap (a látvány összeáll), a találati listában mégis EGY
+    // sorként jelenik meg (search-highlight-seg jelölés, M14).
+    const stripCtrl = (s: string): string => s.replace(/[\u00AD\u2060]/g, '').replace(/\u00A0/g, ' ');
     const needle = stripCtrl(text);
     if (!needle) return 0;
 
-    let foundCount = 0;
+    // 1) Szövegcsomópontok gyűjtése dokumentum-sorrendben + blokk-hozzárendelés
+    interface NodeInfo {
+        node: Text;
+        block: Element | null;
+        raw: string;
+        clean: string;
+        map: number[];      // clean[i] → raw-pozíció
+        start: number;      // összefűzött kezdőpozíció
+        end: number;
+    }
     const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null);
-    const escapedNeedle = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const regex = new RegExp(escapedNeedle, isCaseSensitive ? 'g' : 'gi');
+    const nodes: NodeInfo[] = [];
 
-    let node;
-    while (node = walker.nextNode()) {
-        if (!node.nodeValue) continue;
-        const raw = node.nodeValue;
-        const clean = stripCtrl(raw);
-        if (!clean) continue;
+    const blockOf = (n: Node): Element | null => {
+        let cur: Node | null = n;
+        while (cur && cur.parentNode && cur.parentNode !== container) cur = cur.parentNode;
+        return cur && cur.nodeType === Node.ELEMENT_NODE ? (cur as Element) : null;
+    };
 
-        // Indextérkép: tiszta[i] pozícióhoz az eredeti raw-pozíció tartozik.
-        const map: number[] = new Array(clean.length);
-        let ci = 0;
+    let fullText = '';
+    let prevBlock: Element | null = null;
+    let walkNode: Node | null;
+    while ((walkNode = walker.nextNode())) {
+        const t = walkNode as Text;
+        const raw = t.nodeValue || '';
+        if (!raw) continue;
+        const block = blockOf(t);
+
+        if (nodes.length > 0) {
+            const sameBlock = block !== null && block === prevBlock;
+            // A tördelőmotor folytatása: a split-blokk közvetlenül az előző
+            // testvér után kerül a DOM-ba (splitElementAt: el.after(secondPart))
+            const isSplitContinuation = block !== null && prevBlock !== null &&
+                block.getAttribute('data-layout-split') === 'true' &&
+                block.previousElementSibling === prevBlock;
+            if (!sameBlock && !isSplitContinuation) {
+                fullText += '\n'; // nem illeszkedő elválasztó blokkok között
+            }
+        }
+        prevBlock = block;
+
+        const map: number[] = [];
+        let clean = '';
         for (let oi = 0; oi < raw.length; oi++) {
-            const ch = raw.charCodeAt(oi);
-            if (ch === 0x00AD || ch === 0x2060) continue; // vezérlőkarakter — nem része a tiszta szövegnek
-            if (ci < map.length) map[ci] = oi;
-            ci++;
+            const code = raw.charCodeAt(oi);
+            if (code === 0x00AD || code === 0x2060) continue; // vezérlőkarakter
+            map.push(oi);
+            clean += code === 0x00A0 ? ' ' : raw[oi];
         }
+        if (!clean) continue;
+        nodes.push({ node: t, block, raw, clean, map, start: fullText.length, end: fullText.length + clean.length });
+        fullText += clean;
+    }
 
-        // Összes előfordulás a csomópontban (a régi verzió csak az elsőt találta).
-        const matches: { start: number; end: number }[] = [];
-        regex.lastIndex = 0;
-        let match: RegExpExecArray | null;
-        while ((match = regex.exec(clean)) !== null) {
-            if (match[0].length === 0) { regex.lastIndex++; continue; } // üres találat végtelen ciklus ellen
-            const cStart = match.index;
-            const cEnd = cStart + match[0].length;
-            // visszatérítés az eredeti nyers szövegre
-            const rawStart = map[cStart];
-            const rawEnd = (cEnd - 1 < map.length ? map[cEnd - 1] : raw.length - 1) + 1;
-            matches.push({ start: rawStart, end: rawEnd });
+    if (nodes.length === 0) return 0;
+
+    // 2) Minden előfordulás megkeresése az összefűzött szövegben
+    const haystack = isCaseSensitive ? fullText : fullText.toLowerCase();
+    const searchNeedle = isCaseSensitive ? needle : needle.toLowerCase();
+    const matches: { start: number; end: number }[] = [];
+    let from = 0;
+    for (;;) {
+        const idx = haystack.indexOf(searchNeedle, from);
+        if (idx === -1) break;
+        matches.push({ start: idx, end: idx + needle.length });
+        from = idx + Math.max(1, needle.length); // átfedő találatok kizárása
+    }
+    if (matches.length === 0) return 0;
+
+    // 3) Találatok → csomópontonkénti szakaszok (a dok-sorrendben első a fő)
+    interface Seg { node: Text; rawStart: number; rawEnd: number; primary: boolean; matchId: string }
+    const segs: Seg[] = [];
+    matches.forEach((mt, mi) => {
+        const matchId = `search-match-${mi}`;
+        let firstOfMatch = true;
+        for (const info of nodes) {
+            if (mt.end <= info.start || mt.start >= info.end) continue;
+            const cStart = Math.max(0, mt.start - info.start);
+            const cEnd = Math.min(info.clean.length, mt.end - info.start);
+            if (cEnd <= cStart) continue;
+            const rawStart = info.map[cStart];
+            const rawEnd = (cEnd - 1 < info.map.length ? info.map[cEnd - 1] : info.raw.length - 1) + 1;
+            segs.push({ node: info.node, rawStart, rawEnd, primary: firstOfMatch, matchId });
+            firstOfMatch = false;
         }
-        if (matches.length === 0) continue;
+    });
+    if (segs.length === 0) return 0;
 
-        // Kiemelés visszafele sorrendben: az utolsó találat csomagolása után az
-        // előtte álló szöveg külön szövegcsomópontra kerül, benne a korábbi
-        // találatokkal — a ciklus minden lépésben arra a csomópontra lép tovább.
-        let target: Node = node;
-        for (let i = matches.length - 1; i >= 0; i--) {
-            const { start, end } = matches[i];
+    // 4) Kiemelések alkalmazása — csomópontonként FORDÍTOTT sorrendben
+    //    (az utolsó szakasz csomagolása után az előtte álló szöveg külön
+    //    csomópontra kerül, benne a korábbi szakaszokkal — a H2 mintája)
+    const byNode = new Map<Text, Seg[]>();
+    for (const s of segs) {
+        if (!byNode.has(s.node)) byNode.set(s.node, []);
+        byNode.get(s.node)!.push(s);
+    }
+    let foundCount = 0;
+    byNode.forEach((list) => {
+        let target: Text = list[0].node;
+        for (let i = list.length - 1; i >= 0; i--) {
+            const seg = list[i];
             const parent = target.parentNode;
             if (!parent) break;
             try {
-                const full = (target.nodeValue || '');
+                const full = target.nodeValue || '';
                 const span = document.createElement('span');
-                span.className = 'search-highlight';
-                span.textContent = full.substring(start, end);
-                const afterText = full.substring(end);
-                const beforeText = full.substring(0, start);
+                span.className = seg.primary ? 'search-highlight' : 'search-highlight search-highlight-seg';
+                span.setAttribute('data-match-id', seg.matchId);
+                span.textContent = full.substring(seg.rawStart, seg.rawEnd);
+                const afterText = full.substring(seg.rawEnd);
+                const beforeText = full.substring(0, seg.rawStart);
                 const afterNode = document.createTextNode(afterText);
                 parent.replaceChild(afterNode, target);
                 parent.insertBefore(span, afterNode);
                 const beforeNode = document.createTextNode(beforeText);
                 parent.insertBefore(beforeNode, span);
                 target = beforeNode;
-                foundCount++;
+                if (seg.primary) foundCount++;
             } catch (e) { break; }
         }
-    }
+    });
 
     if (foundCount > 0) {
         setTimeout(() => {
@@ -401,7 +470,10 @@ export interface SearchMatchInfo {
 
 export const getSearchMatches = (container: HTMLElement): SearchMatchInfo[] => {
     if (!container) return [];
-    const highlights = Array.from(container.querySelectorAll('.search-highlight')) as HTMLElement[];
+    // M14: a kereszt-csomópontos találatok folytatási szakaszai
+    // (search-highlight-seg) NEM kerülnek be — egy többszakaszos találat
+    // EGY sorként jelenik meg a listában.
+    const highlights = Array.from(container.querySelectorAll('.search-highlight:not(.search-highlight-seg)')) as HTMLElement[];
     const matches: SearchMatchInfo[] = [];
     highlights.forEach((hl, idx) => {
         const el = hl as HTMLElement;
@@ -466,12 +538,42 @@ export const executeReplace = (container: HTMLElement, replaceText: string, repl
     const highlights = Array.from(container.querySelectorAll('.search-highlight'));
     if (highlights.length === 0) return 0;
     let count = 0;
-    const itemsToProcess = replaceAll ? highlights : [highlights[0]];
-    itemsToProcess.forEach(hl => {
+
+    // M14: KERESZT-CSOMÓPONTOS találatok csere-logikája.
+    // Egy több szakaszra bontott találatnál a FŐ szakasz kapja a csere-
+    // szöveget, a folytatási szakaszok (search-highlight-seg) TÖRLŐDNEK —
+    // így pl. az oldaltörésnél kettévágott szó helyén pontosan egy
+    // csere-szöveg marad, nem kettő.
+    if (!replaceAll) {
+        // Egyetlen csere: a dok-sorrendben első kiemelés (ez mindig FŐ
+        // szakasz — a folytatás sosem előzheti meg a fő szakaszt) + az azonos
+        // data-match-id-jú folytatások törlése
+        const primary = highlights[0] as HTMLElement;
+        const matchId = primary.getAttribute('data-match-id');
+        if (primary.parentNode) {
+            try {
+                primary.parentNode.replaceChild(document.createTextNode(replaceText), primary);
+                count++;
+            } catch (e) { /* nem csere, csak kimarad */ }
+        }
+        if (matchId) {
+            container.querySelectorAll(`[data-match-id="${matchId}"]`).forEach(el => {
+                if (el !== primary && el.parentNode) {
+                    try { el.parentNode.replaceChild(document.createTextNode(''), el); } catch (e) { /* ignore */ }
+                }
+            });
+        }
+        container.normalize();
+        return count;
+    }
+
+    // Összes csere: a fő szakaszok → csere-szöveg, a folytatások → törlés
+    highlights.forEach(hl => {
         if (hl.parentNode) {
             try {
-                hl.parentNode.replaceChild(document.createTextNode(replaceText), hl);
-                count++;
+                const isSeg = hl.classList.contains('search-highlight-seg');
+                hl.parentNode.replaceChild(document.createTextNode(isSeg ? '' : replaceText), hl);
+                if (!isSeg) count++;
             } catch (e) { }
         }
     });

@@ -4,9 +4,14 @@ import path from "path";
 import fs from "fs";
 import archiver from "archiver";
 import { fileURLToPath } from "url";
+import { spawn, execSync } from "child_process";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// M14: LibreOffice (soffice) elérési útja — egyszer keressük meg, cache-eljük
+// (undefined = még nem kerestük; null = nincs telepítve)
+let sofficePath: string | null | undefined = undefined;
 
 async function startServer() {
   const app = express();
@@ -835,6 +840,154 @@ async function startServer() {
         detail = 'Időkorlát (15mp) — a Pollinations nem válaszolt';
       }
       return res.json({ success: true, status: 'error', error: detail });
+    }
+  });
+
+  // ─── M14: /api/convert-doc — RÉGI .doc/.wps → DOCX KONVERTÁLÁS ──────────
+  // A böngészőben nincs megbízható Word 97-2003 értelmező. Ez a végpont a
+  // SZERVEREN telepített LibreOffice (soffice) segítségével DOCX-re
+  // konvertálja a fájlt — a kliens ezt követően a bevált mammoth-úton
+  // dolgozza fel (formázás + képek megőrzése).
+  //
+  // BIZTONSÁG / ROBUSZTUSSÁG:
+  //   • A kiterjesztés FEHÉRLISTA: .doc, .wps, .dot (más nem fogadható el)
+  //   • Méretkorlát: 64 MB (express.raw limit)
+  //   • Időkorlát: 120 másodperc (AbortSignal a soffice folyamatra)
+  //   • Ha nincs LibreOffice a szerveren: { success: false, reason:
+  //     'no-soffice' } — a kliens a heurisztikus szövegkinyerésre esik vissza
+  //   • A munkafájlok egy IDEIGLENES könyvtárban élnek, a válasz után törlődnek
+  //   • A szerver SOHA nem omlik össze a végpont hibájától (try/catch)
+  app.post("/api/convert-doc", express.raw({ type: 'application/octet-stream', limit: '64mb' }), async (req, res) => {
+    const tmpDir = `/tmp/sa-convert-${process.pid}-${Date.now()}`;
+    try {
+      const buf = req.body as Buffer;
+      if (!buf || !Buffer.isBuffer(buf) || buf.length < 64) {
+        return res.status(400).json({ success: false, error: "Üres vagy túl rövid fájl." });
+      }
+      if (buf.length > 64 * 1024 * 1024) {
+        return res.status(413).json({ success: false, error: "A fájl túl nagy (max. 64 MB)." });
+      }
+
+      // Fájlnév a fejlécből (URL-kódolva) — CSAK a kiterjesztés ellenőrzéséhez
+      let ext = '.doc';
+      try {
+        const rawName = req.headers['x-filename'] ? decodeURIComponent(String(req.headers['x-filename'])) : '';
+        const m = /\.([a-z0-9]+)$/i.exec(rawName.trim().toLowerCase());
+        if (m) ext = `.${m[1].toLowerCase()}`;
+      } catch { /* marad az alap */ }
+      if (!['.doc', '.wps', '.dot'].includes(ext)) {
+        return res.status(400).json({ success: false, error: `Nem támogatott kiterjesztés a konvertáláshoz: ${ext} (elfogadott: .doc, .wps, .dot)` });
+      }
+
+      // LibreOffice elérhetőségének ellenőrzése (cache-elt keresés)
+      if (sofficePath === undefined) {
+        for (const cand of ['soffice', 'libreoffice']) {
+          try {
+            const out = execSync(`command -v ${cand}`, { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+            if (out) { sofficePath = out; break; }
+          } catch { /* nincs ilyen parancs — próbáljuk a következőt */ }
+        }
+        if (sofficePath === undefined) sofficePath = null;
+      }
+      if (!sofficePath) {
+        return res.status(501).json({
+          success: false,
+          reason: 'no-soffice',
+          error: "A szerveren nincs LibreOffice telepítve — a konvertálás nem végezhető el szerveroldalon. A kliens heurisztikus szövegkinyerést fog alkalmazni (a szöveg megmarad, a formázás nem)."
+        });
+      }
+
+      // Ideiglenes munkakönyvtár + bemenet írása
+      fs.mkdirSync(tmpDir, { recursive: true });
+      const inputPath = path.join(tmpDir, 'input.doc'); // egységes .doc név (a .wps is Word-formátum)
+      fs.writeFileSync(inputPath, buf);
+
+      // soffice --headless --convert-to docx --outdir <dir> <input>
+      // (120 másodperces időkorlát; a spawn-ál node-API — bun alatt is fut)
+      console.log(`[ConvertDoc] Konvertálás indítása: ${ext} → docx (${(buf.length / 1024).toFixed(0)} KB)`);
+      const proc = spawn(sofficePath, ['--headless', '--convert-to', 'docx', '--outdir', tmpDir, inputPath],
+        { stdio: ['ignore', 'pipe', 'pipe'] });
+      let stderrBuf = '';
+      proc.stderr?.on('data', (d: Buffer) => { stderrBuf += d.toString(); if (stderrBuf.length > 4096) stderrBuf = stderrBuf.slice(-4096); });
+      const exitCode: number = await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          try { proc.kill('SIGKILL'); } catch { /* már kilépett */ }
+          resolve(-1);
+        }, 120000);
+        proc.on('close', (code) => { clearTimeout(timer); resolve(code ?? -1); });
+        proc.on('error', (err) => {
+          clearTimeout(timer);
+          console.warn(`[ConvertDoc] spawn hiba: ${err?.message || err}`);
+          resolve(-1);
+        });
+      });
+
+      if (exitCode !== 0) {
+        console.warn(`[ConvertDoc] soffice kilépési kód: ${exitCode}. ${stderrBuf.substring(0, 300)}`);
+        return res.status(422).json({ success: false, error: `A LibreOffice konvertálása sikertelen (kilépési kód: ${exitCode}).` });
+      }
+
+      const outputPath = path.join(tmpDir, 'input.docx');
+      if (!fs.existsSync(outputPath)) {
+        return res.status(422).json({ success: false, error: "A konvertálás nem hozott eredményfájlt." });
+      }
+      const docxBytes = fs.readFileSync(outputPath);
+      console.log(`[ConvertDoc] Konvertálás KÉSZ: ${(docxBytes.length / 1024).toFixed(0)} KB docx`);
+      return res.json({ success: true, docxBase64: docxBytes.toString('base64') });
+    } catch (e: any) {
+      console.error(`[ConvertDoc] Hiba: ${e?.message || e}`);
+      return res.status(500).json({ success: false, error: `Szerveroldali hiba a konvertálás során: ${e?.message || e}` });
+    } finally {
+      // Ideiglenes fájlok törlése — SOHA ne maradjon szemét
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* nem kritikus */ }
+    }
+  });
+
+  // ─── M14: /api/pollinations-proxy — POLLINATIONS SZÖVEG-PROXY ────────────
+  // Gyökérok (élőben mérve, 2026-11-13): a Pollinations 2026-os Turnstile-
+  // szabálya a BÖNGÉSZŐBŐL érkező kérésekre (Origin fejléc!) Turnstile-tokent
+  // követel → 403 {"error":"Missing Turnstile token"} — miközben a SZERVER-
+  // oldalról induló kérések (Origin nélkül: curl, Node fetch) kulcs nélkül
+  // is átmennek. Ez a végpont a szöveg-generálási kéréseket a SZERVEREN
+  // keresztül viszi (nincs Origin fejléc) → az ingyenes AI böngészőből is
+  // működik. A kliens (callPollinations) a proxyt próbálja először, és csak
+  // akkor tér vissza a közvetlen hívásra, ha a proxy nem elérhető (pl.
+  // tisztán statikus telepítés saját szerver nélkül).
+  // BIZTONSÁG: a végpont CSAK a text.pollinations.ai címre továbbít; a
+  // válasz státusza/törzse változatlanul jut vissza; 4 MB-os body-limit.
+  app.post("/api/pollinations-proxy", express.json({ limit: '4mb' }), async (req, res) => {
+    try {
+      const { messages, model, seed, temperature, maxTokens, stop, apiKey } = req.body || {};
+      if (!Array.isArray(messages) || messages.length === 0) {
+        return res.status(400).json({ error: "Hiányzó vagy érvénytelen 'messages' tömb." });
+      }
+      const body: any = {
+        messages,
+        model: typeof model === 'string' && model ? model : 'openai',
+        seed: typeof seed === 'number' ? seed : Math.floor(Math.random() * 1000000),
+        temperature: typeof temperature === 'number' ? temperature : 0.7,
+      };
+      if (typeof maxTokens === 'number' && maxTokens > 0) body.max_tokens = maxTokens;
+      if (Array.isArray(stop) && stop.length > 0) body.stop = stop;
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      // Az API kulcsot (ha a kliens küldi) továbbítjuk — a Pollinations
+      // pollen tokenje magasabb limitet ad. NEM tároljuk, csak átadjuk.
+      if (typeof apiKey === 'string' && apiKey.trim().length > 0) {
+        headers['Authorization'] = `Bearer ${apiKey.trim()}`;
+      }
+      const r = await fetch('https://text.pollinations.ai/', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(120000), // nagy generálás is beleférjen
+      });
+      const text = await r.text();
+      res.status(r.status)
+        .set('Content-Type', r.headers.get('content-type') || 'text/plain; charset=utf-8')
+        .send(text);
+    } catch (e: any) {
+      // Időtúllépés / hálózati hiba — 502, a kliens a közvetlen útra esik vissza
+      res.status(502).json({ error: `Pollinations proxy hiba: ${e?.message || e}` });
     }
   });
 

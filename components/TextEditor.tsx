@@ -4525,7 +4525,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
             {/* Több fájl importálása — multiple attribútum, kiterjesztett fájltípusok.
                 Ha több fájlt választ ki a felhasználó, megnyílik a MultiImportModal,
                 ahol kiválaszthatja a sorrendet és a formázást. */}
-            <input type="file" ref={fileInputImportRef} className="hidden" multiple accept=".json,.story,.docx,.txt,.md,.html,.rtf,.pdf" onChange={async (e) => {
+            <input type="file" ref={fileInputImportRef} className="hidden" multiple accept=".json,.story,.docx,.doc,.odt,.rtf,.txt,.md,.html,.htm,.pdf,.epub,.wps" onChange={async (e) => {
                 const files = e.target.files;
                 if (!files || files.length === 0) return;
                 if (files.length === 1) {
@@ -4536,6 +4536,13 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                         updateProject({ ...project, ...imp.project });
                         setSuggestions(imp.suggestions);
                         fullContentReset(imp.project.content || '');
+                        // M14: import-megjegyzések megjelenítése (pl. heurisztikus .doc)
+                        if (imp.warnings && imp.warnings.length > 0) {
+                            showToast(imp.warnings[0], 'info');
+                            if (imp.warnings.length > 1) {
+                                console.warn('[Import] további megjegyzések:', imp.warnings);
+                            }
+                        }
                     } catch (err: any) {
                         showToast('Importálási hiba: ' + (err?.message || 'ismeretlen'), 'error');
                     }

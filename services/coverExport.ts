@@ -1,8 +1,9 @@
 // ============================================================
-// coverExport.ts — Borító exportáló függvények (BMP, JPG)
+// coverExport.ts — Borító exportáló függvények (BMP, PNG, JPG)
 // ------------------------------------------------------------
 // Ez a fájl a mediaExport.ts-ből lett kigyűjtve a kód bontása során.
 // A borító export logika (előlap, hátlap, gerinc, kiterített) itt van.
+// M14: PNG formátum is (veszteségmentes — a nyomdák gyakran kérik).
 // ============================================================
 
 import { Project, BookConfiguration, TextOnCoverConfig } from '../types';
@@ -16,8 +17,8 @@ export const generatePrintCoverBMP = async (project: Project, dpi = 300) => {
 };
 
 /**
- * JAVÍTÁS (HIBA 4): Új, bővített borító exportáló függvény.
- * Támogatott formátumok: 'bmp', 'jpg'
+ * JAVÍTÁS (HIBA 4): Bővített borító exportáló függvény.
+ * Támogatott formátumok (M14): 'bmp', 'jpg', 'png'
  * Támogatott módok:
  *   - 'front'   : csak előlap (borítókép + cím + szerző)
  *   - 'back'    : csak hátlap (borítókép + blurb)
@@ -30,7 +31,7 @@ export const generatePrintCoverBMP = async (project: Project, dpi = 300) => {
 export const generateCoverExport = async (
     project: Project,
     dpi = 300,
-    format: 'bmp' | 'jpg' = 'bmp',
+    format: 'bmp' | 'jpg' | 'png' = 'bmp',
     mode: 'front' | 'back' | 'spine' | 'unfolded' = 'unfolded'
 ): Promise<void> => {
     logger.info(`Borító export (${format.toUpperCase()} ${mode}, ${dpi} DPI)...`, "MediaExport");
@@ -242,8 +243,15 @@ export const generateCoverExport = async (
     if (format === 'bmp') {
         const bmpBlob = encodeCanvasToBmp(canvas, dpi);
         saveFile(bmpBlob, filename, 'BMP Kép');
+    } else if (format === 'png') {
+        // M14: PNG — veszteségmentes, transzparencia nélkül (fehér/rajzolt
+        // háttér marad); a nyomdák sokszor PNG-t kérnek. toBlob Promise-t ad.
+        const pngBlob = await new Promise<Blob | null>((resolve) =>
+            canvas.toBlob((b) => resolve(b), 'image/png'));
+        if (!pngBlob) throw new Error('A PNG kódolás nem sikerült (a canvas nem elérhető).');
+        saveFile(pngBlob, filename, 'PNG Kép');
     } else {
-        // JPG — kvalitás 0.92
+        // JPG — kvalitás 0.92 (a JPEG tömörítés veszteséges, de jó minőségű)
         const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
         const base64 = dataUrl.split(',')[1];
         const binaryString = atob(base64);

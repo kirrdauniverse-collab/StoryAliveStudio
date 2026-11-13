@@ -103,11 +103,13 @@ export const runWithFallback = async <T>(
 
     // --- TASK 15: API kulcs státusz ellenőrzése ---
     // Ha NINCS API kulcs egyetlen provider-hez sem (Google, OpenRouter, OpenAI,
-    // DeepSeek, Mistral, Grok), a Pollinations statikus text modellek ("openai",
-    // "mistral", "llama") legyenek az ELSŐK a próbálandó listában — ezek ingyenesek
-    // és a text.pollinations.ai/openai/v1/chat/completions végponttal működnek.
-    // Ha van API kulcs, eredeti logika (a felhasználó által választott modell elsőként).
-    const POLLINATIONS_STATIC_TEXT_MODELS = ['openai', 'mistral', 'llama'];
+    // DeepSeek, Mistral, Grok), a Pollinations statikus text modell ("openai")
+    // legyen az ELSŐ a próbálandó listában — ingyenes és kulcs nélkül működik.
+    // M14 (2026-11-13, élőben mérve): a Pollinations Classic API ingyenes
+    // szintjén már csak az "openai-fast" él; a korábbi "mistral" és "llama"
+    // nevek 404/403-at adnak, ezért ki vannak véve a listából (a halott nevek
+    // csak felesleges feketelistázási kört okoztak a fallback-láncban).
+    const POLLINATIONS_STATIC_TEXT_MODELS = ['openai'];
     const API_KEY_PROVIDERS = ['google', 'openrouter', 'openai', 'deepseek', 'mistral', 'grok', 'together'];
     let hasAnyApiKey = false;
     try {

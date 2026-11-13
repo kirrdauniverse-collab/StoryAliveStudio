@@ -5,6 +5,11 @@ import { Project, AIFixSuggestion, BookConfiguration } from '../types';
 import { stripHtml } from './geminiService';
 import { cleanContentForExport } from '../components/editor/ContentSanitizer';
 import { logger } from './loggerService';
+// M14: új import-formátumok (RTF richtext, ODT, EPUB, régi .doc/.wps)
+import { rtfToHtml, looksLikeRtf } from './import/rtfParser';
+import { importOdt } from './import/odtImport';
+import { importEpub } from './import/epubImport';
+import { sniffLegacyFormat, extractTextFromBinaryDoc, convertViaServer } from './import/legacyDocImport';
 
 // Hozzáadjuk a pdf.js globális típusát a window-hoz
 declare global {
@@ -709,7 +714,145 @@ const readTextFile = (file: File, ext: string): Promise<Partial<Project>> => {
     });
 };
 
-export const importFile = async (file: File): Promise<{ project: Partial<Project>, suggestions: AIFixSuggestion[], bookSettings?: any }> => {
+// ─────────────────────────────────────────────────────────────────────────
+// M14 (2026-11-13): ÚJ IMPORT-FORMÁTUMOK
+//   • RTF  — valódi richtext-olvasó (services/import/rtfParser.ts), nem
+//     sima szöveg: a formázás és a képek megmaradnak
+//   • ODT  — OpenDocument/LibreOffice (services/import/odtImport.ts)
+//   • EPUB — e-könyv visszaolvasás (services/import/epubImport.ts)
+//   • DOC/WPS — régi bináris: mágia-ellenőrzés → szerveroldali LibreOffice-
+//     konvertálás → heurisztikus szövegkinyerés (services/import/legacyDocImport.ts)
+// Minden olvasó warnings listát adhat — a UI megjeleníti őket.
+// ─────────────────────────────────────────────────────────────────────────
+
+export interface ImportFileResult {
+    project: Partial<Project>;
+    suggestions: AIFixSuggestion[];
+    bookSettings?: any;
+    /** M14: figyelmeztetések (pl. heurisztikus kinyerés) — a UI toastban mutatja */
+    warnings?: string[];
+}
+
+const readRtfFile = async (file: File): Promise<ImportFileResult> => {
+    logger.debug(`RTF olvasó indítása (richtext): ${file.name}`, 'FileService');
+    const text = await file.text();
+    if (!looksLikeRtf(text)) {
+        // .rtf kiterjesztés, de nem RTF tartalom — sima szövegként olvassuk
+        logger.warn('A fájl .rtf kiterjesztésű, de nem RTF formátumú — sima szövegként beolvasva.', 'FileService');
+        const res = await readTextFile(file, 'txt');
+        return { project: res, suggestions: [], warnings: ['A fájl .rtf kiterjesztésű, de nem Rich Text formátumú — sima szövegként lett beolvasva.'] };
+    }
+    const result = rtfToHtml(text);
+    const cleanContent = cleanImportedHtml(result.html);
+    logger.info(`RTF beolvasva: ${cleanContent.length} karakter, ${result.warnings.length} megjegyzés`, 'FileService');
+    return {
+        project: {
+            title: result.title || file.name.replace(/\.rtf$/i, ''),
+            author: result.author || '',
+            content: cleanContent,
+            lastModified: Date.now(),
+        },
+        suggestions: [],
+        warnings: result.warnings.length > 0 ? result.warnings : undefined,
+    };
+};
+
+const readOdtFile = async (file: File): Promise<ImportFileResult> => {
+    logger.debug(`ODT olvasó indítása: ${file.name}`, 'FileService');
+    const result = await importOdt(file);
+    const cleanContent = cleanImportedHtml(result.content);
+    const bookSettings: Partial<BookConfiguration> = {};
+    if (result.defaultFontFamily) bookSettings.defaultFontFamily = result.defaultFontFamily;
+    if (result.defaultFontSize) bookSettings.defaultFontSize = result.defaultFontSize;
+    logger.info(`ODT beolvasva: ${cleanContent.length} karakter`, 'FileService');
+    return {
+        project: {
+            title: result.title || file.name.replace(/\.odt$/i, ''),
+            author: result.author || '',
+            content: cleanContent,
+            lastModified: Date.now(),
+        },
+        suggestions: [],
+        bookSettings: Object.keys(bookSettings).length > 0 ? bookSettings : undefined,
+        warnings: result.warnings.length > 0 ? result.warnings : undefined,
+    };
+};
+
+const readEpubFile = async (file: File): Promise<ImportFileResult> => {
+    logger.debug(`EPUB olvasó indítása: ${file.name}`, 'FileService');
+    const result = await importEpub(file);
+    const cleanContent = cleanImportedHtml(result.content);
+    const bookSettings: Partial<BookConfiguration> = {};
+    if (result.coverImageFront) bookSettings.coverImageFront = result.coverImageFront;
+    logger.info(`EPUB beolvasva: ${cleanContent.length} karakter, borító: ${result.coverImageFront ? 'van' : 'nincs'}`, 'FileService');
+    return {
+        project: {
+            title: result.title || file.name.replace(/\.epub$/i, ''),
+            author: result.author || '',
+            content: cleanContent,
+            lastModified: Date.now(),
+        },
+        suggestions: [],
+        bookSettings: Object.keys(bookSettings).length > 0 ? bookSettings : undefined,
+        warnings: result.warnings.length > 0 ? result.warnings : undefined,
+    };
+};
+
+const readLegacyDocFile = async (file: File): Promise<ImportFileResult> => {
+    logger.info(`Régi bináris formátum olvasása (3 szintű stratégia): ${file.name}`, 'FileService');
+    const buf = await file.arrayBuffer();
+
+    // 1. SZINT — mágia-ellenőrzés: sok „.doc" valójában DOCX/RTF/HTML
+    const sniff = sniffLegacyFormat(buf);
+    if (sniff === 'docx') {
+        logger.info('A fájl valójában DOCX (ZIP-alapú) — a teljes értékű DOCX-úton dolgozzuk fel.', 'FileService');
+        const fakeDocx = new File([buf], file.name.replace(/\.(doc|wps|dot)$/i, '') + '.docx',
+            { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+        const res = await readDocxFile(fakeDocx);
+        return { project: res.project, suggestions: [], bookSettings: res.bookSettings, warnings: ['A fájl .doc/.wps kiterjesztésű, de valójában modern DOCX formátum — teljes formázásmegőrzéssel beolvasva.'] };
+    }
+    if (sniff === 'rtf') {
+        logger.info('A fájl valójában RTF — az RTF-úton dolgozzuk fel.', 'FileService');
+        return await readRtfFile(new File([buf], file.name.replace(/\.(doc|wps|dot)$/i, '') + '.rtf', { type: 'application/rtf' }));
+    }
+    if (sniff === 'html') {
+        logger.info('A fájl valójában HTML — a HTML-úton dolgozzuk fel.', 'FileService');
+        const res = await readTextFile(new File([buf], file.name.replace(/\.(doc|wps|dot)$/i, '') + '.html', { type: 'text/html' }), 'html');
+        return { project: res, suggestions: [], warnings: ['A fájl .doc kiterjesztésű, de valójában HTML formátum.'] };
+    }
+
+    // 2. SZINT — szerveroldali konvertálás (LibreOffice → DOCX → mammoth)
+    const conv = await convertViaServer(file);
+    if (conv.ok && conv.docx) {
+        logger.info('A .doc/.wps szerveroldali konvertálása (LibreOffice) SIKERÜLT — formázásmegőrző út.', 'FileService');
+        const converted = new File([conv.docx], file.name.replace(/\.(doc|wps|dot)$/i, '') + '.docx',
+            { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+        const res = await readDocxFile(converted);
+        return {
+            project: res.project,
+            suggestions: [],
+            bookSettings: res.bookSettings,
+            warnings: ['A régi .doc/.wps fájlt a szerver DOCX-re konvertálta (LibreOffice) — a formázás és a képek a lehető legjobban megőrizve.'],
+        };
+    }
+
+    // 3. SZINT — heurisztikus szövegkinyerés (végső tartalék)
+    logger.warn(`Szerveroldali konvertálás nem sikerült (${conv.error}) — heurisztikus szövegkinyerés.`, 'FileService');
+    const extracted = extractTextFromBinaryDoc(buf);
+    const warnings = [...extracted.warnings];
+    if (conv.error) warnings.push(`Szerveroldali konvertálás: ${conv.error}`);
+    return {
+        project: {
+            title: file.name.replace(/\.(doc|wps|dot)$/i, ''),
+            content: cleanImportedHtml(extracted.html),
+            lastModified: Date.now(),
+        },
+        suggestions: [],
+        warnings,
+    };
+};
+
+export const importFile = async (file: File): Promise<ImportFileResult> => {
     logger.info(`FÁJL IMPORT INDÍTÁSA: ${file.name} (${file.size} bytes)`, 'FileService');
     const extension = file.name.split('.').pop()?.toLowerCase();
 
@@ -719,11 +862,23 @@ export const importFile = async (file: File): Promise<{ project: Partial<Project
         } else if (extension === 'docx') {
             const res = await readDocxFile(file);
             return { project: res.project, suggestions: [], bookSettings: res.bookSettings };
+        } else if (extension === 'doc' || extension === 'wps' || extension === 'dot') {
+            // M14: régi bináris Word/WPS — 3 szintű stratégia (mágia → szerver → heurisztika)
+            return await readLegacyDocFile(file);
+        } else if (extension === 'odt') {
+            // M14: OpenDocument/LibreOffice
+            return await readOdtFile(file);
+        } else if (extension === 'epub') {
+            // M14: e-könyv visszaolvasás
+            return await readEpubFile(file);
+        } else if (extension === 'rtf') {
+            // M14: valódi richtext RTF-olvasó (a régi sima szöveges olvasás helyett)
+            return await readRtfFile(file);
         } else if (extension === 'pdf') {
             const res = await readPdfFile(file);
             return { project: res, suggestions: [] };
-        } else if (['txt', 'md', 'html', 'rtf'].includes(extension || '')) {
-            const res = await readTextFile(file, extension as string);
+        } else if (['txt', 'md', 'html', 'htm'].includes(extension || '')) {
+            const res = await readTextFile(file, extension === 'htm' ? 'html' : (extension as string));
             return { project: res, suggestions: [] };
         }
     } catch (e: any) {

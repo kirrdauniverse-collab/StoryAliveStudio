@@ -74,9 +74,13 @@ export const GROK_MODELS: ModelCapability[] = [
 ];
 
 export const POLLINATIONS_MODELS: ModelCapability[] = [
-    { id: 'openai', displayName: 'GPT-4o (Pollinations)', description: 'Ingyenes elérés Pollinations-en.', isPro: false, isThinking: false, isFast: true, isImagen: false, isVeo: false, isTTS: true, contextWindow: 8000, usageSnippet: '', bestFor: 'Gyors feladatok', type: '📝', cost: '🆓', testTask: 'text', providerId: 'pollinations' },
-    { id: 'mistral', displayName: 'Mistral (Pollinations)', description: 'Ingyenes Mistral elérés.', isPro: false, isThinking: false, isFast: true, isImagen: false, isVeo: false, isTTS: true, contextWindow: 8000, usageSnippet: '', bestFor: 'Szövegírás', type: '📝', cost: '🆓', testTask: 'text', providerId: 'pollinations' },
-    { id: 'llama', displayName: 'Llama 3 (Pollinations)', description: 'Meta modellje ingyen.', isPro: false, isThinking: false, isFast: true, isImagen: false, isVeo: false, isTTS: true, contextWindow: 8000, usageSnippet: '', bestFor: 'Alap csevegés', type: '📝', cost: '🆓', testTask: 'text', providerId: 'pollinations' },
+    // M14 (2026-11-13, élőben mérve): a Pollinations Classic API ingyenes
+    // (anonymous) szintjén már CSAK az "openai-fast" (GPT-OSS 20B, aliasok:
+    // openai, gpt-oss, gpt-oss-20b, ovh-reasoning) érhető el; a korábbi
+    // "mistral" és "llama" nevek 404/403-at adnak ("isn't on the Classic
+    // API" / "Missing Turnstile token") — a két halott bejegyzést töröltük,
+    // az 'openai' leírását a valósághoz igazítottuk.
+    { id: 'openai', displayName: 'GPT-OSS 20B (Pollinations)', description: 'Ingyenes gyors modell (openai-fast, GPT-OSS 20B reasoning) Pollinations-en — API kulcs nélkül.', isPro: false, isThinking: true, isFast: true, isImagen: false, isVeo: false, isTTS: true, contextWindow: 8000, usageSnippet: '', bestFor: 'Gyors feladatok', type: '📝', cost: '🆓', testTask: 'text', providerId: 'pollinations' },
     // ─── FLUX képgenerálás (F1, 2026-11-08) ────────────────────────────────────
     // A Pollinations névtelen (ingyenes) szintjének MÉRT TÉNYEI (curl, 2026-11-08):
     //   • model=flux, model=turbo — minden modellnév ugyanarra a sana backendre

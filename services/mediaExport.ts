@@ -124,6 +124,13 @@ export interface PrintExportOptions {
      *  EXTRA oldal a tartalom előtt: a tartalom oldalszámai így pontosan a
      *  belívvel maradnak, a TOC pedig a nyomtatott (formázott) számokra hivatkozik. */
     includeToc?: boolean;
+    /** M14: oldalak képrögzítésének formátuma — 'png' (veszteségmentes, alap
+     *  nyomdai úton) vagy 'jpeg' (akár 5-10-szer kisebb PDF). A szöveg-
+     *  tördelésre NINCS hatása (ugyanaz a motor, ugyanazok a sorok) — csak a
+     *  becsomagolt kép tömörítése változik. */
+    imageFormat?: 'png' | 'jpeg';
+    /** M14: JPEG minőség 0.5–0.95 (alap 0.85) — csak imageFormat='jpeg' esetén. */
+    jpegQuality?: number;
     onProgress?: (done: number, total: number) => void;
 }
 
@@ -584,6 +591,11 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
     const imageCache = new Map<string, string>();
 
     let pageAdded = coverDrawn;
+    // M14: oldalrögzítés képformátuma — alap: nyomdai úton PNG (veszteségmentes),
+    // képernyő/könyv úton JPEG (kis fájl); a felhasználó felülírhatja a dialógusban.
+    const pageImageFormat: 'png' | 'jpeg' = opts.imageFormat || (isPrint ? 'png' : 'jpeg');
+    const pageJpegQuality = opts.jpegQuality ?? 0.85;
+    logger.info(`Oldalképek formátuma: ${pageImageFormat.toUpperCase()}${pageImageFormat === 'jpeg' ? ` (q=${pageJpegQuality})` : ''}`, 'MediaExport');
     for (let i = 0; i < calculatedPageCount; i++) {
         if (pageAdded) doc.addPage();
         pageAdded = true;
@@ -593,8 +605,11 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
             config, project, paperColor, textColor: baseTextColor,
             hyphenPoints
         });
-        const dataUrl = await captureNode(pageNode, pageW, pageH, pdfScale, imageCache);
-        if (dataUrl) doc.addImage(dataUrl, 'PNG', 0, 0, sizeDef.w, sizeDef.h);
+        const dataUrl = await captureNode(pageNode, pageW, pageH, pdfScale, imageCache, {
+            imageFormat: pageImageFormat,
+            jpegQuality: pageJpegQuality,
+        });
+        if (dataUrl) doc.addImage(dataUrl, pageImageFormat === 'jpeg' ? 'JPEG' : 'PNG', 0, 0, sizeDef.w, sizeDef.h);
 
         if (opts.onProgress) opts.onProgress(i + 1, calculatedPageCount);
     }

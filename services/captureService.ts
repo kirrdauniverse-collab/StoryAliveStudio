@@ -637,7 +637,14 @@ export async function inlineImages(node: HTMLElement, cache?: Map<string, string
  * SVG foreignObject-es útvonal (captureNodeViaSvg) fut le — jobb egy közel
  * jó fotó, mint üres oldal/PDF-lap.
  */
-export async function captureNode(node: HTMLElement, width: number, height: number, scale: number, cache?: Map<string, string>): Promise<string | null> {
+export interface CaptureImageOptions {
+    /** Képformátum a rögzítéshez — alap 'png' (veszteségmentes). */
+    imageFormat?: 'png' | 'jpeg';
+    /** JPEG minőség 0.5–0.95 — csak imageFormat='jpeg' esetén él. */
+    jpegQuality?: number;
+}
+
+export async function captureNode(node: HTMLElement, width: number, height: number, scale: number, cache?: Map<string, string>, imageOpts?: CaptureImageOptions): Promise<string | null> {
     // A html2canvas csomagból (bundle) töltődik — a CDN <script> már nem kell.
     if (typeof html2canvas !== 'function') {
         return captureNodeViaSvg(node, width, height, scale, cache);
@@ -692,6 +699,13 @@ export async function captureNode(node: HTMLElement, width: number, height: numb
                 new Promise<never>((_, reject) =>
                     setTimeout(() => reject(new Error('H2C_TIMEOUT')), 60000))
             ]);
+            // M14: opcionális JPEG-tömörítés — a „nagy PDF” (100+ MB)
+            // problémára. Alapértelmezés továbbra is PNG (veszteségmentes);
+            // a hívó kérhet JPEG-t minőségi beállítással.
+            if (imageOpts?.imageFormat === 'jpeg') {
+                const q = Math.max(0.5, Math.min(0.95, imageOpts.jpegQuality ?? 0.85));
+                return canvas.toDataURL('image/jpeg', q);
+            }
             return canvas.toDataURL('image/png');
         } finally {
             if (node.parentNode === host) host.removeChild(node);

@@ -545,19 +545,32 @@ const App = () => {
   const handleFileImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     if (f) {
+      try {
         const { importFile } = await import('./services/fileService.ts');
         const imp = await importFile(f);
-        
+
         // Biztosítjuk, hogy a bookSettings is felülíródjon, ha van a fájlban
         const mergedProject = {
             ...project, 
             ...imp.project,
             bookSettings: imp.bookSettings || imp.project?.bookSettings || project.bookSettings
         };
-        
+
         setProject(mergedProject);
         setShowStartupModal(false);
         setShowWizard(false); 
+        // M14: import-megjegyzések (pl. heurisztikus .doc-kinyerés) — a
+        // felhasználó tisztában van vele, mit kapott
+        if (imp.warnings && imp.warnings.length > 0) {
+            showToast(imp.warnings[0], "info");
+        }
+      } catch (err: any) {
+        // M14: korábban KEZELÉTLEN kivétel volt — most érthető magyar üzenet
+        console.error('Import hiba:', err);
+        showToast('Importálási hiba: ' + (err?.message || 'ismeretlen hiba'), "error");
+      } finally {
+        if (fileInputRef.current) fileInputRef.current.value = '';
+      }
     }
   };
 
@@ -1625,7 +1638,7 @@ const App = () => {
             onKeepContent={handleKeepContent}
             countdown={startupCountdown}
         />
-        <input type="file" ref={fileInputRef} className="hidden" accept=".json,.story,.docx,.txt,.pdf" onChange={handleFileImport} title={translate('common.import')} />
+        <input type="file" ref={fileInputRef} className="hidden" accept=".json,.story,.docx,.doc,.odt,.rtf,.txt,.md,.html,.htm,.pdf,.epub,.wps" onChange={handleFileImport} title={translate('common.import')} />
 
         {/* M10: látható jelzés, ha a szerver-oldali mentési másolat nem frissült */}
         {serverSaveError && (

@@ -55,11 +55,17 @@ export const PrintExportDialog: React.FC<PrintExportDialogProps> = ({ project, c
     const [ebookAuthor, setEbookAuthor] = useState(config.coverAuthor || project.author || '');
     const [ebookLang, setEbookLang] = useState('hu');
     const [ebookCover, setEbookCover] = useState(true);
+    // M14: PDF-képtömörítés — null = automatikus (nyomdai úton PNG, képernyő/
+    // könyv úton JPEG); a felhasználó explicit választhat a dialógusban.
+    const [imageFormat, setImageFormat] = useState<'png' | 'jpeg' | null>(null);
+    const [jpegQuality, setJpegQuality] = useState(0.85);
     const [generating, setGenerating] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [progress, setProgress] = useState(0);
 
     const isEbookFile = exportType === 'ebook' && ebookFormat !== 'pdf';
+    // M14: érvényes képformátum — a felhasználó választása, vagy útvonal szerinti alap
+    const effectiveImageFormat: 'png' | 'jpeg' = imageFormat || (exportType === 'print' ? 'png' : 'jpeg');
 
     const handleGenerate = async () => {
         setGenerating(true);
@@ -85,6 +91,10 @@ export const PrintExportDialog: React.FC<PrintExportDialogProps> = ({ project, c
                     includeCoverBack,
                     backCoverPosition,
                     includeToc: tocPdf, // H5: PDF-nél alapból aktív
+                    // M14: képtömörítés — a szöveg ugyanúgy törik, csak a
+                    // becsomagolt oldalak képminősége/mérete változik
+                    imageFormat: effectiveImageFormat,
+                    jpegQuality,
                     onProgress: (done, total) => setProgress(Math.round((done / total) * 100)),
                 };
                 filename = await generateBookPDF(project, opts);
@@ -222,6 +232,36 @@ export const PrintExportDialog: React.FC<PrintExportDialogProps> = ({ project, c
                             </button>
                         ))}
                     </div>
+                </div>
+                )}
+
+                {/* M14: Képformátum (PDF-méret) — a szövegtördelésre nincs hatással */}
+                {!isEbookFile && (
+                <div>
+                    <h4 className="text-xs font-black text-zinc-400 uppercase tracking-widest mb-2">{translate('print.compression')}</h4>
+                    <div className="flex gap-2">
+                        <label className={`flex-1 p-3 rounded-xl border-2 cursor-pointer transition-all ${effectiveImageFormat === 'png' ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/30' : 'border-zinc-200 dark:border-slate-700 hover:border-zinc-300'}`}>
+                            <input type="radio" name="imageFormat" checked={effectiveImageFormat === 'png'} onChange={() => setImageFormat('png')} className="hidden" />
+                            <div className="font-bold text-sm text-indigo-600 dark:text-indigo-300">{translate('print.compression.png')}</div>
+                            <div className="text-[10px] text-zinc-400 leading-tight">{translate('print.compression.png.desc')}</div>
+                        </label>
+                        <label className={`flex-1 p-3 rounded-xl border-2 cursor-pointer transition-all ${effectiveImageFormat === 'jpeg' ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/30' : 'border-zinc-200 dark:border-slate-700 hover:border-zinc-300'}`}>
+                            <input type="radio" name="imageFormat" checked={effectiveImageFormat === 'jpeg'} onChange={() => setImageFormat('jpeg')} className="hidden" />
+                            <div className="font-bold text-sm text-indigo-600 dark:text-indigo-300">{translate('print.compression.jpeg')}</div>
+                            <div className="text-[10px] text-zinc-400 leading-tight">{translate('print.compression.jpeg.desc')}</div>
+                        </label>
+                    </div>
+                    {effectiveImageFormat === 'jpeg' && (
+                        <div className="mt-2 px-1">
+                            <label className="text-[10px] font-bold text-zinc-500 dark:text-zinc-400 flex justify-between mb-1">
+                                <span>{translate('print.compression.quality')}</span>
+                                <span>{Math.round(jpegQuality * 100)}%</span>
+                            </label>
+                            <input type="range" min="0.5" max="0.95" step="0.05" value={jpegQuality}
+                                onChange={(e) => setJpegQuality(parseFloat(e.target.value))}
+                                className="w-full accent-indigo-600" />
+                        </div>
+                    )}
                 </div>
                 )}
 

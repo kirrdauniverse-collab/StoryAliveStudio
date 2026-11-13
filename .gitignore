@@ -5,3 +5,5 @@ shims/
 *.tsbuildinfo
 .DS_Store
 .assets_prev/
+testfiles/
+tool-results/
