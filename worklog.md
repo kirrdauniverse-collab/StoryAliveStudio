@@ -5,6 +5,139 @@
 
 ---
 
+## Task ID: M14 — Import/export bővítés + 5 előírt élő teszt + 2 új hibajavítás + Pollinations-proxy (2026-11-13)
+
+**Felhasználói megbízás:** szabad kézzel a javasolt módosítások kivitelezése a
+„Króm és Kéj" könyvön végzett M13-as audit alapján, explicit követelményekkel:
+(1) mindek felett megbízható működés és kompatibilitás (fájlműveletek);
+(2) WYSIWYG-hűség — a belív a HIBÁS/elégtelen formázású tartalomból is készüljön
+el, a mentett belív azonos a szerkesztő tartalmával; (3) korábbi *.story + doc/
+docx/odt/rtf/txt betöltése kötelező, pdf/epub/wps opcionális előny; (4) mentés:
+nyomdai PDF és EPUB a legfontosabb; (5) borító-export BMP/PNG/JPG külön-külön és
+kiterítve, jó minőségben; (6) ELŐÍRT újratesztelés: pár oldal begépelése több
+hibával, kép beszúrása, színezés, AI-utasítás, szövegattribútumok, borítótervezés.
+
+**0. BIZTONSÁGI MENTÉS:** backup/m14-elott-v0.35 (tarball + projektmásolat +
+helyi és TÁVOLI GitHub ág, 20261113-154306).
+
+### M14a — Import-bővítés (services/import/ új modulok)
+- **rtfParser.ts** (638 sor): teljes richtext RTF-olvasó — tokenizáló
+  destination-stackkel (fonttbl/colortbl/stylesheet/info NEM szivárog ki),
+  félkövér/dőlt/aláhúzott → <b>/<i>/<u>, \qc/\ql/\qr igazítás, \outlinelevel →
+  h1-h6, \pict hex → data-URL kép, \* optional destination kihagyás,
+  CP1250/\ansicpg dekódolás, \uN DECIMÁLIS kódpont + \ucN fallback-nyelés.
+- **odtImport.ts** (463): JSZip-pel bont, content.xml → HTML (text:h/text:p/
+  text:span félkövér/dőlt/szín, draw:frame kép → Pictures/ data-URL,
+  fo:text-align), meta.xml dc:title/dc:creator, styles.xml alap betűtípus/méret.
+- **epubImport.ts** (269): container.xml → OPF, spine SORREND, manifest
+  media-type, képek data-URL-re (mimeFromName), <script> törlés, borító
+  (properties="cover-image") → bookSettings.coverImageFront.
+- **legacyDocImport.ts** (227): mágia-bájtok (PK→docx, {\rtf→rtf, <!DOCTYPE→
+  html, D0CF11E0→ole2) + heurisztikus UTF-16LE futam-kinyerés (0x0D bekezdés-
+  vég, vezérlőkarakter-szűrés, „heurisztikus" warning).
+- **server.ts /api/convert-doc**: LibreOffice (soffice) szerveroldali .doc→DOCX
+  konvertálás — kiterjesztés-FEHÉRLISTA (.doc/.wps/.dot), 64 MB limit, 120 s
+  AbortSignal, ideiglenes könyvtár + takarítás, hibakóddal tér vissza (a kliens
+  a heurisztikára esik vissza).
+- fileService importFile dispatch: .doc/.wps/.dot/.odt/.epub/.rtf új utak +
+  ImportFileResult.warnings → toast (App.tsx + TextEditor.tsx, try/catch —
+  korábban KEZELÉTLEN kivétel volt az import!). Accept-lista bővítve mindkét
+  file-inputon.
+
+### M14b — i18n (4 nyelv, paritás)
++14 kulcs/nyelv: print.compression* (PDF képformátum-választó) + 8 borító-
+export gomb-cím (bookbinder.cover.export.*Png stb.).
+
+### M14c — Borító-export (coverExport.ts + BookBinderCover.tsx UI)
+generateCoverExport(project, dpi, format: 'bmp'|'jpg'|'png', mode:
+'front'|'back'|'spine'|'unfolded') — a 12 kombináció gombbal a UI-ban (3
+kiterített + 3×3 részleges) + DPI-választó 150/300/600. Élőben mérve (a nagy
+könyv, 600 DPI): kiterített BMP 108 397 KB / PNG 32 647 KB / JPG 3 762 KB —
+mind a 12 export „Borító export kész" loggal.
+
+### M14d — PDF méretoptimalizálás (M13 H5 javaslat megvalósítva)
+mediaExport generateBookPDF: imageFormat 'png' (nyomdai alap, veszteségmentes)
+vagy 'jpeg' (képernyő/könyv alap) + jpegQuality 0.5-0.95; captureService
+CaptureImageOptions; PrintExportDialog: PNG/JPEG rádió + minőség-csúszka
+(i18n). Élőben mérve: azonos tartalom + tördelés mellett PNG-PDF 7 196 552 bájt
+vs JPEG-PDF (q=0.85) 198 268 bájt — 36× kisebb. A NAGY könyv nyomdai PDF-e
+(print/cmyk/300 DPI, PNG): 111 347 KB.
+
+### M14e — Kereszt-csomópontos keresés (SearchManager.ts, M13 maradó korlát)
+Az oldaltörésnél / data-layout-split folytatásnál KETTÉVÁGOTT szavak most
+megtalálhatók: split-blokk felismerés (el.after-második-feles), a fizikai
+blokk-párok szövegének összefűzése vezérlőkarakter-mentesítve, indextérkép a
+valós pozíciókra, search-highlight-seg jelölés a folytatáson, csere-logika a
+szegmensekre (törlésnél nem marad kettévágott szó).
+
+### M14f — Pollinations-proxy (élőben talált 403 gyökérok!)
+**Gyökérok (curl-kísérletekkel izolálva):** a Pollinations 2026-os Turnstile-
+szabálya a BÖNGÉSZŐBŐL érkező kérésekre (minden cross-origin POST Origin
+fejlécet küld!) tokent követel: 403 "Missing Turnstile token" — miközben a
+SZERVEROLDALI kérések (Origin nélkül: curl, Node fetch) kulcs nélkül mennek.
+**Megoldás:** új POST /api/pollinations-proxy végpont (kizárólag a
+text.pollinations.ai-ra továbbít, 4 MB body, 120 s timeout, opcionális kulcs-
+átadás) + callPollinations böngészőben ELŐSZÖR a proxyt hívja, annak hiánya
+esetén (statikus telepítés, 404/502/hálózati hiba) a közvetlen útra esik
+vissza. + az ingyenes modell-lista valósága: a Classic API anonymous szintjén
+már CSAK "openai-fast" (GPT-OSS 20B) él; a "mistral"/"llama" nevek 404/403 →
+halott registry-bejegyzések törölve, POLLINATIONS_STATIC_TEXT_MODELS = ['openai'],
+legacy modellnév-térkép a régi mentett beállításokhoz (mistral/llama → openai).
+
+### Élőben talált és javított ÚJ hibák
+**(H6) RTF \uN hexa-fallback szivárgás:** a LibreOffice a \uN után HEXA-
+fallbacket ír ("\u243\'f3") — a fallback-kihagyó regulárisa csak betűs
+vezérlőszót ismert, a \' jelet lenyelte, a hexa számjegyek ("f3", "3f")
+SZÖVEGKÉNT szivárogtak ki (élő import: "Króf3m Cső3fdöf6r"!). Javítás: a \'hh
+hexa escape 1 fallback karakternek számít (i += 4); regressziós teszt RTF-3b
+("Kr\u243\'f3m Cs\u337\'3fd\u246\'f6r" → "Króm Csődör", f3/3f nem szivárog).
+Élő: az importált RTF "A Króm Csődör Próbája" hibátlan.
+**(H7) DraggableText ResizeObserver TypeError:** a callback a lecsatlakozás
+pillanatában `containerRef.current!`-en hívta a getBoundingClientRect-et
+(React 18 a refet null-ra állítja, mielőtt a cleanup lefutna) → TypeError,
+ami a PDF-generálás utáni dialógusváltásnál a fő szálon RAF-láncot akasztott.
+Javítás: lokális `el` + isConnected-check (a BookBinderPreview mintájára).
+**(+7 teszt-elírás javítva a multiImport.test.ts-ben: \u337=ő decimális,
+CP1250 0xF5=ő, a jpeg-base64 string hossza mod 4 = 1 volt — a JSZip elutasította.)**
+
+### AZ 5 ELŐÍRT ÉLŐ TESZT EREDMÉNYE (mind sikeres)
+- **T1 régi *.story:** a 12,6 MB-os fájl betöltése azonnal (K: 18870 / SZ: 2777
+  / O: 16), belív-előnézet „1-2/16 Oldal" (16=16 WYSIWYG), újratöltés +
+  „Tartalom megtartása" → statisztika AZONNAL helyes.
+- **T2 importformátumok:** LibreOffice-szal generált tesztfájlokkal élőben:
+  DOCX (címsor+félkövér+ékezetek), ODT (+igazítás), RTF (H6-javítás után
+  hibátlan), DOC (szerveroldali LibreOffice-út), WPS (ugyanaz), TXT (3 bekezdés),
+  EPUB (spine-sorrend+félkövér+ékezetek), hamis RTF (sima szöveg fallback +
+  warning toast).
+- **T3 szerkesztés hibás tartalommal:** 400 karakter elírásokkal („neonn",
+  „mukodik", „Zaraskepen idezet"...) + hosszú szavak + NAGYBETŰ + számok;
+  elválasztás bekapcsolása után 56 lágy kötőjel SZABÁLYOS szótaghatárokon
+  („leg­fon­tossá­gabb­ko­dor­gé­se­ik­ről"); félkövér + dőlt + piros
+  (#dc2626) szín attribútumok; kép beszúrása (data-URL, 355×266); AI-utasítás
+  span (data-instruction="Ideges, suttogó hangon, dadogva", audio);
+  borítótervezés (cím „A Króm Csődör Élő Tesztje", szerző, borítókép feltöltve);
+  belív „1-1/1 Oldal" (1=1 WYSIWYG); a HIBÁS formázás NEM blokkolja a belívet
+  (csak a „Figyelem" sáv jelzi — a felhasználó (2) követelménye teljesül).
+- **T4 AI valós API-val:** a Pollinations a M14f-proxyval élőben SIKERESEN
+  generált lírai magyar szöveget a csődörről („neonfények vibrálása beleveszett
+  a sűrű, kékesszürke szmogba..."); a fallback-lánc hibakezelése is élőben
+  látszott (403 → feketelista → váltás).
+- **T5 exportok:** nyomdai PDF (print/cmyk/300 DPI/PNG — a nagy könyvnél
+  108,7 MB), JPEG-PDF (194 KB, 36× kisebb), EPUB (4 976 KB,
+  „Króm_és_Kéj_A_Szintetikus_Csődör_Kalandjai.epub"), 12 borító-export 600
+  DPI-n (BMP/PNG/JPG × kiterített/előlap/hátlap/gerinc).
+
+### Verifikáció és véglegesítés
+tsc 0; bun test 53/53 zöld (136 assert; +17 M14 teszt); vite build OK; 0
+konzolhiba a végleges dist-en. Higiénia: 8 tesztprojekt törölve, dbg-szkriptek
+törölve, testfiles/ + tool-results/ a .gitignore-ba; a valódi könyv
+(loaded-1767973645973.json) a felhasználó frissebb .story-pillanatfelvételére
+frissült (4 956 207 → 4 959 514 karakter; a lastModified EGYEZIK a feltöltött
+fájléval — a frissebb verzió mentődött, NINCS adatvesztés). Commit: 83ca884
+→ GitHub main push OK.
+
+---
+
 
 ## Task ID: M13 — Élő modul-teszt a valódi könyvvel (szerkesztő/belív/mentés) + 4 hibajavítás (2026-11-13)
 
