@@ -11,15 +11,17 @@
 
 ## 0. Pillanatnyi állapot EGY BEKEZDÉSBEN (TL;DR)
 
-**Story Alive (v_0.35, M13, 2026-11-13)** — átfogó, magyar alapnyelvű kreatív író
+**Story Alive (v_0.36, M15, 2026-11-13)** — átfogó, magyar alapnyelvű kreatív író
 alkalmazás AI-támogatással: AI-szövegszerkesztő valódi oldal-tördelőmotorral (WYSIWYG),
 könyvkötő nyomdai PDF/EPUB-exporttal, képregény-, hangoskönyv-, film- és játékkészítő modulokkal.
 Stack: Vite + React 19 + TypeScript + Tailwind 4 frontend, Express szerver (bun futtatja),
-a `dist/` production build a repóban van, klón után 3 parancs fut. **A mérföldkövek M1–M13
-elkészültek** (utolsó: M13 — a „Króm és Kéj" könyvvel végzett aprólékos élő modul-teszt
-[szerkesztő/belív/mentés] + 4 hibajavítás: H1 indítóablak-réteg, H2 lágykötőjel-tűrő
-keresés, H3 undo-history-alapvonal import után, H4 i18n 977-kulcs paritás). **Minden
-commitolva és pusholva, a munkafa tiszta.** Következő lépések: **9. fejezet**. Rövid
+a `dist/` production build a repóban van, klón után 3 parancs fut. **A mérföldkövek M1–M15
+elkészültek** (utolsó: M15 — a sandbox-újraindítás utáni teljes helyreállítás a GitHub-klónból
+[repó klón → scaffold init → wrapper + Caddyfile-visszamásolás → szkript-rekonstrukció →
+szerverindítás] + élő vég-verifikáció a valódi könyvvel [betöltés/szerkesztő/könyvkötő/
+nyomdai PDF/borítóexport/AI-proxyút/.story-mentés mind zöld] + H15: a /api/save-project
+10 MB-os body-limit PayloadTooLargeError-t adott a 13,7 MB-os projektnél → 64 MB-ra emelve).
+**Minden commitolva és pusholva, a munkafa tiszta.** Következő lépések: **9. fejezet**. Rövid
 Session-vázlat a folytatáshoz: **11. fejezet** (oda-vissza bemutatkozó prompt).
 
 ---

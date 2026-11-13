@@ -5,6 +5,76 @@
 
 ---
 
+## Task ID: M15 — Sandbox-újraindítás utáni teljes helyreállítás + szervermentési limit javítása (2026-11-13)
+
+**Kiindulás:** a sandbox-újraindítás (2026-11-13 ~16:51 UTC) visszavonta a gyökér
+scaffoldot és a korábbi munkakönyvtárat — a GitHub-repó (M14-ig pusholva) viszont
+ép maradt. A felhasználótól új PAT-ot kaptam a repó klónozásához (a korábbi token
+a sandbox-sel együtt elveszett; tárolása: `/home/z/my-project/.secrets/gh_token.b64`,
+base64, chmod 600, repón KÍVÜL).
+
+### M15a — Helyreállítási lánc (a HANDOFF 8. fejezete szerint, sorrendben)
+1. `git clone` (PAT-tal) → `/home/z/my-project/storyalive`; token a git-remotéból
+   eltávolítva (soha nem marad a `.git/configban`).
+2. Gyökér Next.js scaffold: init-fullstack.sh (dev server :3000 auto).
+3. Wrapper fájlok visszamásolása: `page.tsx`, `api/sa/route.ts`, `next.config.ts`
+   a `nextjs-wrapper/` mentett másolatból.
+4. **Caddyfile-CSERE is kellett:** a sandbox a SCAFFOLD Caddyfile-t állította
+   vissza (hiányzott belőle az `/assets/*` → :3001 rewrite, a repóbeli fejlettebb
+   verzióban megvan). A `/home/z/my-project/Caddyfile` felülírása a repóbelivel.
+5. `scripts/push_sa.sh` + `scripts/backup_sa.sh` újraírása (sandbox-szkriptek
+   voltak, nem repók — a HANDOFF 5.3 leírása alapján rekonstruálva).
+6. `bun install` a storyalive-ban (puter-stub postinstall lefutott).
+7. SA szerver: `start-servers.py start-sa` → :3001 UP; a teljes lánc ellenőrizve:
+   `:81/assets/*` 200, `:81/?XTransformPort=3001` 200, `:81/` 200.
+
+### M15b — Élő verifikáció (agent-browser, a :81-es platform-Caddyn át — a
+valós vászonlánc!) a „Króm és Kéj" könyvvel
+- **Betöltés:** üdvözlő modal → „Projekt folytatása (.story)" → a 12,6 MB-os fájl
+  importja; K: 18870 / SZ: 2777 AZONNAL; verzió: V_0.35.
+- **Szerkesztő:** 110 blokk (2 h1, 7 h3 fejezet, 93 p, 2 figure, TOC, author/
+  note/quote osztályok) sértetlen; tördelőmotor: „Oldalszám változás: 1 -> 16".
+- **Könyvkötő:** BORÍTÓ (AI-képgenerálás UI + felbontás 150/300/600 DPI), BELSŐ
+  (papírszín 5 + papírtípus 4 — H4-es magyar címkék), ELŐNÉZET (teljes könyv).
+- **Nyomdai PDF:** „PDF generálása (print/cmyk/300 DPI), oldalképek: PNG" →
+  111 347 KB fájl, „Letöltés elküldve a böngészőnek" ✅.
+- **Borítóexport:** Előlap PNG 600 DPI → 16 466 KB ✅ (a 12 kombináció UI-ja él:
+  előlap/hátlap/gerinc × BMP/PNG/JPG + kiterített).
+- **AI út:** Mistral 401 → automatikus fallback → Pollinations **proxyn át**
+  (hálózatban láttszott: `POST /api/pollinations-proxy?XTransformPort=3001`);
+  a proxy közvetlen curl-tesztje válaszolt („Igen"). A Pollinations FREE tier
+  45 mp/válasz/IP korlátja jelenleg szűk keresztmetszet — a rendszer hibatűrően
+  kezeli (429/402 felismerés, modellváltás, backoff). API-kulccsal (Beállítások)
+  a korlát megszűnik.
+- **StartupModal:** „veszélyeztetett mentés" érzékelés + „Tartalom megtartása"
+  (2:38 visszaszámláló) ✅; H3-as history-alapvonal-csere log él.
+- **.story mentés:** 12 856 KB, „Letöltés elküldve a böngészőnek" ✅.
+- Képernyőképek: `download/kepernyokepek/01…05_*.png` (5 db, a felhasználónak).
+
+### M15c — HIBA + JAVÍTÁS: /api/save-project 10 MB-os body-limit (H15)
+- **Hiba (élőben):** a Fájl menü alatt piros alert: „A szerver-oldali biztonsági
+  másolat nem frissült…"; a sa-server.logban `PayloadTooLargeError: expected
+  13 692 140, limit: 10 485 760` — a könyv (borító-data-URL-ekkel) 13,7 MB-os
+  projekt-JSON-ná nőtt, a globális `express.json({limit:'10mb'})` (server.ts:21)
+  elutasította. A böngészőoldali IndexedDB-mentés végig ép volt (M10-es
+  kettős mentésdesign).
+- **Backup ELŐTTE:** `backup/fix-save-limit-v37-8db6ab2-20261113-173352`
+  (helyi + TÁVOLI GitHub ág).
+- **Javítás:** `limit: '10mb'` → `limit: '64mb'` (magyar indoklási kommenttel);
+  a 64 MB ésszerű felső védelmi határ.
+- **Verifikáció:** tsc 0 hiba; bun test 53/53 zöld (136 assert); szerver
+  újraindítás után közvetlen 12,7 MB-os POST → 200 OK (0,1 s); élőben a valódi
+  könyv 13 692 813 bájt mentése → 200 OK, a `loaded-*.json` 17:35-kor frissült.
+- **Érintett fájl:** `server.ts` (1 sor + komment). A dist nem változott (a
+  server.ts nem buildül be — a bun közvetlenül futtatja), de a verziófrissülés
+  miatt a szokásos commit→build→amend→push menet fut.
+
+**Mérési összefoglaló (M15):** helyreállítás klónból működőképes láncig ~7 perc;
+a teljes élő verifikáció (betöltés→szerkesztő→könyvkötő→PDF→borító→AI→mentés)
+minden ágazon zöld; 1 valódi hiba feltárva és javítva (H15).
+
+---
+
 ## Task ID: M14 — Import/export bővítés + 5 előírt élő teszt + 2 új hibajavítás + Pollinations-proxy (2026-11-13)
 
 **Felhasználói megbízás:** szabad kézzel a javasolt módosítások kivitelezése a

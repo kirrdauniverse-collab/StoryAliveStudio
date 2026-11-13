@@ -18,7 +18,15 @@ async function startServer() {
   const PORT = Number(process.env.PORT) || 3001;
 
   // JSON body parser for settings API
-  app.use(express.json({ limit: '10mb' }));
+  // HIBA JAVÍTÁS (2026-11-13, "A szerver-oldali biztonsági másolat nem
+  // frissült"): a 10 MB-os limit KICSINEK bizonyult — a felhasználó valódi
+  // könyve (borító-data-URL-ekkel együtt) 13,7 MB-os projekt-JSON-t
+  // produkál, és a /api/save-project PayloadTooLargeError-t (413) dobott,
+  // miközben a böngészőoldali (IndexedDB) mentés ép maradt. A limitet
+  // 64 MB-ra emeljük: a nagy, képekkel/borítókkal teli könyvek is
+  // szerveroldalra menthetők legyenek; a 64 MB fölötti testek elutasítása
+  // továbbra is ésszerű védelmi határ (szabálytalan küldés ellen).
+  app.use(express.json({ limit: '64mb' }));
 
   // ─── Cache-Control: mindig frissítse a böngésző a fájlokat ────────────
   // Ez biztosítja, hogy a vízjel és más módosítások azonnal látszódjanak
