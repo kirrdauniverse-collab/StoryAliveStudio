@@ -5,6 +5,106 @@
 
 ---
 
+
+## Task ID: M13 — Élő modul-teszt a valódi könyvvel (szerkesztő/belív/mentés) + 4 hibajavítás (2026-11-13)
+
+**Felhasználói megbízás:** a „Króm és Kéj" story fájl segítségével alapos, aprólékos
+élő teszt (elsősorban a szerkesztő, a belív és a mentés modulokon), a hibák/
+hiányosságok feltárása, javítási javaslatok, majd a javítások elvégzése.
+
+**0. BIZTONSÁGI MENTÉS (a védett szabály szerint, MIELŐTT érdemi módosítás):**
+tarball `backups/storyalive-pre-teszt-javitasok-*.tar.gz` (2 generáció), projektmásolat,
+helyi + TÁVOLI GitHub ág `backup/pre-teszt-javitasok-v_0.34-9273e74-*` (a push_sa.sh
+URL-javítása után sikeres távoli ággal).
+
+**1. TESZTALAP (a valódi könyv ÚJ ID-JÚ másolatával — az eredeti érintetlen):**
+a feltöltött .story (12,6 MB; 4 958 823 karakteres HTML = 2 db base64 kép 4,62 MB +
+2 871 színező span + 19 118 karakter tiszta szöveg) új ID-val (`loaded-teszt-*`)
+betöltve a fájlbemeneti úton; az eredeti `loaded-1767973645973.json` NEM változott.
+Minden élő teszt a :3001-es dist-builden, agent-browser (Chrome 157) végpont-ellenőrzésével.
+
+**2. MŰKÖDŐ RÉSZEK (élőben mérve):**
+- Betöltés: 13,2 MB .story → JSON-olvasás → tördelés; K: 18870 / SZ: 2777 / O: 16 AZONNAL.
+- TOC-generálás: 10 bejegyzés, 3.–13. oldal; elválasztás 100%-nál 2 209 lágy kötőjel
+  (M12-mért 2212-hez közeli — a feltöltött fájl korábbi pillanatfelvétel), gépelés közben
+  élő újraelválasztás; élő párbeszéd-ragasztás 78–79 db U+2060.
+- Mentés: 2 mp-es autosave → localforage `current_project` + `POST /api/save-project`
+  (config/projects/<id>.json, 9 MB, a hyphenationForce:100 új mezővel együtt);
+  újratöltés + „Tartalom megtartása" → K: 18887 AZONNAL (2 s-en belül); a mentési
+  hibajelvény (M10) blokkolt /api/save-project esetén megjelenik, sikeres mentésnél eltűnik.
+- Belív: ELŐNÉZET „1 – 2 / 16 Oldal", lapozás működik; fotó mód indul („Oldalak
+  generálása folyamatban..."); nyomdai export párbeszéd minden opcióval; „Egyszerű PDF"
+  valós letöltés: 16 oldal, A5 (419,528×595,276 pt) — oldal-azonosság: szerkesztő 16 =
+  belív 16 = PDF 16 (WYSIWYG).
+- bun test 36/36; tsc 0; build OK.
+
+**3. TALÁLT HIBÁK ÉS JAVÍTÁSAIK (élő reprodukció + gyökérok + mérés):**
+
+**(H1) Első látogatás: az üdvözlő varázsló LETAKARJA az indítóablakot.**
+Reprodukció: friss böngésző → a StartupModal és a StartupWizard EGYSZERRE, azonos
+z-[300] rétegben jelenik meg; a varázsló a DOM-ban később jön, így a „Projekt
+folytatása (.story)" gomb KATTINTHATATLAN (agent-browser: „covered by <div.p-6...>").
+Javítás (StartupModal.tsx): a modal rétege z-[300]→z-[400] — az indítóablak mindig
+a varázsló fölött; a döntés után a varázsló válik elérhetővé. Élő: a gomb kattintható.
+
+**(H2) Keresés/csere nem talál lágy kötőjeles (U+00AD) szavakra — ADAT: a felhasználó
+valós beállításával (elválasztás 100%) a legtöbb hosszú szó töréspontot kap.**
+Reprodukció: „Koccintanak" (a DOM-ban „Koccin­ta­nak") keresése → 0 találat, 0 kiemelés;
+ugyanez „zümmögtek" (DOM: „zümmög­tek") → 0 találat. Gyökérok: az executeSearch a NYERS
+szövegcsomópont-tartalmat hasonlította (a U+00AD/U+2060 vezérlőkarakterek benne
+maradtak a szavakban), ráadásul csomópontonként csak az ELSŐ előfordulást találta meg.
+Javítás (SearchManager.ts executeSearch): a keresett szöveg ÉS a csomópontok tartalma
+vezérlőkarakter-mentesített másolaton egyezik; indextérkép visszatérítés az eredeti
+pozíciókra (a kiemelés a VALÓS, vezérlőkaraktert tartalmazó szöveget fogja át — a
+tördelés és a kurzor érintetlen); csomópontonként ÖSSZES előfordulás, visszafele
+sorrendben csomagolva. Élő: „zümmögtek" → 1 kiemelés, a span tartalma „zümmög­tek".
+Maradó korlát (előzőleg is létezett): oldaltörésnél KETTÉVÁGOTT szavak (eltérő
+csomópontok) egyelőre nem találhatók — lásd a javaslatokat.
+
+**(H3) .story import után az első Ctrl+Z KIÜRÍTI a szerkesztőt — adatvesztési kockázat.**
+Reprodukció (kétszer, egymástól függetlenül): import → gépelés → Ctrl+Z → a TELJES
+tartalom eltűnik (K: 1, SZ: 0, O: 1; .editor-content 0 karakter). Visszavonás (Ctrl+Y)
+helyreállítja. VESZÉLY MATERIALIZÁLÓDOTT: a 2 mp-es autosave a kiürült állapotot mentette
+— a szerveroldali másolat 11 karakteresre ürült (élőben mérve), és csak a későbbi
+egészséges mentések írták felül. Gyökérok: az importált tartalom SOHA nem került be az
+undo-history-ba — a külső tartalomcsere nem pusholt, így history[0] a betöltés ELŐTTI
+üres állapot maradt; a first-branch (projektazonosító-csere) el sem jutott az
+external-sync ágba. Javítás (TextEditor.tsx): a projektcsere-ág (import / „Tartalom
+megtartása" visszaállítás) ÉS a külső-szinkron ág után a history alapvonala az ÚJ
+tartalom (history=[új tartalom], index 0; bookSettings mély másolata, undefined-őrzés).
+Élő mért: gépelés → K 18879; Ctrl+Z → K 18870, O: 16, 19 196 karakter (a teljes könyv
+séretlen); második Ctrl+Z → az alapvonalon megáll (18870); Ctrl+Y → K 18879, a gépelt
+szöveg visszatér.
+
+**(H4) i18n: nyers fordítási kulcsok a felületen + a de/fr lemaradás.**
+Reprodukció: BELSŐ panel — „bookbinder.interior.paperColor.offwhite/papyrus/night" és a
+PAPER_TYPES 4+4 kulcsa nyersen jelent meg (a PAPER_COLORS/PAPER_TYPES konstansok
+hivatkoztak rájuk, de soha nem kerültek be egy nyelvi fájlba sem); a de.ts/fr.ts 84
+kulccsal maradt le a hu/en mögött (bookbinder.cover.export.*, preview.*, localLLM.*).
+Javítás: 11 új papír-kulcs (papírszínek: Törtfehér/Papirusz/Éjszakai; papírtípusok
+4× címke + 4× leírás) + a 84 lemaradt kulcs németül/franciául + a franciából hiányzó
+3 kulcs — mind a 4 nyelvi fájl 977 kulcs, TÖKÉLETES PARITÁS (0 hiányzó). Élő: a papír
+gombjai „Hófehér, Törtfehér, Krém, Papirusz, Éjszakai"; a típusok „Vékony (70 g)...".
+(Megjegyzés: az elemzési szkriptek idézőjel-kezelése okán egyszer duplikátum került a
+fr.ts-be — tsc azonnal jelasolta, javítva.)
+
+**(H5 — JAVASLAT, nem valósítva meg — bővítés előzetes egyeztetést igényel):**
+a „Króm és Kéj" könyvből készült „Egyszerű PDF" 102 MB (16 oldal!) — a DOM-rácsos
+exportoldal képröntgenje nagy felbontású rasztert ágyaz oldalanként. Javaslat:
+JPEG-tömörítés minőség-vezérléssel + a képernyő-PDF útvonalon alacsonyabb DPI —
+a felhasználó döntése után valósítandó meg. Hasonló jellegű: a
+cdn.tailwindcss.com futásidejű betöltése (production console warning) — a compiled
+CSS mellett biztonsági háló; eltávolítása gondos ellenőrzést igényel.
+
+**4. TAKARÍTÁS (a VERIFICATION_CHECKLIST 5. pontja szerint):** a munkamenet
+tesztprojektjei törölve config/projects-ből (loaded-teszt-*.json 9 MB, project-1794573*
+üresek, project-1794310358142 11 karakteres — utóbbi előző munkamenetekben commitolt
+üres tesztmaradvány); az eredeti loaded-1767973645973.json ÉRINTETLENÜL.
+
+**5. VERIFIKÁCIÓ:** tsc 0; bun test 36/36; build OK (grace-period rendben); élő:
+0 konzolhiba; WYSIWYG a javítások után is (belív 16 = szerkesztő 16); a teszt bizonyítékai
+(képernyőképek + napló) letölthetők a felhasználó számára.
+
 ## Task ID: M12 — Statisztika-visszaállítás + kényszerített szóelválasztás (csúszka) + NBSP-blob-gyógyítás (2026-11-13)
 
 **Felhasználói jelzés:** „Újraindítás után, a tartalom megtartását választva, nem

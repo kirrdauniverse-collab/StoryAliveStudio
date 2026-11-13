@@ -23,8 +23,13 @@ export const StartupModal: React.FC<StartupModalProps> = ({ isOpen, onNewProject
         return `${m}:${s.toString().padStart(2, '0')}`;
     };
 
+    // H1 (2026-11-13): a réteg z-[300]→z-[400] — első látogatáskor a StartupWizard
+    // (szintén z-[300]) a DOM-ban később jön, így LETAKARTA ezt a modalt, és a
+    // „Projekt folytatása (.story)” gomb nem volt kattintható, amíg a varázslót
+    // be nem zárták. Az indítóablak mindig a varázsló FÖLÉ kerül; a varázsló a
+    // modalt lezáró döntés után válik elérhetővé.
     return (
-        <div className="fixed inset-0 z-[300] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
+        <div className="fixed inset-0 z-[400] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
             <div className="bg-white dark:bg-slate-900 w-full max-w-md rounded-2xl shadow-2xl p-8 text-center border border-indigo-500/20">
                 <h2 className="text-2xl font-bold mb-6 dark:text-white">{translate('wizard.title')}</h2>
                 <p className="text-slate-600 dark:text-slate-300 mb-8">

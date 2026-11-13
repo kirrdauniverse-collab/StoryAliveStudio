@@ -1103,6 +1103,21 @@ export const hu: TranslationDictionary = {
         'bookbinder.preview.printSave': 'Nyomtatás / Mentés',
         'bookbinder.preview.printSave.tooltip': 'Könyv exportálása PDF-ként vagy nyomtatása.',
         'bookbinder.preview.regenerate': 'Előnézet újragenerálása',
+
+        // ── H4 (2026-11-13): hiányzó fordítási kulcsok pótlása ──
+        // 11 új papír-szín/papír-típus kulcs (PAPER_COLORS/PAPER_TYPES).
+        'bookbinder.interior.paperColor.offwhite': 'Törtfehér',
+        'bookbinder.interior.paperColor.papyrus': 'Papirusz',
+        'bookbinder.interior.paperColor.night': 'Éjszakai',
+        'bookbinder.interior.paperType.thin': 'Vékony (70 g)',
+        'bookbinder.interior.paperType.thin.desc': 'Vékonyabb papír — zsebkönyvekhez.',
+        'bookbinder.interior.paperType.normal': 'Normál (80 g)',
+        'bookbinder.interior.paperType.normal.desc': 'Általános könyvpapír — a leggyakoribb választás.',
+        'bookbinder.interior.paperType.premium': 'Prémium (100 g)',
+        'bookbinder.interior.paperType.premium.desc': 'Sűrűbb, minőségi papír — díszkiadásokhoz.',
+        'bookbinder.interior.paperType.thick': 'Vastag (120 g)',
+        'bookbinder.interior.paperType.thick.desc': 'Legvastagabb papír — képeskönyvekhez, albumokhoz.',
+
 };
 
 export default hu;

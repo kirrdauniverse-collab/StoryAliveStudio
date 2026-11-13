@@ -1028,6 +1028,25 @@ const TextEditor: React.FC<TextEditorProps> = ({
             refreshStats();
             beginContentSwap();
             triggerLayout();
+            // H3 (2026-11-13): EZ az ág fut le a .story IMPORTNÁL és a „Tartalom
+            // megtartása” visszaállításnál is (projekt-azonosító csere). Korábban
+            // az importált tartalom soha nem került be az undo-history-ba, így a
+            // history[0] a betöltés ELŐTTI üres állapot maradt — az első Ctrl+Z
+            // ezért a TELJES könyvet „eltüntette” a szerkesztőből (K:1/O:1 üres
+            // lap), és a 2 mp-es autosave a kiürült állapotot mentette volna el.
+            // MOST: a csere után a history alapvonala az ÚJ tartalom — az undo
+            // az alapvonalnál megáll, a felhasználó első szerkesztésének
+            // visszavonása pedig pontosan a betöltött tartalomra ugrik vissza.
+            try {
+                historyRef.current = [{
+                    content: contentRef.current.innerHTML,
+                    bookSettings: project.bookSettings ? JSON.parse(JSON.stringify(project.bookSettings)) : undefined
+                }];
+                historyIndexRef.current = 0;
+                logger.info("History alapvonal cserélve projektcsere/import után.", "History");
+            } catch (histErr: any) {
+                logger.warn(`History alapvonal csere sikertelen: ${histErr?.message || histErr}`, "History");
+            }
             return;
         }
 
@@ -1058,6 +1077,25 @@ const TextEditor: React.FC<TextEditorProps> = ({
             // frissüljön a K/SZ számláló — korábban csak az első betöltéskor
             // és gépelésnél számoltuk újra.
             refreshStats();
+            // H3 (2026-11-13): külső tartalomcsere (pl. .story import, „Tartalom
+            // megtartása” visszaállítás újraindítás után) esetén az undo-history
+            // ALAPVONALA az ÚJ tartalom legyen. Korábban az importált tartalom soha
+            // nem került a history-ba, így a history[0] a betöltés ELŐTTI üres
+            // állapot maradt — az első Ctrl+Z ezért a teljes könyvet „eltüntette”
+            // a szerkesztőből (K:1/O:1 üres lap), és a 2 mp-es autosave ezt az
+            // üres állapotot mentette volna el. A csere után az undo az alapvonalon
+            // megáll (nincs értelmes visszalépés), a felhasználó első szerkesztésének
+            // visszavonása pedig pontosan a betöltött tartalomra ugrik vissza.
+            try {
+                historyRef.current = [{
+                    content: contentRef.current.innerHTML,
+                    bookSettings: project.bookSettings ? JSON.parse(JSON.stringify(project.bookSettings)) : undefined
+                }];
+                historyIndexRef.current = 0;
+                logger.info("History alapvonal cserélve külső tartalomcsere után (import/visszaállítás).", "History");
+            } catch (histErr: any) {
+                logger.warn(`History alapvonal csere sikertelen: ${histErr?.message || histErr}`, "History");
+            }
         }
         isHistoryChange.current = false;
     }, [project.content, project.id, triggerLayout, showInstructionModal, refreshStats]);

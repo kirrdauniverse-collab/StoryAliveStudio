@@ -296,39 +296,87 @@ export const executeSearch = (container: HTMLElement, text: string, isCaseSensit
     if (!text || !container) return 0;
     clearSearchHighlights(container);
 
+    // ── H2 (2026-11-13): vezérlőkarakter-tűrő keresés ────────────────────────
+    // A tördelőmotor VÉGLEGES részeként él a szövegben a lágy kötőjel (U+00AD,
+    // M12 kényszerített szóelválasztás) és a WORD JOINER (U+2060, M8
+    // párbeszéd-ragasztás). Korábban a keresés a NYERS szövegcsomópont-tartalmat
+    // hasonlította, így ha egy szó töréspontot kapott („Koccin­ta­nak”), a
+    // felhasználó a tiszta „Koccintanak” keresésre NULLA találatot kapott —
+    // annak ellenére, hogy a szó ott van a képernyőn.
+    //
+    // MOST: a keresett szöveg ÉS a szövegcsomópontok tartalma is
+    // vezérlőkarakter-mentesített másolaton egyezik; a találatok pozícióit egy
+    // indextérképpel visszafordítjuk az EREDETI szövegre, így a kiemelő span a
+    // valós (vezérlőkaraktert is tartalmazó) szövegrészt fogja át — a tördelés
+    // és a kurzor sem sérül. Kiegészítés: szövegcsomópontonként korábban csak az
+    // ELŐFORDULÁST találtuk meg (regex.exec egyszer); most a csomópont ÖSSZES
+    // előfordulása kiemelésre kerül, visszafele sorrendben csomagolva.
+    const stripCtrl = (s: string): string => s.replace(/[\u00AD\u2060]/g, '');
+    const needle = stripCtrl(text);
+    if (!needle) return 0;
+
     let foundCount = 0;
     const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null);
-    const nodesToReplace: { node: Node, match: RegExpExecArray }[] = [];
-    const escapedText = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const regex = new RegExp(escapedText, isCaseSensitive ? 'g' : 'gi');
+    const escapedNeedle = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(escapedNeedle, isCaseSensitive ? 'g' : 'gi');
 
     let node;
     while (node = walker.nextNode()) {
         if (!node.nodeValue) continue;
+        const raw = node.nodeValue;
+        const clean = stripCtrl(raw);
+        if (!clean) continue;
+
+        // Indextérkép: tiszta[i] pozícióhoz az eredeti raw-pozíció tartozik.
+        const map: number[] = new Array(clean.length);
+        let ci = 0;
+        for (let oi = 0; oi < raw.length; oi++) {
+            const ch = raw.charCodeAt(oi);
+            if (ch === 0x00AD || ch === 0x2060) continue; // vezérlőkarakter — nem része a tiszta szövegnek
+            if (ci < map.length) map[ci] = oi;
+            ci++;
+        }
+
+        // Összes előfordulás a csomópontban (a régi verzió csak az elsőt találta).
+        const matches: { start: number; end: number }[] = [];
         regex.lastIndex = 0;
-        let match;
-        if ((match = regex.exec(node.nodeValue)) !== null) {
-            nodesToReplace.push({ node, match });
-            foundCount++;
+        let match: RegExpExecArray | null;
+        while ((match = regex.exec(clean)) !== null) {
+            if (match[0].length === 0) { regex.lastIndex++; continue; } // üres találat végtelen ciklus ellen
+            const cStart = match.index;
+            const cEnd = cStart + match[0].length;
+            // visszatérítés az eredeti nyers szövegre
+            const rawStart = map[cStart];
+            const rawEnd = (cEnd - 1 < map.length ? map[cEnd - 1] : raw.length - 1) + 1;
+            matches.push({ start: rawStart, end: rawEnd });
+        }
+        if (matches.length === 0) continue;
+
+        // Kiemelés visszafele sorrendben: az utolsó találat csomagolása után az
+        // előtte álló szöveg külön szövegcsomópontra kerül, benne a korábbi
+        // találatokkal — a ciklus minden lépésben arra a csomópontra lép tovább.
+        let target: Node = node;
+        for (let i = matches.length - 1; i >= 0; i--) {
+            const { start, end } = matches[i];
+            const parent = target.parentNode;
+            if (!parent) break;
+            try {
+                const full = (target.nodeValue || '');
+                const span = document.createElement('span');
+                span.className = 'search-highlight';
+                span.textContent = full.substring(start, end);
+                const afterText = full.substring(end);
+                const beforeText = full.substring(0, start);
+                const afterNode = document.createTextNode(afterText);
+                parent.replaceChild(afterNode, target);
+                parent.insertBefore(span, afterNode);
+                const beforeNode = document.createTextNode(beforeText);
+                parent.insertBefore(beforeNode, span);
+                target = beforeNode;
+                foundCount++;
+            } catch (e) { break; }
         }
     }
-
-    nodesToReplace.forEach(({ node, match }) => {
-        if (!node.parentNode) return;
-        try {
-            const span = document.createElement('span');
-            span.className = 'search-highlight';
-            span.textContent = match[0];
-            const fullText = node.textContent || '';
-            const afterText = fullText.substring(match.index + match[0].length);
-            const beforeText = fullText.substring(0, match.index);
-            const parent = node.parentNode;
-            parent.replaceChild(document.createTextNode(afterText), node);
-            const afterNode = parent.childNodes[0];
-            parent.insertBefore(span, afterNode);
-            parent.insertBefore(document.createTextNode(beforeText), span);
-        } catch (e) { }
-    });
 
     if (foundCount > 0) {
         setTimeout(() => {

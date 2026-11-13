@@ -1016,6 +1016,21 @@ export const en: TranslationDictionary = {
         'bookbinder.preview.printSave': 'Print / Save',
         'bookbinder.preview.printSave.tooltip': 'Export the book as PDF or print it.',
         'bookbinder.preview.regenerate': 'Regenerate Preview',
+
+        // ── H4 (2026-11-13): hiányzó fordítási kulcsok pótlása ──
+        // 11 új papír-szín/papír-típus kulcs (PAPER_COLORS/PAPER_TYPES).
+        'bookbinder.interior.paperColor.offwhite': 'Off-White',
+        'bookbinder.interior.paperColor.papyrus': 'Papyrus',
+        'bookbinder.interior.paperColor.night': 'Night',
+        'bookbinder.interior.paperType.thin': 'Thin (70 g)',
+        'bookbinder.interior.paperType.thin.desc': 'Thinner paper — for paperbacks.',
+        'bookbinder.interior.paperType.normal': 'Normal (80 g)',
+        'bookbinder.interior.paperType.normal.desc': 'Standard book paper — the most common choice.',
+        'bookbinder.interior.paperType.premium': 'Premium (100 g)',
+        'bookbinder.interior.paperType.premium.desc': 'Denser, higher-quality paper — for gift editions.',
+        'bookbinder.interior.paperType.thick': 'Thick (120 g)',
+        'bookbinder.interior.paperType.thick.desc': 'Thickest paper — for picture books and albums.',
+
 };
 
 export default en;

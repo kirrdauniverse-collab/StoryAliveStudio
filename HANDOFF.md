@@ -4,22 +4,23 @@
 > nélkül is zökkenőmentesen folytatható a projekt.
 > **Használat:** az új csevegésben a felhasználó ennyit ír: *„Olvassd el a `storyalive/HANDOFF.md`
 > fájlt, és onnan folytassuk!"*
-> **Utolsó frissítés:** 2026-11-13, a v_0.33 (M12) kiadás után — teljesen önálló átadási változat
-> (felváltja minden korábbi HANDOFF-verziót).
+> **Utolsó frissítés:** 2026-11-13, az M13 (élő modul-teszt + 4 hibajavítás) kiadása után —
+> teljesen önálló átadási változat (felváltja minden korábbi HANDOFF-verziót).
 
 ---
 
 ## 0. Pillanatnyi állapot EGY BEKEZDÉSBEN (TL;DR)
 
-**Story Alive (v_0.33, commit `150a88a`, 2026-11-13)** — átfogó, magyar alapnyelvű kreatív író
+**Story Alive (v_0.35, M13, 2026-11-13)** — átfogó, magyar alapnyelvű kreatív író
 alkalmazás AI-támogatással: AI-szövegszerkesztő valódi oldal-tördelőmotorral (WYSIWYG),
 könyvkötő nyomdai PDF/EPUB-exporttal, képregény-, hangoskönyv-, film- és játékkészítő modulokkal.
 Stack: Vite + React 19 + TypeScript + Tailwind 4 frontend, Express szerver (bun futtatja),
-a `dist/` production build a repóban van, klón után 3 parancs fut. **A mérföldkövek M1–M12
-elkészültek** (utolsó: M12 — statisztika-javítás újraindítás után + kényszerített magyar
-szóelválasztás csúszka [AkH 174–179 szótagoló] + NBSP-blob-gyógyítás). **Minden commitolva
-és pusholva, a munkafa tiszta.** Következő lépések: **9. fejezet**. Rövid Session-vázlat a
-folytatáshoz: **11. fejezet** (oda-vissza bemutatkozó prompt).
+a `dist/` production build a repóban van, klón után 3 parancs fut. **A mérföldkövek M1–M13
+elkészültek** (utolsó: M13 — a „Króm és Kéj" könyvvel végzett aprólékos élő modul-teszt
+[szerkesztő/belív/mentés] + 4 hibajavítás: H1 indítóablak-réteg, H2 lágykötőjel-tűrő
+keresés, H3 undo-history-alapvonal import után, H4 i18n 977-kulcs paritás). **Minden
+commitolva és pusholva, a munkafa tiszta.** Következő lépések: **9. fejezet**. Rövid
+Session-vázlat a folytatáshoz: **11. fejezet** (oda-vissza bemutatkozó prompt).
 
 ---
 
@@ -225,6 +226,10 @@ az `!important`-os SZÁNDÉKOS formázás megmarad. Strukturális regressziós t
 
 Minden ÚJ UI-SZÖVEG mind a 4 nyelvre bekerül: `services/i18n/hu.ts` (alap), `en.ts`,
 `de.ts`, `fr.ts`. A magyar az elsődleges — a többieket szinkronban tartani (M6/M12 minták).
+**M13 óta mind a 4 fájl 977 kulcs, TÖKÉLETES PARITÁS** — új kulcsnál a paritást
+ellenőrizni (a de/fr korábban 84+3 kulccsal maradt le; a PAPER_COLORS/PAPER_TYPES
+konstansok fordítási kulcsai hiányoztak minden nyelvből — a BELSŐ panel nyers kulcsot
+mutatott). A duplikált kulcssort a tsc azonnal jelzi (TS1117) — beszúrás után futtatni.
 
 ### 4.7 Naplózás
 
@@ -281,7 +286,7 @@ elkapott Blobon vizsgál — lemezre semmi nem íródik. **Minden motor-módosí
 
 ---
 
-## 6. Mérföldkő-történet (M1–M12 és korábbi)
+## 6. Mérföldkő-történet (M1–M13 és korábbi)
 
 | Commit | Dátum | Mit tartalmaz |
 |---|---|---|
@@ -310,6 +315,7 @@ elkapott Blobon vizsgál — lemezre semmi nem íródik. **Minden motor-módosí
 | `c257056` | 11-12 | **M10**: modulváltás-adatmegőrzés (4 modul state → projekt), funkcionális updateProject, mentés-jelvény, teszt-alap (bun test, 8/42) |
 | `0fa6339` | 11-12 | **M11**: Story Bible központosítás (storyBibleService.ts → Game/Comic/Audiobook promptok) + TextEditor-bontás 1. lépés (storyContextUtils.ts kiszervezés, 4605→4503 sor) |
 | `150a88a` | 11-13 | **M12**: statisztika-visszaállítás (robusztus refreshStats — rejtett flow láthatóvá méréskor, U+00AD/U+2060-szűrés; minden stats-író helyen: init, TOC-szinkron, undo/redo, gépelés) + kényszerített szóelválasztás csúszka (hungarianHyphenation.ts, AkH 174–179) + NBSP-blob-gyógyítás (normalizeWordGlueNbsp) + 28 új unit teszt (össz. 36/36) |
+| M13 | 11-13 | **M13**: a „Króm és Kéj" könyvvel (új ID-jú másolat, 12,6 MB) végzett aprólékos élő teszt a szerkesztő/belív/mentés modulokon (agent-browser) + 4 hibajavítás: H1 StartupModal z-[400] (varázsló letakarta), H2 executeSearch vezérlőkarakter-tűrés (U+00AD/U+2060) + összes találat/csomópont, H3 history-alapvonal csere projektcserénél (import után az első Ctrl+Z kiürítette a szerkesztőt, az autosave üres állapotot mentett — élőben reprodukálva), H4 i18n: 11 új papír-kulcs + 84 de/fr lemaradás + 3 fr = 977 kulcs paritás; javaslatok a PDF-méretre (102 MB), a Tailwind-CDN-re és a kereszt-csomópontos keresésre (9. fejezet) |
 
 **M12 élő verifikáció (a minta, amit tartani):** újratöltés+tartalom-megtartás →
 K: 18871 / SZ: 2777 / O: 16 AZONNAL (előtte 0/0); 100% csúszkánál 2212 lágy kötőjel, minden
@@ -400,7 +406,17 @@ curl -s "http://localhost:3000/api/sa"                               # ok:true
 5. **Nagy JS-chunk (~2,3 MB)** — vite warning; chunk-split esztétikai javítás, nem sürgős.
 6. Ha a `dist/` elavul: `bun run build` (grace-period magától fut) — **éles módban a
    módosítások csak build után látszanak!**
-7. Token-életciklus: 401 esetén új PAT kérése a felhasználótól (1. fejezet).
+7. **M13-as JAVASLATOK — elfogadásra várnak (bővítés előzetes egyeztetéssel!):**
+   - **PDF-méret:** a „Króm és Kéj" könyvből készült „Egyszerű PDF" 102 MB (16 oldal) —
+     javaslat: JPEG-tömörítés minőség-vezérléssel + a képernyő-PDF-útvonalon alacsonyabb
+     DPI (a nyomdai útvonal érintetlen marad).
+   - **cdn.tailwindcss.com futásidejű betöltése** (production console warning): a compiled
+     CSS mellett biztonsági háló — eltávolítása gondos, dinamikus-osztály ellenőrzést
+     igényel.
+   - **Keresés oldaltörésnél kettévágott szavakra:** a csomópontonkénti keresés nem talál
+     szavakat, amelyeket a tördelő split-je két csomópontra vág — kereszt-csomópontos
+     egyeztetés (jelentősebb átdolgozás).
+8. Token-életciklus: 401 esetén új PAT kérése a felhasználótól (1. fejezet).
 
 ---
 
