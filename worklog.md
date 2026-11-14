@@ -5,6 +5,47 @@
 
 ---
 
+## Task ID: M17 — Hátsó borító a TARTALOMJEGYZÉKBEN is (Sigil-navigáció) (2026-11-14)
+
+**Kiindulás:** a felhasználó M16 utáni visszajelzése: „Igen most a front cover tökéletesen
+megjelenik, de a back cover nem. Viszont a mentett fájlban benne van. lehetséges hogy a
+Sigil nem tudja előre tenni a hátsó borítót?"
+
+**Diagnózis (bizonyítékokkal):**
+- A generált EPUB lebontva: a backcover.xhtml a manifestben ÉS a spine-ban is van — de a
+  spine LEGVÉGÉN (a felhasználó a „Szöveg végére" pozíciót választotta), és — ez a kulcs —
+  **EGYIK navigációs fájlban SEM szerepelt** (nav.xhtml és toc.ncx csak a 9 fejezetet
+  listázta). A Sigil TOC-panelje és a legtöbb olvasó TOC-navigációja ezért nem vezetett el
+  a hátsó borítóhoz — így tűnt úgy, hogy „nem jelenik meg", holott a fájlban benne volt.
+- A kép maga kompatibilis: baseline RGB JPEG (nem CMYK, nem progresszív) — a Qt-alapú
+  Sigil Preview is megjeleníti.
+- Élő bizonyíték: a backcover.xhtml böngészőben renderel (a kép betöltött, a képernyőkép
+  87%-ban kitöltött) → a fájl hibátlan, csak a navigációból hiányzott.
+
+**Javítás (M17):**
+- `ebookExport.ts`: a navXhtml/ncxXml/tocPageXhtml generátorok NavEntry-alapúra íródtak —
+  a bejegyzéslista a SPINE sorrendjében épül: Borító → [Hátsó borító, afterFront] →
+  Tartalomjegyzék-oldal → fejezetek → [Hátsó borító, atEnd]. A „Borító" és „Hátsó borító"
+  így bekerül a nav.xhtml-be (EPUB3 navigáció — a Sigil TOC-ja ezt használja), a
+  toc.ncx-be (EPUB2) és a látható tocpage.xhtml-be is. A playOrder szekvenciális marad.
+- A nav/NCX generálás a borító-blokk UTÁN került (korábban a cover-blokk előtt futott,
+  így a borítókról nem tudhatott).
+
+**Verifikáció:**
+- tsc 0; bun test **64/64** (2 új: COVER-7 — nav+NCX tartalmazza a Borítót és a Hátsó
+  borítót, playOrder szekvenciális; COVER-8 — afterFront esetén a TOC-sorrend is
+  borító → hátlap → fejezetek).
+- Élő újragenerálás a valódi könyvvel: EPUBCheck 5.1.0 **0 fatals / 0 errors /
+  0 warnings**; nav.xhtml-ben `cover.xhtml` + `backcover.xhtml` bejegyzés megvan;
+  toc.ncx-ben ugyanez; playOrder 1–11 szekvenciális.
+- Minta: download/epub_teszt/Króm_és_Kéj_epub_TOC_borítókkal.epub.
+
+**Megjegyzés a Sigilhez:** a hátsó borító a spine végén marad (ez a „Szöveg végére"
+beállítás lényege) — de a TOC-ból mostantól egy kattintással elérhető. Aki „fedél után"
+akarja, válassza a „Borító után" pozíciót a mentési dialógusban.
+
+---
+
 ## Task ID: M16 — E-könyv borítók: ÉGETETT SZÖVEG + hátsó borító + Apple manifest-javítás (2026-11-14)
 
 **Kiindulás:** a felhasználó visszajelzése: „Oké a szerkesztő és a belív meg a nyomdai

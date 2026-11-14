@@ -173,4 +173,34 @@ describe('E6/M15 égetett borítószöveg + hátsó borító (EPUB)', () => {
             TEST_PROJECT.content = saved;
         }
     });
+
+    test('COVER-7 (M17): a „Borító" és „Hátsó borító" a TOC-ban is szerepel (nav + NCX)', async () => {
+        const { zip } = await generateEpubZip({ includeCover: true, includeCoverBack: true, backCoverPosition: 'atEnd' });
+        // nav.xhtml (EPUB3 navigáció — a Sigil TOC-nézete)
+        const nav = await zip.file('OEBPS/nav.xhtml')!.async('string');
+        expect(nav).toContain('href="cover.xhtml"');
+        expect(nav).toContain('Borító');
+        expect(nav).toContain('href="backcover.xhtml"');
+        expect(nav).toContain('Hátsó borító');
+        // toc.ncx (EPUB2 kompatibilis jegyzék)
+        const ncx = await zip.file('OEBPS/toc.ncx')!.async('string');
+        expect(ncx).toContain('src="cover.xhtml"');
+        expect(ncx).toContain('src="backcover.xhtml"');
+        // A playOrder szekvenciális (1..N, nincs ugrás)
+        const orders = [...ncx.matchAll(/playOrder="(\d+)"/g)].map(m => parseInt(m[1]));
+        expect(orders.length).toBeGreaterThanOrEqual(4); // borító + 2 fejezet + hátlap
+        orders.forEach((o, i) => expect(o).toBe(i + 1));
+    });
+
+    test('COVER-8 (M17): afterFront pozíciónál a TOC sorrendje is borító → hátlap → fejezetek', async () => {
+        const { zip } = await generateEpubZip({ includeCover: true, includeCoverBack: true, backCoverPosition: 'afterFront' });
+        const nav = await zip.file('OEBPS/nav.xhtml')!.async('string');
+        const hrefs = [...nav.matchAll(/href="([^"]+)"/g)].map(m => m[1]);
+        const coverIdx = hrefs.indexOf('cover.xhtml');
+        const backIdx = hrefs.indexOf('backcover.xhtml');
+        const ch1Idx = hrefs.indexOf('chapter1.xhtml');
+        expect(coverIdx).toBeGreaterThanOrEqual(0);
+        expect(backIdx).toBeGreaterThan(coverIdx);
+        expect(ch1Idx).toBeGreaterThan(backIdx);
+    });
 });

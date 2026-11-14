@@ -205,18 +205,28 @@ const DROP_CAP_CSS = `h1.chapter-title + p { text-indent: 0; } h1.chapter-title 
 const chapterXhtml = (title: string, body: string, lang: string): string =>
     `<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="${xmlEscape(lang)}" xml:lang="${xmlEscape(lang)}">\n<head><title>${xmlEscape(title)}</title><link rel="stylesheet" type="text/css" href="style.css"/></head>\n<body><h1 class="chapter-title">${xmlEscape(title)}</h1>\n${xhtmlify(body)}\n</body>\n</html>`;
 
+// M17 (2026-11-14): navigációs bejegyzés — a fejezetek mellett a BORÍTÓK
+// is bekerülnek a tartalomjegyzékbe (nav.xhtml + toc.ncx + látható TOC-oldal).
+// A felhasználó Sigil-jelzése: „a back cover nem jelenik meg, viszont a mentett
+// fájlban benne van" — a hátsó borító eddig CSAK a spine-ben élt (annak is a
+// legvégén), TOC-bejegyzés nélkül, így a Sigil TOC-navigációja nem talált rá.
+interface NavEntry { href: string; label: string; }
+
 // H5 (2026-11-08): LÁTHATÓ tartalomjegyzék-oldal az EPUB-ban (a nav.xhtml gépi
 // navigáció mellett) — csak ha az exportáló kérte (e-könyvnél alapból KI).
-const tocPageXhtml = (chapters: Chapter[], lang: string): string =>
-    `<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="${xmlEscape(lang)}" xml:lang="${xmlEscape(lang)}">\n<head><title>Tartalomjegyzék</title><link rel="stylesheet" type="text/css" href="style.css"/></head>\n<body><h1 class="chapter-title">Tartalomjegyzék</h1>\n<ul class="toc-list">\n${chapters.map((c, i) => `<li><a href="chapter${i + 1}.xhtml">${xmlEscape(c.title)}</a></li>`).join('\n')}\n</ul></body>\n</html>`;
+// M17: a borító-oldalak itt is megjelennek (a spine sorrendjében).
+const tocPageXhtml = (entries: NavEntry[], lang: string): string =>
+    `<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="${xmlEscape(lang)}" xml:lang="${xmlEscape(lang)}">\n<head><title>Tartalomjegyzék</title><link rel="stylesheet" type="text/css" href="style.css"/></head>\n<body><h1 class="chapter-title">Tartalomjegyzék</h1>\n<ul class="toc-list">\n${entries.map(e => `<li><a href="${e.href}">${xmlEscape(e.label)}</a></li>`).join('\n')}\n</ul></body>\n</html>`;
 
-const navXhtml = (chapters: Chapter[], lang: string): string =>
-    `<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="${xmlEscape(lang)}" xml:lang="${xmlEscape(lang)}">\n<head><title>Tartalom</title><link rel="stylesheet" type="text/css" href="style.css"/></head>\n<body><nav epub:type="toc"><h1>Tartalomjegyzék</h1><ol>\n${chapters.map((c, i) => `<li><a href="chapter${i + 1}.xhtml">${xmlEscape(c.title)}</a></li>`).join('\n')}\n</ol></nav></body>\n</html>`;
+const navXhtml = (entries: NavEntry[], lang: string): string =>
+    `<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="${xmlEscape(lang)}" xml:lang="${xmlEscape(lang)}">\n<head><title>Tartalom</title><link rel="stylesheet" type="text/css" href="style.css"/></head>\n<body><nav epub:type="toc"><h1>Tartalomjegyzék</h1><ol>\n${entries.map(e => `<li><a href="${e.href}">${xmlEscape(e.label)}</a></li>`).join('\n')}\n</ol></nav></body>\n</html>`;
 
 // NCX (EPUB 2-kompatibilis tartalomjegyzék) — E1: a közös, könyvenkénti UUID-t
 // kapja (korábban az OPF és az NCX ms-ra eltérő azonosítót generált).
-const ncxXml = (title: string, author: string, chapters: Chapter[], uid: string): string =>
-    `<?xml version="1.0" encoding="utf-8"?>\n<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">\n<head><meta name="dtb:uid" content="urn:uuid:${uid}"/><meta name="dtb:depth" content="1"/><meta name="dtb:totalPageCount" content="0"/><meta name="dtb:maxPageNumber" content="0"/></head>\n<docTitle><text>${xmlEscape(title)}</text></docTitle>\n<docAuthor><text>${xmlEscape(author)}</text></docAuthor>\n<navMap>\n${chapters.map((c, i) => `<navPoint id="nav${i + 1}" playOrder="${i + 1}"><navLabel><text>${xmlEscape(c.title)}</text></navLabel><content src="chapter${i + 1}.xhtml"/></navPoint>`).join('\n')}\n</navMap>\n</ncx>`;
+// M17: a bejegyzések (beleértve a borítókat) a spine sorrendjében készülnek,
+// a playOrder szekvenciális marad.
+const ncxXml = (title: string, author: string, entries: NavEntry[], uid: string): string =>
+    `<?xml version="1.0" encoding="utf-8"?>\n<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">\n<head><meta name="dtb:uid" content="urn:uuid:${uid}"/><meta name="dtb:depth" content="1"/><meta name="dtb:totalPageCount" content="0"/><meta name="dtb:maxPageNumber" content="0"/></head>\n<docTitle><text>${xmlEscape(title)}</text></docTitle>\n<docAuthor><text>${xmlEscape(author)}</text></docAuthor>\n<navMap>\n${entries.map((e, i) => `<navPoint id="nav${i + 1}" playOrder="${i + 1}"><navLabel><text>${xmlEscape(e.label)}</text></navLabel><content src="${e.href}"/></navPoint>`).join('\n')}\n</navMap>\n</ncx>`;
 
 const contentOpf = (p: {
     title: string; author: string; lang: string; chapterFiles: string[]; uid: string;
@@ -278,19 +288,22 @@ export const generateEPUB = async (project: Project, opts: EbookExportOptions = 
     chapters.forEach((ch, i) => oebps.file(chapterFiles[i], chapterXhtml(ch.title, ch.body, lang)));
     // K1: az initiálé csak bekapcsolt dropCaps esetén kerül a stíluslapba
     oebps.file('style.css', config?.dropCaps ? DROP_CAP_CSS + EPUB_CSS : EPUB_CSS);
-    oebps.file('nav.xhtml', navXhtml(chapters, lang));
     // Egy közös UUID az egész csomagnak — az OPF dc:identifier és az NCX
     // dtb:uid azonos értéket kap (E1: korábban két, ms-ra eltérő ID volt).
     const uid = makeUuid();
-    oebps.file('toc.ncx', ncxXml(title, author, chapters, uid));
+    // MEGJEGYZÉS (M17): a nav.xhtml és a toc.ncx MOSTANTÓB a borítók
+    // ismeretében készül (lentebb, a cover-blokk után) — a „Borító" és a
+    // „Hátsó borító" is bekerül a tartalomjegyzékbe, különben a Sigil
+    // TOC-navigációja nem talál rájuk.
 
     // H5 (2026-11-08): látható tartalomjegyzék-oldal a borító után, a fejezetek elé
     // (csak ha kérték ÉS van több fejezet — egyetlen fejezetnél felesleges).
     // (A korábbi, párhuzamos E5-vonal azonos funkciója ebbe olvadt bele.)
+    // M17: az oldal tartalma ugyanaz a spine-sorrendű lista (Borító/Hátsó
+    // borító/fejezetek), mint a nav.xhtml — a generálás lentebb, a nav-blokkban.
     let tocItem = '';
     let tocSpine = '';
     if (opts.includeToc && chapters.length > 1) {
-        oebps.file('tocpage.xhtml', tocPageXhtml(chapters, lang));
         tocItem = '<item id="tocpage" href="tocpage.xhtml" media-type="application/xhtml+xml"/>';
         tocSpine = '<itemref idref="tocpage"/>';
     }
@@ -369,6 +382,27 @@ export const generateEPUB = async (project: Project, opts: EbookExportOptions = 
     const imageManifestItems = images.filter(im => im.base64Data).map((im, i) => {
         return `<item id="img${i + 1}" href="${im.name}" media-type="${im.mimeType}"/>`;
     }).join('\n    ');
+
+    // ── M17 (2026-11-14): NAVIGÁCIÓ a borítókkal ──────────────────────
+    // A bejegyzések a SPINE sorrendjében készülnek: Borító → [Hátsó borító,
+    // afterFront esetén] → Tartalomjegyzék → fejezetek → [Hátsó borító,
+    // atEnd esetén]. Így a Sigil (és minden olvasó) TOC-ja megtalálja a
+    // hátsó borítót is — eddig csak a spine végén élt, TOC nélkül.
+    const chapterEntries: NavEntry[] = chapters.map((c, i) => ({ href: `chapter${i + 1}.xhtml`, label: c.title }));
+    const navEntries: NavEntry[] = [
+        ...(coverSpine ? [{ href: 'cover.xhtml', label: 'Borító' }] : []),
+        ...(backCoverSpine ? [{ href: 'backcover.xhtml', label: 'Hátsó borító' }] : []),
+        ...(tocSpine ? [{ href: 'tocpage.xhtml', label: 'Tartalomjegyzék' }] : []),
+        ...chapterEntries,
+        ...(backCoverEndSpine ? [{ href: 'backcover.xhtml', label: 'Hátsó borító' }] : [])
+    ];
+    oebps.file('nav.xhtml', navXhtml(navEntries, lang));
+    oebps.file('toc.ncx', ncxXml(title, author, navEntries, uid));
+    // M17: a látható TOC-oldal a spine-sorrendű bejegyzésekkel készül
+    // (ideértve a borítókat is).
+    if (tocSpine) {
+        oebps.file('tocpage.xhtml', tocPageXhtml(navEntries.filter(e => e.href !== 'tocpage.xhtml'), lang));
+    }
 
     oebps.file('content.opf', contentOpf({ title, author, lang, chapterFiles, uid, coverItem, coverSpine, coverImageItem, imageManifestItems, tocItem, tocSpine, backCoverItem, backCoverSpine, backCoverEndSpine, backCoverImageItem }));
 
