@@ -4,6 +4,7 @@ import { saveFile } from './fileService';
 import { stripHtml } from './geminiService';
 import { logger } from './loggerService';
 import { cleanContentForExport, stripLayoutArtifactsForEbook } from '../components/editor/ContentSanitizer';
+import { renderEbookCoverJpegBase64, renderEbookCoverDataUrl, getCoverSizeMm } from './ebookCoverRender';
 
 export interface EbookExportOptions {
     title?: string;
@@ -12,6 +13,10 @@ export interface EbookExportOptions {
     includeCover?: boolean;
     /** Látható tartalomjegyzék-oldal beszúrása (E5/H5 — e-könyveknél alapból KI). */
     includeToc?: boolean;
+    /** E6/M15 (2026-11-14): hátsó borító-oldal beillesztése (égetett blurb-szöveggel). */
+    includeCoverBack?: boolean;
+    /** E6/M15: hátlap pozíciója — 'afterFront' = az előlap után, 'atEnd' = a könyv végére. */
+    backCoverPosition?: 'afterFront' | 'atEnd';
 }
 
 const LANG_MAP: Record<string, string> = {
@@ -88,6 +93,32 @@ const xhtmlify = (html: string): string => html
 const stripInvalidXmlChars = (s: string): string =>
     s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, '');
 
+// E6b (2026-11-14): <font> → <span> konverzió. A szinezett könyvekben a
+// színjelölés régi HTML <font color="..."> elemekkel él; az EPUB3 XHTML5
+// tartalommodelje a <font>-ot NEM engedi (EPUBCheck RSC-005 hiba — a
+// felhasználó Sigilje ezért is figyelmeztetett). A szín megtartásához a
+// modern <span style="color:..."> formát váltjuk. Zárócímkénél a </font>
+// is következetesen cserélődik.
+const fontToSpan = (html: string): string => {
+    let out = html;
+    // Nyitó címke: attribútumok megtartásával (color, face, size → style)
+    out = out.replace(/<font\b([^>]*)>/gi, (_m, attrs: string) => {
+        const styleParts: string[] = [];
+        const color = /color\s*=\s*("([^"]*)"|'([^']*)')/i.exec(attrs);
+        if (color) styleParts.push(`color: ${color[2] || color[3]}`);
+        const face = /face\s*=\s*("([^"]*)"|'([^']*)')/i.exec(attrs);
+        if (face) styleParts.push(`font-family: ${face[2] || face[3]}`);
+        const size = /size\s*=\s*("([^"]*)"|'([^']*)')/i.exec(attrs);
+        if (size) styleParts.push(`font-size: ${size[2] || size[3]}`);
+        const styleAttr = /style\s*=\s*("([^"]*)"|'([^']*)')/i.exec(attrs);
+        if (styleAttr) styleParts.push(styleAttr[2] || styleAttr[3]);
+        return styleParts.length > 0 ? `<span style="${styleParts.join('; ')}">` : '<span>';
+    });
+    // Zárócímke
+    out = out.replace(/<\/font\s*>/gi, '</span>');
+    return out;
+};
+
 // --- HTML tartalom feldolgozása (fejezetek + képek kinyerése) ---
 
 interface Chapter { title: string; body: string; }
@@ -108,7 +139,9 @@ const parseContent = (html: string, fallbackFirstTitle?: string): { chapters: Ch
     // M9 (2026-11-13): a tördelőmotor nyomai (data-layout-shift-* + px margók —
     // tükörmargózás és oldaltoló üreshézagok) ITT szűrődnek ki, egy helyen az
     // EPUB és FB2 út számára. A felhasználó szándékos formázásai megmaradnak.
-    const doc = new DOMParser().parseFromString(stripInvalidXmlChars(stripLayoutArtifactsForEbook(html || '')), 'text/html');
+    // E6b (2026-11-14): a <font color> szinezés XHTML5-kompatibilis <span style>-dá
+    // alakul (EPUBCheck RSC-005 javítása — a Sigil figyelmeztetésének másik forrása).
+    const doc = new DOMParser().parseFromString(fontToSpan(stripInvalidXmlChars(stripLayoutArtifactsForEbook(html || ''))), 'text/html');
     const images: { name: string; dataUrl: string; base64Data: string; mimeType: string }[] = [];
     let counter = 0;
     doc.body.querySelectorAll('img').forEach(img => {
@@ -189,6 +222,9 @@ const contentOpf = (p: {
     title: string; author: string; lang: string; chapterFiles: string[]; uid: string;
     coverItem?: string; coverSpine?: string; coverImageItem?: string; imageManifestItems: string;
     tocItem?: string; tocSpine?: string;
+    backCoverItem?: string; backCoverSpine?: string; backCoverImageItem?: string;
+    /** E6/M15: 'atEnd' hátlap — a fejezetek UTÁN kerül a spine-ba. */
+    backCoverEndSpine?: string;
 }): string => {
     const manifest = [
         '<item id="style" href="style.css" media-type="text/css"/>',
@@ -198,12 +234,19 @@ const contentOpf = (p: {
         p.tocItem || '',
         p.coverItem || '',
         p.coverImageItem || '',
+        p.backCoverItem || '',
+        p.backCoverImageItem || '',
         p.imageManifestItems
     ].filter(Boolean).join('\n    ');
+    // E6/M15: a spine-ot itt ÚJRA kell építeni az 'atEnd' hátlaphoz —
+    // a fejezetek UTÁN kerül (a contentOpf túlkorai pozícióval nem tudja).
+    const chapterRefs = p.chapterFiles.map((_, i) => `<itemref idref="ch${i + 1}"/>`);
     const spine = [
         p.coverSpine || '',
+        p.backCoverSpine || '',
         p.tocSpine || '',
-        ...p.chapterFiles.map((_, i) => `<itemref idref="ch${i + 1}"/>`)
+        ...chapterRefs,
+        p.backCoverEndSpine || ''
     ].filter(Boolean).join('\n    ');
     return `<?xml version="1.0" encoding="utf-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="${xmlEscape(p.lang)}">\n  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n    <dc:identifier id="uid">urn:uuid:${p.uid}</dc:identifier>\n    <dc:title>${xmlEscape(p.title)}</dc:title>\n    <dc:creator>${xmlEscape(p.author)}</dc:creator>\n    <dc:language>${xmlEscape(p.lang)}</dc:language>\n    <meta property="dcterms:modified">${epubTimestamp()}</meta>\n${p.coverImageItem ? '    <meta name="cover" content="cover-image"/>\n' : ''}  </metadata>\n  <manifest>\n    ${manifest}\n  </manifest>\n  <spine toc="ncx">\n    ${spine}\n  </spine>\n</package>`;
 };
@@ -252,20 +295,74 @@ export const generateEPUB = async (project: Project, opts: EbookExportOptions = 
         tocSpine = '<itemref idref="tocpage"/>';
     }
 
-    // Borító kép (előlap) — adat URL -> bináris fájl a zip-ben
+    // ── E6/M15 (2026-11-14): BORÍTÓK ÉGETETT SZÖVEGGEL ──────────────
+    // A felhasználó hibajelzése: „Az epub mentésnél hiányzik a szöveg a
+    // borítókról illetve a hátsó borítót nem is integrálja hiába pipálom
+    // be. Szerintem a szöveget rá kellene égetni a borítóra mentéskor."
+    // A nyomdai PDF-út már égeti (mediaExport → generateCoverCanvas);
+    // mostantól az e-könyv út is ugyanazt a rajzolót használja
+    // (ebookCoverRender): a cím/szerző a ELŐLAPRA, a blurb a HÁTLAPRA
+    // kerül — a szerkesztőben beállított pozíciókkal, betűtípusokkal.
+    const coverSize = getCoverSizeMm(config);
+    const coverTitleText = title || project.title || '';
+    const coverAuthorText = author || project.author || '';
+    const coverBlurbText = (config?.coverBlurb || '').trim();
+
+    // Előlap (égetett cím + szerző)
     let coverItem = '';
     let coverSpine = '';
     let coverImageItem = '';
-    const coverDataUrl = config?.coverImageFront;
-    if (opts.includeCover !== false && coverDataUrl && coverDataUrl.startsWith('data:')) {
-        const parsed = parseDataUrl(coverDataUrl);
-        if (parsed.base64Data) {
-            oebps.file(`images/cover.${parsed.ext}`, parsed.base64Data, { base64: true });
-            coverImageItem = `<item id="cover-image" href="images/cover.${parsed.ext}" media-type="${parsed.mimeType}" properties="cover-image"/>`;
+    if (opts.includeCover !== false) {
+        // A rajzoló akkor ad nullát, ha NINCS kép ÉS NINCS szöveg sem —
+        // ilyenkor (szöveg nélküli kép nélkül) nincs borító-oldal.
+        const frontB64 = await renderEbookCoverJpegBase64({
+            imageUrl: config?.coverImageFront,
+            titleText: coverTitleText,
+            authorText: coverAuthorText,
+            isBackCover: false,
+            widthMm: coverSize.w,
+            heightMm: coverSize.h,
+            config
+        });
+        if (frontB64) {
+            oebps.file('images/cover.jpg', frontB64, { base64: true });
+            coverImageItem = `<item id="cover-image" href="images/cover.jpg" media-type="image/jpeg" properties="cover-image"/>`;
             oebps.file('cover.xhtml',
-                `<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" lang="${xmlEscape(lang)}" xml:lang="${xmlEscape(lang)}"><head><title>Borító</title></head><body style="text-align:center; margin-top: 20%;"><img src="images/cover.${parsed.ext}" alt="Borító"/></body></html>`);
+                `<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" lang="${xmlEscape(lang)}" xml:lang="${xmlEscape(lang)}"><head><title>Borító</title></head><body style="margin:0; padding:0; text-align:center;"><img src="images/cover.jpg" alt="${xmlEscape(coverTitleText || 'Borító')}" style="max-width:100%; height:auto;"/></body></html>`);
             coverItem = '<item id="cover-page" href="cover.xhtml" media-type="application/xhtml+xml"/>';
             coverSpine = '<itemref idref="cover-page"/>';
+        }
+    }
+
+    // Hátlap (égetett blurb) — E6/M15: végre AZ e-könyvben is, a
+    // PrintExportDialog-ban pipált opció szerint, a PDF-úttal azonos
+    // két pozícióval: 'afterFront' (fedél után) vagy 'atEnd' (végére).
+    let backCoverItem = '';
+    let backCoverSpine = '';
+    let backCoverImageItem = '';
+    let backCoverEndSpine = '';
+    if (opts.includeCoverBack) {
+        const backB64 = await renderEbookCoverJpegBase64({
+            imageUrl: config?.coverImageBack,
+            blurbText: coverBlurbText,
+            isBackCover: true,
+            widthMm: coverSize.w,
+            heightMm: coverSize.h,
+            config
+        });
+        if (backB64) {
+            oebps.file('images/backcover.jpg', backB64, { base64: true });
+            backCoverImageItem = `<item id="backcover-image" href="images/backcover.jpg" media-type="image/jpeg"/>`;
+            oebps.file('backcover.xhtml',
+                `<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" lang="${xmlEscape(lang)}" xml:lang="${xmlEscape(lang)}"><head><title>Hátsó borító</title></head><body style="margin:0; padding:0; text-align:center;"><img src="images/backcover.jpg" alt="Hátsó borító" style="max-width:100%; height:auto;"/></body></html>`);
+            backCoverItem = '<item id="backcover-page" href="backcover.xhtml" media-type="application/xhtml+xml"/>';
+            // A spine-ba csak a KIVÁLASZTOTT pozíció szerint kerül be:
+            // az atEnd-t a fejezetek UTÁN fűzzük (lásd lentebb).
+            if (opts.backCoverPosition !== 'atEnd') {
+                backCoverSpine = '<itemref idref="backcover-page"/>';
+            } else {
+                backCoverEndSpine = '<itemref idref="backcover-page"/>';
+            }
         }
     }
 
@@ -273,7 +370,7 @@ export const generateEPUB = async (project: Project, opts: EbookExportOptions = 
         return `<item id="img${i + 1}" href="${im.name}" media-type="${im.mimeType}"/>`;
     }).join('\n    ');
 
-    oebps.file('content.opf', contentOpf({ title, author, lang, chapterFiles, uid, coverItem, coverSpine, coverImageItem, imageManifestItems, tocItem, tocSpine }));
+    oebps.file('content.opf', contentOpf({ title, author, lang, chapterFiles, uid, coverItem, coverSpine, coverImageItem, imageManifestItems, tocItem, tocSpine, backCoverItem, backCoverSpine, backCoverEndSpine, backCoverImageItem }));
 
     const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/epub+zip', compression: 'DEFLATE' },
         (meta) => onProgress?.(Math.round(meta.percent)));
@@ -417,11 +514,22 @@ export const generateFB2 = async (project: Project, opts: EbookExportOptions = {
     const firstName = xmlEscape(nameParts.slice(0, Math.max(1, nameParts.length - 1)).join(' '));
     const lastName = xmlEscape(nameParts.length > 1 ? nameParts[nameParts.length - 1] : '');
 
-    // ── Fedélkép: coverImageFront → JPEG base64 (coverpage + binary) ──
+    // ── Fedélkép: E6/M15 — ÉGETETT SZÖVEGGEL (cím + szerző), a nyomdai ──
+    // borítóval azonos rajzolóval (ebookCoverRender). A korábbi verzió a
+    // nyers coverImageFront-et tette be, rajta cím/szerző szöveg nélkül.
     let coverBinary = '';
     let coverpageTag = '';
-    if (opts.includeCover !== false && config?.coverImageFront && config.coverImageFront.startsWith('data:')) {
-        const b64 = await dataUrlToJpegBase64(config.coverImageFront);
+    if (opts.includeCover !== false) {
+        const coverSize = getCoverSizeMm(config);
+        const b64 = await renderEbookCoverJpegBase64({
+            imageUrl: config?.coverImageFront,
+            titleText: title || project.title || '',
+            authorText: author || project.author || '',
+            isBackCover: false,
+            widthMm: coverSize.w,
+            heightMm: coverSize.h,
+            config
+        });
         if (b64) {
             coverpageTag = '<coverpage><image l:href="#cover.jpg"/></coverpage>';
             coverBinary = `<binary id="cover.jpg" content-type="image/jpeg">\n${b64}\n</binary>\n`;
@@ -501,9 +609,24 @@ export const generateEbookHTML = async (project: Project, opts: EbookExportOptio
         }
     }
 
-    const coverHtml = opts.includeCover !== false && config?.coverImageFront
-        ? `<div style="text-align:center; padding: 30px 0;"><img src="${config.coverImageFront}" alt="Borító" style="max-width: 320px; box-shadow: 0 4px 20px rgba(0,0,0,0.3); border-radius: 4px;"/></div>`
-        : '';
+    // E6/M15: égetett szövegű borító (cím + szerző a képen) — a nyomdai
+    // exporttal azonos rajzolóval; a korábbi nyers coverImageFront helyett.
+    let coverHtml = '';
+    if (opts.includeCover !== false) {
+        const coverSize = getCoverSizeMm(config);
+        const coverDataUrl = await renderEbookCoverDataUrl({
+            imageUrl: config?.coverImageFront,
+            titleText: title || project.title || '',
+            authorText: author || project.author || '',
+            isBackCover: false,
+            widthMm: coverSize.w,
+            heightMm: coverSize.h,
+            config
+        });
+        coverHtml = coverDataUrl
+            ? `<div style="text-align:center; padding: 30px 0;"><img src="${coverDataUrl}" alt="Borító" style="max-width: 320px; box-shadow: 0 4px 20px rgba(0,0,0,0.3); border-radius: 4px;"/></div>`
+            : '';
+    }
 
     const html = `<!DOCTYPE html>
 <html lang="${xmlEscape(lang)}">

@@ -24,6 +24,7 @@ import { executeLayout, roundLayoutDimensions, LayoutDimensions } from '../compo
 import { buildPageNode, captureNode, collectHeadingPages, buildTocPageNode, collectHyphenationPoints, TocEntry } from './captureService';
 import { cleanContentForExport, stripLayoutArtifactsForEbook } from '../components/editor/ContentSanitizer';
 import { SIZES, MM_TO_PX, GAP_SIZE } from '../components/BookBinderConstants';
+import { renderEbookCoverJpegBase64, getCoverSizeMm } from './ebookCoverRender';
 
 // M9 (2026-11-13): EPUBCheck-szigorú segédek — UGYANAZOK, mint az ebookExport
 // E1 javításai (az Apple EPUB-ban még a régi, hibás formák voltak):
@@ -51,6 +52,10 @@ export interface AppleBooksExportOptions {
     includeCover?: boolean;
     /** H5: látható tartalomjegyzék-oldal a tartalom elé (e-könyvnél alapból KI) */
     includeToc?: boolean;
+    /** E6/M15 (2026-11-14): hátsó borító-oldal (égetett blurb-szöveggel). */
+    includeCoverBack?: boolean;
+    /** E6/M15: hátlap pozíciója — 'afterFront' = az előlap után, 'atEnd' = a könyv végére. */
+    backCoverPosition?: 'afterFront' | 'atEnd';
     onProgress?: (percent: number) => void;
 }
 
@@ -227,10 +232,36 @@ export const generateAppleBooksEPUB = async (
             } catch { /* TOC nélkül megy tovább */ }
         }
 
-        // ── 7. Borító (JPEG-re konvertálva) ───────────────────────────
+        // ── 7. Borítók (E6/M15, 2026-11-14) — ÉGETETT SZÖVEGGEL ──────
+        // A felhasználó hibajelzése: hiányzott a cím/szerző szöveg az
+        // e-publikáció borítójáról, és a hátsó borító bepipálásra sem
+        // került be. Mostantól a nyomdai PDF-úttal azonos rajzolóval
+        // (ebookCoverRender) készül: előlap = kép + cím + szerző,
+        // hátlap = hátsó kép + blurb, a szerkesztői pozíciókkal.
         let coverJpeg: string | null = null;
-        if (opts.includeCover !== false && config.coverImageFront && config.coverImageFront.startsWith('data:')) {
-            coverJpeg = await pngDataUrlToJpegBase64(config.coverImageFront, 0.95);
+        if (opts.includeCover !== false) {
+            const coverSize = getCoverSizeMm(config);
+            coverJpeg = await renderEbookCoverJpegBase64({
+                imageUrl: config.coverImageFront,
+                titleText: title,
+                authorText: author,
+                isBackCover: false,
+                widthMm: coverSize.w,
+                heightMm: coverSize.h,
+                config
+            });
+        }
+        let backCoverJpeg: string | null = null;
+        if (opts.includeCoverBack) {
+            const coverSize = getCoverSizeMm(config);
+            backCoverJpeg = await renderEbookCoverJpegBase64({
+                imageUrl: config.coverImageBack,
+                blurbText: (config.coverBlurb || '').trim(),
+                isBackCover: true,
+                widthMm: coverSize.w,
+                heightMm: coverSize.h,
+                config
+            });
         }
 
         // ── 8. EPUB3 fixed-layout csomag összeállítása ────────────────
@@ -244,14 +275,30 @@ export const generateAppleBooksEPUB = async (
 
         // 8a. oldalak XHTML + JPEG — csak a TENYLEGESEN kiírt fájljai kerülnek
         // a manifestbe és a spine-ba (a kihagyott/üres oldalak NEM).
+        //
+        // E6/M15 (2026-11-14) — KRITIKUS JAVÍTÁS: a lapJPEG-ek (images/pageN.jpg)
+        // EDDIG NEM VOLTAK A MANIFESTBEN! Az OPF manifest csak a pageN.xhtml
+        // fájlokat sorolta fel — a bennük hivatkozott képek nélkül. A lazább
+        // olvasók (böngésző-alapú megjelenítők) így is megjelenítik a lapokat,
+        // de a SZIGORÚBBAK (Apple Books, EPUBCheck, részben Sigil) a manifestben
+        // nem szereplő erőforrást nem töltenek be → a felhasználó azt látta,
+        // hogy „a tartalom nem jelenik meg, csak html fejléceket látok".
+        // Az EPUB spec szerint a manifestben MINDEN hivatkozott erőforrásnak
+        // lennie kell. Mostantól minden kiírt képfájl <item>-et kap.
         const navItems: { href: string; label: string }[] = [];
         const spineItems: string[] = [];
         const writtenPageIds: number[] = [];
+        const imageManifestItems: string[] = [];
         let fileIdx = 0;
+
+        const addImageManifest = (file: string) => {
+            imageManifestItems.push(`<item id="img-${file}" href="images/${file}.jpg" media-type="image/jpeg"/>`);
+        };
 
         const writePage = (jpegB64: string, label: string, navLabel?: string) => {
             const f = fileIdx++;
             oebps.file(`images/page${f}.jpg`, jpegB64, { base64: true });
+            addImageManifest(`page${f}`);
             oebps.file(`page${f}.xhtml`, fxlPageXhtml(pageW, pageH, `images/page${f}.jpg`, label));
             writtenPageIds.push(f);
             spineItems.push(`<itemref idref="p${f}"/>`);
@@ -259,6 +306,8 @@ export const generateAppleBooksEPUB = async (
         };
 
         if (coverJpeg) writePage(coverJpeg, 'Borító');
+        // E6/M15: hátlap az előlap után, ha 'afterFront' pozíció van választva
+        if (backCoverJpeg && opts.backCoverPosition !== 'atEnd') writePage(backCoverJpeg, 'Hátsó borító');
         if (tocPageJpeg) writePage(tocPageJpeg, 'Tartalomjegyzék');
 
         // Az oldal-címkék: az adott oldalt ELŐSZÖR elérő címsor (ha van)
@@ -274,7 +323,11 @@ export const generateAppleBooksEPUB = async (
                 written++;
             }
         }
-        if (written === 0 && !coverJpeg && !tocPageJpeg) {
+        // E6/M15: hátlap 'atEnd' pozícióban — a lefotózott lapok UTÁN
+        // (a PDF-út „szöveg végére" beállításával azonos jelentés).
+        if (backCoverJpeg && opts.backCoverPosition === 'atEnd') writePage(backCoverJpeg, 'Hátsó borító');
+
+        if (written === 0 && !coverJpeg && !tocPageJpeg && !backCoverJpeg) {
             throw new Error('Nem sikerült egyetlen oldalt sem lefotózni.');
         }
 
@@ -295,18 +348,25 @@ export const generateAppleBooksEPUB = async (
         const ncxXml = `<?xml version="1.0" encoding="utf-8"?>\n<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">\n<head><meta name="dtb:uid" content="urn:uuid:${uid}"/><meta name="dtb:depth" content="1"/><meta name="dtb:totalPageCount" content="0"/><meta name="dtb:maxPageNumber" content="0"/></head>\n<docTitle><text>${xmlEscape(title)}</text></docTitle>\n<docAuthor><text>${xmlEscape(author)}</text></docAuthor>\n<navMap>\n${navItems.map((n, i) => `<navPoint id="nav${i + 1}" playOrder="${i + 1}"><navLabel><text>${xmlEscape(n.label)}</text></navLabel><content src="${n.href}"/></navPoint>`).join('\n')}\n</navMap>\n</ncx>`;
         oebps.file('toc.ncx', ncxXml);
 
-        // 8c. csomagleíró (OPF) — a rendition tulajdonságok teszik „fixálttá”
+        // 8c. csomagleíró (OPF) — a rendition tulajdonságok teszik „fixálttá"
+        // E6/M15: a manifest MOSTANTÓL a lapKÉPEKET (images/pageN.jpg) is
+        // tartalmazza — korábban hiányoztak, és a szigorú olvasók (Apple
+        // Books, EPUBCheck) ezért nem jelenítették meg a tartalmat.
         const manifest = [
             '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>',
             '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>',
+            // Az előlap (page0.jpg) a cover-image itemben szerepel — az általános
+            // lapkép-listából ki kell szűrni, különben kétszer deklarálnánk
+            // ugyanazt a fájlt (EPUBCheck: duplikátum).
             ...(coverJpeg ? ['<item id="cover-image" href="images/page0.jpg" media-type="image/jpeg" properties="cover-image"/>'] : []),
+            ...imageManifestItems.filter(item => !(coverJpeg && item.includes('"images/page0.jpg"'))),
             ...writtenPageIds.map(f =>
                 `<item id="p${f}" href="page${f}.xhtml" media-type="application/xhtml+xml"/>`)
         ].join('\n    ');
 
         // M9: a uid a fentebb (NCX előtt) készül — itt már csak felhasználásra kerül.
         oebps.file('content.opf',
-            `<?xml version="1.0" encoding="utf-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="${xmlEscape(lang)}">\n  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n    <dc:identifier id="uid">urn:uuid:${uid}</dc:identifier>\n    <dc:title>${xmlEscape(title)}</dc:title>\n    <dc:creator>${xmlEscape(author)}</dc:creator>\n    <dc:language>${xmlEscape(lang)}</dc:language>\n    <meta property="dcterms:modified">${epubTimestamp()}</meta>\n    <meta property="rendition:layout">pre-paginated</meta>\n    <meta property="rendition:orientation">portrait</meta>\n    <meta property="rendition:spread">portrait</meta>\n  </metadata>\n  <manifest>\n    ${manifest}\n  </manifest>\n  <spine toc="ncx">\n    ${spineItems.join('\n    ')}\n  </spine>\n</package>`);
+            `<?xml version="1.0" encoding="utf-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="${xmlEscape(lang)}">\n  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n    <dc:identifier id="uid">urn:uuid:${uid}</dc:identifier>\n    <dc:title>${xmlEscape(title)}</dc:title>\n    <dc:creator>${xmlEscape(author)}</dc:creator>\n    <dc:language>${xmlEscape(lang)}</dc:language>\n    <meta property="dcterms:modified">${epubTimestamp()}</meta>\n    <meta property="rendition:layout">pre-paginated</meta>\n    <meta property="rendition:orientation">portrait</meta>\n  </metadata>\n  <manifest>\n    ${manifest}\n  </manifest>\n  <spine toc="ncx">\n    ${spineItems.join('\n    ')}\n  </spine>\n</package>`);
 
         // ── 9. Mentés ─────────────────────────────────────────────────
         onProgress?.(96);

@@ -5,6 +5,71 @@
 
 ---
 
+## Task ID: M16 — E-könyv borítók: ÉGETETT SZÖVEG + hátsó borító + Apple manifest-javítás (2026-11-14)
+
+**Kiindulás:** a felhasználó visszajelzése: „Oké a szerkesztő és a belív meg a nyomdai
+mentések szépek! Ne bántsd őket! Az epub mentésnél hiányzik a szöveg a borítókról
+illetve a hátsó borítót nem is integrálja hiába pipálom be. Szerintem a szöveget rá
+kellene égetni a borítóra mentéskor…. A apple epub tartalma nem jelenik meg, csak html
+fejléceket látok, de lehetséges hogy a Sigil megjelenítőm nem alkalmas rá… Mindenesetre
+végezd el a szükséges módosításokat azután frissítsd a githubot." A nyomdai PDF-út
+(mediaExport generateCoverCanvas) égeti a szöveget — az e-könyv utak NEM. A sandbox
+újraindítás miatt a story-repo klón újrakészítése (token: .secrets/gh_token.b64).
+
+**Három gyökérok, mindhárom javítva:**
+
+1. **A nyers borítókép mentődött szöveg nélkül.** Az EPUB/FB2/HTML/Apple exportok a
+   `config.coverImageFront` nyers data-URL-jét csomagolták — a cím/szerző/blurb, amit a
+   Könyvkötőben a felhasználó a képre rendezett (DraggableText), sehol nem jelent meg.
+   **Javítás:** új közös modul `services/ebookCoverRender.ts` — a nyomdai
+   generateCoverCanvas logikájával megegyező rajzoló (gerincszín háttér → borítókép
+   object-fit: cover módban → drawCoverText a DraggableText százalékos pozícióival,
+   forgatásával, igazításával; betűtípus-előretöltéssel). Előlap = cím + szerző,
+   hátlap = blurb. Felbontás: 2× képernyőpixel (≈192 DPI). Az érintett exportok átálltak
+   rá: generateEPUB (cover.jpg), generateFB2 (fedélkép), generateEbookHTML, generateAppleBooksEPUB.
+
+2. **A hátsó borító pipáló nem hatott az e-könyvekre.** A PrintExportDialogban a
+   `includeCoverBack`/`backCoverPosition` állapot CSAK a PDF-útnak adódott át. **Javítás:**
+   az `ebookOpts` most tartalmazza mindkettőt; EPUB-ban backcover.xhtml + images/backcover.jpg
+   + manifest-itemek, a spine-ba a pozíció szerint ('afterFront' = az előlap után;
+   'atEnd' = a fejezetek után, a PDF-úttal azonos jelentés). Apple fixált EPUB-ban a hátlap
+   lefotózott LAPKÉNT jelenik meg (writePage), ugyanígy két pozícióval. A pipáló felirata
+   frissült („PDF-nél és e-könyvnél is").
+
+3. **Az Apple EPUB „nem jelenítette meg a tartalmat" (csak html fejlécek).** Az OPF
+   manifestben CSAK a pageN.xhtml fájlok voltak deklarálva — a bennük hivatkozott
+   `images/pageN.jpg` lapképek NEM. A laza olvasók (böngésző-megjelenítők) ezt tűrik, de a
+   szigorúak (Apple Books, EPUBCheck, részben Sigil) a nem deklarált erőforrást nem töltik
+   be. **Javítás:** minden kiírt lapkép `<item>`-et kap (imageManifestItems), az előlap
+   page0.jpg a cover-image itemben szerepel, a duplikátum kiszűrve.
+
+**Plusz javítások (EPUBCheck-val megtalálva):**
+- (E6b) A szinezett könyvek `<font color>` elemei XHTML5-ben nem engedélyezettek
+  (RSC-005, 22 hiba a valódi könyvnél) — új `fontToSpan()`: `<font color/face/size>` →
+  `<span style="...">` a parseContent-ben (EPUB + FB2 közös); a színek megmaradnak.
+- Az Apple OPF-ből a deprecated `rendition:spread portrait` meta törölve (OPF-086 warning).
+
+**Verifikáció (mind élő, a valódi „Króm és Kéj" könyvvel, agent-browser + :3001):**
+- tsc 0 hiba; bun test **62/62** (53 régi + 9 új: tests/ebookCover.test.ts COVER-1..6,
+  tests/appleBooksExport.test.ts APPLE-1..3 — canvas/Image stubbal a manifest- és
+  spine-struktúrát ellenőrzik); vite build OK (741 modul).
+- Élő EPUB export (hátlap pipálva, atEnd): a letöltött Blob kinyerve és lebontva —
+  cover.jpg 378 694 bájt + backcover.jpg 398 586 bájt a csomagban; spine:
+  cover-page → ch1..ch9 → backcover-page; minden manifest-href létezik.
+- **Égetett szöveg bizonyítása pixelanalízissel** (scripts/verify_burned_text.py): az
+  exportált előlap a nyers borítóképtől 16,59%-ban, a hátlap 12,04%-ban tér el — a
+  kontroll-zajpadló (átméretező-algoritmus + JPEG q92) 0,00–0,64% → a különbség VALÓBAN
+  a ráégetett szöveg; az eltérő pixelek a VÁRT sávokban (cím y 15–30%, szerző y 70–85%,
+  blurb y 30–75%).
+- **EPUBCheck 5.1.0** (java): a javítás UTÁN a sima EPUB **0 fatals / 0 errors /
+  0 warnings**, az Apple fixált EPUB szintén **0/0/0** (előtte: 22 RSC-005 + 1 OPF-086).
+- Mintafájlok letétbe: download/epub_teszt/ (2 EPUB + elolap.jpg + hatlap.jpg).
+
+**Nem változott:** a nyomdai PDF-út, a borító-export (BMP/PNG/JPG), a szerkesztő, a belív
+(tördelés) — a felhasználó kifejezett kérésére érintetlenek.
+
+---
+
 ## Task ID: M15 — Sandbox-újraindítás utáni teljes helyreállítás + szervermentési limit javítása (2026-11-13)
 
 **Kiindulás:** a sandbox-újraindítás (2026-11-13 ~16:51 UTC) visszavonta a gyökér

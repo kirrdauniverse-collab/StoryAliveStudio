@@ -74,7 +74,10 @@ export const PrintExportDialog: React.FC<PrintExportDialogProps> = ({ project, c
         try {
             let filename: string;
             if (isEbookFile) {
-                const ebookOpts = { title: ebookTitle, author: ebookAuthor, lang: ebookLang, includeCover: ebookCover, includeToc: tocEbook };
+                // E6/M15: a borító-opciók (hátlap + pozíció) mostantól az
+                // e-könyv útnak is átadják — korábban CSAK a PDF-út kapta,
+                // ezért nem került be a hátsó borító hiába volt bepipálva.
+                const ebookOpts = { title: ebookTitle, author: ebookAuthor, lang: ebookLang, includeCover: ebookCover, includeToc: tocEbook, includeCoverBack, backCoverPosition };
                 filename = ebookFormat === 'apple' ? await generateAppleBooksEPUB(project, ebookOpts, (p) => setProgress(p))
                     : ebookFormat === 'epub' ? await generateEPUB(project, ebookOpts, (p) => setProgress(p))
                     : ebookFormat === 'fb2' ? await generateFB2(project, ebookOpts)
@@ -298,11 +301,11 @@ export const PrintExportDialog: React.FC<PrintExportDialogProps> = ({ project, c
                         <input type="checkbox" checked={includeCoverFront} onChange={(e) => setIncludeCoverFront(e.target.checked)} className="w-5 h-5 text-indigo-600 rounded focus:ring-indigo-500" />
                     </label>
 
-                    {/* Hátlap borító */}
+                    {/* Hátlap borító — E6/M15: PDF-nél ÉS e-könyvnél is működik */}
                     <label className="flex items-center justify-between cursor-pointer">
                         <div>
                             <div className="font-bold text-sm dark:text-white">Hátlap borító beillesztése</div>
-                            <div className="text-[10px] text-zinc-400">A borító hátlapja a dokumentumba</div>
+                            <div className="text-[10px] text-zinc-400">A borító hátlapja (égetett blurb-szöveggel) — PDF-nél és e-könyvnél is</div>
                         </div>
                         <input type="checkbox" checked={includeCoverBack} onChange={(e) => setIncludeCoverBack(e.target.checked)} className="w-5 h-5 text-indigo-600 rounded focus:ring-indigo-500" />
                     </label>

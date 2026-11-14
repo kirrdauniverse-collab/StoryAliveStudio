@@ -4,23 +4,26 @@
 > nélkül is zökkenőmentesen folytatható a projekt.
 > **Használat:** az új csevegésben a felhasználó ennyit ír: *„Olvassd el a `storyalive/HANDOFF.md`
 > fájlt, és onnan folytassuk!"*
-> **Utolsó frissítés:** 2026-11-13, az M13 (élő modul-teszt + 4 hibajavítás) kiadása után —
-> teljesen önálló átadási változat (felváltja minden korábbi HANDOFF-verziót).
+> **Utolsó frissítés:** 2026-11-14, az M16 (e-könyv borítók: égetett szöveg + hátsó borító +
+> Apple manifest-javítás) kiadása után — teljesen önálló átadási változat (felváltja minden
+> korábbi HANDOFF-verziót).
 
 ---
 
 ## 0. Pillanatnyi állapot EGY BEKEZDÉSBEN (TL;DR)
 
-**Story Alive (v_0.36, M15, 2026-11-13)** — átfogó, magyar alapnyelvű kreatív író
+**Story Alive (v_0.39, M16, 2026-11-14)** — átfogó, magyar alapnyelvű kreatív író
 alkalmazás AI-támogatással: AI-szövegszerkesztő valódi oldal-tördelőmotorral (WYSIWYG),
 könyvkötő nyomdai PDF/EPUB-exporttal, képregény-, hangoskönyv-, film- és játékkészítő modulokkal.
 Stack: Vite + React 19 + TypeScript + Tailwind 4 frontend, Express szerver (bun futtatja),
-a `dist/` production build a repóban van, klón után 3 parancs fut. **A mérföldkövek M1–M15
-elkészültek** (utolsó: M15 — a sandbox-újraindítás utáni teljes helyreállítás a GitHub-klónból
-[repó klón → scaffold init → wrapper + Caddyfile-visszamásolás → szkript-rekonstrukció →
-szerverindítás] + élő vég-verifikáció a valódi könyvvel [betöltés/szerkesztő/könyvkötő/
-nyomdai PDF/borítóexport/AI-proxyút/.story-mentés mind zöld] + H15: a /api/save-project
-10 MB-os body-limit PayloadTooLargeError-t adott a 13,7 MB-os projektnél → 64 MB-ra emelve).
+a `dist/` production build a repóban van, klón után 3 parancs fut. **A mérföldkövek M1–M16
+elkészültek** (utolsó: M16 — e-könyv borítók ÉGETETT SZÖVEGGEL: új services/ebookCoverRender.ts
+[a nyomdai generateCoverCanvas logikájával azonos rajzoló: előlap=cím+szerző, hátlap=blurb],
+a hátsó borító pipáló + pozíció mostantól az e-könyv útnak is átadódik [EPUB: backcover.xhtml,
+Apple: lefotózott lapként], és az Apple fixált EPUB manifestjébe a lapKÉPEK is bekerültek
+[korábban hiányoztak → a szigorú olvasók „csak html fejléceket" mutattak]; plusz <font>→<span>
+XHTML5-konverzió és a deprecated rendition:spread meta törlése; verifikáció: EPUBCheck 5.1.0
+mindkét EPUB-ra 0/0/0, égetett szöveg pixelanalízissel bizonyítva, bun test 62/62).
 **Minden commitolva és pusholva, a munkafa tiszta.** Következő lépések: **9. fejezet**. Rövid
 Session-vázlat a folytatáshoz: **11. fejezet** (oda-vissza bemutatkozó prompt).
 
