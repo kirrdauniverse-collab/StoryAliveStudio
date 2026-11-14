@@ -315,8 +315,37 @@ export type CalendarLayout = 'classic' | 'modern' | 'minimal' | 'artistic' | 'ph
  */
 export type NewspaperLayout = 'mosaic' | 'classic' | 'magazine' | 'tabloid' | 'photoheavy';
 
-export interface BookConfiguration {
-  publicationType: PublicationType;
+/**
+ * M20-3b (2026-11-14): Borítón elhelyezhető KÉPELEM (JPG/PNG/GIF/BMP).
+ * A pozíció és méret %-os (a borító-oldal konténeréhez képest), a
+ * szövegelemekkel (TextOnCoverConfig) azonos rendszerben — így a preview,
+ * a nyomdai export és az e-könyv-úton való égetés ugyanarról a
+ * koordinátarendszerről arányosít.
+ */
+export interface CoverImageElement {
+  /** Egyedi azonosító (pl. "img-1731...") */
+  id: string;
+  /** data-URL (JPG/PNG/GIF/BMP — a FileReader dataURL-ként olvassa) */
+  src: string;
+  /** Melyik oldalon van: 'front' | 'back' */
+  side: 'front' | 'back';
+  /** Bal felső sarok X-pozíciója a oldal %-ában (0–100) */
+  x: number;
+  /** Bal felső sarok Y-pozíciója a oldal %-ában (0–100) */
+  y: number;
+  /** Szélesség a oldal szélességének %-ában */
+  width: number;
+  /** Elforgatás (fok) */
+  rotation: number;
+  /** Z-rend (nagyobb = felül) */
+  z: number;
+  /** Áttetszőség 0–1 (1 = teljesen opak) */
+  opacity: number;
+  /** lekerekítés (px, 0 = nincs) */
+  borderRadius: number;
+}
+
+export interface BookConfiguration {  publicationType: PublicationType;
   format: 'ebook' | 'hardcover' | 'softcover' | 'calendar' | 'slidefilm';
   size: 'a4' | 'a5' | '5x8' | '6x9' | 'a3' | 'b3' | 'b4' | 'b5' | 'business_card' | 'publication' | 'calendar_sq' | 'custom';
   customWidthMm?: number;
@@ -421,6 +450,12 @@ export interface BookConfiguration {
   barcodePositionFront?: { x: number; y: number };
   /** M18: vonalkód méretezése (1 = preview-méret) */
   barcodeScale?: number;
+  /** M20-3b (2026-11-14): KÉPELEMek a borítón (JPG/PNG/GIF/BMP) — a
+   *  felhasználó kérése: ne csak vonalkód, hanem plusz elemek is (képek)
+   *  kerülhessenek a borítóra. Minden kép perzisztál (bookSettings), a
+   *  pozíció/méret a 480px-es preview-rendszerben %-os koordinátákkal él
+   *  (a szövegekhez hasonlóan), így különböző exportméreteken arányosan skálázódik. */
+  coverImages?: CoverImageElement[];
   discoveredEvents?: any[];
   generateToc?: boolean;
   tocPosition?: 'front' | 'back';

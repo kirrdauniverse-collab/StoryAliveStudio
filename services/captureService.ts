@@ -232,6 +232,7 @@ export function buildPageNode(opts: BuildPageNodeOptions): HTMLDivElement {
 
     const makeBar = (top: boolean, align: string) => {
         const bar = document.createElement('div');
+        const style = top ? config.headerStyle : config.footerStyle;
         bar.style.cssText = [
             `position:absolute`,
             top ? `top:0` : `bottom:0`,
@@ -241,9 +242,16 @@ export function buildPageNode(opts: BuildPageNodeOptions): HTMLDivElement {
             `display:flex`,
             `align-items:center`,
             `justify-content:${align}`,
-            `font-family:${top ? (config.headerStyle?.fontFamily || 'serif') : (config.footerStyle?.fontFamily || 'serif')}`,
-            `font-size:${top ? (config.headerStyle?.fontSize || 8) : (config.footerStyle?.fontSize || 8)}pt`,
-            `color:${top ? (config.headerStyle?.color || textColor) : (config.footerStyle?.color || textColor)}`,
+            `font-family:${style?.fontFamily || 'serif'}`,
+            `font-size:${style?.fontSize || 8}pt`,
+            `color:${style?.color || textColor}`,
+            // M20-1 (2026-11-14): a fejléc/lábléc DŐLT/KÖVÉR/ALÁHÚZOTT beállításai
+            // eddig ELVESZTEK a PDF/PNG exportban (a szerkesztőben dölt, a
+            // belívben álló betűk jelentek meg — a felhasználó jelzése).
+            // A TextEditor header/footer overlay-ével azonos stílusátvitel.
+            `font-style:${style?.isItalic ? 'italic' : 'normal'}`,
+            `font-weight:${style?.isBold ? 'bold' : 'normal'}`,
+            `text-decoration:${style?.isUnderline ? 'underline' : 'none'}`,
             // B7 (2026-11-07): az ÁTLÁTSZÓ háttér szándékos — az oldal-div
             // háttere már a papírszín, a sávnak nincs mit letakarnia. A korábbi
             // opak papírszín-háttér ELTAKARTA a tördelőmotor ±2px-es tűréssel

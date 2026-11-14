@@ -12,27 +12,25 @@
 
 ## 0. Pillanatnyi állapot EGY BEKEZDÉSBEN (TL;DR)
 
-**Story Alive (v_0.42, M19, 2026-11-14)** — átfogó, magyar alapnyelvű kreatív író
+**Story Alive (v_0.43, M20, 2026-11-14)** — átfogó, magyar alapnyelvű kreatív író
 alkalmazás AI-támogatással: AI-szövegszerkesztő valódi oldal-tördelőmotorral (WYSIWYG),
-könyvkötő nyomdai PDF/EPUB-exporttal, képregény-, hangoskönyv-, film- és játékkészítő modulokkal.
-Stack: Vite + React 19 + TypeScript + Tailwind 4 frontend (a Tailwind mostantól BUILDKOR
-fordul — @tailwindcss/vite plugin + @import "tailwindcss"; a cdn.tailwindcss.com CDN
-ELTÁVOLÍTVA — offline is stílusos), Express szerver (bun futtatja), a `dist/` production
-build a repóban van, klón után 3 parancs fut. **A mérföldkövek M1–M19 elkészültek**
-(utolsó: M19 — OFFLINE + LOKÁLIS MODELL + MEGSZAKÍTÁS: (1) Service Worker offline
-app-shell [második látogatástól internet nélkül is indul]; (2) callLocalLLM streaming
-[SSE] + direct-first/proxy-tartalék + részeredmény-átadás megszakításkor; (3) proxy
-javítások [kliens timeoutMs — a régi FIX 15 mp minden generálást elhalt —, SSE-pipe,
-/api/local-llm/stop?genId stop-végpont, mert a Bun a kapcsolatbontást nem észleli];
-(4) Tailwind build-be fordítva; (5) napló „📋 Másolás" gomb; (6) fileService takarítás
-try/catch → suite stabil [69/69]. Élő verifikáció mock-Ollama-val: abort 1 mp-nél →
-5 chunk részeredmény átadva + a mock „Leállítva 5/20 — NEM fut tovább" naplózása.
-M18: ISBN-vonalkód a borítókon; M17: borítók a TOC-ban; M16: égetett borítószöveg +
-hátsó borító az e-könyv útban. FONTOS TANULSÁG: a sandbox-újraindítás a storyalive/-t
-a régi pillanatképre állíthatja vissza és a szerver abból indul — ilyenkor: projects
-mentés → .secrets/gh_token.b64 → ff-pull → projects vissza → puter.js stub → rebuild →
-restart (worklog M18/M19 leírja).**
-**Minden commitolva és pusholva, a munkafa tiszta.** Következő lépések: **9. fejezet**.
+könyvkötő nyomdai PDF/EPUB-exporttal (kifutó: trim+2×bleed + vágási jelek), borítókhoz
+HÚZHATÓ KÉPELEMEKKEL (JPG/PNG/GIF/BMP — minden export-út égeti), képregény-, hangoskönyv-,
+film- és játékkészítő modulokkal, offline app-shell-lel (SW). Stack: Vite + React 19 +
+TypeScript + Tailwind 4 (buildkor fordul) + Express (bun). **M20 (legutóbbi):** (1)
+fejléc/lábléc dölt-kövér-aláhúzott átvitel a PDF/PNG-exportba és a könyvkötő-előnézetbe;
+(2) átméretezhető panelek: BookBinderCover húzható osztósáv + ResizableModal (ISBN-modál)
+localStorage-perzisztenciával — élőben bizonyítva; (3) kifutó-szemantika javítva
+(trim+2×bleed lap, vágási jelek; borító-export már helyes volt); (4) CoverImageElement +
+DraggableImage borító-képelemek minden exportútra égetve; (5) dupla-újraindulás javítva
+(foundOnceRef); (6) helyi-modell hibadiagnosztika (exitCode-fordító, ORNITH
+0xC0000409 = modellfájl összeomlás — teendőkkel) + „🧪 Teszt generálás" gomb;
+(7) Pollinations „bazilika" placeholder-felismerés + új seed minden retry-n.
+**M19:** offline shell (SW), lokális modell streaming + abort/reszeredmény, proxy-javítások.
+M18: ISBN-vonalkód; M17: borítók a TOC-ban. FONTOS TANULSÁG: a sandbox-újraindítás a
+storyalive/-t a régi pillanatképre állíthatja vissza és a szerver abból indul — ilyenkor:
+projects mentés → .secrets/gh_token.b64 → ff-pull → projects vissza → puter.js stub →
+rebuild → restart (worklog M18/M19/M20 leírja). Minden commitolva és pusholva, a munkafa tiszta.** Következő lépések: **9. fejezet**.
 Rövid Session-vázlat a folytatáshoz: **11. fejezet** (oda-vissza bemutatkozó prompt).
 
 ---

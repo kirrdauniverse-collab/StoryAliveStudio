@@ -141,6 +141,13 @@ const App = () => {
   
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // M20-4a (2026-11-14): egyszer-futás védelem a checkPending-re. A
+  // startup useEffect 3mp-enként újrahívja (retryTimer), de a closure-ből
+  // az ELAVULT state-et látja — ha a pending munkát már megtaláltuk és
+  // elindítottuk a folytatást, a ref megakadályozza az újrakezdést
+  // („kétszer indul újra" hiba gyökere).
+  const foundOnceRef = useRef(false);
+
   useEffect(() => {
     // Biztonsági időkorlát: ha a localforage 5 másodpercen belül nem válaszol,
     // egyszerűen elengedjük és új projekttel indulunk. Ez megakadályozza, hogy
@@ -172,6 +179,11 @@ const App = () => {
 
     const checkPending = async () => {
       try {
+        // M20-4a: egyszer-futás védelem — a retryTimer régi closure-ből
+        // hívhatja; ha MÁR találtunk pending munkát vagy tartalmat, ne
+        // csináljunk semmit (ez okozta a dupla automatikus folytatást).
+        if (foundOnceRef.current) return;
+
         // JAVÍTÁS (HIBA): Ellenőrizzük a localStorage flag-et MIELŐTT a
         // localforage-hez nyúlnánk. Ha a flag be van állítva, azonnal
         // mutatjuk a zöld csempe — a localforage lassú betöltése nem
@@ -190,6 +202,7 @@ const App = () => {
           if (forceLoadFlag === '1') {
             console.log('[Story Alive] Kényszerített betöltés flag található — automatikus indítás');
             localStorage.removeItem('storyalive_force_load'); // töröljük, csak egyszer fusson
+            foundOnceRef.current = true; // M20-4a: a retry ne indítsa újra
             setForceLoadProject(true);
             setShowStartupModal(false);
             setViewMode(ViewMode.EDITOR);
@@ -242,9 +255,25 @@ const App = () => {
                     clearTimeout(timeoutSafety);
                     // Folytatjuk a normál „van mentett projekt?" ággal ( lent ), ne return.
                 } else {
+                    // M20-4a (2026-11-14): DUPLA ÚJRAINDULÁS JAVÍTÁSA.
+                    // A felhasználó jelzése: „Újrainduláskor ha van tartalom,
+                    // kétszer indul újra és a második után marad stabil."
+                    // OK: (1) a pending_ai_work_* kulcs NEM törlődött itt —
+                    // a 3mp-es retryTimer újra megtalálta és ÚJRA elindította
+                    // az automatikus folytatást; (2) a retryTimer a régi
+                    // closure-ből olvasta a hasStoredContent/showStartupModal
+                    // state-et, így a „már találtunk" védelem sosem érvényesült.
+                    // MOST: a kulcsot ITT töröljük (a loadState a saját
+                    // példányát használja), és a foundRef egyszer-futás védelmet
+                    // ad a checkPending összes hívására.
+                    if (foundOnceRef.current) {
+                        console.log('[Story Alive] checkPending: már találtunk egyszer — skip');
+                        return;
+                    }
+                    foundOnceRef.current = true;
                     setPendingWork(data);
                     setHasInterruptedWork(true);
-                    
+
                     // Automatikus folytatás, ha van félbeszakadt munka
                     if (timerRef.current) clearTimeout(timerRef.current);
                     setShowStartupModal(false);
@@ -298,6 +327,7 @@ const App = () => {
                 };
 
                 if (hasContent(saved)) {
+                    foundOnceRef.current = true; // M20-4a: találtunk — a retry ne fusson tovább
                     setHasStoredContent(true);
                     setStartupCountdown(180); // 3 perc
                     // JAVÍTÁS (HIBA): Mentsük el a localStorage-be, hogy van

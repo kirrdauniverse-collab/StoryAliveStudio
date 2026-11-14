@@ -232,6 +232,21 @@ export const TextEditorSettings: React.FC<TextEditorSettingsProps> = ({ config, 
                         <NumberControl label={translate('editor.settings.margins.bleed')} value={config.bleedMm || 0} onChange={(v) => updateConfig({ bleedMm: v })} />
                 </div>
 
+                {/* M20-3a (2026-11-14): KIFUTÓ — szakmai jelentés tisztázása.
+                    A felhasználó kérdezte: „nem emlékszem, hogy a kifutó a valós
+                    papír méreten túl van-e kalkulálva, vagy a valós papír
+                    méretéből kell le legyen vágva". A válasz (Wikipedia
+                    „Bleed (printing)"): a kifutó a vágási méreten TÚL nyúlik —
+                    trim + kifutó = nyomtatott lapméret; a levágásnál a kifutó
+                    kerül le (így nem keletkezik fehér él). Az app így dolgozik:
+                    belív/szerkesztő: a vágási vonalon BELÜLI biztonsági sávot
+                    mutatja (a szöveg nem lóg bele); nyomdai PDF: a lap
+                    trim + 2×kifutó méretű, vágási jelekkel; borító-export:
+                    a kiterített lap szélein kifutósáv. Szokásos érték: 3 mm. */}
+                <p className="text-[9px] leading-snug text-zinc-400 dark:text-zinc-500 pt-1">
+                    ℹ️ Kifutó (bleed): a vágási méreten <b>túl</b> nyúló sáv, amit a nyomda levág (szokásos 3&nbsp;mm). A nyomdai PDF lapja vágási méret + 2×kifutó lesz, vágási jelekkel; az e-könyv/PDF nem használja.
+                </p>
+
                 <div className="pt-2 space-y-1 border-t border-zinc-200 dark:border-zinc-700 mt-2">
                          <label className="block text-[10px] font-black text-zinc-500 mb-2 uppercase">{translate('editor.settings.typography')}</label>
                          <div className="grid grid-cols-2 gap-2">

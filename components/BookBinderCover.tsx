@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { t as translate } from '../services/i18n';
 import { CounterInput } from './CounterInput';
 import { Project, BookConfiguration } from '../types';
@@ -7,10 +7,14 @@ import { ModelManager } from './ModelManager';
 import { generateBlurb, generateIllustration, generateImagePrompt } from '../services/geminiService';
 import { generatePrintCoverBMP, generateCoverExport } from '../services/mediaExport';
 import { DraggableText } from './DraggableText';
+import { DraggableImage } from './DraggableImage';
 import { IsbnBarcode, BarcodePosition } from './IsbnBarcode';
 import { stripHtml } from '../services/geminiService';
 import { SIZES } from './BookBinderConstants';
 import { TOOLTIPS } from './tooltips';
+import { usePersistentNumber } from './usePersistentLayout';
+import { ResizableModal } from './ResizableModal';
+import { CoverImageElement } from '../types';
 
 interface BookBinderCoverProps {
     project: Project;
@@ -43,6 +47,50 @@ export const BookBinderCover: React.FC<BookBinderCoverProps> = ({ project, confi
     const [barcodeScale, setBarcodeScale] = useState(config.barcodeScale || 1);
     const [showIsbnModal, setShowIsbnModal] = useState(false);
 
+    // ─── M20-3b: KÉPELEMek A BORÍTÓN (JPG/PNG/GIF/BMP) ────────────────
+    // A felhasználó kérése: a borító-készítő tudásának bővítése plusz
+    // elemekkel. A képek a config.coverImages[]-ben élnek (perzisztens),
+    // pozíció/méret %-ban (a szövegekkel azonos rendszer).
+    const [selectedImageId, setSelectedImageId] = useState<string | null>(null);
+    const coverImages = config.coverImages || [];
+
+    const addCoverImage = (side: 'front' | 'back') => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        // JPG/PNG/GIF/BMP — a böngésző a GIF első képkockáját mutatja,
+        // az exportok a beágyazott képkel dolgoznak.
+        input.accept = 'image/jpeg,image/png,image/gif,image/bmp,image/webp';
+        input.onchange = (e: any) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (re) => {
+                const src = re.target?.result as string;
+                const el: CoverImageElement = {
+                    id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                    src,
+                    side,
+                    x: 30, y: 30, width: 30,
+                    rotation: 0, z: coverImages.length, opacity: 1, borderRadius: 0
+                };
+                setConfig(p => ({ ...p, coverImages: [...(p.coverImages || []), el] }));
+                setSelectedImageId(el.id);
+                showToast(`🖼️ Kép hozzáadva a(z) ${side === 'front' ? 'elő' : 'hát'}lapra — húzással mozgatod, sarkából átméretezed`, 'success');
+            };
+            reader.readAsDataURL(file);
+        };
+        input.click();
+    };
+
+    const updateCoverImage = (id: string, patch: Partial<CoverImageElement>) => {
+        setConfig(p => ({ ...p, coverImages: (p.coverImages || []).map(im => im.id === id ? { ...im, ...patch } : im) }));
+    };
+    const deleteCoverImage = (id: string) => {
+        setConfig(p => ({ ...p, coverImages: (p.coverImages || []).filter(im => im.id !== id) }));
+        if (selectedImageId === id) setSelectedImageId(null);
+    };
+    const selectedImage = coverImages.find(im => im.id === selectedImageId) || null;
+
     // M18: minden vonalkód-módosítás AZONNAL a configba is íródik
     // (mentéskor a bookSettings-be kerül — az export innen olvassa).
     const persistIsbn = (isbn: string) => { setIsbnInput(isbn); setConfig(p => ({ ...p, isbn })); };
@@ -53,6 +101,37 @@ export const BookBinderCover: React.FC<BookBinderCoverProps> = ({ project, confi
     
     const frontContainerRef = useRef<HTMLDivElement>(null);
     const backContainerRef = useRef<HTMLDivElement>(null);
+
+    // M20-2 (2026-11-14): ÁTMÉRETEZHETŐ OZLOPOK a borítószerkesztőben.
+    // A felhasználó kérése: „előjön a borító szerkesztője, de olyan keskeny,
+    // hogy alig lehet dolgozni vele" — eddig fix 50/50 osztás volt
+    // (lg:grid-cols-2). Most a kék fogantyúval húzható a beállítási és a
+    // preview panel közötti arány, és az érték localStorage-ban megmarad
+    // (minden modul saját kulccsal perzisztál).
+    const [leftColVw, setLeftColVw] = usePersistentNumber('sa_cover_left_vw', 46);
+    const [dragging, setDragging] = useState(false);
+    const dragStartRef = useRef({ x: 0, w: 0 });
+
+    const startSplitterDrag = useCallback((e: React.PointerEvent) => {
+        e.preventDefault();
+        dragStartRef.current = { x: e.clientX, w: leftColVw };
+        setDragging(true);
+    }, [leftColVw]);
+
+    useEffect(() => {
+        if (!dragging) return;
+        const move = (e: MouseEvent) => {
+            const dw = (e.clientX - dragStartRef.current.x) / window.innerWidth * 100;
+            setLeftColVw(Math.min(72, Math.max(26, dragStartRef.current.w + dw)));
+        };
+        const up = () => setDragging(false);
+        window.addEventListener('mousemove', move);
+        window.addEventListener('mouseup', up);
+        return () => {
+            window.removeEventListener('mousemove', move);
+            window.removeEventListener('mouseup', up);
+        };
+    }, [dragging, setLeftColVw]);
 
     const handleAutoPrompt = async () => {
         setLoadingState(s => ({ ...s, prompt: true }));
@@ -73,8 +152,14 @@ export const BookBinderCover: React.FC<BookBinderCoverProps> = ({ project, confi
     };
 
     return (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-10">
-            <div className="space-y-6">
+        <div className="flex flex-col lg:flex-row h-full min-h-0">
+            {/* M20-2: bal panel (beállítások) — húzással átméretezhető,
+                perzisztens szélesség (alap 46vw, 26–72vw között; l. index.css
+                .cover-left-col). Mobil nézetben teljes szélesség, egymás alatt. */}
+            <div
+                className="cover-left-col space-y-6 lg:overflow-y-auto custom-scrollbar lg:pr-2"
+                style={{ '--cover-left-vw': `${leftColVw}vw` } as React.CSSProperties}
+            >
                 <div className="flex gap-4">
                     <button onClick={() => setSelectedCoverSide('front')} title={TOOLTIPS.bookbinder.coverFront} className={`flex-1 py-2 rounded-lg font-bold border-2 ${selectedCoverSide === 'front' ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-900/30 dark:text-white' : 'border-transparent bg-white dark:bg-slate-800 dark:text-slate-400'}`}>{translate('bookbinder.cover.front')}</button>
                     <button onClick={() => setSelectedCoverSide('back')} title={TOOLTIPS.bookbinder.coverBack} className={`flex-1 py-2 rounded-lg font-bold border-2 ${selectedCoverSide === 'back' ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-900/30 dark:text-white' : 'border-transparent bg-white dark:bg-slate-800 dark:text-slate-400'}`}>{translate('bookbinder.cover.back')}</button>
@@ -202,6 +287,68 @@ export const BookBinderCover: React.FC<BookBinderCoverProps> = ({ project, confi
                         </div>
                     </div>
 
+                    {/* ─── M20-3b: KÉPELEM FELTÖLTÉS A BORÍTÓRA ──────────── */}
+                    <div className="flex items-center gap-2 mt-2 flex-wrap">
+                        <button
+                            onClick={() => addCoverImage(selectedCoverSide === 'back' ? 'back' : 'front')}
+                            disabled={selectedCoverSide === 'unfolded'}
+                            title={selectedCoverSide === 'unfolded' ? 'Válts Előlap vagy Hátlap nézetre a képek feltevéséhez' : 'JPG/PNG/GIF/BMP kép felrakása erre az oldalra — húzható, átméretezhető, forgatható'}
+                            className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl font-bold text-xs flex items-center gap-1"
+                        >
+                            🖼️ + Kép az oldalra
+                        </button>
+                        <span className="text-[10px] text-zinc-400">
+                            {coverImages.length > 0
+                                ? `${coverImages.filter(im => im.side === (selectedCoverSide === 'back' ? 'back' : 'front')).length} kép ezen az oldalon`
+                                : 'JPG · PNG · GIF · BMP elemek: logó, dísz, fotó'}
+                        </span>
+                    </div>
+
+                    {/* Kiválasztott kép tulajdonságai */}
+                    {selectedImage && (
+                        <div className="bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 rounded-xl p-3 space-y-2">
+                            <div className="flex items-center justify-between">
+                                <span className="text-[10px] font-black uppercase text-emerald-700 dark:text-emerald-400">Kép beállításai</span>
+                                <div className="flex gap-1">
+                                    <button
+                                        onClick={() => updateCoverImage(selectedImage.id, { z: selectedImage.z + 1 })}
+                                        className="px-2 py-0.5 bg-white dark:bg-slate-700 border border-zinc-300 dark:border-zinc-600 rounded text-[10px] font-bold"
+                                        title="Réteg feljebb (a többi elem elé)"
+                                    >▲ Réteg</button>
+                                    <button
+                                        onClick={() => updateCoverImage(selectedImage.id, { z: Math.max(0, selectedImage.z - 1) })}
+                                        className="px-2 py-0.5 bg-white dark:bg-slate-700 border border-zinc-300 dark:border-zinc-600 rounded text-[10px] font-bold"
+                                        title="Réteg lejjebb"
+                                    >▼</button>
+                                    <button
+                                        onClick={() => updateCoverImage(selectedImage.id, { side: selectedImage.side === 'front' ? 'back' : 'front' })}
+                                        className="px-2 py-0.5 bg-white dark:bg-slate-700 border border-zinc-300 dark:border-zinc-600 rounded text-[10px] font-bold"
+                                        title="Áthelyezés a másik oldalra"
+                                    >⇄ {selectedImage.side === 'front' ? 'Hátlap' : 'Előlap'}</button>
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2 text-[10px]">
+                                <label className="flex items-center gap-1">
+                                    Átméretezés
+                                    <input type="range" min={3} max={100} value={selectedImage.width} onChange={e => updateCoverImage(selectedImage.id, { width: +e.target.value })} className="flex-1 accent-emerald-600" />
+                                </label>
+                                <label className="flex items-center gap-1">
+                                    Áttetszőség
+                                    <input type="range" min={10} max={100} value={Math.round((selectedImage.opacity ?? 1) * 100)} onChange={e => updateCoverImage(selectedImage.id, { opacity: +e.target.value / 100 })} className="flex-1 accent-emerald-600" />
+                                </label>
+                                <label className="flex items-center gap-1">
+                                    Forgatás
+                                    <input type="range" min={-180} max={180} value={selectedImage.rotation} onChange={e => updateCoverImage(selectedImage.id, { rotation: +e.target.value })} className="flex-1 accent-emerald-600" />
+                                </label>
+                                <label className="flex items-center gap-1">
+                                    lekerekítés
+                                    <input type="range" min={0} max={60} value={selectedImage.borderRadius} onChange={e => updateCoverImage(selectedImage.id, { borderRadius: +e.target.value })} className="flex-1 accent-emerald-600" />
+                                </label>
+                            </div>
+                            <button onClick={() => deleteCoverImage(selectedImage.id)} className="w-full py-1 bg-red-500 hover:bg-red-600 text-white rounded text-[10px] font-bold">🗑️ Kép eltávolítása</button>
+                        </div>
+                    )}
+
                     {/* ─── ISBN VONALKÓD GOMB ÉS MODAL ─────────────────────── */}
                     <div className="flex items-center gap-2 mt-2">
                         <button
@@ -218,7 +365,20 @@ export const BookBinderCover: React.FC<BookBinderCoverProps> = ({ project, confi
                     </div>
                 </div>
             </div>
-            <div className="flex justify-center items-start pt-10 w-full overflow-auto">
+
+            {/* M20-2: HÚZHATÓ OSZTÓSÁV a beállítások és a preview között.
+                A húzás közben feedbacket ad (élénkebb szín + „col-resize"),
+                az állapot a dragging state-ből jön. */}
+            <div
+                onPointerDown={startSplitterDrag}
+                className={`hidden lg:flex w-2.5 shrink-0 self-stretch items-center justify-center cursor-col-resize transition-colors ${dragging ? 'bg-indigo-500' : 'bg-transparent hover:bg-indigo-300'}`}
+                title="Húzd a beállítási és előnézeti panel átméretezéséhez — a méret megmarad"
+            >
+                <div className={`w-1 h-14 rounded-full transition-colors ${dragging ? 'bg-white' : 'bg-zinc-300 dark:bg-zinc-600'}`} />
+            </div>
+
+            {/* M20-2: jobb panel (preview) — a maradék helyet foglalja el */}
+            <div className="flex-1 flex justify-center items-start pt-10 min-w-0 overflow-auto">
                 {(() => {
                     // Kiszámoljuk a méreteket a preview-hoz
                     const sizeDef = SIZES[config.size] || SIZES['a5'];
@@ -264,10 +424,14 @@ export const BookBinderCover: React.FC<BookBinderCoverProps> = ({ project, confi
                     
                     if (selectedCoverSide === 'unfolded') {
                         return (
-                            <div className="relative shadow-2xl flex" style={{ height: `${displayHeight}px`, width: `${displayWidth * 2 + displaySpine}px` }}>
+                            <div className="relative shadow-2xl flex" style={{ height: `${displayHeight}px`, width: `${displayWidth * 2 + displaySpine}px` }} onClick={() => { setSelectedText(null); setSelectedImageId(null); }}>
                                 {/* Back */}
                                 <div ref={backContainerRef} className="relative bg-[#eee]" style={{ width: `${displayWidth}px`, height: `${displayHeight}px`, overflow: 'hidden' }}>
                                     {config.coverImageBack && <img src={config.coverImageBack} className="w-full h-full object-cover" alt="back" />}
+                                    {/* M20-3b: képelemek a hátlapon (kiterített nézet) */}
+                                    {coverImages.filter(im => im.side === 'back').sort((a, b) => a.z - b.z).map(im => (
+                                        <DraggableImage key={im.id} element={im} isSelected={im.id === selectedImageId} onSelect={setSelectedImageId} onChange={(patch) => updateCoverImage(im.id, patch)} onDelete={() => deleteCoverImage(im.id)} containerRef={backContainerRef} />
+                                    ))}
                                     <DraggableText id="blurb" text={config.coverBlurb} config={config.backBlurbConfig} isSelected={selectedText === 'blurb'} onSelect={setSelectedText} onConfigChange={(nx: any) => setConfig(p => ({ ...p, backBlurbConfig: { ...p.backBlurbConfig, ...nx } }))} containerRef={backContainerRef} />
                                     <IsbnBarcode isbn={isbnInput} position={barcodePositionBack} onPositionChange={persistBarcodePosBack} scale={barcodeScale} onScaleChange={persistBarcodeScale} containerRef={backContainerRef} visible={showBarcodeOn === 'back' || showBarcodeOn === 'both'} />
                                 </div>
@@ -297,6 +461,10 @@ export const BookBinderCover: React.FC<BookBinderCoverProps> = ({ project, confi
                                 {/* Front */}
                                 <div ref={frontContainerRef} className="relative bg-[#eee]" style={{ width: `${displayWidth}px`, height: `${displayHeight}px`, overflow: 'hidden' }}>
                                     {config.coverImageFront && <img src={config.coverImageFront} className="w-full h-full object-cover" alt="front" />}
+                                    {/* M20-3b: képelemek az előlapon (kiterített nézet) */}
+                                    {coverImages.filter(im => im.side === 'front').sort((a, b) => a.z - b.z).map(im => (
+                                        <DraggableImage key={im.id} element={im} isSelected={im.id === selectedImageId} onSelect={setSelectedImageId} onChange={(patch) => updateCoverImage(im.id, patch)} onDelete={() => deleteCoverImage(im.id)} containerRef={frontContainerRef} />
+                                    ))}
                                     <DraggableText id="title" text={config.coverTitle} config={config.frontTitleConfig} isSelected={selectedText === 'title'} onSelect={setSelectedText} onConfigChange={(nx: any) => setConfig(p => ({ ...p, frontTitleConfig: { ...p.frontTitleConfig, ...nx } }))} containerRef={frontContainerRef} />
                                     <DraggableText id="author" text={config.coverAuthor} config={config.frontAuthorConfig} isSelected={selectedText === 'author'} onSelect={setSelectedText} onConfigChange={(nx: any) => setConfig(p => ({ ...p, frontAuthorConfig: { ...p.frontAuthorConfig, ...nx } }))} containerRef={frontContainerRef} />
                                     <IsbnBarcode isbn={isbnInput} position={barcodePositionFront} onPositionChange={persistBarcodePosFront} scale={barcodeScale} onScaleChange={persistBarcodeScale} containerRef={frontContainerRef} visible={showBarcodeOn === 'front' || showBarcodeOn === 'both'} />
@@ -306,10 +474,14 @@ export const BookBinderCover: React.FC<BookBinderCoverProps> = ({ project, confi
                     }
 
                     return (
-                        <div className="relative shadow-2xl rounded-sm overflow-hidden" style={{ width: `${displayWidth}px`, height: `${displayHeight}px`, backgroundColor: '#eee' }}>
+                        <div className="relative shadow-2xl rounded-sm overflow-hidden" style={{ width: `${displayWidth}px`, height: `${displayHeight}px`, backgroundColor: '#eee' }} onClick={() => { setSelectedText(null); setSelectedImageId(null); }}>
                             {selectedCoverSide === 'front' ? (
                                 <div className="w-full h-full relative" ref={frontContainerRef}>
                                     {config.coverImageFront && <img src={config.coverImageFront} className="w-full h-full object-cover" alt="front" />}
+                                    {/* M20-3b: képelemek (z-rend szerint) az előlapon */}
+                                    {coverImages.filter(im => im.side === 'front').sort((a, b) => a.z - b.z).map(im => (
+                                        <DraggableImage key={im.id} element={im} isSelected={im.id === selectedImageId} onSelect={setSelectedImageId} onChange={(patch) => updateCoverImage(im.id, patch)} onDelete={() => deleteCoverImage(im.id)} containerRef={frontContainerRef} />
+                                    ))}
                                     <DraggableText id="title" text={config.coverTitle} config={config.frontTitleConfig} isSelected={selectedText === 'title'} onSelect={setSelectedText} onConfigChange={(nx: any) => setConfig(p => ({ ...p, frontTitleConfig: { ...p.frontTitleConfig, ...nx } }))} containerRef={frontContainerRef} />
                                     <DraggableText id="author" text={config.coverAuthor} config={config.frontAuthorConfig} isSelected={selectedText === 'author'} onSelect={setSelectedText} onConfigChange={(nx: any) => setConfig(p => ({ ...p, frontAuthorConfig: { ...p.frontAuthorConfig, ...nx } }))} containerRef={frontContainerRef} />
                                     {/* M18-javítás: a vonalkód az EGYSZERŰ előlap-nézetben is látszódjon
@@ -320,6 +492,10 @@ export const BookBinderCover: React.FC<BookBinderCoverProps> = ({ project, confi
                             ) : (
                                 <div className="w-full h-full relative" ref={backContainerRef}>
                                     {config.coverImageBack && <img src={config.coverImageBack} className="w-full h-full object-cover" alt="back" />}
+                                    {/* M20-3b: képelemek a hátlapon */}
+                                    {coverImages.filter(im => im.side === 'back').sort((a, b) => a.z - b.z).map(im => (
+                                        <DraggableImage key={im.id} element={im} isSelected={im.id === selectedImageId} onSelect={setSelectedImageId} onChange={(patch) => updateCoverImage(im.id, patch)} onDelete={() => deleteCoverImage(im.id)} containerRef={backContainerRef} />
+                                    ))}
                                     <DraggableText id="blurb" text={config.coverBlurb} config={config.backBlurbConfig} isSelected={selectedText === 'blurb'} onSelect={setSelectedText} onConfigChange={(nx: any) => setConfig(p => ({ ...p, backBlurbConfig: { ...p.backBlurbConfig, ...nx } }))} containerRef={backContainerRef} />
                                     {/* M18-javítás: ugyanez a hátlap-nézetre. */}
                                     <IsbnBarcode isbn={isbnInput} position={barcodePositionBack} onPositionChange={persistBarcodePosBack} scale={barcodeScale} onScaleChange={persistBarcodeScale} containerRef={backContainerRef} visible={showBarcodeOn === 'back' || showBarcodeOn === 'both'} />
@@ -330,83 +506,85 @@ export const BookBinderCover: React.FC<BookBinderCoverProps> = ({ project, confi
                 })()}
             </div>
 
-            {/* ─── ISBN VONALKÓD MODAL ────────────────────────────────── */}
+            {/* ─── ISBN VONALKÓD MODAL (M20-2: ResizableModal — átméretezhető,
+                 perzisztens méret; a keskeny fix max-w-md helyett) ─────── */}
             {showIsbnModal && (
-                <div className="absolute inset-0 z-[1001] bg-black/80 flex items-center justify-center p-4 backdrop-blur-sm" onClick={() => setShowIsbnModal(false)}>
-                    <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-6 rounded-3xl max-w-md w-full shadow-2xl" onClick={e => e.stopPropagation()}>
-                        <h3 className="text-lg font-black text-zinc-900 dark:text-white mb-4 flex items-center gap-2">
-                            📊 ISBN Vonalkód Generátor
-                        </h3>
-                        <div className="space-y-4">
-                            <div>
-                                <label className="text-xs font-bold text-zinc-500 uppercase block mb-1">ISBN szám (13 számjegy)</label>
-                                <input
-                                    type="text"
-                                    value={isbnInput}
-                                    onChange={e => persistIsbn(e.target.value.replace(/[^0-9]/g, '').substring(0, 13))}
-                                    placeholder="pl. 9789631234567"
-                                    className="w-full p-3 border rounded-xl dark:bg-zinc-800 dark:border-zinc-700 dark:text-white font-mono text-sm"
-                                />
-                                <p className="text-[10px] text-zinc-400 mt-1">
-                                    Az ISBN-13 formátum: 13 számjegy (pl. 978-majd 10 számjegy). A vonalkód csak 13 számjegyre generálható.
-                                </p>
-                            </div>
-                            <div>
-                                <label className="text-xs font-bold text-zinc-500 uppercase block mb-2">Hova tegyük a vonalkódot?</label>
-                                <div className="grid grid-cols-3 gap-2">
-                                    <button
-                                        onClick={() => persistShowBarcodeOn('front')}
-                                        className={`p-3 rounded-xl border-2 font-bold text-xs transition-all ${showBarcodeOn === 'front' ? 'border-purple-600 bg-purple-50 dark:bg-purple-900/20 text-purple-600' : 'border-zinc-200 dark:border-zinc-700 text-zinc-500'}`}
-                                    >
-                                        📕 Előlap
-                                    </button>
-                                    <button
-                                        onClick={() => persistShowBarcodeOn('back')}
-                                        className={`p-3 rounded-xl border-2 font-bold text-xs transition-all ${showBarcodeOn === 'back' ? 'border-purple-600 bg-purple-50 dark:bg-purple-900/20 text-purple-600' : 'border-zinc-200 dark:border-zinc-700 text-zinc-500'}`}
-                                    >
-                                        📗 Hátlap
-                                    </button>
-                                    <button
-                                        onClick={() => persistShowBarcodeOn('both')}
-                                        className={`p-3 rounded-xl border-2 font-bold text-xs transition-all ${showBarcodeOn === 'both' ? 'border-purple-600 bg-purple-50 dark:bg-purple-900/20 text-purple-600' : 'border-zinc-200 dark:border-zinc-700 text-zinc-500'}`}
-                                    >
-                                        📚 Mindkettő
-                                    </button>
-                                </div>
-                            </div>
-                            {showBarcodeOn !== 'none' && isbnInput.length === 13 && (
-                                <div className="p-3 bg-green-50 dark:bg-green-900/20 rounded-xl border border-green-200 dark:border-green-800">
-                                    <p className="text-xs text-green-700 dark:text-green-400 font-bold">
-                                        ✓ Vonalkód aktiválva! A borítón mozgasd az egérrel a pozícionáláshoz. Kattints a vonalkódra a méretezéshez (+/− gombok).
-                                    </p>
-                                </div>
-                            )}
-                            {showBarcodeOn !== 'none' && isbnInput.length !== 13 && (
-                                <div className="p-3 bg-amber-50 dark:bg-amber-900/20 rounded-xl border border-amber-200 dark:border-amber-800">
-                                    <p className="text-xs text-amber-700 dark:text-amber-400 font-bold">
-                                        ⚠️ Add meg a teljes 13 számjegyes ISBN-t a vonalkód generálásához! ({isbnInput.length}/13)
-                                    </p>
-                                </div>
-                            )}
-                            <div className="flex gap-2">
-                                {showBarcodeOn !== 'none' && (
-                                    <button
-                                        onClick={() => { persistShowBarcodeOn('none'); }}
-                                        className="flex-1 py-2 bg-red-100 dark:bg-red-900/20 text-red-600 dark:text-red-400 rounded-xl font-bold text-xs hover:bg-red-200 dark:hover:bg-red-900/30"
-                                    >
-                                        ✗ Vonalkód eltávolítása
-                                    </button>
-                                )}
+                <ResizableModal
+                    title="📊 ISBN Vonalkód Generátor"
+                    onClose={() => setShowIsbnModal(false)}
+                    storageKey="isbn_modal"
+                    defaultWidthVw={40}
+                    defaultHeightPx={480}
+                >
+                    <div className="space-y-4">
+                        <div>
+                            <label className="text-xs font-bold text-zinc-500 uppercase block mb-1">ISBN szám (13 számjegy)</label>
+                            <input
+                                type="text"
+                                value={isbnInput}
+                                onChange={e => persistIsbn(e.target.value.replace(/[^0-9]/g, '').substring(0, 13))}
+                                placeholder="pl. 9789631234567"
+                                className="w-full p-3 border rounded-xl dark:bg-zinc-800 dark:border-zinc-700 dark:text-white font-mono text-sm"
+                            />
+                            <p className="text-[10px] text-zinc-400 mt-1">
+                                Az ISBN-13 formátum: 13 számjegy (pl. 978-majd 10 számjegy). A vonalkód csak 13 számjegyre generálható.
+                            </p>
+                        </div>
+                        <div>
+                            <label className="text-xs font-bold text-zinc-500 uppercase block mb-2">Hova tegyük a vonalkódot?</label>
+                            <div className="grid grid-cols-3 gap-2">
                                 <button
-                                    onClick={() => setShowIsbnModal(false)}
-                                    className="flex-1 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs"
+                                    onClick={() => persistShowBarcodeOn('front')}
+                                    className={`p-3 rounded-xl border-2 font-bold text-xs transition-all ${showBarcodeOn === 'front' ? 'border-purple-600 bg-purple-50 dark:bg-purple-900/20 text-purple-600' : 'border-zinc-200 dark:border-zinc-700 text-zinc-500'}`}
                                 >
-                                    ✓ Kész
+                                    📕 Előlap
+                                </button>
+                                <button
+                                    onClick={() => persistShowBarcodeOn('back')}
+                                    className={`p-3 rounded-xl border-2 font-bold text-xs transition-all ${showBarcodeOn === 'back' ? 'border-purple-600 bg-purple-50 dark:bg-purple-900/20 text-purple-600' : 'border-zinc-200 dark:border-zinc-700 text-zinc-500'}`}
+                                >
+                                    📗 Hátlap
+                                </button>
+                                <button
+                                    onClick={() => persistShowBarcodeOn('both')}
+                                    className={`p-3 rounded-xl border-2 font-bold text-xs transition-all ${showBarcodeOn === 'both' ? 'border-purple-600 bg-purple-50 dark:bg-purple-900/20 text-purple-600' : 'border-zinc-200 dark:border-zinc-700 text-zinc-500'}`}
+                                >
+                                    📚 Mindkettő
                                 </button>
                             </div>
                         </div>
+                        {showBarcodeOn !== 'none' && isbnInput.length === 13 && (
+                            <div className="p-3 bg-green-50 dark:bg-green-900/20 rounded-xl border border-green-200 dark:border-green-800">
+                                <p className="text-xs text-green-700 dark:text-green-400 font-bold">
+                                    ✓ Vonalkód aktiválva! A borítón mozgasd az egérrel a pozícionáláshoz. Kattints a vonalkódra a méretezéshez (+/− gombok).
+                                </p>
+                            </div>
+                        )}
+                        {showBarcodeOn !== 'none' && isbnInput.length !== 13 && (
+                            <div className="p-3 bg-amber-50 dark:bg-amber-900/20 rounded-xl border border-amber-200 dark:border-amber-800">
+                                <p className="text-xs text-amber-700 dark:text-amber-400 font-bold">
+                                    ⚠️ Add meg a teljes 13 számjegyes ISBN-t a vonalkód generálásához! ({isbnInput.length}/13)
+                                </p>
+                            </div>
+                        )}
+                        <div className="flex gap-2">
+                            {showBarcodeOn !== 'none' && (
+                                <button
+                                    onClick={() => { persistShowBarcodeOn('none'); }}
+                                    className="flex-1 py-2 bg-red-100 dark:bg-red-900/20 text-red-600 dark:text-red-400 rounded-xl font-bold text-xs hover:bg-red-200 dark:hover:bg-red-900/30"
+                                >
+                                    ✗ Vonalkód eltávolítása
+                                </button>
+                            )}
+                            <button
+                                onClick={() => setShowIsbnModal(false)}
+                                className="flex-1 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs"
+                            >
+                                ✓ Kész
+                            </button>
+                        </div>
                     </div>
-                </div>
+                </ResizableModal>
             )}
         </div>
     );

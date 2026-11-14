@@ -5,6 +5,95 @@
 
 ---
 
+## Task ID: M20 — HATFÉLE FELHASZNÁLÓI JELEZÉS (2026-11-14)
+
+**Kiindulás (felhasználó, 6 pont):** (1) „A fejléc nem pontos (dölt betűkkel van
+a szerkesztőben, a belívben pedig álló betűkkel)!" (2) „Jó lenne ha lehetne
+változtatni az ablakok méretét (a borítónál… olyan keskeny, hogy alig lehet
+dolgozni vele) minden modulban és meg is őrizné a beállításokat!" (3) „bővítenéd
+a borító készítő tudásán… ne csak ISBN-t lehessen rá tenni hanem plusz elemeket
+is (JPG, PNG, GIF, BMP) és abba is alkalmazná a kifutó méreteit (nem emlékszem,
+hogy a kifutó a valós papírméreten túl van-e kalkulálva… nézz utána és alkalmazd!)"
+(4) „Újrainduláskor ha van tartalom, kétszer indul újra" + ORNITH hibaüzenet
+(exitCode=3221226505) (5) „online kép modellek tesztelésekor… többnyire ugyanaz
+a bazilika belseje jelent meg, ez gyanús!" (6) „a helyi modellek továbbra se
+dolgoznak, valami gond lehet a beállításaikkal!"
+
+**1. FEJLÉC DŐLT/ÁLLÓ — GYÖKÉROK:** a TextEditor overlay-je viszi a
+headerStyle.isItalic/isBold/isUnderline-t, de a captureService makeBar-ja
+(PDF/PNG export = „belív") és a BookBinderPreview header/footer overlay-e CSAK
+fontFamily/fontSize/color-t vitt át → a szerkesztőben dölt, a mentett anyagban
+álló betű. JAVÍTVA mindkettőben (M20-1).
+
+**2. ÁTMÉRETEZHETŐ ABLAKOK:** (a) BookBinderCover: a fix lg:grid-cols-2 helyett
+húzható osztósáv (col-resize fogantyú) a beállítás- és preview-panel között, a
+bal panel szélessége vw-ban perzisztálódik (sa_cover_left_vw, 26–72vw, min 320px,
+alap 46vw; .cover-left-col CSS-osztály a --cover-left-vw változóval); (b) új
+ResizableModal komponens (components/ResizableModal.tsx): viewport-arányos
+szélesség/magasság, SE/S fogantyúk, localStorage-perzisztencia modulonkénti
+kulccsal; az ISBN-modál átállítva rá (alap 40vw). ÉLŐBEN BIZONYÍTVA: splitter
+55vw → 704px a 1280px-es ablakon; ISBN-modál 60vw → 768px ÚJRATÖLTÉS UTÁN is.
+
+**3a. KIFUTÓ — SZAKMAI TISZTÁZÁS (web-ellenőrzött: Wikipedia „Bleed
+(printing)"): a kifutó a vágási (trim) méreten TÚL nyúlik — trim + kifutó =
+nyomtatott lapméret, a vágásnál a kifutó kerül le (szokásos 3 mm). EDDIG a
+nyomdai PDF lapja a TRIM-méret volt és a bleedMm csak NÖVELTE a margót (a
+„kifutó" valójában belső üres sáv lett). JAVÍTVA (M20-3a): a nyomdai ('print')
+PDF lapja most trim + 2×bleed, az oldalkép a vágási vonalra kerül
+(bleed-eltolással), a kifutósávot a papírszín tölti, VÁGÁSI JELEK a négy
+saroknál (drawPdfPage segéd). A belív/szerkesztő változatlan (WYSIWYG); az
+e-könyv/egyszerű PDF út változatlan (bleed=0). A borító-export
+(generateCoverExport) MÁR HELYES VOLT (bleed a trim-en túl, körben) — nem
+bántottuk. A Beállításokba magyarázó szöveg került a kifutó jelentéséről.
+
+**3b. KÉPELEMek A BORÍTÓN:** új CoverImageElement típus (types.ts: id, src
+[data-URL], side, x/y/width %, rotation, z, opacity, borderRadius) +
+config.coverImages perzisztens mező; új DraggableImage komponens
+(húzás/aránytartó átméretezés/forgatás/törlés, DraggableText-minta); BookBinderCover:
+„🖼️ + Kép az oldalra" gomb (JPG/PNG/GIF/BMP/WebP), mindhárom nézetben renderel,
+kiválasztott kép tulajdonságsávja (méret/áttetszőség/forgatás/lekerekítés/
+réteg/oldalváltás/törlés); ÉGETÉS MINDEN EXPORT-ÚTRA: coverExport.ts (nyomdai
+BMP/PNG/JPG borító), mediaExport.ts generateCoverCanvas (nyomdai PDF-elő/hátlap),
+ebookCoverRender.ts (EPUB/Apple/FB2/HTML) — %-os koordináták, z-rend,
+képarány a betöltött képből, borderRadius-clipping, opacity.
+
+**4a. DUPLA ÚJRAINDULÁS — GYÖKÉROK:** a startup useEffect 3mp-enkénti
+retryTimere a RÉGI closure-ből olvasta a hasStoredContent/showStartupModal
+state-et (mindig false/true), és a checkPending a megtalált pending_ai_work_*
+kulcsot nem törölte → az automatikus „Félbeszakadt munka folytatása" kétszer
+indult. JAVÍTVA (M20-4a): foundOnceRef (useRef) egyszer-futás védelem minden
+találati ágon (pending-work, force-load, mentett tartalom).
+
+**4b. ORNITH exitCode=3221226505:** = 0xC0000409 STATUS_STACK_BUFFER_OVERRUN
+(Windows) — a modell futtatható fájlja maga omlik össze (hiányos letöltés /
+AV-írtott DLL / régi CPU utasításkészlet / GPU-driver). APP-NEM-JAVÍTHATÓ, de a
+felhasználónak érthető magyar diagnózis jár: a testConnection local-ágába
+exitCode-fordító került (0xC0000409, 0xC0000005 access violation, 137/OOM-kill,
+egyéb) konkrét teendőkkel (újraletöltés, AV-kivétel, másik modell tesztje,
+OLLAMA_NO_GPU=1) + ECONNREFUSED/404/timeout tippek.
+
+**5. BAZILIKA — GYÖKÉROK:** a Pollinations 402 (IP-sebességkorlát) esetén
+STATIKUS PLACEHOLDER-képet ad (a szerver kódjának korábbi megjegyzése már
+mérvadóan leírta: „két eltérő prompt/seed ugyanazt a bájtsort adta vissza") —
+ez az ismétlődő „bazilika belseje". MÁSODIK OK: a retry ugyanazzal a seed-del
+futott → a Pollinations seed-cache-éből azonnal ugyanaz jött. JAVÍTVA
+(M20-5): a /api/image-gen proxy (a) felismeri a placeholdert (bájtonkénti
+egyezés az előző kísérlettel VAGY <8 kB-os „kép") és nem fogadja el, (b) minden
+újrapróbálkozáshoz ÚJ, valóban véletlen seed-et generál.
+
+**6. HELYI MODELLEK TESZTELÉSE:** új „🧪 Teszt generálás" gomb a Beállítások →
+Helyi modellek szekcióban (testConnection('local') — VALÓDI generálási próba
+rövid prompttal a teljes útvonalon: proxy/stream/modell, nem csak
+modelllista-ping); a teszt-eredmény doboz görgethető és whitespace-pre-wrap
+(a hosszú diagnosztikai szövegek olvashatók).
+
+**VERIFIKÁCIÓ:** tsc 0 hiba; bun test 69/69 (kétszer); élő: splitter drag-persistence
+(55vw→704px), ISBN-modál persistence (60vw→768px reload után), „Kép az oldalra"
+gomb mindkét nézetben (unfoledben tiltva), VLM: borítószerkesztő stílusos,
+osztósáv látható. Build ✓, :3001 fut.
+
+---
+
 ## Task ID: M19 — OFFLINE-MŰKÖDÉS + LOKÁLIS MODELL-JAVÍTÁSOK + MEGSZAKÍTÁS (2026-11-14)
 
 **Kiindulás (felhasználó):** „Időközben elment az internet és kiakadt az app is.

@@ -382,6 +382,53 @@ export const renderEbookCoverCanvas = async (o: EbookCoverOptions): Promise<HTML
         if (drew !== null) drewAnything = true;
     }
 
+    // 5. M20-3b (2026-11-14): KÉPELEMek (JPG/PNG/GIF/BMP) ráégetése az
+    // e-könyv-borítóra is — a szerkesztőben felrakott, húzható képek
+    // (logó, dísz, fotó) az exportban is ugyanott jelennek meg. A %-os
+    // koordináták a preview-rendszerrel azonosak; z-rend szerint.
+    const coverImgs = (o.config?.coverImages || []).filter(im =>
+        o.isBackCover ? im.side === 'back' : im.side === 'front'
+    );
+    if (coverImgs.length > 0) {
+        const previewW = o.widthMm * (480 / o.heightMm);
+        const cScale = canvas.width / previewW;
+        const ordered = [...coverImgs].sort((a, b) => (a.z || 0) - (b.z || 0));
+        for (const el of ordered) {
+            await new Promise<void>((resolve) => {
+                const img = new Image();
+                img.crossOrigin = 'Anonymous';
+                img.onload = () => {
+                    const wPx = canvas.width * (el.width / 100);
+                    const hPx = img.naturalWidth > 0 ? wPx * (img.naturalHeight / img.naturalWidth) : wPx;
+                    const xPx = canvas.width * (el.x / 100);
+                    const yPx = canvas.height * (el.y / 100);
+                    ctx.save();
+                    ctx.translate(xPx + wPx / 2, yPx + hPx / 2);
+                    ctx.rotate((el.rotation * Math.PI) / 180);
+                    if (el.opacity != null && el.opacity < 1) ctx.globalAlpha = el.opacity;
+                    if (el.borderRadius > 0) {
+                        const r = el.borderRadius * cScale;
+                        const w2 = wPx / 2, h2 = hPx / 2;
+                        ctx.beginPath();
+                        ctx.moveTo(-w2 + r, -h2);
+                        ctx.arcTo(w2, -h2, w2, h2, r);
+                        ctx.arcTo(w2, h2, -w2, h2, r);
+                        ctx.arcTo(-w2, h2, -w2, -h2, r);
+                        ctx.arcTo(-w2, -h2, w2, -h2, r);
+                        ctx.closePath();
+                        ctx.clip();
+                    }
+                    ctx.drawImage(img, -wPx / 2, -hPx / 2, wPx, hPx);
+                    ctx.restore();
+                    drewAnything = true;
+                    resolve();
+                };
+                img.onerror = () => resolve();
+                img.src = el.src;
+            });
+        }
+    }
+
     if (!drewAnything) return null;
     return canvas;
 };

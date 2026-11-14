@@ -2043,9 +2043,43 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                 message: `[local:${targetModel}] Válasz: "${reply.substring(0, 150)}"`
             };
         } catch (e: any) {
+            // M20-4b/6 (2026-11-14): ÉRTHETŐ MAGYAR DIAGNÓZIS a helyi modell
+            // hibákhoz. A felhasználó kapott egy nyers angol hibát
+            // („Failed to load model "ornith…". Error: Engine protocol runtime
+            // llama-server … exited before becoming healthy. exitCode=3221226505")
+            // és nem tudhatta, mi a teendő. A 3221226505 = 0xC0000409 =
+            // STATUS_STACK_BUFFER_OVERRUN (Windows) — a modell FUTTATHATÓ
+            // fájlja maga sérülten/inkompatibilisen viselkedik (gyakran:
+            // hiányos letöltés, AV-írtotta DLL, régi CPU utasításkészlet,
+            // GPU-driver összeomlás). Ez NEM az app hibája és app-oldalról
+            // NEM javítható — de a felhasználónak tudnia kell, mit tegyen.
+            const raw = `${e?.message || String(e)}`;
+            let hint = '';
+            const exitMatch = /exitCode=(\d+)/.exec(raw);
+            if (exitMatch) {
+                const code = parseInt(exitMatch[1], 10);
+                const hex = `0x${(code >>> 0).toString(16).toUpperCase()}`;
+                if (code === 3221226505 || hex === '0xC0000409') {
+                    hint = `A modell futtatható fájlja összeomlott (${hex} = STATUS_STACK_BUFFER_OVERRUN, Windows). Ez a MODELLEN (vagy a környezetén) múlik, nem az appon. Próbáld: 1) a modell ÚJRALETÖLTÉSE (ollama pull <modell> — a korábbi letöltés lehet hiányos); 2) víruskereső kivétellista a modell mappájára; 3) másik modell ugyanazzal a szerverrel (ha az működik, ez a fájl sérült); 4) GPU-kihagyás: OLLAMA_NO_GPU=1, vagy CPU-ként futtatva teszt.`;
+                } else if (code === 3221225477 || hex === '0xC0000005') {
+                    hint = `A modell futtatható fájlja tilos memóriaműveletet végzett (${hex} = ACCESS_VIOLATION). Tipikusan hiányos letöltés vagy GPU-driver probléma. Próbáld: modell újraletöltése; GPU-illesztőprogram frissítése; OLLAMA_NO_GPU=1 teszt.`;
+                } else if (code === 137 || code === 267011233) {
+                    hint = `A modell folyamatát a rendszer ÖLTE meg — leggyakrabban Kevés a RAM. A 9B modellnek ~6–8 GB szabad RAM kell (kvantizáltan is). Zárj be memóriaigényes programokat, vagy válassz kisebb modellt.`;
+                } else {
+                    hint = `A modell futtatható fájlja a(z) ${hex} kóddal lépett ki, mielőtt elindult volna („exited before becoming healthy"). Ez a modell futtatókörnyezetének hibája — lásd a helyi szerver (Ollama/LM Studio) saját konzolnaplóját a részletekért.`;
+                }
+            } else if (/ECONNREFUSED|fetch failed|Failed to fetch|NetworkError/i.test(raw)) {
+                hint = `Nem sikerült csatlakozni a helyi szerverhez (${baseUrl}). Ellenőrizd, hogy fut-e (pl. „ollama serve”), és a Beállításokban a localLLM URL helyes-e. Ha HTTPS-preview-ről használod, a Chrome-ban engedélyezd az „Insecure content”-et a localhost-hoz, vagy használd az appot saját gépen.`;
+            } else if (/model .*not found|404/i.test(raw)) {
+                hint = `A kért modell nincs letöltve a helyi szerveren. Töltsd le (pl. „ollama pull <modell-név>”), vagy válassz másikat a modelllistából (Frissítés gomb).`;
+            } else if (/timeout|aborted/i.test(raw)) {
+                hint = `A válaszadás túllépte a időkorlátot. A lassabb gépeken növeld a „Válaszvárakozás” értéket a Beállítások → Helyi modellek szekcióban (alap 300 mp).`;
+            }
             return {
                 success: false,
-                message: `Helyi modell hiba: ${e?.message || String(e)}`
+                message: hint
+                    ? `${raw}\n\n💡 ${hint}`
+                    : `Helyi modell hiba: ${raw}`
             };
         }
     }

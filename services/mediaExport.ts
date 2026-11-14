@@ -187,7 +187,21 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
     // ismeri — az '5x8'/'6x9' CÍMKE nem közte van, ilyenkor nála meg nem
     // határozott méretre esett vissza. MOSTANTÓL mindig explicit [szélesség,
     // magasság] mm párost adunk át — minden formátumra pontos.
-    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: [sizeDef.w, sizeDef.h] });
+    //
+    // M20-3a (2026-11-14): NYOMDAI KIFUTÓ — SZAKMAI HELYES ÉRTELMEZÉS.
+    // A kifutó (bleed) a vágási (trim) méreten TÚL nyúlik (Wikipedia
+    // „Bleed (printing)": trim + bleed = nyomtatott lapméret; a levágásnál
+    // a kifutó kerül le — így nem keletkezik nyomtatatlan fehér él).
+    // EDDIG a PDF lapja a TRIM-méret volt és a bleed csak NÖVELTE a margót
+    // → a „kifutó" valójában belső üres sáv lett, szín sosem futott a lap
+    // széléig. MOSTANTÓL a nyomdai ('print') PDF lapja trim + 2×bleed,
+    // az oldalkép a vágási vonalra kerül (bleed-eltolással), a kifutósávot
+    // a papírszín tölti (egységes él), és VÁGÁSI JELEKET is rajzolunk.
+    // Az e-könyv / egyszerű PDF út változatlan (képernyőre készül).
+    const bleed = isPrint ? (config.bleedMm || 0) : 0;
+    const pdfPageW = sizeDef.w + 2 * bleed;
+    const pdfPageH = sizeDef.h + 2 * bleed;
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: [pdfPageW, pdfPageH] });
     
     // Renderelési felbontás a DPI opció alapján (egyszerű PDF = kisebb, nyomdai = nagyobb)
     const pdfScale = opts.dpi >= 600 ? 3 : opts.dpi >= 300 ? 2 : 1.5;
@@ -204,7 +218,10 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
     // margósávokat adnak. A nyomdai út VÁLTOZATLAN (a belívvel pixel-pontos
     // egyezés megmarad).
     const gutter = isPrint ? (config.gutterMm ?? 0) : 0;
-    const bleed = isPrint ? (config.bleedMm || 0) : 0;
+    // M20-3a: a fenti doc-létrehozásnál már definiáltuk; itt csak a dims-szel
+    // való kapcsolatát dokumentáljuk: a dims margói TOVÁBBRA IS a belívvel
+    // egyeznek (WYSIWYG) — a vágási vonal a PDF-en a (bleed, bleed) pontban
+    // van, a belív-oldal képe oda kerül.
 
     // JAVÍTÁS (HIBA 1): A nyomdai PDF mentésnek PIXEL-PONTOSAN egyeznie kell a belívvel.
     // A belív a config.hyphenation beállítást használja, de a PDF export eddig mindig
@@ -518,6 +535,50 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
             drawCoverText(config.frontAuthorConfig, authorText);
         }
 
+        // M20-3b (2026-11-14): KÉPELEMek (JPG/PNG/GIF/BMP) a nyomdai PDF
+        // borítójára is — a szerkesztőben felrakott képek ugyanott, ugyanakkora
+        // méretben, z-rend szerint (a szövegek UTÁN, így felülre kerülnek).
+        const sideImgs = (config.coverImages || []).filter(im => im.side === (isBackCover ? 'back' : 'front'));
+        if (sideImgs.length > 0) {
+            const ordered = [...sideImgs].sort((a, b) => (a.z || 0) - (b.z || 0));
+            for (const el of ordered) {
+                await new Promise<void>((resolve) => {
+                    const img = new Image();
+                    img.crossOrigin = 'Anonymous';
+                    img.onload = () => {
+                        const wPx = coverCanvas.width * (el.width / 100);
+                        const hPx = img.naturalWidth > 0 ? wPx * (img.naturalHeight / img.naturalWidth) : wPx;
+                        const xPx = coverCanvas.width * (el.x / 100);
+                        const yPx = coverCanvas.height * (el.y / 100);
+                        ctx.save();
+                        ctx.translate(xPx + wPx / 2, yPx + hPx / 2);
+                        ctx.rotate((el.rotation * Math.PI) / 180);
+                        if (el.opacity != null && el.opacity < 1) ctx.globalAlpha = el.opacity;
+                        if (el.borderRadius > 0) {
+                            // preview-px → canvas-px skála (a padding-számításhoz hasonlóan)
+                            const previewW = sizeDef.w * (480 / sizeDef.h);
+                            const cScale = coverCanvas.width / previewW;
+                            const r = el.borderRadius * cScale;
+                            const w2 = wPx / 2, h2 = hPx / 2;
+                            ctx.beginPath();
+                            ctx.moveTo(-w2 + r, -h2);
+                            ctx.arcTo(w2, -h2, w2, h2, r);
+                            ctx.arcTo(w2, h2, -w2, h2, r);
+                            ctx.arcTo(-w2, h2, -w2, -h2, r);
+                            ctx.arcTo(-w2, -h2, w2, -h2, r);
+                            ctx.closePath();
+                            ctx.clip();
+                        }
+                        ctx.drawImage(img, -wPx / 2, -hPx / 2, wPx, hPx);
+                        ctx.restore();
+                        resolve();
+                    };
+                    img.onerror = () => resolve();
+                    img.src = el.src;
+                });
+            }
+        }
+
         return coverCanvas.toDataURL('image/jpeg', 0.92);
     };
 
@@ -554,10 +615,39 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
         }
     }
 
+    // M20-3a: segédfüggvény — egy oldal képe a VÁGÁSI VONALRA kerül
+    // (bleed-eltolás), trim-méretben; a kifutósávot a papírszín tölti,
+    // és vágási jeleket rajzolunk a négy sarokon (a nyomda guillotine-ja
+    // ezeket tájékozódik). Nem-nyomdai úton bleed=0 → viselkedés változatlan.
+    const drawPdfPage = (dataUrl: string, format: 'PNG' | 'JPEG', compression?: string) => {
+        if (bleed > 0) {
+            doc.setFillColor(paperColor);
+            doc.rect(0, 0, pdfPageW, pdfPageH, 'F');
+            doc.addImage(dataUrl, format, bleed, bleed, sizeDef.w, sizeDef.h, undefined, (compression || 'FAST') as any);
+            // Vágási jelek: 3 mm-es vonalak a trim-sarkoknál, a kifutósávon át
+            doc.setDrawColor(0);
+            doc.setLineWidth(0.1);
+            const m = 2; // jel hossza (mm) a vágási vonal mentén
+            const off = Math.min(bleed - 0.5, 1.5); // jel távolsága a vágási vonaltól
+            const xs = [bleed, bleed + sizeDef.w];
+            const ys = [bleed, bleed + sizeDef.h];
+            for (const x of xs) {
+                doc.line(x, off - m + 0.5, x, off);            // felső jel
+                doc.line(x, pdfPageH - off, x, pdfPageH - off + m - 0.5); // alsó jel
+            }
+            for (const y of ys) {
+                doc.line(off - m + 0.5, y, off, y);            // bal jel
+                doc.line(pdfPageW - off, y, pdfPageW - off + m - 0.5, y); // jobb jel
+            }
+        } else {
+            doc.addImage(dataUrl, format, 0, 0, sizeDef.w, sizeDef.h, undefined, (compression || 'FAST') as any);
+        }
+    };
+
     // Előlap a PDF-be — a belív elé
     let coverDrawn = false;
     if (frontCoverData) {
-        doc.addImage(frontCoverData, 'JPEG', 0, 0, sizeDef.w, sizeDef.h, undefined, 'FAST');
+        drawPdfPage(frontCoverData, 'JPEG');
         coverDrawn = true;
     }
 
@@ -569,7 +659,7 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
     let backCoverAfterFront = false;
     if (backCoverData && opts.backCoverPosition === 'afterFront') {
         if (coverDrawn) doc.addPage();
-        doc.addImage(backCoverData, 'JPEG', 0, 0, sizeDef.w, sizeDef.h, undefined, 'FAST');
+        drawPdfPage(backCoverData, 'JPEG');
         coverDrawn = true;
         backCoverAfterFront = true;
     }
@@ -579,7 +669,7 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
     // oldalszámozása változatlanul a belívvel egyezik).
     if (tocData) {
         if (coverDrawn) doc.addPage();
-        doc.addImage(tocData, 'PNG', 0, 0, sizeDef.w, sizeDef.h);
+        drawPdfPage(tocData, 'PNG');
         coverDrawn = true;
     }
 
@@ -609,7 +699,7 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
             imageFormat: pageImageFormat,
             jpegQuality: pageJpegQuality,
         });
-        if (dataUrl) doc.addImage(dataUrl, pageImageFormat === 'jpeg' ? 'JPEG' : 'PNG', 0, 0, sizeDef.w, sizeDef.h);
+        if (dataUrl) drawPdfPage(dataUrl, pageImageFormat === 'jpeg' ? 'JPEG' : 'PNG', 'NONE');
 
         if (opts.onProgress) opts.onProgress(i + 1, calculatedPageCount);
     }
@@ -617,7 +707,7 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
     // Hátlap "atEnd" pozíció — a szöveg végére (a ciklus után)
     if (backCoverData && opts.backCoverPosition === 'atEnd') {
         doc.addPage();
-        doc.addImage(backCoverData, 'JPEG', 0, 0, sizeDef.w, sizeDef.h, undefined, 'FAST');
+        drawPdfPage(backCoverData, 'JPEG');
     }
 
     const suffix = opts.exportType === 'print' ? 'nyomdai' : opts.exportType === 'ebook' ? 'ebook' : 'pdf';

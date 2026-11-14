@@ -720,7 +720,7 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                         </div>
                                     </div>
 
-                                    {/* Gombsor: Kapcsolat tesztelése + Modellek frissítése */}
+                                    {/* Gombsor: Kapcsolat tesztelése + Modellek frissítése + Teszt generálás */}
                                     <div className="flex flex-wrap gap-3">
                                         <button
                                             onClick={handleLocalLLMTest}
@@ -738,11 +738,40 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                             <RefreshCw className={`w-4 h-4 ${localLLMRefreshing ? 'animate-spin' : ''}`} />
                                             {localLLMRefreshing ? translate('settings.localLLM.refreshing') : translate('settings.localLLM.refresh')}
                                         </button>
+                                        {/* M20-6 (2026-11-14): TESZT GENERÁLÁS — a „Kapcsolat
+                                            tesztelése" csak a modelllistát pingeli; a felhasználó
+                                            „a helyi modellek továbbra se dolgoznak" panaszához az
+                                            kellett, hogy a VALÓDI generálási útvonalat is lehessen
+                                            próbálni (első modell, rövid prompt), és az esetleges
+                                            hibából érthető magyar diagnózis készüljön (l.
+                                            testProviderConnection local-ág, M20-4b). */}
+                                        <button
+                                            onClick={async () => {
+                                                setLocalLLMTesting(true);
+                                                setLocalLLMTestMsg(null);
+                                                try {
+                                                    const { testConnection } = await import('../services/ai/aiBase');
+                                                    const result = await testConnection('local');
+                                                    setLocalLLMTestMsg({ ok: result.success, text: result.message });
+                                                    logger.info(`[LocalLLM] Teszt generálás eredménye: ${result.message}`, 'Settings');
+                                                } catch (e: any) {
+                                                    setLocalLLMTestMsg({ ok: false, text: `Hiba: ${e?.message || String(e)}` });
+                                                } finally {
+                                                    setLocalLLMTesting(false);
+                                                }
+                                            }}
+                                            disabled={localLLMTesting}
+                                            title="Valódi generálási próba: rövid prompt küldése a(z) első/kiválasztott helyi modellnek — a teljes útvonalat teszteli (proxy, stream, modell)"
+                                            className="px-4 py-2 bg-purple-600 hover:bg-purple-700 disabled:bg-slate-400 disabled:cursor-not-allowed text-white font-bold rounded-xl shadow-lg shadow-purple-600/20 transition-all uppercase tracking-wider text-xs flex items-center gap-2"
+                                        >
+                                            🧪 Teszt generálás
+                                        </button>
                                     </div>
 
-                                    {/* Teszt eredmény megjelenítése */}
+                                    {/* Teszt eredmény megjelenítése — M20-6: a diagnosztikai
+                                        szövegek hosszúak; görgethető, fehér szóközzel törő doboz. */}
                                     {localLLMTestMsg && (
-                                        <div className={`p-3 rounded-xl border text-xs font-medium ${
+                                        <div className={`p-3 rounded-xl border text-xs font-medium max-h-56 overflow-y-auto custom-scrollbar whitespace-pre-wrap break-words ${
                                             localLLMTestMsg.ok
                                                 ? 'bg-emerald-50 dark:bg-emerald-900/10 border-emerald-200 dark:border-emerald-900/30 text-emerald-700 dark:text-emerald-400'
                                                 : 'bg-red-50 dark:bg-red-900/10 border-red-200 dark:border-red-900/30 text-red-700 dark:text-red-400'

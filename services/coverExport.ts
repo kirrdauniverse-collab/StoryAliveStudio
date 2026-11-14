@@ -6,7 +6,7 @@
 // M14: PNG formátum is (veszteségmentes — a nyomdák gyakran kérik).
 // ============================================================
 
-import { Project, BookConfiguration, TextOnCoverConfig } from '../types';
+import { Project, BookConfiguration, TextOnCoverConfig, CoverImageElement } from '../types';
 import { stripHtml } from './geminiService';
 import { logger } from './loggerService';
 import { saveFile } from './fileService';
@@ -233,6 +233,64 @@ export const generateCoverExport = async (
     if (mode === 'front' || mode === 'unfolded') {
         drawTextConfig(config.frontTitleConfig, config.coverTitle || project.title, frontX, frontY, pageW, pageH);
         drawTextConfig(config.frontAuthorConfig, config.coverAuthor || project.author, frontX, frontY, pageW, pageH);
+    }
+
+    // M20-3b (2026-11-14): KÉPELEMek (JPG/PNG/GIF/BMP) ráégetése az exportra.
+    // A felhasználó kérése: plusz elemek a borítón, a szerkesztőben megadott
+    // helyükön/méretükben. A %-os koordináták a preview-rendszerrel azonosak:
+    // x/y/w az oldal (pageW×pageH) %-ában; a képarányt a betöltött kép adja.
+    // Z-rend szerint rajzolunk (a szövegek UTÁN, hogy a képek felülre kerüljenek,
+    // mert a preview-ben is a képek z-je a szövegek fölött él, ha z>0).
+    const coverImgs = config.coverImages || [];
+    if (coverImgs.length > 0) {
+        const sideBase = (side: 'front' | 'back') =>
+            side === 'front' ? { x: frontX, y: frontY } : { x: backX, y: backY };
+        const drawImgElement = async (el: CoverImageElement) => {
+            if (mode !== 'unfolded' && mode !== el.side) return; // külön oldal exportján csak az az oldal képe
+            const base = sideBase(el.side);
+            await new Promise<void>((resolve) => {
+                const img = new Image();
+                img.crossOrigin = 'Anonymous';
+                img.onload = () => {
+                    const wPx = mmToPx(pageW * (el.width / 100));
+                    // Magasság a kép természetes képarányából (aránytartó preview)
+                    const hPx = img.naturalHeight > 0 ? wPx * (img.naturalHeight / img.naturalWidth) : wPx;
+                    const xPx = mmToPx(base.x + pageW * (el.x / 100));
+                    const yPx = mmToPx(base.y + pageH * (el.y / 100));
+                    ctx.save();
+                    // Forgatás az elem közepe körül (a DraggableImage CSS-éhez igazodva)
+                    ctx.translate(xPx + wPx / 2, yPx + hPx / 2);
+                    ctx.rotate((el.rotation * Math.PI) / 180);
+                    if (el.opacity != null && el.opacity < 1) ctx.globalAlpha = el.opacity;
+                    // lekerekítés (borderRadius)
+                    if (el.borderRadius > 0) {
+                        const r = el.borderRadius * (mmToPx(pageW) / 480); // preview-px → export-px skála
+                        ctx.beginPath();
+                        const w2 = wPx / 2, h2 = hPx / 2;
+                        ctx.moveTo(-w2 + r, -h2);
+                        ctx.arcTo(w2, -h2, w2, h2, r);
+                        ctx.arcTo(w2, h2, -w2, h2, r);
+                        ctx.arcTo(-w2, h2, -w2, -h2, r);
+                        ctx.arcTo(-w2, -h2, w2, -h2, r);
+                        ctx.closePath();
+                        ctx.clip();
+                    }
+                    ctx.drawImage(img, -wPx / 2, -hPx / 2, wPx, hPx);
+                    ctx.restore();
+                    resolve();
+                };
+                img.onerror = () => resolve();
+                img.src = el.src;
+            });
+        };
+        // z-rend szerint sorban (a kis z előbb — felülre a nagy z kerül)
+        const ordered = [...coverImgs].sort((a, b) => (a.z || 0) - (b.z || 0));
+        for (const el of ordered) {
+            // 'unfolded' módban mindkét oldal képei; külön módban csak az oldal
+            if (mode === 'unfolded' || mode === el.side) {
+                await drawImgElement(el);
+            }
+        }
     }
 
     // Fájlnév és mentés

@@ -38,6 +38,20 @@
    offline / lassú hálózat esetén sem akasztja meg a stílus betöltését
    (a CSS-@import addig késleltette a bundle-stylesheet alkalmazását). */
 
+/* M20-2 (2026-11-14): a borítószerkesztő bal panelje — húzással átméretezhető,
+   perzisztens szélesség. A --cover-left-vw CSS-változót a BookBinderCover
+   állítja a localStorage-ból betöltött értékből (l. usePersistentLayout);
+   a húzható osztósáv a panel jobb élénél van. Mobil szélesség alatt a panel
+   teljes szélességű marad (egymás alá csúszik a preview-val). */
+@media (min-width: 1024px) {
+  .cover-left-col {
+    width: var(--cover-left-vw, 46vw);
+    min-width: 320px;
+    max-width: 72vw;
+    flex-shrink: 0;
+  }
+}
+
 :root {
   color-scheme: only light;
   forced-color-adjust: none;

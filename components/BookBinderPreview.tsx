@@ -557,6 +557,12 @@ const NativePage: React.FC<{
                         fontSize: `${config.headerStyle?.fontSize || 8}pt`, 
                         color: config.headerStyle?.color || '#999', 
                         fontFamily: config.headerStyle?.fontFamily || 'serif', 
+                        // M20-1 (2026-11-14): a fejléc dölt/kövér/aláhúzott
+                        // beállításai itt hiányoztak — a szerkesztőben dölt,
+                        // a könyvkötő-előnézetben álló betűk jelentek meg.
+                        fontStyle: config.headerStyle?.isItalic ? 'italic' : 'normal',
+                        fontWeight: config.headerStyle?.isBold ? 'bold' : 'normal',
+                        textDecoration: config.headerStyle?.isUnderline ? 'underline' : 'none',
                         backgroundColor: paperCol, zIndex: 10, boxSizing: 'border-box' 
                     }}>
                         {headerDisplay}
@@ -572,6 +578,10 @@ const NativePage: React.FC<{
                         fontSize: `${config.footerStyle?.fontSize || 8}pt`, 
                         color: config.footerStyle?.color || '#999', 
                         fontFamily: config.footerStyle?.fontFamily || 'serif', 
+                        // M20-1: lábléc-stílus átvitel (ugyanaz, mint fent)
+                        fontStyle: config.footerStyle?.isItalic ? 'italic' : 'normal',
+                        fontWeight: config.footerStyle?.isBold ? 'bold' : 'normal',
+                        textDecoration: config.footerStyle?.isUnderline ? 'underline' : 'none',
                         backgroundColor: paperCol, zIndex: 10 
                     }}>
                         {pageNumDisplay}

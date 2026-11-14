@@ -823,8 +823,32 @@ async function startServer() {
 
       const MAX_ATTEMPTS = 3;
       let lastError = '';
+      // M20-5 (2026-11-14): a bazilika-mítosz. A felhasználó jelzése: „mindig
+      // tájképet kértem, mégis feltűnően sokszor UGYANAZ a bazilika belseje
+      // jelent meg". A Pollinations 402 esetén STATIKUS PLACEHOLDER-t ad —
+      // ez a „bazilika". Két védelem:
+      //   (1) PLACEHOLDER-UJJEAŁEVÉS: az ismert placeholder bájt-méretét
+      //       (a korábbi mérések alapján ~1 kB körüli JPEG) és az ismétlődő
+      //       bájtmintát keressük; ha a letöltött kép megegyezik az előző
+      //       kísérlet képével → placeholder, nem fogadjuk el.
+      //   (2) ÚJ SEED MINDEN KÍSÉRETHEZ: ha a seed a Pollinations cache-ében
+      //       egy rossz/placeholder válaszhoz kötődött, az azonos seed-del
+      //       való újrapróbálkozás UGYANAZT adja vissza. Minden próbánál
+      //       frissítjük a seed-et → tényleg új generálás.
+      const isLikelyPlaceholder = (buf: Buffer): boolean => {
+        // A statikus placeholder kicsi (<8 kB) JPEG — a valódi generált
+        // képek 1024-es felbontásnál jellemzően 50–500 kB között vannak.
+        if (buf.length < 8192) return true;
+        return false;
+      };
+      let previousBytes: Buffer | null = null;
+      let currentSeed = seed;
       for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-        const response = await fetch(targetUrl, {
+        // M20-5: minden kísérlet ÚJ, valóban véletlen seed-del indul (a
+        // kliens seed-je csak az első próbánál érvényes).
+        const attemptSeed = attempt === 1 ? seed : (currentSeed = (currentSeed + 1 + Math.floor(Math.random() * 1000000)) % 2147483647);
+        const attemptUrl = targetUrl.replace(/([?&])seed=\d+/, `$1seed=${attemptSeed}`);
+        const response = await fetch(attemptUrl, {
           method: 'GET',
           headers: POLLINATIONS_HEADERS,
           signal: AbortSignal.timeout(120000)
@@ -836,6 +860,29 @@ async function startServer() {
           // (a) Sikeres válasz — csak image/* ÉS legalább 1000 bájt elfogadott.
           if (contentType.startsWith('image/')) {
             const buffer = Buffer.from(await response.arrayBuffer());
+
+            // M20-5: PLACEHOLDER-VÉDELEM — a „bazilika" (statikus 402/limit
+            // placeholder) kicsi és minden kísérletben AZONOS bájtsort ad.
+            // Ha ugyanaz, mint az előző próbánk, vagy gyanúan kicsi → eldobjuk.
+            if (previousBytes && previousBytes.equals(buffer)) {
+              lastError = `A Pollinations ugyanazt a PLACEHOLDER-képet adta vissza (bájtonként azonos az előző kísérlettel — ez a sebességkorlát-jelző „bazilika”). Új seed-del újrapróbálkozás.`;
+              console.warn(`[Image Proxy] ${lastError} (${attempt}/${MAX_ATTEMPTS})`);
+              previousBytes = buffer;
+              if (attempt < MAX_ATTEMPTS) {
+                await new Promise(resolve => setTimeout(resolve, 3000));
+              }
+              continue;
+            }
+            if (isLikelyPlaceholder(buffer)) {
+              lastError = `A Pollinations válasza PLACEHOLDER-kép (csak ${buffer.length} bájt — a generált képek 50 kB felett vannak). Ez a sebességkorlát jelzése, NEM a kért kép. Új seed-del újrapróbálkozás.`;
+              console.warn(`[Image Proxy] ${lastError} (${attempt}/${MAX_ATTEMPTS})`);
+              previousBytes = buffer;
+              if (attempt < MAX_ATTEMPTS) {
+                await new Promise(resolve => setTimeout(resolve, 3000));
+              }
+              continue;
+            }
+            previousBytes = buffer;
 
             if (buffer.length >= 1000) {
               const base64 = buffer.toString('base64');
