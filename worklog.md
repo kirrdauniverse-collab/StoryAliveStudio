@@ -5,6 +5,75 @@
 
 ---
 
+## Task ID: M18 — ISBN-VONALKÓD a borítókon + SANDBOX-HELYREÁLLÍTÁS (2026-11-14)
+
+**Kiindulás:** a felhasználó M17 utáni visszajelzése: „Az epub-ok továbbra se jók!
+Csak a front borítót tartalmazzák szöveg nélkül! Arról volt szó hogy mentéskor
+ráégeti a borítóra a szöveget! Sőt az se lenne baj ha az isbn kódot is ráégetné,
+amennyiben van generálva! A hátsó boritó pedig meg se jelenik az epub-ban!"
+(képernyőkép: Sigil, „Króm...(5).epub" — csupasz előlap, nincs backcover.xhtml).
+
+**GYÖKÉROK — SANDBOX-RECYCLE (nem a kód hibája!):** a konténer a M17-es push
+után újraindult: a story-repo munkakönyvtár TÖRÖLT, a storyalive/ a NOV 13-i
+M15-ös pillanatképre visszaállítva (HEAD=db6f1a2, dist=index-ui3xOSSb.js=M15
+build), a :3001 szerver ebből az M15 kódból indult 11:10-kor. A felhasználó
+11:17-kor ezzel a RÉGI kóddal mentette a könyvét → az EPUB-ja M15 kimenet lett
+(annyi csupasz előlap, nulla hátsó borító). A képernyőkép VLM-elemzése ezt
+bizonyította: a Sigil-fájllistában nincs backcover.xhtml, a TOC-ban nincsenek
+borítók — pontosan az M15 viselkedés. (Az M16/M17 kód végig biztonságban volt
+a GitHubon, commit 3385d67.)
+
+**Helyreállítás:** config/projects mentés (backups/pre-m17-restore-20261114/ +
+tar.gz) → token .secrets/gh_token.b64 → fetch → a projects/ai_config félre →
+ff-pull 3385d67 → a felhasználó frissebb (11:17-es) loaded projektje vissza
+(az origin/main-belitől újabb) → puter.js upload-stub (postinstall) → vite
+rebuild → :3001 újraindítás → a bundle-ben backcover.xhtml×3 + Hátsó
+borító×3 jelek — M16+M17 fut.
+
+**M18 — ISBN-vonalkód a borítókon (a kérés második fele):**
+- ÚJ: `drawIsbnBarcodeOnCanvas()` a ebookCoverRender.ts-ben — az IsbnBarcode
+  SVG-komponens EAN-13 kódolásának canvas-megfelelője (L/G/R táblák, őrszemák,
+  fehér doboz + fekete vonalak + ISBN-felirat).
+- BookConfiguration +5 mező: isbn, showBarcodeOn, barcodePositionBack/Front,
+  barcodeScale — eddig lokális React-state volt, mentéskor ELVESZETT.
+- BookBinderCover: persistIsbn/persistShowBarcodeOn/persistBarcodePos*/Scale —
+  minden módosítás AZONNAL a configba íródik; az ISBN-modal értéke reload után
+  is megmarad (élőben igazolva).
+- JAVÍTÁS (élőben találva): az EGYSZERŰ Előlap/Hátlap nézetekből hiányzott az
+  IsbnBarcode (csak a kiterített nézetben volt) — most mindkettőben látszik.
+- Minden e-könyv-út átírva: EPUB (előlap+hátlap), Apple fixált EPUB (előlap+
+  hátlap), FB2 fedélkép, önálló HTML — isbn/barcodeOn/barcodePosition/scale
+  paraméterekkel; 13 számjegy nélkül vagy 'none' módban semmi nem rajzolódik.
+- KÉT rajzolási BUG (élőben találva, a diag-szkripttel bizonyítva):
+  (1) a barcodePosition CSAK húzáskor perzisztálódott — a default {20,280}
+  sosem volt a configban, így a rajzoló feltétele miatt a vonalkód kimaradt
+  az exportból → most DEFAULT_BARCODE_POS fallback;
+  (2) dupla skálázás: az s = scale*canvasScale a már canvas-px értékeket
+  szorozta újra → 2188px-es doboz az 1119px-es canvason (lelógott) →
+  s = scale (a canvasScale már az értékekben van).
+
+**Verifikáció:**
+- tsc 0; bun test **69/69** (COVER-9..13 új: vonalkód a hátlapon, front/both
+  mód, ISBN nélkül nem rajzol, perzisztencia, default-pozíció + doboz
+  canvasba-férés-regresszió).
+- ÉLŐ teszt a valódi „Króm és Kéj" könyvvel (v_0.41, agent-browser): ISBN
+  9789631234567 beírva a modalban → 📗 Hátlap mód → a vonalkód látszik a
+  hátlap-preview-ben (30 vonal, 188×70) → EPUB export hátlappal.
+- Az exportált hátlap-KÉPEN pixelelemzéssel: 52,5% fehér doboz + 35,6% fekete
+  vonal, 69 fekete↔fehér váltás — EAN-13 vonalkód; VLM is olvassa: „ISBN
+  978-9-63123-456-7" felirat a vonalkód alatt; az előlapon a cím („Króm és
+  Kéj: A…") fehér szerifes betűkkel.
+- EPUBCheck 5.1.0: **0 fatals / 0 errors / 0 warnings / 0 infos**.
+- Minták: download/epub_teszt/Króm_és_Kéj_epub_szöveges_borítókkal_és_ISBNnel.epub
+  + ellenorzo_elolap_es_vonalkod.jpg.
+
+**Tanulság (a felhasználónak is):** ha a konténer újraindul, a szerver
+automatikusan az utolsó LEHIVATKOZOTT buildből indul — MINDIG ellenőrizd az
+app verziószámát (most v_0.41), és ha a generált fájl „régi" tulajdonságokat
+mutat, először töltsd újra a böngészőfület (Ctrl+Shift+R), aztán generálj.
+
+---
+
 ## Task ID: M17 — Hátsó borító a TARTALOMJEGYZÉKBEN is (Sigil-navigáció) (2026-11-14)
 
 **Kiindulás:** a felhasználó M16 utáni visszajelzése: „Igen most a front cover tökéletesen

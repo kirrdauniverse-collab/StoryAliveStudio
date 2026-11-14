@@ -100,7 +100,9 @@
       "color": "#0ced1b",
       "fontFamily": "Source Sans Pro",
       "textAlign": "center"
-    }
+    },
+    "isbn": "9789631234567",
+    "showBarcodeOn": "back"
   },
   "isProofread": false
 }

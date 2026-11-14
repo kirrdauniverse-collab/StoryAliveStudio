@@ -239,6 +239,11 @@ export const generateAppleBooksEPUB = async (
         // (ebookCoverRender) készül: előlap = kép + cím + szerző,
         // hátlap = hátsó kép + blurb, a szerkesztői pozíciókkal.
         let coverJpeg: string | null = null;
+        // M18: ISBN-vonalkód a configból — ugyanaz az adatforrás, mint
+        // az EPUB-útnál (a BookBinderCover mostantól a bookSettings-be
+        // menti; 13 számjegy nélkül nincs rajzolás).
+        const isbnVal = (config.isbn || '').replace(/[^0-9]/g, '');
+        const barcodeOn = isbnVal.length === 13 ? (config.showBarcodeOn || 'none') : 'none';
         if (opts.includeCover !== false) {
             const coverSize = getCoverSizeMm(config);
             coverJpeg = await renderEbookCoverJpegBase64({
@@ -248,7 +253,11 @@ export const generateAppleBooksEPUB = async (
                 isBackCover: false,
                 widthMm: coverSize.w,
                 heightMm: coverSize.h,
-                config
+                config,
+                isbn: isbnVal,
+                barcodeOn,
+                barcodePosition: config.barcodePositionFront,
+                barcodeScale: config.barcodeScale
             });
         }
         let backCoverJpeg: string | null = null;
@@ -260,7 +269,11 @@ export const generateAppleBooksEPUB = async (
                 isBackCover: true,
                 widthMm: coverSize.w,
                 heightMm: coverSize.h,
-                config
+                config,
+                isbn: isbnVal,
+                barcodeOn,
+                barcodePosition: config.barcodePositionBack,
+                barcodeScale: config.barcodeScale
             });
         }
 

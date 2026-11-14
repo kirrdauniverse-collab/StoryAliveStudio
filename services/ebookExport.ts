@@ -321,6 +321,14 @@ export const generateEPUB = async (project: Project, opts: EbookExportOptions = 
     const coverAuthorText = author || project.author || '';
     const coverBlurbText = (config?.coverBlurb || '').trim();
 
+    // M18 (2026-11-14): ISBN-vonalkód-adatok a configból — a
+    // BookBinderCover mostantól a bookSettings-be menti (isbn,
+    // showBarcodeOn, pozíciók, méretezés), itt pedig ráégetjük a
+    // borítókra a beállítás szerint. „Amennyiben van generálva" —
+    // ISBN nélkül vagy 'none' módban semmi nem rajzolódik.
+    const isbnVal = (config?.isbn || '').replace(/[^0-9]/g, '');
+    const barcodeOn = isbnVal.length === 13 ? (config?.showBarcodeOn || 'none') : 'none';
+
     // Előlap (égetett cím + szerző)
     let coverItem = '';
     let coverSpine = '';
@@ -335,7 +343,11 @@ export const generateEPUB = async (project: Project, opts: EbookExportOptions = 
             isBackCover: false,
             widthMm: coverSize.w,
             heightMm: coverSize.h,
-            config
+            config,
+            isbn: isbnVal,
+            barcodeOn,
+            barcodePosition: config?.barcodePositionFront,
+            barcodeScale: config?.barcodeScale
         });
         if (frontB64) {
             oebps.file('images/cover.jpg', frontB64, { base64: true });
@@ -361,7 +373,11 @@ export const generateEPUB = async (project: Project, opts: EbookExportOptions = 
             isBackCover: true,
             widthMm: coverSize.w,
             heightMm: coverSize.h,
-            config
+            config,
+            isbn: isbnVal,
+            barcodeOn,
+            barcodePosition: config?.barcodePositionBack,
+            barcodeScale: config?.barcodeScale
         });
         if (backB64) {
             oebps.file('images/backcover.jpg', backB64, { base64: true });
@@ -551,10 +567,13 @@ export const generateFB2 = async (project: Project, opts: EbookExportOptions = {
     // ── Fedélkép: E6/M15 — ÉGETETT SZÖVEGGEL (cím + szerző), a nyomdai ──
     // borítóval azonos rajzolóval (ebookCoverRender). A korábbi verzió a
     // nyers coverImageFront-et tette be, rajta cím/szerző szöveg nélkül.
+    // M18: előlapra vonatkozó ISBN-vonalkód is ráégethető.
     let coverBinary = '';
     let coverpageTag = '';
     if (opts.includeCover !== false) {
         const coverSize = getCoverSizeMm(config);
+        const fbIsbn = (config?.isbn || '').replace(/[^0-9]/g, '');
+        const fbBarcodeOn = fbIsbn.length === 13 ? (config?.showBarcodeOn || 'none') : 'none';
         const b64 = await renderEbookCoverJpegBase64({
             imageUrl: config?.coverImageFront,
             titleText: title || project.title || '',
@@ -562,7 +581,11 @@ export const generateFB2 = async (project: Project, opts: EbookExportOptions = {
             isBackCover: false,
             widthMm: coverSize.w,
             heightMm: coverSize.h,
-            config
+            config,
+            isbn: fbIsbn,
+            barcodeOn: fbBarcodeOn,
+            barcodePosition: config?.barcodePositionFront,
+            barcodeScale: config?.barcodeScale
         });
         if (b64) {
             coverpageTag = '<coverpage><image l:href="#cover.jpg"/></coverpage>';
@@ -648,6 +671,9 @@ export const generateEbookHTML = async (project: Project, opts: EbookExportOptio
     let coverHtml = '';
     if (opts.includeCover !== false) {
         const coverSize = getCoverSizeMm(config);
+        // M18: előlapra vonatkozó ISBN-vonalkód (ha be van állítva).
+        const hIsbn = (config?.isbn || '').replace(/[^0-9]/g, '');
+        const hBarcodeOn = hIsbn.length === 13 ? (config?.showBarcodeOn || 'none') : 'none';
         const coverDataUrl = await renderEbookCoverDataUrl({
             imageUrl: config?.coverImageFront,
             titleText: title || project.title || '',
@@ -655,7 +681,11 @@ export const generateEbookHTML = async (project: Project, opts: EbookExportOptio
             isBackCover: false,
             widthMm: coverSize.w,
             heightMm: coverSize.h,
-            config
+            config,
+            isbn: hIsbn,
+            barcodeOn: hBarcodeOn,
+            barcodePosition: config?.barcodePositionFront,
+            barcodeScale: config?.barcodeScale
         });
         coverHtml = coverDataUrl
             ? `<div style="text-align:center; padding: 30px 0;"><img src="${coverDataUrl}" alt="Borító" style="max-width: 320px; box-shadow: 0 4px 20px rgba(0,0,0,0.3); border-radius: 4px;"/></div>`

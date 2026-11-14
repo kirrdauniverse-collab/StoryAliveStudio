@@ -408,6 +408,19 @@ export interface BookConfiguration {
   frontTitleConfig?: TextOnCoverConfig;
   frontAuthorConfig?: TextOnCoverConfig;
   backBlurbConfig?: TextOnCoverConfig;
+  /** M18 (2026-11-14): ISBN-vonalkód a borítón — eddig csak a
+   *  BookBinderCover lokális state-jében élt, mentéskor elveszett.
+   *  Most a bookSettings-be perzisztálódik, hogy az exportok
+   *  (EPUB hátlap/előlap, nyomdai PDF) is rá tudják égetni. */
+  isbn?: string;
+  /** M18: vonalkód helye — 'back' | 'front' | 'both' | 'none' */
+  showBarcodeOn?: 'back' | 'front' | 'both' | 'none';
+  /** M18: vonalkód pozíciója a 480px-es preview-rendszerben (px) */
+  barcodePositionBack?: { x: number; y: number };
+  /** M18: vonalkód pozíciója az ELŐLAPON (px) */
+  barcodePositionFront?: { x: number; y: number };
+  /** M18: vonalkód méretezése (1 = preview-méret) */
+  barcodeScale?: number;
   discoveredEvents?: any[];
   generateToc?: boolean;
   tocPosition?: 'front' | 'back';

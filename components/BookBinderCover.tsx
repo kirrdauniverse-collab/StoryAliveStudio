@@ -32,12 +32,24 @@ export const BookBinderCover: React.FC<BookBinderCoverProps> = ({ project, confi
     const [bmpDpi, setBmpDpi] = useState(300);
 
     // ─── ISBN VONALKÓD STATE ──────────────────────────────────────────
-    const [isbnInput, setIsbnInput] = useState('');
-    const [showBarcodeOn, setShowBarcodeOn] = useState<'back' | 'front' | 'both' | 'none'>('none');
-    const [barcodePositionBack, setBarcodePositionBack] = useState<BarcodePosition>({ x: 20, y: 280 });
-    const [barcodePositionFront, setBarcodePositionFront] = useState<BarcodePosition>({ x: 20, y: 280 });
-    const [barcodeScale, setBarcodeScale] = useState(1);
+    // M18 (2026-11-14): eddig lokális useState — mentéskor/reloadnál
+    // ELVESZETT, és az exportok nem érhették el. Most a configba
+    // (bookSettings) íródik, így perzisztál és az e-könyv/nyomdai
+    // export is rá tudja égetni a borítóra.
+    const [isbnInput, setIsbnInput] = useState(config.isbn || '');
+    const [showBarcodeOn, setShowBarcodeOn] = useState<'back' | 'front' | 'both' | 'none'>(config.showBarcodeOn || 'none');
+    const [barcodePositionBack, setBarcodePositionBack] = useState<BarcodePosition>(config.barcodePositionBack || { x: 20, y: 280 });
+    const [barcodePositionFront, setBarcodePositionFront] = useState<BarcodePosition>(config.barcodePositionFront || { x: 20, y: 280 });
+    const [barcodeScale, setBarcodeScale] = useState(config.barcodeScale || 1);
     const [showIsbnModal, setShowIsbnModal] = useState(false);
+
+    // M18: minden vonalkód-módosítás AZONNAL a configba is íródik
+    // (mentéskor a bookSettings-be kerül — az export innen olvassa).
+    const persistIsbn = (isbn: string) => { setIsbnInput(isbn); setConfig(p => ({ ...p, isbn })); };
+    const persistShowBarcodeOn = (v: 'back' | 'front' | 'both' | 'none') => { setShowBarcodeOn(v); setConfig(p => ({ ...p, showBarcodeOn: v })); };
+    const persistBarcodePosBack = (pos: BarcodePosition) => { setBarcodePositionBack(pos); setConfig(p => ({ ...p, barcodePositionBack: pos })); };
+    const persistBarcodePosFront = (pos: BarcodePosition) => { setBarcodePositionFront(pos); setConfig(p => ({ ...p, barcodePositionFront: pos })); };
+    const persistBarcodeScale = (s: number) => { setBarcodeScale(s); setConfig(p => ({ ...p, barcodeScale: s })); };
     
     const frontContainerRef = useRef<HTMLDivElement>(null);
     const backContainerRef = useRef<HTMLDivElement>(null);
@@ -257,7 +269,7 @@ export const BookBinderCover: React.FC<BookBinderCoverProps> = ({ project, confi
                                 <div ref={backContainerRef} className="relative bg-[#eee]" style={{ width: `${displayWidth}px`, height: `${displayHeight}px`, overflow: 'hidden' }}>
                                     {config.coverImageBack && <img src={config.coverImageBack} className="w-full h-full object-cover" alt="back" />}
                                     <DraggableText id="blurb" text={config.coverBlurb} config={config.backBlurbConfig} isSelected={selectedText === 'blurb'} onSelect={setSelectedText} onConfigChange={(nx: any) => setConfig(p => ({ ...p, backBlurbConfig: { ...p.backBlurbConfig, ...nx } }))} containerRef={backContainerRef} />
-                                    <IsbnBarcode isbn={isbnInput} position={barcodePositionBack} onPositionChange={setBarcodePositionBack} scale={barcodeScale} onScaleChange={setBarcodeScale} containerRef={backContainerRef} visible={showBarcodeOn === 'back' || showBarcodeOn === 'both'} />
+                                    <IsbnBarcode isbn={isbnInput} position={barcodePositionBack} onPositionChange={persistBarcodePosBack} scale={barcodeScale} onScaleChange={persistBarcodeScale} containerRef={backContainerRef} visible={showBarcodeOn === 'back' || showBarcodeOn === 'both'} />
                                 </div>
                                 {/* Spine */}
                                 {/* Spine */}
@@ -287,7 +299,7 @@ export const BookBinderCover: React.FC<BookBinderCoverProps> = ({ project, confi
                                     {config.coverImageFront && <img src={config.coverImageFront} className="w-full h-full object-cover" alt="front" />}
                                     <DraggableText id="title" text={config.coverTitle} config={config.frontTitleConfig} isSelected={selectedText === 'title'} onSelect={setSelectedText} onConfigChange={(nx: any) => setConfig(p => ({ ...p, frontTitleConfig: { ...p.frontTitleConfig, ...nx } }))} containerRef={frontContainerRef} />
                                     <DraggableText id="author" text={config.coverAuthor} config={config.frontAuthorConfig} isSelected={selectedText === 'author'} onSelect={setSelectedText} onConfigChange={(nx: any) => setConfig(p => ({ ...p, frontAuthorConfig: { ...p.frontAuthorConfig, ...nx } }))} containerRef={frontContainerRef} />
-                                    <IsbnBarcode isbn={isbnInput} position={barcodePositionFront} onPositionChange={setBarcodePositionFront} scale={barcodeScale} onScaleChange={setBarcodeScale} containerRef={frontContainerRef} visible={showBarcodeOn === 'front' || showBarcodeOn === 'both'} />
+                                    <IsbnBarcode isbn={isbnInput} position={barcodePositionFront} onPositionChange={persistBarcodePosFront} scale={barcodeScale} onScaleChange={persistBarcodeScale} containerRef={frontContainerRef} visible={showBarcodeOn === 'front' || showBarcodeOn === 'both'} />
                                 </div>
                             </div>
                         );
@@ -300,11 +312,17 @@ export const BookBinderCover: React.FC<BookBinderCoverProps> = ({ project, confi
                                     {config.coverImageFront && <img src={config.coverImageFront} className="w-full h-full object-cover" alt="front" />}
                                     <DraggableText id="title" text={config.coverTitle} config={config.frontTitleConfig} isSelected={selectedText === 'title'} onSelect={setSelectedText} onConfigChange={(nx: any) => setConfig(p => ({ ...p, frontTitleConfig: { ...p.frontTitleConfig, ...nx } }))} containerRef={frontContainerRef} />
                                     <DraggableText id="author" text={config.coverAuthor} config={config.frontAuthorConfig} isSelected={selectedText === 'author'} onSelect={setSelectedText} onConfigChange={(nx: any) => setConfig(p => ({ ...p, frontAuthorConfig: { ...p.frontAuthorConfig, ...nx } }))} containerRef={frontContainerRef} />
+                                    {/* M18-javítás: a vonalkód az EGYSZERŰ előlap-nézetben is látszódjon
+                                        (eddig csak a kiterített nézetben volt bent — a hátlap-nézetből
+                                        hiányzott, ezért tűnt úgy, hogy a beállítás 'nem működik'). */}
+                                    <IsbnBarcode isbn={isbnInput} position={barcodePositionFront} onPositionChange={persistBarcodePosFront} scale={barcodeScale} onScaleChange={persistBarcodeScale} containerRef={frontContainerRef} visible={showBarcodeOn === 'front' || showBarcodeOn === 'both'} />
                                 </div>
                             ) : (
                                 <div className="w-full h-full relative" ref={backContainerRef}>
                                     {config.coverImageBack && <img src={config.coverImageBack} className="w-full h-full object-cover" alt="back" />}
                                     <DraggableText id="blurb" text={config.coverBlurb} config={config.backBlurbConfig} isSelected={selectedText === 'blurb'} onSelect={setSelectedText} onConfigChange={(nx: any) => setConfig(p => ({ ...p, backBlurbConfig: { ...p.backBlurbConfig, ...nx } }))} containerRef={backContainerRef} />
+                                    {/* M18-javítás: ugyanez a hátlap-nézetre. */}
+                                    <IsbnBarcode isbn={isbnInput} position={barcodePositionBack} onPositionChange={persistBarcodePosBack} scale={barcodeScale} onScaleChange={persistBarcodeScale} containerRef={backContainerRef} visible={showBarcodeOn === 'back' || showBarcodeOn === 'both'} />
                                 </div>
                             )}
                         </div>
@@ -325,7 +343,7 @@ export const BookBinderCover: React.FC<BookBinderCoverProps> = ({ project, confi
                                 <input
                                     type="text"
                                     value={isbnInput}
-                                    onChange={e => setIsbnInput(e.target.value.replace(/[^0-9]/g, '').substring(0, 13))}
+                                    onChange={e => persistIsbn(e.target.value.replace(/[^0-9]/g, '').substring(0, 13))}
                                     placeholder="pl. 9789631234567"
                                     className="w-full p-3 border rounded-xl dark:bg-zinc-800 dark:border-zinc-700 dark:text-white font-mono text-sm"
                                 />
@@ -337,19 +355,19 @@ export const BookBinderCover: React.FC<BookBinderCoverProps> = ({ project, confi
                                 <label className="text-xs font-bold text-zinc-500 uppercase block mb-2">Hova tegyük a vonalkódot?</label>
                                 <div className="grid grid-cols-3 gap-2">
                                     <button
-                                        onClick={() => setShowBarcodeOn('front')}
+                                        onClick={() => persistShowBarcodeOn('front')}
                                         className={`p-3 rounded-xl border-2 font-bold text-xs transition-all ${showBarcodeOn === 'front' ? 'border-purple-600 bg-purple-50 dark:bg-purple-900/20 text-purple-600' : 'border-zinc-200 dark:border-zinc-700 text-zinc-500'}`}
                                     >
                                         📕 Előlap
                                     </button>
                                     <button
-                                        onClick={() => setShowBarcodeOn('back')}
+                                        onClick={() => persistShowBarcodeOn('back')}
                                         className={`p-3 rounded-xl border-2 font-bold text-xs transition-all ${showBarcodeOn === 'back' ? 'border-purple-600 bg-purple-50 dark:bg-purple-900/20 text-purple-600' : 'border-zinc-200 dark:border-zinc-700 text-zinc-500'}`}
                                     >
                                         📗 Hátlap
                                     </button>
                                     <button
-                                        onClick={() => setShowBarcodeOn('both')}
+                                        onClick={() => persistShowBarcodeOn('both')}
                                         className={`p-3 rounded-xl border-2 font-bold text-xs transition-all ${showBarcodeOn === 'both' ? 'border-purple-600 bg-purple-50 dark:bg-purple-900/20 text-purple-600' : 'border-zinc-200 dark:border-zinc-700 text-zinc-500'}`}
                                     >
                                         📚 Mindkettő
@@ -373,7 +391,7 @@ export const BookBinderCover: React.FC<BookBinderCoverProps> = ({ project, confi
                             <div className="flex gap-2">
                                 {showBarcodeOn !== 'none' && (
                                     <button
-                                        onClick={() => { setShowBarcodeOn('none'); }}
+                                        onClick={() => { persistShowBarcodeOn('none'); }}
                                         className="flex-1 py-2 bg-red-100 dark:bg-red-900/20 text-red-600 dark:text-red-400 rounded-xl font-bold text-xs hover:bg-red-200 dark:hover:bg-red-900/30"
                                     >
                                         ✗ Vonalkód eltávolítása

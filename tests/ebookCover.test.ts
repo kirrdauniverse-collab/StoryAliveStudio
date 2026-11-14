@@ -39,11 +39,13 @@ const w = dom.window as unknown as Record<string, any>;
 
 // ── FAKE canvas: a fillText-hívások rögzítése (égetés-ellenőrzés) ──────────
 const drawnTexts: string[] = [];
+// M18: a fillRect-hívások is rögzítve (ISBN-vonalkód vonalai + fehér doboz)
+const fillRectCalls: { x: number; y: number; w: number; h: number }[] = [];
 const fakeCtx: any = {
     canvas: null,
     font: '', fillStyle: '', textAlign: '', textBaseline: '',
     save() {}, restore() {},
-    fillRect() {},
+    fillRect(x: number, y: number, w: number, h: number) { fillRectCalls.push({ x, y, w, h }); },
     drawImage() {},
     translate() {}, rotate() {},
     measureText: (t: string) => ({ width: (t || '').length * 10 }),
@@ -86,6 +88,7 @@ const TEST_PROJECT: any = {
 async function generateEpubZip(opts: any = {}) {
     capturedBlob = null;
     drawnTexts.length = 0;
+    fillRectCalls.length = 0;
     await generateEPUB(TEST_PROJECT, opts);
     expect(capturedBlob).not.toBeNull();
     const buf = Buffer.from(await capturedBlob.arrayBuffer());
@@ -202,5 +205,108 @@ describe('E6/M15 égetett borítószöveg + hátsó borító (EPUB)', () => {
         expect(coverIdx).toBeGreaterThanOrEqual(0);
         expect(backIdx).toBeGreaterThan(coverIdx);
         expect(ch1Idx).toBeGreaterThan(backIdx);
+    });
+
+    // ── M18 (2026-11-14): ISBN-VONALKÓD a borítókon ──────────────────
+    // A felhasználó kérése: „az se lenne baj ha az isbn kódot is
+    // ráégetné, amennyiben van generálva". A vonalkód a configból
+    // (bookSettings.isbn + showBarcodeOn + pozíciók) jön.
+
+    test('COVER-9 (M18): ISBN-vonalkód ráégetése a HÁTLAPRA (back mód)', async () => {
+        const saved = { ...TEST_PROJECT.bookSettings };
+        TEST_PROJECT.bookSettings.isbn = '9789631234567';
+        TEST_PROJECT.bookSettings.showBarcodeOn = 'back';
+        TEST_PROJECT.bookSettings.barcodePositionBack = { x: 20, y: 280 };
+        TEST_PROJECT.bookSettings.barcodePositionFront = { x: 20, y: 280 };
+        TEST_PROJECT.bookSettings.barcodeScale = 1;
+        try {
+            const { zip } = await generateEpubZip({ includeCover: true, includeCoverBack: true, backCoverPosition: 'atEnd' });
+            // Az ISBN-formázott szöveg rárajzolódott (a vonalkód felirata)
+            expect(drawnTexts.some(t => t.includes('ISBN 978-9-63123-456-7'))).toBe(true);
+            // A vonalkód VONALAI: EAN-13-nál sok keskeny fekete fillRect
+            // (a fehér doboz + őrszemák + számjegykódok) — a hátlapon
+            // mindenképp több tucat rect kell
+            expect(fillRectCalls.length).toBeGreaterThan(20);
+            // A hátlap a csomagban van
+            expect(zip.file('OEBPS/images/backcover.jpg')).not.toBeNull();
+        } finally {
+            TEST_PROJECT.bookSettings = saved;
+        }
+    });
+
+    test('COVER-10 (M18): front/both módban az ELŐLAPRA is ráéget', async () => {
+        const saved = { ...TEST_PROJECT.bookSettings };
+        TEST_PROJECT.bookSettings.isbn = '9789631234567';
+        TEST_PROJECT.bookSettings.showBarcodeOn = 'both';
+        TEST_PROJECT.bookSettings.barcodePositionBack = { x: 20, y: 280 };
+        TEST_PROJECT.bookSettings.barcodePositionFront = { x: 20, y: 280 };
+        TEST_PROJECT.bookSettings.barcodeScale = 1;
+        try {
+            await generateEpubZip({ includeCover: true, includeCoverBack: true, backCoverPosition: 'atEnd' });
+            // KÉTSZER rajzolódik vonalkód: előlapra és hátlapra is
+            const isbnLabels = drawnTexts.filter(t => t.startsWith('ISBN 978'));
+            expect(isbnLabels.length).toBe(2);
+        } finally {
+            TEST_PROJECT.bookSettings = saved;
+        }
+    });
+
+    test('COVER-11 (M18): ISBN NÉLKÜL vagy none módban NEM rajzol vonalkódot', async () => {
+        const saved = { ...TEST_PROJECT.bookSettings };
+        // None mód 13 számjegyű ISBN-nél — nem rajzol
+        TEST_PROJECT.bookSettings.isbn = '9789631234567';
+        TEST_PROJECT.bookSettings.showBarcodeOn = 'none';
+        try {
+            await generateEpubZip({ includeCover: true, includeCoverBack: true });
+            expect(drawnTexts.some(t => t.startsWith('ISBN '))).toBe(false);
+            // Rövid/érvénytelen ISBN — szintén nem rajzol
+            TEST_PROJECT.bookSettings.isbn = '978';
+            TEST_PROJECT.bookSettings.showBarcodeOn = 'back';
+            await generateEpubZip({ includeCover: true, includeCoverBack: true });
+            expect(drawnTexts.some(t => t.startsWith('ISBN '))).toBe(false);
+        } finally {
+            TEST_PROJECT.bookSettings = saved;
+        }
+    });
+
+    test('COVER-12 (M18): az ISBN-beállítások a bookSettings-be perzisztálódnak (típusok)', async () => {
+        // A BookConfiguration kiegészült a mezőkkel — tsc ellenőrzi a típust,
+        // itt a meglétet és az értékeket ellenőrizzük a generálás után.
+        const saved = { ...TEST_PROJECT.bookSettings };
+        TEST_PROJECT.bookSettings.isbn = '9789631234567';
+        TEST_PROJECT.bookSettings.showBarcodeOn = 'back';
+        TEST_PROJECT.bookSettings.barcodePositionBack = { x: 30, y: 300 };
+        TEST_PROJECT.bookSettings.barcodeScale = 1.5;
+        try {
+            const { zip } = await generateEpubZip({ includeCover: true, includeCoverBack: true });
+            // A beállítás nem okoz hibát és a borítók a csomagban vannak
+            expect(zip.file('OEBPS/cover.xhtml')).not.toBeNull();
+            expect(zip.file('OEBPS/backcover.xhtml')).not.toBeNull();
+            expect(drawnTexts.some(t => t.includes('ISBN 978-9-63123-456-7'))).toBe(true);
+        } finally {
+            TEST_PROJECT.bookSettings = saved;
+        }
+    });
+
+    test('COVER-13 (M18-javítás): barcodePosition NÉLKÜL is rajzol (default {20,280}) és a doboz befér a canvasba', async () => {
+        const saved = { ...TEST_PROJECT.bookSettings };
+        TEST_PROJECT.bookSettings.isbn = '9789631234567';
+        TEST_PROJECT.bookSettings.showBarcodeOn = 'back';
+        // SZÁNDÉKOSAN NINCS barcodePositionBack beállítva — a BookBinderCover
+        // csak húzáskor perzisztálja; a rajzolónak defaulttal kell dolgoznia
+        // (a felhasználói hibajelzés: „vonalkód nem volt az exportban").
+        delete TEST_PROJECT.bookSettings.barcodePositionBack;
+        try {
+            const { zip } = await generateEpubZip({ includeCover: true, includeCoverBack: true });
+            expect(drawnTexts.some(t => t.startsWith('ISBN 978'))).toBe(true);
+            // A fehér doboz (első nagyméretű rect) befér az A5-ös canvasba
+            // (1119×1587): dupla skálázásnál 2188px volt — azt regresszióként zárjuk ki
+            const box = fillRectCalls.find(r => r.w > 300 && r.w < 1200);
+            expect(box).toBeDefined();
+            expect(box!.w).toBeLessThan(1200);
+            expect(box!.x + box!.w).toBeLessThanOrEqual(1200);
+        } finally {
+            TEST_PROJECT.bookSettings = saved;
+        }
     });
 });

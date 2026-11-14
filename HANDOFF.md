@@ -4,27 +4,35 @@
 > nélkül is zökkenőmentesen folytatható a projekt.
 > **Használat:** az új csevegésben a felhasználó ennyit ír: *„Olvassd el a `storyalive/HANDOFF.md`
 > fájlt, és onnan folytassuk!"*
-> **Utolsó frissítés:** 2026-11-14, az M17 (hátsó borító a tartalomjegyzékben —
-> Sigil-navigáció) kiadása után — teljesen önálló átadási változat (felváltja minden
-> korábbi HANDOFF-verziót).
+> **Utolsó frissítés:** 2026-11-14, az M18 (ISBN-vonalkód a borítókon +
+> sandbox-helyreállítás) kiadása után — teljesen önálló átadási változat
+> (felváltja minden korábbi HANDOFF-verziót).
 
 ---
 
 ## 0. Pillanatnyi állapot EGY BEKEZDÉSBEN (TL;DR)
 
-**Story Alive (v_0.39, M17, 2026-11-14)** — átfogó, magyar alapnyelvű kreatív író
+**Story Alive (v_0.41, M18, 2026-11-14)** — átfogó, magyar alapnyelvű kreatív író
 alkalmazás AI-támogatással: AI-szövegszerkesztő valódi oldal-tördelőmotorral (WYSIWYG),
 könyvkötő nyomdai PDF/EPUB-exporttal, képregény-, hangoskönyv-, film- és játékkészítő modulokkal.
 Stack: Vite + React 19 + TypeScript + Tailwind 4 frontend, Express szerver (bun futtatja),
-a `dist/` production build a repóban van, klón után 3 parancs fut. **A mérföldkövek M1–M17
-elkészültek** (utolsó: M17 — a „Borító" és „Hátsó borító" bejegyzést kap a nav.xhtml-be,
-a toc.ncx-be és a látható TOC-oldalba is, a spine sorrendjében [M16-ban a hátsó borító
-bekerült a csomagba, de a TOC-ból hiányzott → a Sigil TOC-navigációja nem találta;
-a nav/NCX-generálás a borító-blokk után került]; M16: égetett borítószöveg
-[ebookCoverRender.ts], hátsó borító az e-könyv útnak, Apple manifest-lapképek,
-<font>→<span> XHTML5-konverzió; verifikáció: EPUBCheck 5.1.0 0/0/0, bun test 64/64).
-**Minden commitolva és pusholva, a munkafa tiszta.** Következő lépések: **9. fejezet**. Rövid
-Session-vázlat a folytatáshoz: **11. fejezet** (oda-vissza bemutatkozó prompt).
+a `dist/` production build a repóban van, klón után 3 parancs fut. **A mérföldkövek M1–M18
+elkészültek** (utolsó: M18 — ISBN-vONALKÓD ráégetése a borítókra: új
+drawIsbnBarcodeOnCanvas() [EAN-13, az IsbnBarcode SVG canvas-megfelelője],
+BookConfiguration +5 perzisztens mező [isbn, showBarcodeOn, barcodePositionBack/Front,
+barcodeScale — eddig lokális state volt és mentéskor elveszett!], minden e-könyv-út
+átírva [EPUB/Apple előlap+hátlap, FB2, HTML]; két rajzolási bug javítva: default-pozíció
+fallback [a pozíció csak húzáskor perzisztálódott → a vonalkód hiányzott az exportból]
+és dupla skálázás; az egyszerű Előlap/Hátlap preview-nézetekbe is bekerült a vonalkód;
+M17: borítók a TOC-ban [nav+NCX]; M16: égetett borítószöveg, hátsó borító az e-könyv
+útban, Apple manifest-lapképek; verifikáció: EPUBCheck 0/0/0, bun test 69/69, VLM +
+pixelelemzés: cím az előlapon ✓, vonalkód+ISBN a hátlapon ✓). FONTOS TANULSÁG: a
+sandbox-újraindítás a storyalive/-t a régi M15-ös pillanatképre állította vissza, és
+a szerver abból indult — a felhasználó így „régi" EPUB-t generált; ilyenkor a
+fájl-recover folyamat: projects mentés → .secrets/gh_token.b64 → ff-pull → projects
+vissza → puter.js stub → rebuild → restart (worklog M18 leírja pontosan).
+**Minden commitolva és pusholva, a munkafa tiszta.** Következő lépések: **9. fejezet**.
+Rövid Session-vázlat a folytatáshoz: **11. fejezet** (oda-vissza bemutatkozó prompt).
 
 ---
 
