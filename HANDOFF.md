@@ -12,25 +12,26 @@
 
 ## 0. Pillanatnyi állapot EGY BEKEZDÉSBEN (TL;DR)
 
-**Story Alive (v_0.41, M18, 2026-11-14)** — átfogó, magyar alapnyelvű kreatív író
+**Story Alive (v_0.42, M19, 2026-11-14)** — átfogó, magyar alapnyelvű kreatív író
 alkalmazás AI-támogatással: AI-szövegszerkesztő valódi oldal-tördelőmotorral (WYSIWYG),
 könyvkötő nyomdai PDF/EPUB-exporttal, képregény-, hangoskönyv-, film- és játékkészítő modulokkal.
-Stack: Vite + React 19 + TypeScript + Tailwind 4 frontend, Express szerver (bun futtatja),
-a `dist/` production build a repóban van, klón után 3 parancs fut. **A mérföldkövek M1–M18
-elkészültek** (utolsó: M18 — ISBN-vONALKÓD ráégetése a borítókra: új
-drawIsbnBarcodeOnCanvas() [EAN-13, az IsbnBarcode SVG canvas-megfelelője],
-BookConfiguration +5 perzisztens mező [isbn, showBarcodeOn, barcodePositionBack/Front,
-barcodeScale — eddig lokális state volt és mentéskor elveszett!], minden e-könyv-út
-átírva [EPUB/Apple előlap+hátlap, FB2, HTML]; két rajzolási bug javítva: default-pozíció
-fallback [a pozíció csak húzáskor perzisztálódott → a vonalkód hiányzott az exportból]
-és dupla skálázás; az egyszerű Előlap/Hátlap preview-nézetekbe is bekerült a vonalkód;
-M17: borítók a TOC-ban [nav+NCX]; M16: égetett borítószöveg, hátsó borító az e-könyv
-útban, Apple manifest-lapképek; verifikáció: EPUBCheck 0/0/0, bun test 69/69, VLM +
-pixelelemzés: cím az előlapon ✓, vonalkód+ISBN a hátlapon ✓). FONTOS TANULSÁG: a
-sandbox-újraindítás a storyalive/-t a régi M15-ös pillanatképre állította vissza, és
-a szerver abból indult — a felhasználó így „régi" EPUB-t generált; ilyenkor a
-fájl-recover folyamat: projects mentés → .secrets/gh_token.b64 → ff-pull → projects
-vissza → puter.js stub → rebuild → restart (worklog M18 leírja pontosan).
+Stack: Vite + React 19 + TypeScript + Tailwind 4 frontend (a Tailwind mostantól BUILDKOR
+fordul — @tailwindcss/vite plugin + @import "tailwindcss"; a cdn.tailwindcss.com CDN
+ELTÁVOLÍTVA — offline is stílusos), Express szerver (bun futtatja), a `dist/` production
+build a repóban van, klón után 3 parancs fut. **A mérföldkövek M1–M19 elkészültek**
+(utolsó: M19 — OFFLINE + LOKÁLIS MODELL + MEGSZAKÍTÁS: (1) Service Worker offline
+app-shell [második látogatástól internet nélkül is indul]; (2) callLocalLLM streaming
+[SSE] + direct-first/proxy-tartalék + részeredmény-átadás megszakításkor; (3) proxy
+javítások [kliens timeoutMs — a régi FIX 15 mp minden generálást elhalt —, SSE-pipe,
+/api/local-llm/stop?genId stop-végpont, mert a Bun a kapcsolatbontást nem észleli];
+(4) Tailwind build-be fordítva; (5) napló „📋 Másolás" gomb; (6) fileService takarítás
+try/catch → suite stabil [69/69]. Élő verifikáció mock-Ollama-val: abort 1 mp-nél →
+5 chunk részeredmény átadva + a mock „Leállítva 5/20 — NEM fut tovább" naplózása.
+M18: ISBN-vonalkód a borítókon; M17: borítók a TOC-ban; M16: égetett borítószöveg +
+hátsó borító az e-könyv útban. FONTOS TANULSÁG: a sandbox-újraindítás a storyalive/-t
+a régi pillanatképre állíthatja vissza és a szerver abból indul — ilyenkor: projects
+mentés → .secrets/gh_token.b64 → ff-pull → projects vissza → puter.js stub → rebuild →
+restart (worklog M18/M19 leírja).**
 **Minden commitolva és pusholva, a munkafa tiszta.** Következő lépések: **9. fejezet**.
 Rövid Session-vázlat a folytatáshoz: **11. fejezet** (oda-vissza bemutatkozó prompt).
 

@@ -289,11 +289,49 @@ class LoggerService {
             const date = new Date(l.timestamp).toLocaleTimeString();
             return `[${date}] [${l.level.toUpperCase()}] [${l.source || 'App'}]: ${l.message}`;
         }).join('\n');
-        
+
         const blob = new Blob(["\ufeff"+text], { type: 'text/plain;charset=utf-8' });
         saveAs(blob, `story_alive_debug_${Date.now()}.txt`);
       } catch (e) {
           this.originalConsole.error("Log download failed", e);
+      }
+  }
+
+  /**
+   * M19 (2026-11-14): a NAPLÓ VÁGOLAPRA MÁSOLÁSA — a felhasználó kérése:
+   * „eltünt belőle a vágolapra másolás, azt se ártana visszatenni".
+   * A megadott (vagy az összes) bejegyzést másolja, a downloadLogs
+   * formátumában. navigator.clipboard secure kontextusban; HTTP-preview
+   * esetén textarea+execCommand tartalék.
+   * @returns true, ha a másolás sikerült
+   */
+  async copyLogs(entries?: LogEntry[]): Promise<boolean> {
+      try {
+          const list = entries && entries.length ? entries : this.logs;
+          const text = list.map(l => {
+              const date = new Date(l.timestamp).toLocaleTimeString();
+              return `[${date}] [${l.level.toUpperCase()}] [${l.source || 'App'}]: ${l.message}`;
+          }).join('\n');
+          if (!text) return false;
+
+          if (navigator.clipboard && window.isSecureContext) {
+              await navigator.clipboard.writeText(text);
+              return true;
+          }
+          // Tartalék (nem-secure kontextus / régi böngészők):
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          const ok = document.execCommand('copy');
+          document.body.removeChild(ta);
+          return ok;
+      } catch (e) {
+          this.originalConsole.error('Log copy failed', e);
+          return false;
       }
   }
 }

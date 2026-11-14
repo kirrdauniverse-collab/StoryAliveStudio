@@ -520,7 +520,34 @@ async function startServer() {
   // BIZTONSÁG: a proxy csak http:// és https:// URL-eket fogad, és csak
   // a lokális LLM végpontokat (models, tags, chat/completions) engedélyezi.
 
+  // ─── M19: LOKÁLIS LLM STOP-VÉGPONT ─────────────────────────────────────
+  // A Bun + Express nem észleli a kliens-kapcsolat bontását (élő teszt:
+  // req close a testörzs után elsül, res/socket close SOHA, readyState
+  // 'open' marad) — ezért a proxy-n átvonuló generálás megszakításához a
+  // kliens KÜLÖN stop-kérést küld (genId), amire a szerver az upstream
+  // fetchet abortálja. Így a Stop gomb proxyn át is azonnal leállítja a
+  // helyi modellt (a felhasználó „fogja a gépet" panaszának javítása).
+  const localLLMGenerations = new Map<string, AbortController>();
+
+  app.all("/api/local-llm/stop", (req, res) => {
+    const genId = String(req.query.genId || req.body?.genId || '');
+    const controller = genId ? localLLMGenerations.get(genId) : undefined;
+    if (controller) {
+      localLLMGenerations.delete(genId);
+      try { controller.abort(); } catch { /* már abortált */ }
+      console.log(`[LocalLLM Proxy] ✂ STOP kérés — generálás megszakítva (genId=${genId})`);
+      res.json({ stopped: true });
+    } else {
+      res.json({ stopped: false, note: 'nincs ilyen élő generálás (már befejeződött?)' });
+    }
+  });
+
   app.post("/api/local-llm/proxy", async (req, res) => {
+    const genId = `gen-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const upstreamController = new AbortController();
+    localLLMGenerations.set(genId, upstreamController);
+    const cleanupGen = () => { localLLMGenerations.delete(genId); };
+
     try {
       const { targetUrl, method, body, headers } = req.body || {};
 
@@ -567,29 +594,116 @@ async function startServer() {
         fetchHeaders['Authorization'] = authHeader;
       }
 
+      // M19 (2026-11-14): timeout a KLIENS ÁLTAL kért érték (timeoutMs).
+      // Korábban FIX 15 mp volt — egy lokális modell generálása (perc!)
+      // sosem fejeződött be proxyn keresztül: minden 15 mp után elhalt.
+      // GET (modelllista) maradhat rövid; POST chat/completions hosszú
+      // (kliens localLLMResponseTimeout alapján, alap 300 mp, max 1 óra).
+      const clientTimeoutMs = Number((req.body || {}).timeoutMs);
+      const isChatPath = /chat\/completions$/i.test(parsedUrl.pathname);
+      const timeoutMs = (Number.isFinite(clientTimeoutMs) && clientTimeoutMs >= 1000)
+        ? Math.min(clientTimeoutMs + 10000, 3600000)  // +10 mp ráhagyás a stream lezárásra
+        : (isChatPath ? 300000 : 15000);
+
+      // M19: HA A KLIENS MEGSZAKÍTJA (Stop gomb), a szerver AZONNAL bontsa
+      // az upstream kapcsolatot — különben a helyi modell tovább generált
+      // a háttérben és „kegyetlenül fogta a gépet" (a felhasználó pontosan
+      // ezt jelezte).
+      // KÉT mechanizmus, mert a Bun + Express a bontást NEM észleli megbízhatóan:
+      //   (1) res.on('close') + writableEnded — Node alatti normál út;
+      //       Bun alatt nem sül el (élő teszt: soha nem tünt), de nem árt.
+      //   (2) DEDIKÁLT STOP-VÉGPONT — a kliens az X-Gen-Id fejléccel azonosított
+      //       generálást /api/local-llm/stop?genId=...-al lelövi. Ez MINDIG
+      //       működik (Bun-kompatibilis), a kliens minden ágon elküldi.
+      const upstreamController = localLLMGenerations.get(genId)!;
+      let clientGone = false;
+      res.on('close', () => {
+        if (!res.writableEnded) {
+          clientGone = true;
+          try { upstreamController.abort(); } catch { /* már abortált */ }
+          cleanupGen();
+        }
+      });
+
       const fetchOptions: any = {
         method: fetchMethod,
         headers: fetchHeaders,
-        signal: AbortSignal.timeout(15000) // 15 másodperces timeout
+        signal: upstreamController.signal
       };
+      // Timeout a signal és a korlát szerint — AbortSignal.any az abortálhatóság
+      // megtartásával adja hozzá az időkorlátot.
+      try {
+        const timeoutSignal = AbortSignal.timeout(timeoutMs);
+        fetchOptions.signal = ((AbortSignal as any).any)
+          ? (AbortSignal as any).any([upstreamController.signal, timeoutSignal])
+          : timeoutSignal;
+      } catch {
+        fetchOptions.signal = upstreamController.signal;
+      }
       if (fetchMethod !== 'GET' && fetchMethod !== 'HEAD' && body) {
         fetchOptions.body = typeof body === 'string' ? body : JSON.stringify(body);
       }
 
-      console.log(`[LocalLLM Proxy] ${fetchMethod} ${targetUrl}`);
+      console.log(`[LocalLLM Proxy] ${fetchMethod} ${targetUrl} (timeout ${timeoutMs}ms)`);
       const response = await fetch(targetUrl, fetchOptions);
 
-      // Visszaadjuk a választ — JSON-ként ha lehet, különben szövegként
+      // M19: STREAMING áteresztés — ha az upstream SSE-t (text/event-stream)
+      // küld, a chunkokat VALÓS IDŐBEN továbbítjuk a kliensnek. Így (1) a
+      // kliens azonnal megszakíthat, (2) a kliens oldali stream-olvasó
+      // megkapja a részeredményt megszakítás esetén is.
+      // A kliens az X-Gen-Id fejlécből kapja meg a generálás azonosítóját,
+      // amellyel a /api/local-llm/stop végponton le tudja lőni az upstreamot
+      // (a Bun nem észleli a kapcsolatbontást — lásd fent).
       const contentType = response.headers.get('content-type') || '';
+      if (contentType.includes('text/event-stream') && response.body) {
+        res.status(response.status);
+        res.set('Content-Type', contentType);
+        res.set('Cache-Control', 'no-cache');
+        res.set('Connection', 'keep-alive');
+        res.set('X-Gen-Id', genId);
+        res.flushHeaders?.();
+        const reader = (response.body as any).getReader
+          ? (response.body as any).getReader()
+          : null;
+        if (reader) {
+          try {
+            while (true) {
+              if (clientGone) break;
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (!clientGone && !res.destroyed) {
+                res.write(Buffer.from(value));
+                (res as any).flush?.();
+              }
+            }
+          } catch (streamErr: any) {
+            // Upstream abort (kliens megszakította) — normál lezárás
+            if (!clientGone) console.warn(`[LocalLLM Proxy] Stream hiba: ${streamErr?.message || streamErr}`);
+          } finally {
+            try { reader.cancel?.(); } catch { /* már lezárva */ }
+            cleanupGen();
+            if (!res.destroyed) res.end();
+          }
+        } else {
+          // Nincs reader (Node fetch polifill-szint) — bufferált átadás
+          const text = await response.text();
+          if (!clientGone) res.status(response.status).set('Content-Type', contentType).set('X-Gen-Id', genId).send(text);
+        }
+        return;
+      }
+
+      // Nem-stream válasz — JSON-ként ha lehet, különben szövegként
       const statusCode = response.status;
       if (contentType.includes('application/json')) {
         const data = await response.json();
-        res.status(statusCode).json(data);
+        if (!clientGone) res.set('X-Gen-Id', genId).status(statusCode).json(data);
       } else {
         const text = await response.text();
-        res.status(statusCode).set('Content-Type', contentType || 'text/plain').send(text);
+        if (!clientGone) res.set('X-Gen-Id', genId).status(statusCode).set('Content-Type', contentType || 'text/plain').send(text);
       }
+      cleanupGen();
     } catch (e: any) {
+      cleanupGen();
       console.error(`[LocalLLM Proxy] Hiba: ${e?.message || e}`);
       // Egyértelmű hibaüzenet — segít a felhasználónak diagnosztizálni
       const errMsg = e?.cause?.code || e?.code || e?.message || String(e);

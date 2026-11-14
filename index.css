@@ -1,4 +1,42 @@
-@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Share+Tech+Mono&family=Playfair+Display:ital,wght@0,400;0,700;1,400&family=Dancing+Script:wght@700&family=Russo+One&family=Bangers&family=Rajdhani:wght@500;700&family=Exo+2:wght@400;700&family=Inter:wght@400;700;900&display=swap');
+/* M19 (2026-11-14): Tailwind 4 beépítés — a utility-osztályok BUILDKOR
+   fordulnak a bundle CSS-be. Korábban ez az import hiányzott, ezért az app
+   teljes stílusa a cdn.tailwindcss.com futásidejű JIT-jától függött:
+   internet-kiesésnél az oldal stílus nélkül maradt („nem indul el"). */
+@import "tailwindcss";
+
+/* A régi tailwind.config (CDN) Tailwind 4 megfelelője:
+   1) darkMode: 'class' — a .dark osztály vezérelje a dark: variánsokat
+      (a Sötét Mód gomb class-t vált, NEM a rendszer-beállítást); */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* 2) fontFamily: sans = Inter, serif = Merriweather (a CDN configból); */
+@theme {
+  --font-sans: 'Inter', sans-serif;
+  --font-serif: 'Merriweather', serif;
+}
+
+/* 3) A CDN-configból maradt animációs utility-k (fade-in / fade-in-right),
+   sima CSS-ként — az index.cssben már létező fadeInUp/pulseGlow mintájára. */
+.animate-fade-in {
+  animation: saFadeIn 0.3s ease-in-out;
+}
+.animate-fade-in-right {
+  animation: saFadeInRight 0.3s ease-in-out;
+}
+@keyframes saFadeIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes saFadeInRight {
+  from { opacity: 0; transform: translateX(20px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+/* A Google Fonts @import (Orbitron, Share Tech Mono, Playfair Display,
+   Dancing Script, Russo One, Bangers, Rajdhani, Exo 2, Inter) átkerült az
+   index.html-be nem-blokkoló <link media="print" onload> formában — így
+   offline / lassú hálózat esetén sem akasztja meg a stílus betöltését
+   (a CSS-@import addig késleltette a bundle-stylesheet alkalmazását). */
 
 :root {
   color-scheme: only light;

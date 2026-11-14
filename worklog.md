@@ -5,6 +5,88 @@
 
 ---
 
+## Task ID: M19 — OFFLINE-MŰKÖDÉS + LOKÁLIS MODELL-JAVÍTÁSOK + MEGSZAKÍTÁS (2026-11-14)
+
+**Kiindulás (felhasználó):** „Időközben elment az internet és kiakadt az app is.
+A lassú betöltést mutatta, de nem indult. […] A lokális modelljeim mind megtagadta
+a munkát […] Nem lehet ezen segíteni? Illetve turi hogy miután megszakítottam a
+munkát nem állt le a modell a háttérben, mert fogta a gépet kegytlenül, Jó lenne
+ha a megszakítás valóban megállítaná a folyamatokat, de az elvégzett munkákat
+akkor is átadná! Küldöm a naplót, de eltünt belöle a vágolapra másolás."
+
+**DIAGNÓZIS (5 gyökérok, mind bizonyított):**
+1. **TAILWIND NEM FORDULT** — a @tailwindcss/vite plugin a package.json-ban volt,
+   de NINCS beregisztrálva a vite.config.ts-ben, és az index.css-ben hiányzott a
+   `@import "tailwindcss"`. A teljes stílus a cdn.tailwindcss.com böngészőben
+   futó JIT-jától függött → internet-kiesés = stílus nélküli, „nem induló" app.
+   A fordított CSS 30 KB volt (0 utility-osztály). + a bundle-CSS elején Google
+   Fonts @import blokkolta a stílus-alkalmazást lassú hálózaton.
+2. **LOKÁLIS MODELL-PROXY 15 MP-ES TIMEOUT** — a /api/local-llm/proxy
+   `AbortSignal.timeout(15000)`-mel futott: egy lokális generálás (perc) SOSEM
+   fejeződött be proxyn át; csak a pár mp-es válaszok éltek át („többé kevésbé
+   dolgoztak"). Internet-kieséskor a proxy elérhetetlen + a fallback-lánc az
+   internetes modellket is végigpróbálja → „mind megtagadta a munkát".
+3. **stream:false → MEGSZAKÍTÁS NEM ÁLLÍT LE** — nem-streamelő kérésnél a
+   helyi szerver a válasz VÉGÉIG generál (a bontást csak íráskor észleli) →
+   „kegyetlenül fogta a gépet".
+4. **BUN + EXPRESS: KAPCSOLATBONTÁS NEM ÉSZLELHETŐ** (élő teszt-sorozattal
+   bizonyítva: req.on('close') a testörzs után 1 ms-nél elsül [lelőné az
+   upstreamot], res/socket close SOHA, readyState 'open' marad pollinggal is).
+5. **NAPLÓ-MÁSOLÁS SOSEM LÉTEZETT** (git -S keresés: nincs nyoma) — beépítve.
+
+**JAVÍTÁSOK (M19):**
+- **Tailwind build-be**: vite.config.ts + tailwindcss() plugin; index.css
+  `@import "tailwindcss"` + @custom-variant dark + @theme fontok + fade-in
+  animációk (a régi CDN-config megfelelői); index.css Google-Fonts @import
+  KIVÉVE (nem-blokkoló <link media="print"> az index.html-be került, a
+  hiányzó családokkal: Orbitron/Russo One/Bangers/Rajdhani/Exo 2);
+  index.html: cdn.tailwindcss.com script + 130 soros fallback-CSS TÖRÖLVE.
+  Eredmény: bundle-CSS 30 KB → 202 KB; VLM-ellenőrzés: kezdőkép + szerkesztő
+  stílusosak; a CDN-függőség megszűnt.
+- **callLocalLLM STREAMING** (aiBase.ts): stream:true + SSE-feldolgozás
+  (readLocalLLMStream); abort → reader.cancel() bontja a kapcsolatot (a modell
+  AZONNAL leáll) + a RÉSZEREDMÉNYT ADJUK VISSZA (a kérés: „az elvégzett
+  munkákat akkor is átadná"); direct-first + proxy-tartalék (Chrome/Firefox
+  engedi a HTTPS-oldalról a http://localhost hívást → offline is működik;
+  proxy csak CORS-hibánál / explicit beállításnál).
+- **Proxy átszervezve** (server.ts): (1) timeout a KLIENS ÁLTAL kért
+  timeoutMs (alap 300 mp, max 1 óra; GET marad 15 mp); (2) SSE-pipe
+  (chunkok valós időben továbbítva); (3) /api/local-llm/stop?genId=
+  stop-végpont + X-Gen-Id fejléc — mert a Bun a kapcsolatbontást nem észleli,
+  így a kliens abortja explicit stop-kéréssel lelővi az upstreamot.
+- **SERVICE WORKER** (public/sw.js + regisztráció az index.html-ben):
+  offline app-shell — navigáció hálózat-először + cache-tartalék, /assets/*
+  cache-first, /api/* sosem cache-el. BIZTONSÁGI KAPU: a gateway más appjaihoz
+  NYÚLHATATLAN (csak XTransformPort=3001-es kérések; localhost-originnal
+  minden — élő tesztben javítva, ott nincs query). Élő: 16 cache-bejegyzés
+  (HTML + assetek), második látogatástól offline is indul.
+- **Napló-másolás**: loggerService.copyLogs() (clipboard + execCommand
+  tartalék) + „📋 Másolás" gomb a Rendszernapló fejlécében — a SZŰRT
+  bejegyzéseket másolja.
+- **H15-javítás bonus**: fileService saveFile DOM-takarítás try/catch — ez
+  okozta a teljes suite flakinessét (69 tesztben 3-4 random fail: a 1000 ms
+  utáni removeChild átléphetett másik tesztfájl jsdomjába). Most: 69/69
+  KÉTSZER egymás után.
+
+**VERIFIKÁCIÓ (élő, mock Ollama-val — scripts/mock-ollama-sse.ts):**
+- T1 DIRECT teljes stream: 21 chunk, 4012 ms ✓
+- T2 DIRECT + abort 1001 ms: 5 chunk átadva (részeredmény!), mock napló:
+  „KLIENS MEGSZAKÍTOTTA — generálás leáll" + „Leállítva 5/20 után" ✓
+- T3 PROXY + abort 1007 ms: 5 chunk + STOP kérés (genId) → mock: „Leállítva
+  5/20 — NEM fut tovább" ✓ (az első két verzió hibát talált: req.close
+  korai elsül → res.on('close')+writableEnded; Bun-nem-észlelés → stop-végpont)
+- SW: regisztrálva (1), cache 16 bejegyzés, HTML-cache ✓
+- Tailwind: 202 KB bundle-CSS, VLM-vizuális ellenőrzés stílusos ✓
+- tsc 0; bun test 69/69 (kétszer); EPUB-minták érintetlenek.
+
+**Tanulság a felhasználónak:** (1) az app mostantól online FRISSÍT, offline INDUL
+(második látogatás után) — az offline első betöltéshez egy online látogatás kell;
+(2) a lokális modellhez jó, ha az Ollama CORS-beállítása engedi az app originjét
+(OLLAMA_ORIGINS=*), különben automatikus proxy-tartalék fut; (3) a Stop mostantól
+tényleg leállítja a modellt ÉS a részeredményt átadja.
+
+---
+
 ## Task ID: M18 — ISBN-VONALKÓD a borítókon + SANDBOX-HELYREÁLLÍTÁS (2026-11-14)
 
 **Kiindulás:** a felhasználó M17 utáni visszajelzése: „Az epub-ok továbbra se jók!

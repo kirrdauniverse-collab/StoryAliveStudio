@@ -110,7 +110,13 @@ export const saveFile = async (blob: Blob, suggestedName: string, description: s
         a.click();
         
         setTimeout(() => {
-            document.body.removeChild(a);
+            // M19-javítás: a takarítás (elem eltávolítás) hibája NEM szabad,
+            // hogy eldobja a MENTÉST — pl. tesztkörnyezetben a jsdom
+            // dokumentum változhat a 1000 ms alatt, és a removeChild
+            // "Node was not found"-ot dob (a letöltés maga már megtörtént).
+            try {
+                document.body.removeChild(a);
+            } catch (e) { /* az elem már nem a DOM-ban van — nem gond */ }
             URL.revokeObjectURL(url);
             logger.info("✅ Letöltés elküldve a böngészőnek. Erőforrás felszabadítva.", 'FileIO');
         }, 1000);

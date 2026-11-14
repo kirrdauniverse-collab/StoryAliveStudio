@@ -3487,49 +3487,71 @@ export async function callLocalLLM(opts: CallLocalLLMOptions): Promise<string> {
         messages: opts.messages,
         temperature: opts.temperature ?? 0.7,
         max_tokens: opts.maxTokens ?? 4096,
-        stream: false
+        // M19 (2026-11-14): STREAMING. Korábban stream:false volt — annál a
+        // megszakításkor (Stop gomb) a helyi szerver a válasz VÉGÉIG tovább
+        // generált a háttérben (a bontást csak az írásnál veszi észre), és
+        // „kegyetlenül fogta a gépet". stream:true-nál az SSE-kapcsolat
+        // bontása AZONNAL leállítja a modellt, és a részeredmény is
+        // megmenthető (a felhasználó kérése: „az elvégzett munkákat akkor
+        // is átadná").
+        stream: true
     };
 
-    logger.debug(`[LocalLLM] POST ${url} | model=${opts.model} | ${opts.messages.length} üzenet`, 'LocalLLM');
-
-    // HIBA JAVÍTÁS (2026-10-03): Ha az oldal HTTPS (preview link) és a cél
-    // HTTP (localhost), a böngésző blokkolja a kérést (Mixed Content). Ilyenkor
-    // a szerver-oldali proxyt használjuk.
-    //
-    // KÖZVETLEN MÓD (cron-review/fejlesztés): ha a felhasználó bekapcsolta a
-    // `localLLMDirectMode` beállítást, a böngésző KÖZVETLENÜL hívja a szervert
-    // (proxy megkerülése). Ez akkor működik, ha a Chrome engedélyezte az
-    // "Insecure content" -et a Preview link domain-hez. Lásd a Beállítások
-    // "Helyi modellek" szekcióját és a worklog dokumentációt.
     const settings = getProviderSettings();
-    const directMode = settings.localLLMDirectMode === true;
+
+    // M19: KÖZVETLEN-ELŐSZÖR + proxy-tartalék. Korábban alapból a proxy
+    // futott HTTPS-oldalon — de (1) a proxy 15 mp-es timeoutja minden valódi
+    // generálást elhalt, (2) az internet-kiesésnél a proxy (amely a távoli
+    // szerveren él) elérhetetlen. A Chrome/Firefox engedi a HTTPS oldalról
+    // a http://localhost hívást (potenciálisan megbízható kontextus), így a
+    // direct hívás offline is működik, és az abort közvetlenül éri el a
+    // modellt. A direct elbukása (pl. Ollama CORS) esetén proxy-tartalék.
     const isHttpsPage = typeof window !== 'undefined' && window.location?.protocol === 'https:';
     const isHttpTarget = baseUrl.toLowerCase().startsWith('http://');
-    const useProxy = !directMode && isHttpsPage && isHttpTarget;
+    const proxyOnly = settings.localLLMDirectMode === false;
+    const tryDirect = settings.localLLMDirectMode === true || (!proxyOnly && !(isHttpsPage && !isHttpTarget));
+    // Megjegyzés: HTTPS oldal + http://localhost cél → direct MEGENGEDETT
+    // (localhost kivétel a mixed-content szabály alól). HTTPS oldal + más
+    // http cél → csak proxy (a böngésző egyébként is blokkolná).
 
-    let res: Response;
-    if (useProxy) {
-        // Proxy-n keresztüli hívás — a szerver továbbítja a kérést
-        const proxyResponse = await fetch('/api/local-llm/proxy', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ targetUrl: url, method: 'POST', body }),
-            signal: opts.signal
-        });
-        const text = await proxyResponse.text();
-        const contentType = proxyResponse.headers.get('content-type') || 'application/json';
-        res = new Response(text, {
-            status: proxyResponse.status,
-            headers: { 'Content-Type': contentType }
-        });
-    } else {
-        // Közvetlen hívás (helyi app vagy HTTPS cél)
-        res = await fetch(url, {
+    const fetchOnce = async (useProxy: boolean): Promise<Response> => {
+        if (useProxy) {
+            // M19: a timeoutMs átmegy a szervernek — a proxy eddig FIX 15 mp
+            // után elvágta a kérést (minden generálás elhalt, ami tovább
+            // tartott). A kliens localLLMResponseTimeout (alap 300 mp)
+            // szerinti timeout-ot kér.
+            const clientTimeoutMs = ((settings.localLLMResponseTimeout && settings.localLLMResponseTimeout >= 30)
+                ? settings.localLLMResponseTimeout : 300) * 1000;
+            return fetch('/api/local-llm/proxy', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ targetUrl: url, method: 'POST', body, timeoutMs: clientTimeoutMs }),
+                signal: opts.signal
+            });
+        }
+        return fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
             signal: opts.signal
         });
+    };
+
+    let res: Response;
+    if (proxyOnly) {
+        res = await fetchOnce(true);
+    } else if (tryDirect) {
+        try {
+            res = await fetchOnce(false);
+        } catch (directErr: any) {
+            // Ha a FELHASZNÁLÓ szakította meg (Stop), ne próbálkozzunk proxyval —
+            // a megszakításnak azonnal le kell állítania mindent.
+            if (opts.signal?.aborted) throw directErr;
+            logger.warn(`[LocalLLM] Direct hívás elbukott (${directErr?.message || directErr}) — proxy-tartalék`, 'LocalLLM');
+            res = await fetchOnce(true);
+        }
+    } else {
+        res = await fetchOnce(true);
     }
 
     if (!res.ok) {
@@ -3544,11 +3566,94 @@ export async function callLocalLLM(opts: CallLocalLLMOptions): Promise<string> {
         throw new Error(`Helyi modell API hiba: ${errMsg}`);
     }
 
+    // M19: PROXY STOP-azonosító — a Bun-alapú szerver nem észleli a
+    // kapcsolatbontást, ezért a proxy X-Gen-Id fejléccel azonosítja a
+    // generálást; abortkor a kliens /api/local-llm/stop?genId=...-et hív,
+    // amire a szerver lelövi az upstream kapcsolatot (a modell leáll).
+    const genId = res.headers.get('X-Gen-Id');
+    const stopViaProxy = genId
+        ? () => { fetch(`/api/local-llm/stop?genId=${encodeURIComponent(genId)}`, { method: 'POST', keepalive: true }).catch(() => { /* fire-and-forget */ }); }
+        : null;
+
+    // M19: STREAMING válasz feldolgozása. Az SSE (text/event-stream) a
+    // normál út; ha a szerver mégis JSON-t ad (nem tartotta be a stream:true-t,
+    // pl. régi proxy válasz), arra marad a régi json-parse.
+    const contentType = res.headers.get('content-type') || '';
+    if (contentType.includes('text/event-stream') || contentType.includes('text/plain')) {
+        return await readLocalLLMStream(res, opts.signal, stopViaProxy);
+    }
+    // Ha nincs content-type, próbáljuk streamként olvasni és csak akkor
+    // esünk vissza JSON-ra, ha az első bájtjaik '{'-cel kezdődnek.
+    if (res.body && typeof (res.body as any).getReader === 'function' && !contentType.includes('application/json')) {
+        return await readLocalLLMStream(res, opts.signal, stopViaProxy);
+    }
     const data = await res.json();
     const text = data?.choices?.[0]?.message?.content
         ?? data?.choices?.[0]?.text
         ?? '';
     return typeof text === 'string' ? text : String(text ?? '');
+}
+
+/**
+ * M19 (2026-11-14): SSE-stream olvasása a helyi modell válaszából.
+ * - A chunkokból kinyeri a delta.content tartalmakat és összefűzi.
+ * - Megszakításnál (Stop gomb / timeout) a reader.cancel() BONTJA a
+ *   kapcsolatot → a helyi szerver (Ollama/LM Studio) azonnal leállítja a
+ *   generálást, és az eddig összegyűlt RÉSZEREDMÉNYT ADJUK VISSZA
+ *   (a felhasználó kérése: a megszakított munka ne vesszen el).
+ * - Proxy-úton a stopCallback (/api/local-llm/stop?genId=...) is meghívódik,
+ *   mert a Bun-alapú szerver a kapcsolatbontást nem észleli.
+ * - Ha a stream hibával szakad meg (nem abort), a hibát továbbdobjuk.
+ */
+async function readLocalLLMStream(res: Response, signal?: AbortSignal, stopViaProxy?: (() => void) | null): Promise<string> {
+    const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let full = '';
+
+    try {
+        while (true) {
+            if (signal?.aborted) break;
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() ?? '';
+            for (const line of lines) {
+                const trimmed = line.trim();
+                if (!trimmed.startsWith('data:')) continue;
+                const payload = trimmed.slice(5).trim();
+                if (!payload || payload === '[DONE]') continue;
+                try {
+                    const json = JSON.parse(payload);
+                    const delta = json?.choices?.[0]?.delta?.content
+                        ?? json?.choices?.[0]?.message?.content
+                        ?? json?.choices?.[0]?.text
+                        ?? '';
+                    if (typeof delta === 'string' && delta) full += delta;
+                } catch {
+                    // Részleges JSON-sor — a következő chunk folytatja
+                }
+            }
+        }
+    } catch (e: any) {
+        const isAbort = e?.name === 'AbortError' || signal?.aborted;
+        if (isAbort) {
+            stopViaProxy?.();
+            logger.info(`[LocalLLM] Megszakítva — ${full.length} karakter részeredmény átadva`, 'LocalLLM');
+            return full;
+        }
+        throw e;
+    } finally {
+        if (signal?.aborted) stopViaProxy?.();
+        try { reader.cancel(); } catch { /* már lezárva */ }
+    }
+
+    if (signal?.aborted) {
+        stopViaProxy?.();
+        logger.info(`[LocalLLM] Megszakítva — ${full.length} karakter részeredmény átadva`, 'LocalLLM');
+    }
+    return full;
 }
 
 /**

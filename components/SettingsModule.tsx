@@ -1739,6 +1739,25 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                 </div>
 
                                 <div className="flex items-center gap-2">
+                                    {/* M19 (2026-11-14): VÁGOLAPRA MÁSOLÁS — a felhasználó
+                                        kérése („eltünt belőle a vágolapra másolás"). A
+                                        megjelenített (szűrt) bejegyzéseket másolja —
+                                        így a hibakereséshez küldött napló pontosan az,
+                                        amit a felhasználó lát. */}
+                                    <button
+                                        onClick={async () => {
+                                            const ok = await logger.copyLogs(filteredLogs);
+                                            if (ok) {
+                                                logger.info(`📋 ${filteredLogs.length} naplóbejegyzés a vágólapon — beilleszthető (Ctrl+V) hibajelzésbe, e-mailbe`, 'Settings');
+                                            } else {
+                                                logger.warn('Vágolapra másolás sikertelen — használd a Mentés gombot (TXT letöltés)', 'Settings');
+                                            }
+                                        }}
+                                        title="A megjelenített (szűrt) naplóbejegyzések másolása a vágolapra"
+                                        className="flex items-center gap-2 px-3 py-1.5 bg-indigo-900/40 hover:bg-indigo-900/60 text-indigo-300 hover:text-indigo-200 text-xs font-bold rounded transition-colors border border-indigo-800/60"
+                                    >
+                                        📋 Másolás
+                                    </button>
                                     <button onClick={() => logger.downloadLogs()} className="flex items-center gap-2 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-bold rounded transition-colors border border-zinc-700">
                                         <Download className="w-4 h-4" /> {translate('common.save')}
                                     </button>

@@ -3,6 +3,9 @@ import fs from 'fs';
 import { execSync } from 'child_process';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
+// M19: Tailwind 4 vite plugin — a utility-osztályok BUILDKOR fordulnak
+// (eddigi hiánya miatt az app a cdn.tailwindcss.com JIT-jától függött).
+import tailwindcss from '@tailwindcss/vite';
 
 // ============================================================================
 // VERZIÓ-INJEKTÁLÁS (2026-11-09)
@@ -161,7 +164,13 @@ export default defineConfig(({ mode }) => {
       cors: true,
     },
 
-    plugins: [react(), gatewayProxyPlugin()],
+    // M19 (2026-11-14): @tailwindcss/vite plugin — a Tailwind osztályok
+    // eddig NEM voltak lefordítva (a plugin a package.json-ban volt, de
+    // nincs beregisztrálva), ezért az egész app a cdn.tailwindcss.com
+    // böngészőben futó JIT-jától függött: internet-kieséskor az oldal
+    // stílus nélkül, „nem induló" állapotban jelent meg. Mostantól a
+    // utility-osztályok a bundle CSS-be kerülnek — offline is működik.
+    plugins: [react(), tailwindcss(), gatewayProxyPlugin()],
 
     define: {
       'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY),
