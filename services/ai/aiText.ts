@@ -593,6 +593,10 @@ export const getAIEditSuggestions = async (
         // hogy a batch-ek között is megőrizzük az állapotot — így észleljük,
         // ha a runWithFallback egy modellváltás után új stratégiára vált.
         let lastStrategyName: string | null = null;
+        // M21 (2026-11-15): az előző operation-hívás AI_REFUSAL volt-e —
+        // csak ez számít valódi megtagadásnak a statisztikában (a stratégia-
+        // váltás önmagában lehet üres-válasz retry is).
+        let lastErrorWasRefusal = false;
         let lastModelId: string | null = null;
         const totalBatches = Math.ceil(finalChunks.length / (modelConfig.concurrency || 1));
 
@@ -691,11 +695,25 @@ export const getAIEditSuggestions = async (
                         // Ha a stratégia neve megváltozott (és nem az első hívás),
                         // az azt jelenti, hogy a runWithFallback egy AI_REFUSAL után
                         // új stratégiára váltott — ezt külön logoljuk.
+                        // M21 (2026-11-15) PONTOSÍTÁS: a stratégia-váltás önmagában
+                        // NEM feltétlen megtagadás — a runWithFallback ÜRES VÁLASZ
+                        // vagy TIMEOUT után is stratégiát vált (retryCount++). A
+                        // felhasználó jelzése alapján („az online modellek is
+                        // gyengék... a Mistral soha nem tagadott meg munkát")
+                        // a napló és a statisztika most MEGKÜLÖNBÖZTETI: a
+                        // megtagadás kizárólag AI_REFUSAL hiba után számít, a
+                        // többi stratégia-váltás „újrapróbálkozás".
                         if (lastStrategyName !== null && strategy.name !== lastStrategyName) {
-                            logger.warn(`[AIText] AI megtagadás! Kapu váltás: ${lastStrategyName} → ${strategy.name}`, "AIText");
-                            totalRefused++;
+                            const wasRefusal = lastErrorWasRefusal;
+                            if (wasRefusal) {
+                                logger.warn(`[AIText] AI megtagadás! Kapu váltás: ${lastStrategyName} → ${strategy.name}`, "AIText");
+                                totalRefused++;
+                            } else {
+                                logger.info(`[AIText] Stratégia váltás (nem megtagadás): ${lastStrategyName} → ${strategy.name} — üres válasz / hiba után újrapróbálkozás`, "AIText");
+                            }
                         }
                         lastStrategyName = strategy.name;
+                        lastErrorWasRefusal = false;
 
                         if (isMature && rc > 0) {
                             logger.system(`[18+ ROTATION] Új stratégia alkalmazása: ${strategy.name}`, "AIText");
@@ -1002,7 +1020,11 @@ ${strictModeRules}
                         const localTimeout = (isNightShiftLocal || modelId.startsWith('local:'))
                             ? (globalSettings.localLLMResponseTimeout || 300)
                             : (globalSettings.modelResponseTimeout || 60);
-                        const timeoutSignal = createSignalWithTimeout(signal, localTimeout);
+                        // M21 (2026-11-15): az időkorlát NEM signal (a signal a
+                        // response body-ra is hatna → levágná a lassú streamet),
+                        // hanem timeoutMs paraméter: a callLocalLLM a fetch
+                        // Promise-versenyén alkalmazza; a stream-et inaktivitási
+                        // óra védi. A signal CSAK a Stop (külső megszakítás).
                         const localReply = await callLocalLLM({
                             baseUrl,
                             model: cleanModel,
@@ -1012,7 +1034,8 @@ ${strictModeRules}
                             ],
                             temperature: effectiveTemperature,
                             maxTokens: modelConfig.maxTokens,
-                            signal: timeoutSignal
+                            signal,
+                            timeoutMs: localTimeout * 1000
                         });
                         resultJson = extractJson(localReply || '[]');
                     } else {
@@ -1221,6 +1244,10 @@ ${strictModeRules}
                     if (errMsg.includes("ABORTED")) {
                         throw e;
                     }
+                    // M21: jegyezzük meg, hogy AI-megtagadás volt-e — a
+                    // stratégia-váltás statisztikája ezt használja (különben
+                    // minden üres-válasz retry-t is 'megtagadásnak' könyveltünk).
+                    lastErrorWasRefusal = errMsg.includes("AI_REFUSAL");
                     batchFailed++;
                     totalFailed++;
 

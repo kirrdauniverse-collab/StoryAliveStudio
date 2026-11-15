@@ -30,6 +30,12 @@
     "node_modules",
     "dist",
     "nextjs-wrapper",
-    "tests"
+    "tests",
+    "scripts/mock-ollama-sse.ts",
+    "scripts/mock-lmstudio-delayed.ts",
+    "scripts/test-local-stream-timeout.ts",
+    "scripts/test-local-stream-timeout2.ts",
+    "scripts/test-local-stream-m21.ts",
+    "scripts/test-local-stream-t5.ts"
   ]
 }

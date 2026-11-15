@@ -5,6 +5,82 @@
 
 ---
 
+## Task ID: M21 — HELYI MODELLEK TIMEOUT-ÖLÉSE + FÉLBEVÁGOTT JSON MENTÉS (2026-11-15)
+
+**Kiindulás (felhasználó):** „Nem dolgoznak a helyi modellek... Nem tudom, mi a
+gond de korábban működtek! Az online modellek is gyengék! Ennyire szarul régen
+dolgoztak már... A mistral soha nem tagadott meg munkát!!! Próbáld megjavítani
+őket, de nagyon ügyelj, hogy nehogy rosszabb legyen!!!!!"
+
+**Diagnosztika forrása:** a felhasználó két, összesen ~500 kB-os naplófájlt
+töltött fel (upload/Pasted Content_17946*.txt) — ezekből a teljes hibalánc
+rekonstruálható volt.
+
+**GYÖKÉROK (bizonyítva a naplókból):** az M19-es streaming-átírás óta a
+300 mp-es válaszvárakozás (AbortSignal.timeout) a FOLYAMATRA hatott — a
+`reader.read()` alatt is tüzel. A naplókban a helyi hívások pontosan 300 mp
+után haltak meg (`TimeoutError: signal timed out`), miközben a modell AKTÍVAN
+DOLGOZOTT: „[LocalLLM] Megszakítva — 1184/1641 karakter részeredmény átadva".
+A félbehagyott JSON-ból az extractJson nem tudott javaslatot kinyerni →
+„Nem érkezett javaslat" → a felhasználó úgy látta: a modell nem dolgozik.
+M19 ELŐTT a timeout csak a fetch-re vonatkozott (a response body olvasása
+korlátlan volt) — ezért „korábban működött". A hívások pontosan 5:00 perces
+időkülönbséggel indultak és haltak meg (23:04:31→23:09:32 stb. — 12
+TimeoutError a naplóban).
+
+**Másodlagos megfigyelés (Mistral/online):** a napló statisztikája szerint a
+Mistral VALÓBAN dolgozott (39 sikeres csomag, gyors 10 mp-es válaszok), de a
+stratégia-váltásos újrapróbálkozásokat a kód MIND „AI megtagadás"-ként
+naplózte/statiszikázta — akkor is, amikor a valós ok üres válasz vagy
+időtúllépés volt. Ez a „Mistral megtagad" kép forrása.
+
+**JAVÍTÁSOK (minimális beavatkozás — a M19/M20 többi része változatlan):**
+1. **Kétútvonalas időkorlát (aiBase.ts callLocalLLM):** a fetch időkorlátja
+   most PROMISE-VERSENNYEL hat (csak kapcsolat + első válasz-fejléc) — a
+   fetch signaljába NEM kerül timeout, mert az a response BODY-ra is hatna
+   (izolációs teszt: header 5 ms, de a body-olvasás a 3001. ms-ban halt meg
+   a signal miatt). A STREAM-olvasást a readLocalLLMStream új INAKTIVITÁSI
+   órája védi: minden chunk újraindítja (300 mp az utolsó chunk óta) — ha a
+   modell dolgozik, sosem vágjuk le; ha 300 mpig semmi, leállítás +
+   részeredmény. A Stop-gomb signalja minden szinten azonnal él (T5-B:
+   0.8 mp). Új opcionális `timeoutMs` paraméter; a hívók (aiText 2 hely,
+   aiBase 1 hely) áttértek rá (signal = csak Stop).
+2. **Szerver-proxy (server.ts /api/local-llm/proxy):** ugyanez a logika — a
+   stream-átviteli ciklus Promise-versennyel + chunkonként újrainduló
+   inaktivitási órával; a stop-végpont (X-Gen-Id) változatlan.
+3. **Félbevágott JSON-tömb mentés (aiUtils.ts extractJson):** a levágott
+   válaszból (`[{...},{"origi`) az utolsó TELJES objektumig MINDEN javaslat
+   megmentődik (repairTruncatedArray — stringen kívüli utolsó '}' keresése +
+   lezárás). Korábban csak az ELSŐ objektum menekült meg a regex-illesztéssel.
+4. **Megtagadás-statisztika pontosítás (aiText.ts):** a stratégia-váltás
+   (PROMPT_STRATEGIES rotáció) csak valódi AI_REFUSAL hiba után számít
+   „megtagadásnak" (lastErrorWasRefusal flag); az üres-válasz/timeout
+   újrapróbálkozás külön naplóüzenetet kap („Stratégia váltás (nem
+   megtagadás)").
+5. **Robusztus signal-forrásfelismerés** (böngésző TimeoutError DOMException
+   és Bun 'timed out' üzenet egyaránt) a streamSignal-leválasztáshoz.
+
+**VERIFIKÁCIÓ (mind bizonyított):**
+- T2 (repro): fetch+AbortSignal.timeout a body-t is öli (3001 ms) — a hiba
+  mechanizmusa izolálva.
+- T5 (ÉLES callLocalLLM kód, mock LM Studio OpenAI-SSE): lassú stream 4.5 s
+  > 3 s connect-timeout → TÚLÉLTE, teljes válasz; Stop 0.8 s → azonnal.
+- T6 (extractJson, 6/6): teljes JSON; félbevágott JSON → 2 mentett javaslat;
+  első-objektum-előtti vágás → üres; nem-JSON → üres; kódblokkos JSON → ok.
+- T7 (proxy-út): 9 s lassú stream > 5 s proxy-timeout → TÚLÉLTE.
+- ÉLŐ app (böngésző, :3001): Beállítások → Külső Eszközök → Helyi modellek →
+  URL=mock → „🧪 Teszt generálás" → teljes stream-válasz:
+  „[local:llama3.1] Válasz: Ez egy teszt válasz a helyi modelltől...".
+- tsc 0; bun test 69/69; vite build ✓ (a konténer-újraindítás után a
+  puter-stub kézzel: node scripts/fix-puter-stub.mjs).
+- Mock: scripts/mock-lmstudio-delayed.ts (delay/slow/[SLOW] vezérléssel).
+
+**SZANDÉKOSAN NEM BÁNTOTTUK:** a M19 stream/abort/részeredmény-logika, a
+stop-végpont, az éjjeli műszak, a Pollinations-bazilika-védelem, az M20
+összes javítása — csak a timeout-értelmezés és a JSON-mentés változott.
+
+---
+
 ## Task ID: M20 — HATFÉLE FELHASZNÁLÓI JELEZÉS (2026-11-14)
 
 **Kiindulás (felhasználó, 6 pont):** (1) „A fejléc nem pontos (dölt betűkkel van

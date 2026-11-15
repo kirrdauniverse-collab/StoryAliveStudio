@@ -12,25 +12,27 @@
 
 ## 0. Pillanatnyi állapot EGY BEKEZDÉSBEN (TL;DR)
 
-**Story Alive (v_0.43, M20, 2026-11-14)** — átfogó, magyar alapnyelvű kreatív író
+**Story Alive (v_0.44, M21, 2026-11-15)** — átfogó, magyar alapnyelvű kreatív író
 alkalmazás AI-támogatással: AI-szövegszerkesztő valódi oldal-tördelőmotorral (WYSIWYG),
-könyvkötő nyomdai PDF/EPUB-exporttal (kifutó: trim+2×bleed + vágási jelek), borítókhoz
-HÚZHATÓ KÉPELEMEKKEL (JPG/PNG/GIF/BMP — minden export-út égeti), képregény-, hangoskönyv-,
-film- és játékkészítő modulokkal, offline app-shell-lel (SW). Stack: Vite + React 19 +
-TypeScript + Tailwind 4 (buildkor fordul) + Express (bun). **M20 (legutóbbi):** (1)
-fejléc/lábléc dölt-kövér-aláhúzott átvitel a PDF/PNG-exportba és a könyvkötő-előnézetbe;
-(2) átméretezhető panelek: BookBinderCover húzható osztósáv + ResizableModal (ISBN-modál)
-localStorage-perzisztenciával — élőben bizonyítva; (3) kifutó-szemantika javítva
-(trim+2×bleed lap, vágási jelek; borító-export már helyes volt); (4) CoverImageElement +
-DraggableImage borító-képelemek minden exportútra égetve; (5) dupla-újraindulás javítva
-(foundOnceRef); (6) helyi-modell hibadiagnosztika (exitCode-fordító, ORNITH
-0xC0000409 = modellfájl összeomlás — teendőkkel) + „🧪 Teszt generálás" gomb;
-(7) Pollinations „bazilika" placeholder-felismerés + új seed minden retry-n.
-**M19:** offline shell (SW), lokális modell streaming + abort/reszeredmény, proxy-javítások.
-M18: ISBN-vonalkód; M17: borítók a TOC-ban. FONTOS TANULSÁG: a sandbox-újraindítás a
-storyalive/-t a régi pillanatképre állíthatja vissza és a szerver abból indul — ilyenkor:
-projects mentés → .secrets/gh_token.b64 → ff-pull → projects vissza → puter.js stub →
-rebuild → restart (worklog M18/M19/M20 leírja). Minden commitolva és pusholva, a munkafa tiszta.** Következő lépések: **9. fejezet**.
+könyvkötő nyomdai PDF/EPUB-exporttal (kifutó trim+2×bleed + vágási jelek), borítón
+HÚZHATÓ KÉPELEMEKKEL (JPG/PNG/GIF/BMP), képregény-, hangoskönyv-, film- és
+játékkészítő modulokkal, offline app-shell-lel. Stack: Vite + React 19 + TypeScript +
+Tailwind 4 + Express (bun). **M21 (legutóbbi):** a helyi modellek (LM Studio/Ollama)
+5 perc után timeout-halálának gyökéroka (a naplókból bizonyítva): az M19 óta a
+300 mp-es AbortSignal.timeout a STREAM-olvasásra is hatott — a dolgozó modellt
+vágta le (1184/1641 kar. elveszett, félbevágott JSON → 'nem dolgoznak'); JAVÍTVA:
+fetch-timeout Promise-versennyel (csak kapcsolat), stream → chunkonként újrainduló
+inaktivitási óra, szerver-proxy ugyanez, extractJson félbevágott-tömb-javítás,
+megtagadás-statisztika pontosítás (Mistral valójában dolgozott). Élő bizonyítékok:
+T5/T6/T7 + app-ban Teszt generálás → teljes válasz. **M20:** fejléc-stílusátvitel,
+átméretezhető panelek/modálok (perzisztens), kifutó-szemantika, borító-képelemek,
+dupla-újraindulás, ORNITH-diagnózis, Pollinations-bazilika-védelem. **M19:** offline
+shell (SW), lokális streaming + abort/részeredmény, proxy-javítások. FONTOS
+TANULSÁGOK: (1) a sandbox-újraindítás a storyalive/-t régi pillanatképre állíthatja —
+ilyenkor: projects mentés → .secrets/gh_token.b64 → ff-pull → projects vissza →
+puter-stub (node scripts/fix-puter-stub.mjs) → rebuild → restart; (2) a fetch()
+AbortSignal-ja a response BODY-olvasására is hat — stream-olvasásnál SOHA ne
+timeout-signalt adjunk a fetchnek, csak Promise-versenyt. Minden commitolva és pusholva, a munkafa tiszta.** Következő lépések: **9. fejezet**.
 Rövid Session-vázlat a folytatáshoz: **11. fejezet** (oda-vissza bemutatkozó prompt).
 
 ---
