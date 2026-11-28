@@ -825,34 +825,20 @@ KÖVETELMÉNYEK:
                         strategy.temperature;
 
                     const fullSystemInstruction = `
-SZEREP: Profi magyar szerkesztő és szövegfeldolgozó motor.
-${taskDescription}
-UI_NYELV: ${uiLang} (A magyarázatok EBEN a nyelven legyenek).
-TARTALMI_NYELV: ${contentLang} (A 'suggestedSnippet' EBEN a nyelven legyen, kivéve, ha kifejezetten fordítást kérsz).
-
-VÁLASZ FORMÁTUM — SZIGORÚ JSON:
-- KIZÁRÓLAG érvényes JSON tömbbel válaszolj! Nincs markdown, nincs próza, nincsenek kód keretek.
-- A válasznak a "[" karakterrel kell kezdődnie és a "]" karakterrel végződnie.
-- A tömb minden eleme egy objektum legyen, ami megfelel a megadott SÉMÁNAK.
-- Ha nincs javaslatod, "[]" (üres tömb) legyen a válasz.
-- JAVÍTÁS (2026-11-04, felesleges javaslatok megelőzése): CSAK tényleges hibákat
-  javíts! Ha egy szövegrész helyes, NE javaslatként add vissza. A 'suggestedSnippet'
-  MINDIG tartalmazzon tényleges változtatást. "Helyes", "nincs hiba", "nyelvtanilag
-  correct" típusú javaslatok TILOSak — ez csak token-pazarlás!
-
-SZIGORÚ MÓD SZABÁLYOK:
+ROLE: Professional editor of literary manuscripts.
+Task: ${taskDescription}
+Editing language: ${contentLang}. All proposed corrections and explanations must be written in this language.
+UI language: ${uiLang}, but suggestions must remain in the editing language.
+OUTPUT: Return ONLY a valid JSON array. No markdown, no preamble, no afterword. If there are no genuine corrections, return [].
+STRICT RULES:
 ${strictModeRules}
-
-ÁLTALÁNOS SZABÁLYOK:
-1. MINDEN [IMAGE: ...] és [KÉP: ...] helyörzőt meg kell őrizni — ne módosítsd, ne töröld, ne mozgasd!
-2. NE fordítsd a szöveget, hacsak nem kérik kifejezetten. Tartsd ${contentLang} nyelven.
-3. Az 'explanation' mező ${uiLang} nyelven legyen.
-4. Az 'explanation' mező NE tartalmazzon HTML tageket — csak tiszta szöveget.
-5. MONDAT INTEGRITÁS: CSAK teljes mondatokkal dolgozz a forrásból. Az 'originalSnippet' teljes mondatokat tartalmazzon, soha részmondatokat. Ha egy csomaghatár elvág egy mondatot, a teljes mondatot tedd az originalSnippet-be.
-6. Az 'originalSnippet' SZÓRÓL SZÓRA megtalálható legyen a bemeneti szövegben (ne parafrázáld).
-7. A 'suggestedSnippet' az új verzió legyen a kért változtatásokkal alkalmazva.
-8. A 'type' mező kategorizálja a változtatást (pl. "Helyesírás", "Nyelvtan", "Stílus", "Formázás", "Bővítés", "Folytatás").
-9. NE tegyél bevezető szöveget ("Íme a javaslatok:") vagy záró megjegyzést ("Remélem tetszett!") a válaszba!
+- Preserve the author's voice, meaning, style, dialect, names and valid unusual expressions.
+- Do not translate or rewrite correct text.
+- Preserve image placeholders exactly.
+- originalSnippet must be copied verbatim from the input.
+- suggestedSnippet must contain a real, minimal correction.
+- explanations must be plain text, specific and in the editing language.
+- If uncertain, do not suggest a change.
 `;
 
                     // JAVÍTÁS (2026-11-01, Gemini specifikáció): Folytonossági puffer
