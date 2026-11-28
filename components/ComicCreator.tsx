@@ -621,15 +621,10 @@ const ComicCreator: React.FC<ComicCreatorProps> = ({ project, updateProject, sho
 
           for (let i = 0; i < success.length; i++) {
               if (i > 0) doc.addPage();
-              const blob = await fetchImageBlob(success[i].imageUrl!);
-              const dataUrl = await blobToDataUrl(blob);
-              const imgFormat = blob.type.includes('png') ? 'PNG' : 'JPEG';
-              try {
-                  doc.addImage(dataUrl, imgFormat, margin, margin, imgSize, imgSize, undefined, 'FAST');
-              } catch {
-                  // Ha a PNG nem menne, JPEG-ként újrapróbáljuk
-                  doc.addImage(dataUrl, 'JPEG', margin, margin, imgSize, imgSize, undefined, 'FAST');
-              }
+              const sourceBlob = await fetchImageBlob(success[i].imageUrl!);
+              const pngBlob = await convertImageBlobToPng(sourceBlob);
+              const dataUrl = await blobToDataUrl(pngBlob);
+              doc.addImage(dataUrl, 'PNG', margin, margin, imgSize, imgSize, undefined, 'FAST');
 
               // Oldalszám + dialógus a kép alá
               doc.setFontSize(9);
