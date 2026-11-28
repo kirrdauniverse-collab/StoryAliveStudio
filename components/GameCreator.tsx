@@ -12,6 +12,7 @@ import { ModelManager } from './ModelManager';
 import { logger } from '../services/loggerService';
 import { t as translate } from '../services/i18n';
 import { buildStoryBibleContext } from '../services/storyBibleService';
+import { sanitizeDownloadFilename } from '../services/moduleExportUtils';
 
 interface GameCreatorProps {
     project: Project;
@@ -789,14 +790,18 @@ ${project.content.substring(0, 10000)}`;
         const content = isDigital ? gameState.code : gameState.rules;
         if (!content) return;
 
-        const blob = new Blob([content], { type: isDigital ? 'text/html' : 'text/markdown' });
+        const blob = new Blob([content], { type: isDigital ? 'text/html;charset=utf-8' : 'text/markdown;charset=utf-8' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
+        const safeTitle = sanitizeDownloadFilename(project.title, 'StoryAlive');
         a.href = url;
-        a.download = `${project.title.replace(/\s+/g, '_')}_game.${isDigital ? 'html' : 'md'}`;
+        a.download = `${safeTitle}_game.${isDigital ? 'html' : 'md'}`;
+        a.style.display = 'none';
         document.body.appendChild(a);
         a.click();
-        document.body.removeChild(a);
+        a.remove();
+        // A böngészőnek időt hagyunk a letöltés megkezdésére, utána felszabadítjuk a blob URL-t.
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
     };
 
     const stats = calcStats();
