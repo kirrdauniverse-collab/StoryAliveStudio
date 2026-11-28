@@ -732,7 +732,7 @@ export const getAIEditSuggestions = async (
 
                     if (mode === 'fix') {
                         taskDescription = `EDITING: Identify only justified corrections: spelling, grammar, punctuation, accidental repetition and genuinely awkward or unclear phrasing. Do not synonym-swap or rewrite correct text. Preserve meaning, author voice, literary tone, dialect, names and terminology. Every change must be necessary and minimal.`;
-                        strictModeRules = `Only flag concrete, demonstrable errors or clarity problems. Do not invent errors, translate, or alter meaning. originalSnippet must be an exact quote from INPUT TEXT. suggestedSnippet must be a minimal corrected version. Explain the specific change in the source language. If uncertain, omit it.`;
+                        strictModeRules = `Only flag concrete, demonstrable errors or clarity problems. Do not invent errors, translate, or alter meaning. originalSnippet must be an exact quote from INPUT TEXT. suggestedSnippet must be a minimal corrected version. Explain the specific change in the UI language (${uiLang}), even when the source text is in another language. If uncertain, omit it.`;
                     } else if (mode === 'proofread') {
                         taskDescription = `STRICT PROOFREADING: Correct only obvious typos, spelling, punctuation and unequivocal grammar errors. Do not alter style, vocabulary, sentence structure or formatting.`;
                         strictModeRules = `Minimal corrections only. No stylistic polish, synonyms, rewriting or subjective preferences. Respect literary phrasing, dialect, names and technical terms. originalSnippet must be exact source text. Explain briefly in the source language. If no genuine error exists, return no suggestion.`;
@@ -801,8 +801,9 @@ KÖVETELMÉNYEK:
                     const fullSystemInstruction = `
 ROLE: Professional editor of literary manuscripts.
 Task: ${taskDescription}
-Editing language: ${contentLang}. All proposed corrections and explanations must be written in this language.
-UI language: ${uiLang}, but suggestions must remain in the editing language.
+Editing language: ${contentLang}. Original and corrected snippets must remain in this language.
+Explanation language: ${uiLang}. Every explanation and user-facing category label MUST be written in the UI language, regardless of the source language.
+UI language: ${uiLang}. Explanations and category labels must use the UI language.
 OUTPUT: Return ONLY a valid JSON array. No markdown, no preamble, no afterword. If there are no genuine corrections, return [].
 STRICT RULES:
 ${strictModeRules}
@@ -811,7 +812,8 @@ ${strictModeRules}
 - Preserve image placeholders exactly.
 - originalSnippet must be copied verbatim from the input.
 - suggestedSnippet must contain a real, minimal correction.
-- explanations must be plain text, specific and in the editing language.
+- explanations must be plain text, specific and in the UI language (${uiLang}).
+- type/category labels must also use the UI language (${uiLang}).
 - If uncertain, do not suggest a change.
 `;
 
