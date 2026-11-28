@@ -3,7 +3,7 @@ name: Validate module improvements
 on:
   push:
     branches:
-      - feature/module-capability-hardening
+      - feature/module-capability-hardening-main
   pull_request:
     branches:
       - main
