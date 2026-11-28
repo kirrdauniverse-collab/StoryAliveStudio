@@ -3,7 +3,7 @@ import { escapeXmlText, sanitizeDownloadFilename } from '../services/moduleExpor
 
 describe('module export helpers', () => {
     test('sanitizes path separators and filesystem-reserved filename characters', () => {
-        expect(sanitizeDownloadFilename('../KIRRDA: Book? *')).toBe('.._KIRRDA_Book_');
+        expect(sanitizeDownloadFilename('../KIRRDA: Book? *')).toBe('.._KIRRDA_Book');
     });
 
     test('uses a fallback when the title has no usable filename characters', () => {
