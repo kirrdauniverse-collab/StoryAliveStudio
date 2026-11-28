@@ -111,43 +111,58 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
     };
 
     const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        if (file) {
-            const reader = new FileReader();
-            reader.onloadend = () => {
-                const result = reader.result as string;
+        const input = e.currentTarget;
+        const file = input.files?.[0];
+        input.value = ''; // ugyanazt a fájlt hiba után is újra ki lehessen választani
+        if (!file) return;
 
-                // Auto-convert BMP to JPEG to avoid API errors (Gemini doesn't support BMP)
-                if (file.type === 'image/bmp') {
-                    const img = new Image();
-                    img.onload = () => {
-                        const canvas = document.createElement('canvas');
-                        canvas.width = img.width;
-                        canvas.height = img.height;
-                        const ctx = canvas.getContext('2d');
-                        if (ctx) {
-                            ctx.drawImage(img, 0, 0);
-                            const jpegUrl = canvas.toDataURL('image/jpeg');
-                            setSettings({
-                                ...settings,
-                                referenceImage: jpegUrl,
-                                referenceImageMimeType: 'image/jpeg'
-                            });
-                        }
-                    };
-                    img.src = result;
-                } else {
-                    setSettings({
-                        ...settings,
-                        referenceImage: result,
-                        referenceImageMimeType: file.type
-                    });
-                }
-            };
-            reader.readAsDataURL(file);
+        const maxSizeBytes = 15 * 1024 * 1024;
+        if (!file.type.startsWith('image/')) {
+            showToast('Csak képfájl tölthető fel referencia képként.', 'error');
+            return;
         }
-    };
+        if (file.size > maxSizeBytes) {
+            showToast('A referencia kép legfeljebb 15 MB lehet.', 'error');
+            return;
+        }
 
+        const reader = new FileReader();
+        reader.onerror = () => showToast('A képfájl beolvasása nem sikerült.', 'error');
+        reader.onload = () => {
+            if (typeof reader.result !== 'string') {
+                showToast('A képfájl tartalma nem olvasható.', 'error');
+                return;
+            }
+            const result = reader.result;
+            // A BMP-t JPEG-re alakítjuk, mert több AI szolgáltató nem fogadja el közvetlenül.
+            if (file.type === 'image/bmp' || file.type === 'image/x-ms-bmp') {
+                const img = new Image();
+                img.onerror = () => showToast('A BMP kép dekódolása nem sikerült.', 'error');
+                img.onload = () => {
+                    const canvas = document.createElement('canvas');
+                    canvas.width = img.naturalWidth;
+                    canvas.height = img.naturalHeight;
+                    const ctx = canvas.getContext('2d');
+                    if (!ctx) {
+                        showToast('A böngésző nem tudta előkészíteni a referencia képet.', 'error');
+                        return;
+                    }
+                    ctx.drawImage(img, 0, 0);
+                    try {
+                        const jpegUrl = canvas.toDataURL('image/jpeg', 0.9);
+                        setSettings(prev => ({ ...prev, referenceImage: jpegUrl, referenceImageMimeType: 'image/jpeg' }));
+                    } catch (error) {
+                        logger.error('Referencia kép konvertálási hiba: ' + error, 'AIGenerator');
+                        showToast('A referencia kép konvertálása nem sikerült.', 'error');
+                    }
+                };
+                img.src = result;
+            } else {
+                setSettings(prev => ({ ...prev, referenceImage: result, referenceImageMimeType: file.type }));
+            }
+        };
+        reader.readAsDataURL(file);
+    };
     const removeImage = () => {
         setSettings({
             ...settings,
