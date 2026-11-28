@@ -731,38 +731,12 @@ export const getAIEditSuggestions = async (
                     let schema = EDIT_SUGGESTION_SCHEMA;
 
                     if (mode === 'fix') {
-                        // JAVÍTÓ SEGÉD (Gemini specifikáció): magyar, strukturált prompt
-                        // a helyesírás, nyelvtan, szóismétlések és stílus javítására.
-                        taskDescription = `JAVÍTÁS (Fix). KIZÁRÓLAG a magyar szöveg tartalmát és mondatait vizsgáld az alábbi szempontok szerint:
-1. Helyesírás és elütések (elgépelések, egybe-különírás, j/ly, központozási hibák).
-2. Nyelvtan és ragozás (vonzathibák, hibás egyeztetés, hibás alakok).
-3. Szóismétlések (közeli mondatokban indokolatlanul ismétlődő azonos szavak cseréje szinonimára).
-4. Stilisztika (gyenge igék, nehézkes vagy pongyola megfogalmazás javítása).
-5. Logikai vagy mondatszerkezeti zavarok.
-
-KRITIKUS SZABÁLY: Csak a TENYLEGES hibákat javítsd! Ha egy szövegrész helyes, NE javaslatként add vissza. A 'suggestedSnippet' mezőnek MINDIG tartalmaznia kell tényleges változtatást az 'originalSnippet'-hez képest — ha a két mező megegyezik, a javaslat felesleges, és NE kerüljön a válaszba. A "Nyelvtanilag helyes", "Nincs szükség módosításra", "A szöveg már jó" típusú megjegyzések TILOSak — ezeket NE add javaslatként!`;
-                        strictModeRules = `SZIGORÚ SZABÁLYOK ÉS TILALMAK:
-- TILOS HTML címkéket (<p>, <div>, <span> stb.) vagy azok attribútumait javasolni vagy javítani!
-- TILOS JSON vagy technikai formátumjeleket javítani!
-- TILOS a helyőrzőket (pl. [KÉP: ...], [IMAGE: ...]) módosítani vagy törölni!
-- TILOS olyan javaslatot adni, ahol a 'suggestedSnippet' megegyezik az 'originalSnippet'-tel (nincs tényleges változás)!
-- TILOS "helyes", "nincs hiba", "nyelvtanilag correct" típusú megjegyzéseket javaslatként visszaadni!
-- Az 'originalSnippet' KIZÁRÓLAG a hibás magyar szövegrészlet (szó, kifejezés vagy mondat) legyen, pontosan úgy, ahogy az alábbi szövegben szerepel!
-- A 'suggestedSnippet' KIZÁRÓLAG a javított magyar szövegrészlet legyen, ami TENYLEGESEN különbözik az originalSnippet-től!
-- Az 'explanation' mezőbe tömör magyar magyarázatot adj — mi a hiba és mit javítottál.
-- A 'type' mező értéke a következők egyike legyen: 'Helyesírás', 'Nyelvtan', 'Stílus', 'Ismétlés', 'Logika'.`;
+                        taskDescription = `EDITING: Identify only justified corrections: spelling, grammar, punctuation, accidental repetition and genuinely awkward or unclear phrasing. Do not synonym-swap or rewrite correct text. Preserve meaning, author voice, literary tone, dialect, names and terminology. Every change must be necessary and minimal.`;
+                        strictModeRules = `Only flag concrete, demonstrable errors or clarity problems. Do not invent errors, translate, or alter meaning. originalSnippet must be an exact quote from INPUT TEXT. suggestedSnippet must be a minimal corrected version. Explain the specific change in the source language. If uncertain, omit it.`;
                     } else if (mode === 'proofread') {
-                        taskDescription = `KORREKTÚRA (Proofread). KIZÁRÓLAG a nyilvánvaló elütéseket, helyesírási hibákat és azonnali nyelvtani hibákat javítsd. Ne változtass stílust, szókincset vagy mondatszerkezetet.
-
-KRITIKUS SZABÁLY: Csak a TENYLEGES hibákat javítsd! Ha egy szövegrész helyes, NE javaslatként add vissza. A 'suggestedSnippet' mezőnek MINDIG tartalmaznia kell tényleges változtatást az 'originalSnippet'-hez képest. A "Nyelvtanilag helyes", "Nincs szükség módosításra" típusú megjegyzések TILOSak — ezeket NE add javaslatként!`;
-                        strictModeRules = `SZIGORÚ SZABÁLYOK:
-- TILOS stilisztikai változtatás, TILOS formázás változtatás, TILOS bekezdésszerkezet módosítása!
-- CSAK tényleges elütéseket, helyesírási hibákat és egyértelmű nyelvtani hibákat javíts!
-- TILOS olyan javaslatot adni, ahol a 'suggestedSnippet' megegyezik az 'originalSnippet'-tel (nincs tényleges változás)!
-- TILOS "helyes", "nincs hiba", "nyelvtanilag correct" típusú megjegyzéseket javaslatként visszaadni!
-- Ha egy mondat helyes, hagyd úgy — NE adj javaslatot hozzá!
-- Minden javaslat egy specifikus szövegrészletre vonatkozzon (originalSnippet) és a javított verziót adja meg (suggestedSnippet), ami TENYLEGESEN különbözik az originalSnippet-től.`;
-                    } else if (mode === 'expand') {
+                        taskDescription = `STRICT PROOFREADING: Correct only obvious typos, spelling, punctuation and unequivocal grammar errors. Do not alter style, vocabulary, sentence structure or formatting.`;
+                        strictModeRules = `Minimal corrections only. No stylistic polish, synonyms, rewriting or subjective preferences. Respect literary phrasing, dialect, names and technical terms. originalSnippet must be exact source text. Explain briefly in the source language. If no genuine error exists, return no suggestion.`;
+                    } } else if (mode === 'expand') {
                         // BŐVÍTŐ SEGÉD (Gemini specifikáció): magyar, strukturált prompt
                         // a színhelyek, érzetek, hangulatok és karakterek mélyítésére.
                         taskDescription = `BŐVÍTÉS (Expand). A megadott magyar szöveg részleteinek gazdagítása, kibontása. KÖVETELMÉNYEK:
