@@ -431,7 +431,7 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
   // --- KEYFRAME PRODUCTION ---
   const generateOneScene = async (sceneId: string) => {
       const scene = scenes.find(s => s.id === sceneId);
-      if (!scene || isProcessing) return;
+      if (!scene || isProcessing) return false;
 
       setIsProcessing(true);
       updateScene(sceneId, { status: 'loading' });
@@ -453,24 +453,33 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
           
           updateScene(sceneId, { status: 'success', imageUrl: imageUri });
           showToast(`${translate('movie.scene')} #${scenes.findIndex(s => s.id === sceneId) + 1} kész!`, 'success');
+          return true;
       } catch (e: any) {
           logger.error(`Generálási hiba (${sceneId}): ${e}`, "MovieMaker");
           updateScene(sceneId, { status: 'error' });
           showToast("Hiba történt a kép generálása közben.", 'error');
+          return false;
       } finally {
           setIsProcessing(false);
       }
   };
 
-  const startProduction = async () => {
+  const startProduction = async (): Promise<{ completed: number; failed: number }> => {
       const pending = scenes.filter(s => s.status === 'pending' || s.status === 'error');
-      if (pending.length === 0) { showToast("Minden jelenet kész!", 'info'); return; }
-      
-      for (const scene of pending) {
-          await generateOneScene(scene.id);
-          // Wait to respect rate limits
-          await new Promise(r => setTimeout(r, 5000));
+      if (pending.length === 0) {
+          showToast("Minden jelenet kész!", 'info');
+          return { completed: 0, failed: 0 };
       }
+
+      let completed = 0;
+      let failed = 0;
+      for (let i = 0; i < pending.length; i++) {
+          const ok = await generateOneScene(pending[i].id);
+          if (ok) completed++; else failed++;
+          // Wait to respect provider rate limits, except after the final scene.
+          if (i < pending.length - 1) await new Promise(r => setTimeout(r, 5000));
+      }
+      return { completed, failed };
   };
 
   // === NEW: Pacing Analysis Handler (Feature 4) ===
@@ -519,8 +528,12 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
     setStoryboardLoading(true);
     showToast("Storyboard generálása — minden jelenethez kép...", 'info');
     try {
-      await startProduction();
-      showToast("Storyboard generálás befejeződött!", 'success');
+      const result = await startProduction();
+      if (result.failed > 0) {
+        showToast(`Storyboard részben készült el: ${result.completed} sikeres, ${result.failed} hibás jelenet.`, 'info');
+      } else {
+        showToast(`Storyboard kész: ${result.completed} jelenet feldolgozva.`, 'success');
+      }
     } catch (e: any) {
       showToast("Hiba a storyboard generálásakor.", 'error');
     } finally {
