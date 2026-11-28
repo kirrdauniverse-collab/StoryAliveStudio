@@ -15,6 +15,7 @@ import { ModelManager } from './ModelManager';
 import { t as translate } from '../services/i18n';
 // CBZ exportáláshoz (a project már tartalmazza dependency-ként)
 import JSZip from 'jszip';
+import { escapeXmlText, sanitizeDownloadFilename } from '../services/moduleExportUtils';
 
 interface ComicCreatorProps {
   project: Project;
@@ -175,6 +176,7 @@ const fetchImageBlob = async (url: string): Promise<Blob> => {
         return new Blob([arr], { type: mime });
     }
     const res = await fetch(url);
+    if (!res.ok) throw new Error('Kép letöltése sikertelen (HTTP ' + res.status + ').');
     return await res.blob();
 };
 
@@ -200,6 +202,27 @@ const blobToDataUrl = (blob: Blob): Promise<string> => {
         reader.onload = () => resolve(reader.result as string);
         reader.onerror = reject;
         reader.readAsDataURL(blob);
+    });
+};
+
+/** A PNG export ténylegesen PNG-ként kódolja újra a forrásképet (JPEG/WebP esetén is). */
+const convertImageBlobToPng = async (blob: Blob): Promise<Blob> => {
+    const dataUrl = await blobToDataUrl(blob);
+    const image = new Image();
+    await new Promise<void>((resolve, reject) => {
+        image.onload = () => resolve();
+        image.onerror = () => reject(new Error('A panel képe nem olvasható.'));
+        image.src = dataUrl;
+    });
+    if (!image.naturalWidth || !image.naturalHeight) throw new Error('A panel képmérete érvénytelen.');
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('A böngésző nem tudja megnyitni a PNG export vásznát.');
+    ctx.drawImage(image, 0, 0);
+    return await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob(result => result ? resolve(result) : reject(new Error('A PNG kódolása nem sikerült.')), 'image/png');
     });
 };
 
@@ -628,7 +651,7 @@ const ComicCreator: React.FC<ComicCreatorProps> = ({ project, updateProject, sho
           }
 
           const blob = doc.output('blob');
-          const cleanTitle = (project.title || 'kepregeny').replace(/[^a-z0-9áéíóöőúüűÁÉÍÓÖŐÚÜŰ _-]/gi, '_');
+          const cleanTitle = sanitizeDownloadFilename(project.title, 'kepregeny');
           downloadBlob(blob, `${cleanTitle}.pdf`);
           showToast(translate('toast.success'), 'success');
       } catch (e: any) {
@@ -655,8 +678,8 @@ const ComicCreator: React.FC<ComicCreatorProps> = ({ project, updateProject, sho
               zip.file(`panel-${padded}.${ext}`, blob);
           }
           // ComicInfo.xml metadata (CBZ szabvány szerint)
-          const safeTitle = (project.title || 'Comic').replace(/[<>&"']/g, '');
-          const safeSummary = (project.note || project.blurb || '').replace(/[<>&"']/g, '');
+          const safeTitle = escapeXmlText(project.title || 'Comic');
+          const safeSummary = escapeXmlText(project.note || project.blurb || '');
           zip.file('ComicInfo.xml',
               `<?xml version="1.0" encoding="UTF-8"?>\n` +
               `<ComicInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">\n` +
@@ -666,7 +689,7 @@ const ComicCreator: React.FC<ComicCreatorProps> = ({ project, updateProject, sho
               `</ComicInfo>`);
 
           const blob = await zip.generateAsync({ type: 'blob' });
-          const cleanTitle = (project.title || 'kepregeny').replace(/[^a-z0-9áéíóöőúüűÁÉÍÓÖŐÚÜŰ _-]/gi, '_');
+          const cleanTitle = sanitizeDownloadFilename(project.title, 'kepregeny');
           downloadBlob(blob, `${cleanTitle}.cbz`);
           showToast(translate('toast.success'), 'success');
       } catch (e: any) {
@@ -685,13 +708,12 @@ const ComicCreator: React.FC<ComicCreatorProps> = ({ project, updateProject, sho
       }
       setExportInProgress('png');
       try {
-          const cleanTitle = (project.title || 'kepregeny').replace(/[^a-z0-9áéíóöőúüűÁÉÍÓÖŐÚÜŰ _-]/gi, '_');
+          const cleanTitle = sanitizeDownloadFilename(project.title, 'kepregeny');
           for (let i = 0; i < success.length; i++) {
-              const blob = await fetchImageBlob(success[i].imageUrl!);
+              const sourceBlob = await fetchImageBlob(success[i].imageUrl!);
+              const pngBlob = await convertImageBlobToPng(sourceBlob);
               const padded = String(i + 1).padStart(2, '0');
-              // Mindig PNG-nek nevezzük el, a tartalmat a letöltött blob adja
-              const ext = blob.type.includes('png') ? 'png' : (blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg');
-              downloadBlob(blob, `${cleanTitle}-panel-${padded}.${ext}`);
+              downloadBlob(pngBlob, `${cleanTitle}-panel-${padded}.png`);
               // Kis késleltetés, hogy a böngésző ne blokkolja a több letöltést
               await new Promise(r => setTimeout(r, 300));
           }
