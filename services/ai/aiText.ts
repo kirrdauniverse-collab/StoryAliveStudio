@@ -38,6 +38,7 @@ import {
     replaceNonTextWithPlaceholders, htmlToCleanText
 } from "./aiUtils";
 import { generateOpenRouterText } from '../externalAPIs';
+import { validateEditSuggestions } from './suggestionValidation';
 
 /**
  * HIBA JAVÍTÁS (2026-10-04): Kombinált AbortSignal — egyesíti a külső
@@ -1322,6 +1323,9 @@ ${strictModeRules}
                     // JAVÍTÁS (2026-11-01, Gemini specifikáció): Technika artefaktum
                     // szűrés — ha a modell HTML tag-et vagy JSON szintaxist javasol
                     // (pl. <p>, </span>, "id": "fix-1"), automatikusan eldobja.
+                    const validItems = validateEditSuggestions([item], chunk, mode);
+                    if (validItems.length === 0) { batchFailed++; return; }
+                    item = validItems[0];
                     const suggestedRaw = item.suggestedSnippet || "";
                     const originalRaw = item.originalSnippet || "";
 
