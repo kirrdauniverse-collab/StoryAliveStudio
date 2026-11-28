@@ -5,7 +5,7 @@ export const sanitizeDownloadFilename = (value: unknown, fallback = 'StoryAlive'
         .replace(/[\u0000-\u001f\u007f]/g, '')
         .replace(/[<>:"/\\|?*]/g, '_')
         .replace(/\s+/g, '_')
-        .replace(/[. ]+$/g, '')
+        .replace(/[. _]+$/g, '')
         .replace(/_+/g, '_')
         .slice(0, 100);
     return cleaned || fallback;
