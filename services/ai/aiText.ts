@@ -1155,7 +1155,7 @@ ${strictModeRules}
                             throw new Error(`API error: ${res.status}`);
                         }
                     }
-                    if (resultJson.length > 0) {
+                    if (Array.isArray(resultJson) && resultJson.length === 0 && (mode === 'proofread' || mode === 'fix')) { return []; } else if (resultJson.length > 0) {
                         logger.info(`[AIText] SIKER: ${globalIdx + 1}. csomag kész (${resultJson.length} javaslat). Típusok: ${[...new Set(resultJson.map((r: any) => r.type))].join(', ')}`, "AIText");
                     } else {
                         // HIBA JAVÍTÁS (2026-11-01): Ha a modell kifogyott a
