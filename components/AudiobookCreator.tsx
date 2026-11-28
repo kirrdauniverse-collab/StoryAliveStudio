@@ -927,7 +927,7 @@ ${plainText.substring(0, 12000)}`;
             showToast('Hangminta generálása sikertelen: ' + (e?.message || e), 'error');
             setPreviewingVoiceId(null);
         }
-    }, [previewingVoiceId, showToast]);
+    }, [previewingVoiceId, showToast, voiceSettings.speed]);
 
     /**
      * Karakter hangjának módosítása
