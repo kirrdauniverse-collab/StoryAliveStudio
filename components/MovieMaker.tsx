@@ -534,66 +534,60 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
           showToast("Még nincsenek kész jelenetek az exporthoz!", 'error');
           return;
       }
-      
+
+      if (typeof MediaRecorder === 'undefined' || typeof HTMLCanvasElement.prototype.captureStream !== 'function') {
+          showToast('A böngésző nem támogatja a videóexportot (MediaRecorder/captureStream).', 'error');
+          return;
+      }
+
       setIsProcessing(true);
       showToast("Film renderelése és exportálása (Ken Burns effect) indítva...", 'info');
-      
+      let stream: MediaStream | null = null;
+      let recorder: MediaRecorder | null = null;
+      let downloadUrl: string | null = null;
+
       try {
           const canvas = document.createElement('canvas');
           canvas.width = aspectRatio === '9:16' ? 1080 : aspectRatio === '21:9' ? 2560 : 1920;
           canvas.height = aspectRatio === '9:16' ? 1920 : 1080;
           const ctx = canvas.getContext('2d');
-          if (!ctx) throw new Error("Canvas API not supported");
-          
-          const stream = canvas.captureStream(30);
-          
-          let options = { mimeType: 'video/webm;codecs=vp9' };
-          if (!MediaRecorder.isTypeSupported(options.mimeType)) {
-             options = { mimeType: 'video/webm;codecs=vp8' };
-             if (!MediaRecorder.isTypeSupported(options.mimeType)) {
-                 options = { mimeType: 'video/webm' };
-             }
-          }
+          if (!ctx) throw new Error('Canvas API not supported');
 
-          const recorder = new MediaRecorder(stream, options);
+          stream = canvas.captureStream(30);
+          const supportedMimeTypes = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+          const mimeType = supportedMimeTypes.find(type => MediaRecorder.isTypeSupported(type)) || 'video/webm';
+          recorder = new MediaRecorder(stream, { mimeType });
+          const recorderInstance = recorder;
           const chunks: Blob[] = [];
-          
-          recorder.ondataavailable = e => chunks.push(e.data);
-          recorder.onstop = () => {
-              const blob = new Blob(chunks, { type: options.mimeType });
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement('a');
-              a.href = url;
-              a.download = `StoryAlive_Film_${Date.now()}.webm`;
-              a.click();
-              URL.revokeObjectURL(url);
-              setIsProcessing(false);
-              showToast(translate('toast.exported'), 'success');
-          };
-          
-          recorder.start();
-          
+          const recordingComplete = new Promise<Blob>((resolve, reject) => {
+              recorderInstance.ondataavailable = event => { if (event.data && event.data.size > 0) chunks.push(event.data); };
+              recorderInstance.onerror = event => reject((event as any).error || new Error('A videórögzítő hibát jelzett.'));
+              recorderInstance.onstop = () => {
+                  const blob = new Blob(chunks, { type: mimeType });
+                  if (blob.size === 0) reject(new Error('A videóexport üres fájlt eredményezett.'));
+                  else resolve(blob);
+              };
+          });
+
+          recorderInstance.start();
           for (const scene of readyScenes) {
               const img = new Image();
-              img.crossOrigin = "anonymous";
-              await new Promise((resolve, reject) => {
-                  img.onload = resolve;
-                  img.onerror = () => resolve(null); // Ignore errors, just skip
+              img.crossOrigin = 'anonymous';
+              await new Promise<void>((resolve, reject) => {
+                  img.onload = () => resolve();
+                  img.onerror = () => reject(new Error('Nem sikerült betölteni a jelenet képét: ' + scene.id));
                   img.src = scene.imageUrl!;
               });
-              
-              const frames = scene.duration * 30;
+              if (!img.naturalWidth || !img.naturalHeight) throw new Error('Érvénytelen jelenetkép: ' + scene.id);
+
+              const frames = Math.max(1, Math.round((Number(scene.duration) || 5) * 30));
               for (let i = 0; i < frames; i++) {
                   ctx.fillStyle = 'black';
                   ctx.fillRect(0, 0, canvas.width, canvas.height);
-                  
-                  // Ken Burns effect (slow zoom)
                   const scale = 1 + (i / frames) * 0.1;
-                  // Calculate dimensions to maintain aspect ratio covering the canvas
-                  const imgRatio = img.width / img.height;
+                  const imgRatio = img.naturalWidth / img.naturalHeight;
                   const canvasRatio = canvas.width / canvas.height;
-                  
-                  let drawW, drawH;
+                  let drawW: number, drawH: number;
                   if (canvasRatio > imgRatio) {
                       drawW = canvas.width * scale;
                       drawH = (canvas.width / imgRatio) * scale;
@@ -601,32 +595,41 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
                       drawW = (canvas.height * imgRatio) * scale;
                       drawH = canvas.height * scale;
                   }
-                  
-                  const x = (canvas.width - drawW) / 2;
-                  const y = (canvas.height - drawH) / 2;
-                  
-                  ctx.drawImage(img, x, y, drawW, drawH);
-                  
-                  // Subtitle overlay
+                  ctx.drawImage(img, (canvas.width - drawW) / 2, (canvas.height - drawH) / 2, drawW, drawH);
                   ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
                   ctx.fillRect(0, canvas.height - 100, canvas.width, 100);
                   ctx.fillStyle = 'white';
                   ctx.font = 'bold 24px sans-serif';
                   ctx.textAlign = 'center';
-                  ctx.fillText(scene.description.substring(0, 100) + (scene.description.length > 100 ? '...' : ''), canvas.width / 2, canvas.height - 40);
-                  
-                  await new Promise(r => setTimeout(r, 1000 / 30));
+                  const caption = String(scene.description || '');
+                  ctx.fillText(caption.substring(0, 100) + (caption.length > 100 ? '...' : ''), canvas.width / 2, canvas.height - 40);
+                  await new Promise(resolve => setTimeout(resolve, 1000 / 30));
               }
           }
-          
-          recorder.stop();
+
+          recorderInstance.stop();
+          const blob = await recordingComplete;
+          downloadUrl = URL.createObjectURL(blob);
+          const anchor = document.createElement('a');
+          anchor.href = downloadUrl;
+          anchor.download = 'StoryAlive_Film_' + Date.now() + '.webm';
+          anchor.style.display = 'none';
+          document.body.appendChild(anchor);
+          anchor.click();
+          anchor.remove();
+          showToast(translate('toast.exported'), 'success');
       } catch (e: any) {
-          logger.error(`Export hiba: ${e}`, "MovieMaker");
-          showToast("Hiba a film exportálása közben.", 'error');
+          logger.error('Export hiba: ' + (e?.message || e), 'MovieMaker');
+          showToast('Hiba a film exportálása közben: ' + (e?.message || 'ismeretlen hiba'), 'error');
+          if (recorder && recorder.state !== 'inactive') {
+              try { recorder.stop(); } catch { /* a rögzítő már leállhatott */ }
+          }
+      } finally {
+          if (stream) stream.getTracks().forEach(track => track.stop());
+          if (downloadUrl) setTimeout(() => URL.revokeObjectURL(downloadUrl!), 1500);
           setIsProcessing(false);
       }
   };
-
   const updateScene = (id: string, updates: Partial<MovieScene>) => {
       setScenes(prev => prev.map(s => s.id === id ? { ...s, ...updates } : s));
   };
