@@ -532,7 +532,8 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
       if (result.failed > 0) {
         showToast(`Storyboard részben készült el: ${result.completed} sikeres, ${result.failed} hibás jelenet.`, 'info');
       } else {
-        showToast(`Storyboard kész: ${result.completed} jelenet feldolgozva.`, 'success');
+        const readyCount = scenes.filter(scene => scene.status === 'success' && scene.imageUrl).length + result.completed;
+        showToast(`Storyboard kész: ${readyCount} jelenet áll rendelkezésre.`, 'success');
       }
     } catch (e: any) {
       showToast("Hiba a storyboard generálásakor.", 'error');
