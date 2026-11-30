@@ -735,8 +735,8 @@ export const getAIEditSuggestions = async (
                         strictModeRules = `Only flag concrete, demonstrable errors or clarity problems. Do not invent errors, translate, or alter meaning. originalSnippet must be an exact quote from INPUT TEXT. suggestedSnippet must be a minimal corrected version. Explain the specific change in the UI language (${uiLang}), even when the source text is in another language. If uncertain, omit it.`;
                     } else if (mode === 'proofread') {
                         taskDescription = `STRICT PROOFREADING: Correct only obvious typos, spelling, punctuation and unequivocal grammar errors. Do not alter style, vocabulary, sentence structure or formatting.`;
-                        strictModeRules = `Minimal corrections only. No stylistic polish, synonyms, rewriting or subjective preferences. Respect literary phrasing, dialect, names and technical terms. originalSnippet must be exact source text. Explain briefly in the source language. If no genuine error exists, return no suggestion.`;
-                    } } else if (mode === 'expand') {
+                        strictModeRules = `Minimal corrections only. No stylistic polish, synonyms, rewriting or subjective preferences. Respect literary phrasing, dialect, names and technical terms. originalSnippet must be exact source text. Explain briefly in the UI language (${uiLang}). Category labels must also use the UI language. If no genuine error exists, return no suggestion.`;
+                    } else if (mode === 'expand') {
                         // BŐVÍTŐ SEGÉD (Gemini specifikáció): magyar, strukturált prompt
                         // a színhelyek, érzetek, hangulatok és karakterek mélyítésére.
                         taskDescription = `BŐVÍTÉS (Expand). A megadott magyar szöveg részleteinek gazdagítása, kibontása. KÖVETELMÉNYEK:
