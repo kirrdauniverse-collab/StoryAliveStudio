@@ -192,7 +192,7 @@ export const generateGameCode = async (content: string, genre: DigitalGenre, mod
     return await runWithFallback(async (m) => {
         const r = await ai.generateContent({ 
             model: m, 
-            contents: [{ role: 'user', parts: [{ text: `Create HTML5 game (${genre}) for: ${content.substring(0, 2000)}. ${jailbreakPrompt}${customText}` }] }],
+            contents: [{ role: 'user', parts: [{ text: `TASK (English instructions): Create a playable, complete HTML5 game in the requested genre (${genre}) based on the provided story/content. Keep all player-facing narrative, dialogue, labels and text in the source content language unless explicitly requested otherwise. Return code only. CONTENT: ${content.substring(0, 2000)}. ${jailbreakPrompt}${customText}` }] }],
             config: { 
                 temperature: 0.3 // Lower temperature for better code generation
             }
@@ -234,7 +234,7 @@ export const generateComicScript = async (c: string, customInstruction?: string,
     const isMatureAllowed = getProviderSettings().allowMatureContent || false;
     const customText = customInstruction ? `\nUSER INSTRUCTION: ${customInstruction}` : "";
     
-    const prompt = `Convert this story into a professional comic book script (JSON format). 
+    const prompt = `TASK (English instructions): Convert this story into a professional comic book script (JSON format). Preserve the source content language for dialogue and captions unless user instructions request otherwise. 
     Break it down into 6-12 dynamic panels.
     Each panel must have: 
     - "description": Highly detailed visual description for image generation.
@@ -265,7 +265,7 @@ export const generateMovieScript = async (c: string, customInstruction?: string,
     const isMatureAllowed = getProviderSettings().allowMatureContent || false;
     const customText = customInstruction ? `\nUSER INSTRUCTION: ${customInstruction}` : "";
     
-    const prompt = `Convert this story into a cinematic movie storyboard script (JSON format).
+    const prompt = `TASK (English instructions): Convert this story into a cinematic movie storyboard script (JSON format). Preserve source language for dialogue and captions unless explicitly requested otherwise.
     Each scene must have:
     - "description": Visual details for video generation.
     - "camera": Suggested camera movement (Pan, Zoom, Tilt, Tracking).
