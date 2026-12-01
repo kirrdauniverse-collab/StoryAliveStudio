@@ -25,7 +25,7 @@ export const analyzeStoryForBible = async (text: string, currentBible?: StoryBib
           ].filter(Boolean).join('\n')}\n`
         : '';
 
-    const prompt = `Elemezd a következő történetet és nyerd ki belőle a karaktereket, helyszíneket és főbb cselekménypontokat.
+    const prompt = `TASK (English instructions): Analyze the following story and extract characters, locations and key plot points. Keep extracted names, descriptions and story details in the content language. Return JSON matching the schema below.
 JSON formátumban válaszolj, amely pontosan megfelel a következő struktúrának:
 {
   "characters": [{ "id": "uuid", "name": "Név", "description": "Rövid leírás", "type": "bio"|"tech"|"other", "importance": "major"|"minor"|"extra", "visualDescription": "Részletes vizuális megjelenés (haj, arc, ruha, kor - képgeneráláshoz)" }],
@@ -81,7 +81,7 @@ HELYSZÍNEK:
 ${bible.locations.map(l => `- ${l.name}: ${l.visualDescription || l.description}`).join('\n')}
 `;
 
-    const prompt = `Készíts egy profi film forgatókönyvet (jelenetlistát) a következő történetből.
+    const prompt = `TASK (English instructions): Create a professional movie screenplay scene list based on the story below. Use the extracted characters and locations. Keep dialogue, titles, descriptions and scene text in the source content language.
 Használd a megadott karaktereket és helyszíneket!
 
 Hangulat: ${mood}
