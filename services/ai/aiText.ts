@@ -183,11 +183,11 @@ RULES:
             ? params.contextText.trim().substring(Math.max(0, params.contextText.length - 8000))
             : '';
         const contextBlock = editorContext
-            ? `\n\nFOLYTATÁS/BŐVÍTÉS ALAPJA (a szerkesztőben lévő tartalom utolsó része):\n"""${editorContext}"""\n\nA fenti szöveg alapján folytasd vagy bővítsd a tartalmat a megadott témával/stílussal. Őrizd meg a hangnemet, stílust és a szereplőket.`
+            ? `\n\nEDITOR CONTEXT (the final portion of the existing content):\n"""${editorContext}"""\n\nContinue or expand based on the topic and style. Preserve the source language, voice, continuity, characters, and established facts.`
             : '';
-        userPromptBase = `TASK: Generate a story. GENRE: ${params.genre}. STYLE: ${params.style}. TOPIC: "${params.prompt || 'Freestyle'}".${contextBlock}${customInstructionText}`;
+        userPromptBase = `TASK: Generate creative story content. Write the actual story in CONTENT_LANGUAGE (${contentLang}), not in English unless that is the content language. GENRE: ${params.genre}. STYLE: ${params.style}. TOPIC: "${params.prompt || 'Freestyle'}".${contextBlock}${customInstructionText}`;
     } else if (mode === 'TRANSLATION') {
-        userPromptBase = `TASK: Translate the following text to ${params.targetLanguage}. Input: "${contextText}". Preserve style.${customInstructionText}`;
+        userPromptBase = `TASK: Translate the source text into ${params.targetLanguage}. Preserve meaning, tone, style, formatting, and protected image placeholders. The translated content must be in ${params.targetLanguage}; explanations and metadata, if any, must be in UI_LANGUAGE (${uiLang}). SOURCE TEXT: "${contextText}".${customInstructionText}`;
     } else {
         let analysisPrompt = params.analysisType;
         if (params.analysisType === 'Karakter és Helyszín kinyerés') {
@@ -200,7 +200,7 @@ RULES:
             Check for: consistency, timeline errors, character motivation gaps, and technical/scientific plotholes.
             Be very critical and detailed.`;
         }
-        userPromptBase = `TASK: Analyze text. Input: "${contextText}". Type: ${analysisPrompt}.${customInstructionText}`;
+        userPromptBase = `TASK: Analyze the supplied text. Perform the analysis on the source text in its original CONTENT_LANGUAGE (${contentLang}); do not translate it. Give all findings, explanations, labels, and metadata in UI_LANGUAGE (${uiLang}). INPUT TEXT: "${contextText}". ANALYSIS TYPE: ${analysisPrompt}.${customInstructionText}`;
     }
 
     return await runWithFallback(async (modelId, retryCount) => {
