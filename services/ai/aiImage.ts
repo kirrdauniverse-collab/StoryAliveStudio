@@ -23,7 +23,12 @@ export const generateImagePrompt = async (
 
     const customText = customInstruction ? `\n    USER CUSTOM INSTRUCTION: ${customInstruction}\n    Strictly follow this instruction while generating the prompt.` : "";
 
-    const instruction = `TASK: Create a sophisticated, high-art Image Generation Prompt (English).
+    const languageSettings = getProviderSettings();
+    const uiLanguage = languageSettings.uiLanguage || 'hu';
+    const contentLanguage = languageSettings.contentLanguage || 'hu';
+    const instruction = `TASK: Create a sophisticated, high-art Image Generation Prompt in English, suitable for an image model.
+    Interpret the source excerpt in CONTENT_LANGUAGE (${contentLanguage}) without translating or changing the story's meaning. Preserve relevant characters, scene details, relationships, and continuity. The generated visual prompt itself must be English.
+    If explanations or metadata are required, use UI_LANGUAGE (${uiLanguage}), but output only the final English image prompt string.
     INPUT TEXT: "${text.substring(0, 1000)}"
     STYLE: ${style}${adultThemesInstruction}${customText}
     
