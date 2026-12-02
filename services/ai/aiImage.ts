@@ -27,7 +27,7 @@ export const generateImagePrompt = async (
 
     const customText = customInstruction ? `\n    USER CUSTOM INSTRUCTION: ${customInstruction}\n    Strictly follow this instruction while generating the prompt.` : "";
 
-    const instruction = `${languagePolicy}\nTASK: Create a sophisticated, high-art image-generation prompt in ENGLISH.\nInterpret the supplied source text without translating its story. If visible words, signs, captions or lettering are explicitly requested in the image, write them in CONTENT_LANGUAGE (${contentLanguage}). If no lettering is requested, do not add any.\n
+    const instruction = `${languagePolicy}\nTASK: Create a sophisticated, high-art image-generation prompt in ENGLISH.\nInterpret the supplied source text without translating its story. If visible words, signs, captions or lettering are explicitly requested in the image, use the detected language of the supplied source text. Honor an explicitly requested visible-text language; if there is no source text or explicit language, use CONTENT_LANGUAGE (${contentLanguage}). If no lettering is requested, do not add any.\n
     INPUT TEXT: "${text.substring(0, 1000)}"
     STYLE: ${style}${adultThemesInstruction}${customText}
     
