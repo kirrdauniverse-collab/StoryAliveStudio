@@ -15,6 +15,7 @@ import { ModelManager } from './ModelManager';
 import { t as translate } from '../services/i18n';
 // CBZ exportáláshoz (a project már tartalmazza dependency-ként)
 import JSZip from 'jszip';
+import { buildPromptLanguagePolicy, getLanguageName } from '../services/ai/promptLanguagePolicy';
 
 interface ComicCreatorProps {
   project: Project;
@@ -292,9 +293,21 @@ const ComicCreator: React.FC<ComicCreatorProps> = ({ project, updateProject, sho
     try {
       let mood: MoodAnalysis | null = null;
       try {
-        const prompt = `Analyze the mood of this story. Return strict JSON with: mood (one of: somber, cheerful, action, romantic, mysterious, humorous, epic), confidence (0-1), description (one sentence summary in Hungarian), keywords (array of 3-5 mood keywords).\n\nStory:\n${project.content.substring(0, 5000)}`;
-
         const settings = getProviderSettings();
+        const uiLanguage = getLanguageName(settings.uiLanguage);
+        const languagePolicy = buildPromptLanguagePolicy(settings.uiLanguage, settings.contentLanguage);
+        const prompt = `${languagePolicy}
+TASK: Analyze the emotional mood and tone of the supplied story.
+Return ONLY a valid JSON object with:
+- mood: one of somber, cheerful, action, romantic, mysterious, humorous, epic;
+- confidence: number from 0 to 1;
+- description: one-sentence user-facing summary in UI_LANGUAGE (${uiLanguage});
+- keywords: array of 3-5 mood keywords in UI_LANGUAGE (${uiLanguage}).
+Keep story quotations and names in their original content language. Do not translate the story.
+
+SOURCE STORY:
+"""${project.content.substring(0, 5000)}""" `;
+
         const modelId = settings.textModel || 'auto';
         const ai = getAiClient();
         const result = await runWithFallback(async (m: string) => {
@@ -361,9 +374,22 @@ const ComicCreator: React.FC<ComicCreatorProps> = ({ project, updateProject, sho
 
       let chars: DetectedCharacter[] = [];
       try {
-        const prompt = `Analyze this comic script and extract ALL distinct characters. Return strict JSON array. Each entry: { "name": string, "appearance": string (visual description suitable for AI image generation, e.g. "tall man with red hair and scar on cheek"), "role": string (protagonist/antagonist/supporting/etc), "occurrences": number (how many panels they appear in) }.\n\nScript:\n${scriptSummary}`;
-
         const settings = getProviderSettings();
+        const uiLanguage = getLanguageName(settings.uiLanguage);
+        const contentLanguage = getLanguageName(settings.contentLanguage);
+        const languagePolicy = buildPromptLanguagePolicy(settings.uiLanguage, settings.contentLanguage);
+        const prompt = `${languagePolicy}
+TASK: Analyze the comic script and extract every distinct character.
+Return ONLY a valid JSON array. Each entry must contain:
+- name: exact character name as written in the source;
+- appearance: visual description useful for image generation, written in CONTENT_LANGUAGE (${contentLanguage});
+- role: short user-facing role label in UI_LANGUAGE (${uiLanguage});
+- occurrences: number of panels in which the character appears.
+Preserve character names and visual facts. Do not invent characters or translate names.
+
+COMIC SCRIPT:
+"""${scriptSummary}""" `;
+
         const modelId = settings.textModel || 'auto';
         const ai = getAiClient();
         const result = await runWithFallback(async (m: string) => {
