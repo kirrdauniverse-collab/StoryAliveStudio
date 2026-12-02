@@ -189,18 +189,17 @@ Follow these established characters and world rules consistently.` : 'No existin
     } else if (mode === 'TRANSLATION') {
         userPromptBase = `TASK: Translate the source text into the explicitly selected TARGET_LANGUAGE (${getLanguageName(params.targetLanguage, params.targetLanguage || 'the requested target language')}). Preserve meaning, tone, style, formatting and image placeholders. Explanations and metadata, if requested, must use UI_LANGUAGE (${uiLanguageName}). SOURCE TEXT: "${contextText}".${customInstructionText}`;
     } else {
-        let analysisPrompt = params.analysisType;
-        if (params.analysisType === 'Karakter és Helyszín kinyerés') {
-            analysisPrompt = `Extract ALL characters (biological and technological/robotic) and locations from the text. 
-            Format as a JSON-like list:
-            CHARACTERS: [Name (Bio/Tech): Description]
-            LOCATIONS: [Name: Description]`;
-        } else if (params.analysisType === 'Mély logikai elemzés') {
-            analysisPrompt = `Perform a deep logical analysis of the story. 
-            Check for: consistency, timeline errors, character motivation gaps, and technical/scientific plotholes.
-            Be very critical and detailed.`;
-        }
-        userPromptBase = `TASK: Analyze the supplied source text in its original CONTENT_LANGUAGE (${contentLanguageName}); do not translate it. Provide findings, explanations, labels and metadata in UI_LANGUAGE (${uiLanguageName}). ANALYSIS TYPE: ${analysisPrompt}. INPUT TEXT: "${contextText}".${customInstructionText}`;
+        const analysisTasks: Record<string, string> = {
+            'Szerkezeti elemzés': 'Assess structure, pacing, chapter balance, transitions and narrative progression. Provide actionable findings and evidence.',
+            'Karakterfejlődés': 'Assess character arcs, motivation, consistency, relationships and meaningful change over the course of the story.',
+            'Stilisztikai kritika': 'Assess narrative voice, prose style, tone, readability, imagery, dialogue and stylistic consistency.',
+            'Logikai ellentmondások': 'Identify contradictions, timeline errors, continuity gaps, implausible motivations and unsupported causal links.',
+            'Összefoglaló': 'Produce a concise, accurate summary of the source text without adding facts.',
+            'Karakter és Helyszín kinyerés': 'Extract all biological and technological characters and all locations. Preserve their exact source-language names and describe them in CONTENT_LANGUAGE.',
+            'Mély logikai elemzés': 'Perform a detailed logical analysis. Check continuity, timeline errors, character motivation gaps and technical or scientific plot holes.',
+        };
+        const analysisTask = analysisTasks[params.analysisType] || 'Perform a balanced literary analysis of the supplied source text.';
+        userPromptBase = `TASK: Analyze the supplied source text in its original CONTENT_LANGUAGE (${contentLanguageName}); do not translate it. ANALYSIS TASK: ${analysisTask}. Write findings, explanations, labels and metadata in UI_LANGUAGE (${uiLanguageName}). INPUT TEXT: "${contextText}".${customInstructionText}`;
     }
 
     return await runWithFallback(async (modelId, retryCount) => {
