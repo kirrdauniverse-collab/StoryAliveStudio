@@ -467,12 +467,47 @@ const TextEditor: React.FC<TextEditorProps> = ({
         }
     };
     const [aiConfigMode, setAiConfigMode] = useState<'fix' | 'proofread' | 'format' | 'expand' | 'continue' | null>(null);
-    const [aiSettings, setAiSettings] = useState<AIEditSettings>({
-        creativity: 50, strictness: 50, depth: 50, formatType: 'book', variationCount: 1,
-        autoHyphenate: false, dialogueIndent: false, keepEmptyLines: false, headerText: '',
-        autoParagraphs: false, insertEmptyLines: false, removeEmptyLines: false,
-        forcedModel: 'auto', mode: 'fix'
-    });
+    // HIBA JAVÍTÁS (2026-11-16, „újraindítás után nem a beállított modell
+    // volt kiválasztva"): az aiSettings (így a forcedModel is) eddig CSAK
+    // React state volt — oldal/frissítés után visszapest 'auto'-ra, és a
+    // rendszer a fallback-láncot indította a te modellválasztásod helyett.
+    // MOSTANTÓT: (1) induláskor a 'ai_edit_settings' localStorage kulcsból
+    // töltjük vissza (mély-merge az alapértelmezésekkel, hogy új mezők se
+    // vesszenek el), (2) minden setAiSettings hívásnál automatikusan mentjük.
+    // A forcedModel a MODEL_PREFERENCE_FIELDS-en keresztül a szerverre is
+    // szinkronizálódik (config/ai_config.json → modelPreferences.forcedModel),
+    // így konténer-újraindítás után is megmarad.
+    const AI_EDIT_SETTINGS_KEY = 'ai_edit_settings';
+    const loadAiEditSettings = (): AIEditSettings => {
+        const defaults: AIEditSettings = {
+            creativity: 50, strictness: 50, depth: 50, formatType: 'book', variationCount: 1,
+            autoHyphenate: false, dialogueIndent: false, keepEmptyLines: false, headerText: '',
+            autoParagraphs: false, insertEmptyLines: false, removeEmptyLines: false,
+            forcedModel: 'auto', mode: 'fix'
+        };
+        try {
+            const raw = localStorage.getItem(AI_EDIT_SETTINGS_KEY);
+            if (!raw) return defaults;
+            const stored = JSON.parse(raw);
+            return { ...defaults, ...stored };
+        } catch {
+            return defaults;
+        }
+    };
+    const [aiSettings, setAiSettingsState] = useState<AIEditSettings>(loadAiEditSettings);
+    // Wrapper: minden beállításváltozás azonnal perzisztálódik.
+    const setAiSettings = useCallback((update: AIEditSettings | ((prev: AIEditSettings) => AIEditSettings)) => {
+        setAiSettingsState(prev => {
+            const next = typeof update === 'function' ? update(prev) : update;
+            try {
+                localStorage.setItem(AI_EDIT_SETTINGS_KEY, JSON.stringify(next));
+                // A forcedModel a modell-preferenciák része — jelezzük, hogy a
+                // következő szerver-szinkron mentse (a syncConfigToBackend magától
+                // lefut időnként; a kulcs itt már frissült, ez a forrása).
+            } catch { /* localStorage teli — nem kritikus */ }
+            return next;
+        });
+    }, []);
     const [stats, setStats] = useState({ chars: 0, words: 0 });
     // ═══ M12 (2026-11-13): ROBUSZTUS STATS-SZÁMÍTÓ ═══
     // Hiba (felhasználói jelzés: „újraindítás után, a tartalom megtartását
@@ -1003,7 +1038,24 @@ const TextEditor: React.FC<TextEditorProps> = ({
         } catch { /* ignore */ }
         logger.system("=== ALKALMAZÁS INDÍTÁSA / MODUL BETÖLTVE ===", "System");
         const handleUncaught = (e: ErrorEvent) => logger.error(`KRITIKUS RENDSZERHIBA: ${e.message}`, "System");
-        const handleRejection = (e: PromiseRejectionEvent) => logger.error(`KEZELETLEN PROMISE REJECTION: ${e.reason}`, "System");
+        // HIBA JAVÍTÁS (2026-11-15, naplóelemzés): a Stop gomb és a timeout
+        // ELVÁRT megszakítások — az így megszakított fetch/stream AbortError
+        // vagy TimeoutError rejectiont dob, ez NEM hiba, csak a működés
+        // velejárója. Ezeket DEBUG szinten naplózzuk (korábban ERROR volt,
+        // ami álmamilag "katasztrófának" tűnt a naplóban).
+        const handleRejection = (e: PromiseRejectionEvent) => {
+            const reason: any = e.reason;
+            const reasonName = reason?.name || '';
+            const reasonText = typeof reason === 'string' ? reason : (reason?.message || '');
+            const isExpectedAbort = reasonName === 'AbortError'
+                || reasonName === 'TimeoutError'
+                || /abort|timed out/i.test(String(reasonText));
+            if (isExpectedAbort) {
+                logger.debug(`Várt megszakítás (Stop gomb / timeout): ${reasonName || reasonText}`, "System");
+                return;
+            }
+            logger.error(`KEZELETLEN PROMISE REJECTION: ${e.reason}`, "System");
+        };
         window.addEventListener('error', handleUncaught);
         window.addEventListener('unhandledrejection', handleRejection);
         return () => {

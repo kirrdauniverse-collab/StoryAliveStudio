@@ -1284,8 +1284,17 @@ export async function getAIResponse(
             // (localLLMResponseTimeout, max 1 óra = 3600 mp), alap 300 mp. Korábban
             // itt NEM volt timeout: egy nem válaszoló helyi szerver örökre felakasztotta
             // a hívást. A timeout signal kombinálva van a külső (Stop gomb) signallal.
+            //
+            // HIBA JAVÍTÁS (2026-11-15, naplóelemzés): a thinking/gondolkodós helyi
+            // modelleknél (pl. "...uncensored-thinking_gguf") az alap 300 mp NEM elég,
+            // mert a gondolkodásra (reasoning) is idő megy — a stream a 300. mp körül
+            // MEGSZAKADT, a részeredmény nem adott értelmezhető JSON-t, és a rendszer
+            // újrapróbálkozott (5×5 mp = 25 perc csomagonként!). Ha a felhasználó NEM
+            // állított be kifejezetten timeoutot, thinking jelű modellnél az alap
+            // mostantól 900 mp (15 perc).
+            const defaultLocalTimeoutSec = /thinking|reasoning|heretic/i.test(cleanModel) ? 900 : 300;
             const localResponseTimeoutSec = (settings.localLLMResponseTimeout && settings.localLLMResponseTimeout >= 30)
-                ? settings.localLLMResponseTimeout : 300;
+                ? settings.localLLMResponseTimeout : defaultLocalTimeoutSec;
             let localSignal = signal;
             try {
                 const timeoutSignal = AbortSignal.timeout(localResponseTimeoutSec * 1000);
@@ -1413,6 +1422,10 @@ function stripSensitiveSettings(settings: any): any {
         'mistralApiKey', 'qwenApiKey', 'glmApiKey', 'kimiApiKey', 'ernieApiKey',
         'togetherApiKey',
         'puterApiKey', 'openRouterApiKey', 'huggingFaceToken',
+        // M22 (LM Playground Android): a helyi szerver Bearer kulcsa se
+        // kerüljön a provider_settings-be (a szerverre mentéskor) — a
+        // syncConfigToBackend külön apiKeysForServer mechanizmussal menti.
+        'localLLMApiKey',
         // Modellválasztó mezők — SOHA ne mentjük a provider_settings-be (szerverre)
         'activeModelId',
         'textModel', 'defaultTextModel',
@@ -1462,7 +1475,14 @@ export const MODEL_PREFERENCE_FIELDS = [
     'nightShiftEnabled', 'nightShiftMaxAttempts', 'nightShiftRetryDelay',
     'nightShiftHardRetry', 'nightShiftSkipThreshold',
     'enableAutoFallback',
-    'globalAIProvider'
+    'globalAIProvider',
+    // HIBA JAVÍTÁS (2026-11-16, „újraindítás után nem a beállított modell
+    // volt kiválasztva"): a forcedModel (AI munka popup-ban kiválasztott
+    // modell) eddig NEM szerepelt a szinkronizált mezőkben — így sandbox/
+    // konténer újraindulás után a modellválasztás 'auto'-ra esett vissza.
+    // Mostantól a modelPreferences részeként localStorage-ba ('ai_model_preferences')
+    // ÉS a szerverre (config/ai_config.json) is elmentődik.
+    'forcedModel'
 ];
 
 /**
@@ -1524,7 +1544,20 @@ export const syncConfigToBackend = async (settings: ProviderSettings) => {
         // Így a loadFromBackend (provider_settings betöltés) SOHA nem érinti
         // ezeket — a loadFromBackend külön kezeli a modelPreferences mezőt, és
         // CSAK akkor írja be a helyi provider_settings-be, ha az üres.
+        //
+        // HIBA JAVÍTÁS (2026-11-16, „újraindítás után nem a beállított modell
+        // volt kiválasztva"): a forcedModel az AI munka popup-ból a
+        // 'ai_edit_settings' localStorage kulcsba kerül (TextEditor.tsx), NEM a
+        // provider_settings-be. A modelPreferences összeállításánál ezért
+        // innen egészítjük ki — így a forcedModel is fennmarad a szerverre
+        // mentett modelPreferences-ben, és a loadFromBackend visszatölti.
         const modelPreferences = extractModelPreferences(settings);
+        try {
+            const aiEdit = JSON.parse(localStorage.getItem('ai_edit_settings') || '{}');
+            if (aiEdit && typeof aiEdit.forcedModel === 'string' && aiEdit.forcedModel) {
+                modelPreferences.forcedModel = aiEdit.forcedModel;
+            }
+        } catch { /* sérült JSON — marad a settings-ből nyert érték */ }
         localStorage.setItem('ai_model_preferences', JSON.stringify(modelPreferences));
 
         const selectedModelId = localStorage.getItem('selected_model_id') || '';
@@ -1540,6 +1573,14 @@ export const syncConfigToBackend = async (settings: ProviderSettings) => {
             const k = getRawApiKey(p);
             if (k && k.trim().length > 0 && k !== 'local-no-key-required') apiKeysForServer[p] = k;
         });
+        // M22 (LM Playground Android): a helyi LLM szerver Bearer kulcsa is
+        // kerüljön a szerverre mentett apiKeys közé — így sandbox-újraindítás
+        // után is visszatöltődik. (A providerSettings-ből a
+        // stripSensitiveSettings kivonja, ezért itt külön kezeljük.)
+        {
+            const localKey = (settings.localLLMApiKey || '').trim();
+            if (localKey) apiKeysForServer['localLLM'] = localKey;
+        }
 
         const payload = {
             providerSettings: sanitizedSettings,
@@ -1641,6 +1682,19 @@ export const loadFromBackend = async (): Promise<boolean> => {
             for (const [provider, key] of Object.entries(apiKeys)) {
                 if (key) localStorage.setItem(`api_key_${provider}`, key as string);
             }
+            // M22 (LM Playground Android): a szerverre mentett localLLM kulcs
+            // visszatöltése a provider_settings.localLLMApiKey mezőbe — DE CSAK
+            // akkor, ha helyileg nincs beállítva (a helyi beállítás elsőbbséget élvez).
+            const localKey = (apiKeys as any)['localLLM'];
+            if (localKey && typeof localKey === 'string' && localKey.trim()) {
+                try {
+                    const ps = JSON.parse(localStorage.getItem('provider_settings') || '{}');
+                    if (!ps.localLLMApiKey) {
+                        ps.localLLMApiKey = localKey.trim();
+                        localStorage.setItem('provider_settings', JSON.stringify(ps));
+                    }
+                } catch { /* sérült JSON — kihagyjuk */ }
+            }
         }
         if (modelSettings && Object.keys(modelSettings).length > 0) {
             // HIBA 2 JAVÍTÁS: A szerverről visszatöltött modelSettings-t ÖSSZEVONJUK
@@ -1688,6 +1742,24 @@ export const loadFromBackend = async (): Promise<boolean> => {
                 const mergedSettings = applyModelPreferences(existingSettings);
                 if (Object.keys(mergedSettings).length > 0) {
                     localStorage.setItem('provider_settings', JSON.stringify(mergedSettings));
+                }
+
+                // HIBA JAVÍTÁS (2026-11-16): a forcedModel (AI munka popup
+                // modellválasztása) a 'ai_edit_settings' kulcsból töltődik vissza
+                // a TextEditor-ban. Ha az üres/enyitlan (pl. friss sandbox
+                // localStorage nélkül), a szerverről jött modelPreferences.forcedModel
+                // értéket beírjuk — így a beállított modell újraindítás után is
+                // automatikusan visszaáll. Ha a helyi már van, NEM írjuk felül.
+                const forcedFromServer = (modelPreferences as any)?.forcedModel;
+                if (forcedFromServer && typeof forcedFromServer === 'string') {
+                    try {
+                        const existing = JSON.parse(localStorage.getItem('ai_edit_settings') || '{}');
+                        if (!existing || !existing.forcedModel || existing.forcedModel === 'auto') {
+                            const next = { ...existing, forcedModel: forcedFromServer };
+                            localStorage.setItem('ai_edit_settings', JSON.stringify(next));
+                            logger.info(`[loadFromBackend] AI munka modellválasztás (forcedModel) visszaállítva a szerverről.`, "GeminiBase");
+                        }
+                    } catch { /* sérült JSON — nyugodtan tovább */ }
                 }
                 logger.info(`[loadFromBackend] Modellválasztó beállítások betöltve a szerverről (${Object.keys(modelPreferences).length} mező). A helyi beállítások elsőbbséget élveznek.`, "GeminiBase");
             } catch (e) {
@@ -3241,6 +3313,16 @@ export const LOCAL_LLM_DEFAULT_URLS: Record<LocalLLMType, string> = {
     ollama: 'http://localhost:11434/v1',
     lmstudio: 'http://localhost:1234/v1',
     gpt4all: 'http://localhost:4891/v1',
+    // LM Playground (Android, LMPlayground-API): a szerver a telefon WiFi
+    // IPv4 címéhez köt (NEM a 127.0.0.1-hez!), alapértelmezett port 8080.
+    // A felhasználónak a Beállításokban meg kell adnia a tényleges címet
+    // (pl. http://192.168.1.50:8080/v1) és a generált Bearer kulcsot.
+    lmplayground: 'http://192.168.1.50:8080/v1',
+    // PocketPal AI (Android, v1.23.0+, PR #990): alapból loopback, a Settings
+    // → Local API server "LAN" kapcsolójával köt a telefon WiFi IPv4 címéhez.
+    // A port a Settings-ben konfigurálható (a példák 8080-at használnak).
+    // Nyílt forrású/GitHub Release buildben ingyenes; bolti buildben Plus.
+    pocketpal: 'http://192.168.1.50:8080/v1',
     custom: 'http://localhost:8080/v1'
 };
 
@@ -3259,6 +3341,31 @@ export const getLocalLLMDefaultUrl = (type: LocalLLMType): string => {
  */
 const normalizeBaseUrl = (url: string): string => {
     return (url || '').trim().replace(/\/+$/, '');
+};
+
+/**
+ * M22 (2026-11-16, LM Playground Android támogatás): a helyi szerverek
+ * Bearer API kulcsának kezelése. Az LM Playground (LMPlayground-API, Android)
+ * helyi API szervere MINDEN kérésnél KÖTELEZŐEN elvárja az
+ * "Authorization: Bearer <kulcs>" fejlécet (időbiztos összehasonlítás, hiánya
+ * esetén 401 "Incorrect API key provided."). A kulcsot az LM Playground
+ * Settings → Local API server képernyőjén találja/generálhatja a felhasználó.
+ *
+ * Ez a segéd a beállításokból olvassa a localLLMApiKey mezőt, és a
+ * proxy-nak átadható fejléc-objektumot ad vissza:
+ *  - { Authorization: 'Bearer <kulcs>' } ha van kulcs,
+ *  - {} ha nincs (Ollama/GPT4All nem használnak kulcsot).
+ *
+ * FONTOS (CORS): az LM Playground szerver NEM küld Access-Control-Allow-Origin
+ * fejlécet és NEM kezel OPTIONS preflight-ot — ezért böngészőből KÖZVETLENÜL
+ * sosem hívható; CSAK a szerver-oldali proxy-n keresztül (a proxy szerver→szerver
+ * kérésként továbbítja az Authorization fejlécet, CORS nem érinti).
+ */
+const getLocalLLMAuthHeaders = (): Record<string, string> => {
+    const settings = getProviderSettings();
+    const key = (settings.localLLMApiKey || '').trim();
+    if (!key) return {};
+    return { Authorization: `Bearer ${key}` };
 };
 
 /**
@@ -3326,17 +3433,31 @@ export async function getLocalLLMModels(options?: {
     const directMode = settings.localLLMDirectMode === true;
     const isHttpsPage = typeof window !== 'undefined' && window.location?.protocol === 'https:';
     const isHttpTarget = baseUrl.toLowerCase().startsWith('http://');
-    const useProxy = !directMode && isHttpsPage && isHttpTarget;
+    // M22 (LM Playground Android): a szerver nem támogat CORS-t (forráskódból
+    // igazolva) — böngészőből csak proxyn át hívható. A direct próbát
+    // letiltjuk, hogy ne félrevezető hibaüzenet keletkezzen.
+    // M23 (PocketPal AI Android, 2026-11-16): a PocketPal Local API szervere
+    // szintén NEM küld CORS-fejléceket (PR #990: "No CORS headers are sent,
+    // so browser pages can't use it"), sőt kulcs nélkül az Origin fejlécet
+    // hordozó (böngészős) kéréseket 403-zal elutasítja. Proxyn át viszont
+    // kulcs nélkül is működik (a proxy szerver→szerver kérése Origin nélkül megy).
+    const isLMPlayground = type === 'lmplayground';
+    const isPocketPal = type === 'pocketpal';
+    let useProxy = !directMode && isHttpsPage && isHttpTarget;
+    if (isLMPlayground || isPocketPal) useProxy = true;
 
     /**
      * Segédfüggvény: proxy-n keresztüli fetch. A böngésző POST-ol a
      * /api/local-llm/proxy végpontra, a szerver továbbítja a kérést.
+     * M22: a headers mezőben az Authorization (Bearer kulcs) is átmegy —
+     * ezt követeli meg pl. az LM Playground (Android) API szervere.
      */
+    const authHeaders = getLocalLLMAuthHeaders();
     const proxyFetch = async (targetUrl: string, method: 'GET' | 'POST' = 'GET', body?: any): Promise<Response> => {
         const proxyResponse = await fetch('/api/local-llm/proxy', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ targetUrl, method, body })
+            body: JSON.stringify({ targetUrl, method, body, headers: authHeaders })
         });
         // A proxy válaszát egy "fake" Response objektumba csomagoljuk,
         // hogy a meglévő kód (res.ok, res.json(), stb.) továbbra is működjön.
@@ -3378,6 +3499,7 @@ export async function getLocalLLMModels(options?: {
                         ? await proxyFetch(tagsUrl, 'GET')
                         : await fetch(tagsUrl, {
                             method: 'GET',
+                            headers: authHeaders,
                             signal: options?.signal ?? AbortSignal.timeout(LOCAL_LLM_TIMEOUT_MS)
                         });
                 } catch (directErr: any) {
@@ -3435,6 +3557,7 @@ export async function getLocalLLMModels(options?: {
                     ? await proxyFetch(modelsUrl, 'GET')
                     : await fetch(modelsUrl, {
                         method: 'GET',
+                        headers: authHeaders,
                         signal: options?.signal ?? AbortSignal.timeout(LOCAL_LLM_TIMEOUT_MS)
                     });
             } catch (directErr: any) {
@@ -3457,6 +3580,13 @@ export async function getLocalLLMModels(options?: {
             const data = await res.json();
             const rawModels = Array.isArray(data?.data) ? data.data
                 : (Array.isArray(data?.models) ? data.models : []);
+            // M22 (LM Playground) / M23 (PocketPal): ezek a szerverek CSAK az
+            // épp betöltött modellt listázzák — ha a válasz üres, az nem feltétlen
+            // hiba: a felhasználónak előbb be kell töltenie egy modellt a telefonos
+            // appban. Ezt egyértelmű üzenettel jelezzük.
+            if (rawModels.length === 0 && (type === 'lmplayground' || type === 'pocketpal' || /:8080\b/.test(baseUrl))) {
+                throw new Error(`A kapcsolat RENDBEN van (${modelsUrl} elérhető), de a szerver üres modelllistát adott. Ez a típus csak az ÉPP BETÖLTÖTT modellt listázza — tölts be egy modellt a telefonos appban (LM Playground: chat-ben load; PocketPal: Models → betöltés), majd frissítsd újra.`);
+            }
             return rawModels.map((m: any): LocalLLMModel => ({
                 id: `local:${m.id || m.name || 'unknown'}`,
                 name: m.id || m.name,
@@ -3543,10 +3673,27 @@ export async function callLocalLLM(opts: CallLocalLLMOptions): Promise<string> {
     const isHttpsPage = typeof window !== 'undefined' && window.location?.protocol === 'https:';
     const isHttpTarget = baseUrl.toLowerCase().startsWith('http://');
     const proxyOnly = settings.localLLMDirectMode === false;
-    const tryDirect = settings.localLLMDirectMode === true || (!proxyOnly && !(isHttpsPage && !isHttpTarget));
+    let tryDirect = settings.localLLMDirectMode === true || (!proxyOnly && !(isHttpsPage && !isHttpTarget));
     // Megjegyzés: HTTPS oldal + http://localhost cél → direct MEGENGEDETT
     // (localhost kivétel a mixed-content szabály alól). HTTPS oldal + más
     // http cél → csak proxy (a böngésző egyébként is blokkolná).
+    // M22 (LM Playground Android): az LM Playground szervere NEM küld CORS
+    // fejléceket és NEM kezel OPTIONS preflight-ot (forráskódból igazolva),
+    // valamint NEM a 127.0.0.1-hez, hanem a telefon WiFi IP-jéhez köt —
+    // tehát böngészőből KÖZVETLEN hívás matematikailag lehetetlen. A direct
+    // próbálkozást letiltjuk, hogy ne félrevezető CORS-hibát kapjon a
+    // felhasználó, hanem azonnal a proxy útvonal fusson.
+    // M23 (PocketPal AI): ugyanez igaz a PocketPal Local API szerverre is
+    // (PR #990: szándékosan nincs CORS, böngészős Origin-kéréseket kulcs
+    // nélkül 403-zal zárja ki) — proxy útvonal kényszerítve.
+    const isLMPlaygroundType = settings.localLLMType === 'lmplayground';
+    const isPocketPalType = settings.localLLMType === 'pocketpal';
+    if (isLMPlaygroundType || isPocketPalType) {
+        if (tryDirect) {
+            logger.info(`[LocalLLM] ${isPocketPalType ? 'PocketPal' : 'LM Playground'} típus: közvetlen mód letiltva (nincs CORS a szerveren) — proxy útvonal.`, 'LocalLLM');
+        }
+        tryDirect = false;
+    }
 
     const fetchOnce = async (useProxy: boolean): Promise<Response> => {
         if (useProxy) {
@@ -3556,16 +3703,18 @@ export async function callLocalLLM(opts: CallLocalLLMOptions): Promise<string> {
             // szerinti timeout-ot kér.
             const clientTimeoutMs = ((settings.localLLMResponseTimeout && settings.localLLMResponseTimeout >= 30)
                 ? settings.localLLMResponseTimeout : 300) * 1000;
+            // M22: Authorization fejléc (Bearer kulcs) átadása a proxynak —
+            // az LM Playground (Android) szerver kötelezően elvárja.
             return fetch('/api/local-llm/proxy', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ targetUrl: url, method: 'POST', body, timeoutMs: clientTimeoutMs }),
+                body: JSON.stringify({ targetUrl: url, method: 'POST', body, timeoutMs: clientTimeoutMs, headers: getLocalLLMAuthHeaders() }),
                 signal: opts.signal
             });
         }
         return fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...getLocalLLMAuthHeaders() },
             body: JSON.stringify(body),
             signal: opts.signal
         });
@@ -3597,6 +3746,17 @@ export async function callLocalLLM(opts: CallLocalLLMOptions): Promise<string> {
         } catch {
             // Nem JSON hibaüzenet — marad a státuszkód
         }
+        // M22 (LM Playground): a szerver 401-gyel és "Incorrect API key
+        // provided." üzenettel utasít el, ha hiányzik/rossz a Bearer kulcs.
+        // Ezt érthető magyar útmutatóvá alakítjuk.
+        if (res.status === 401) {
+            throw new Error(`Helyi szerver API hiba (401): ${errMsg}. A szerver API kulcsot követel meg. Ellenőrizd a Beállítások → Helyi modellek → API kulcs mezőt — az LM Playground-ban a Settings → Local API server képernyőn látod/generálhatod a kulcsot, és azt másold be ide.`);
+        }
+        // M23 (PocketPal AI): 503 = a szerver egyszerre max. 2 kérést szolgál ki
+        // (PR #990 korlát) — ilyenkor újrapróbálás/kevesebb párhuzamosság a megoldás.
+        if (res.status === 503 && settings.localLLMType === 'pocketpal') {
+            throw new Error(`Helyi modell API hiba (503): ${errMsg}. A PocketPal szerver egyszerre legfeljebb 2 kérést szolgál ki — az app PocketPal típusnál 1 szálat használ, de ha más eszköz is hívja a szervert, várd meg, amíg az előző generálás befejeződik.`);
+        }
         throw new Error(`Helyi modell API hiba: ${errMsg}`);
     }
 
@@ -3625,7 +3785,32 @@ export async function callLocalLLM(opts: CallLocalLLMOptions): Promise<string> {
     const text = data?.choices?.[0]?.message?.content
         ?? data?.choices?.[0]?.text
         ?? '';
-    return typeof text === 'string' ? text : String(text ?? '');
+    return typeof text === 'string' ? stripThinkBlocks(text) : String(text ?? '');
+}
+
+/**
+ * HIBA JAVÍTÁS (2026-11-15, naplóelemzés): thinking helyi modellek
+ * (pl. "...uncensored-thinking_gguf") a válasz BA-ZZUK írják a gondolkodást:
+ * <think>...gondolkodás...</think>{ ...tényleges válasz... }
+ * A gondolkodó szöveg tele lehet { } jelekkel, ami összezavarja a
+ * JSON-kinyerést (extractJson), és a timeout miatt lezáratlan <think>
+ * blokk a teljes választ használhatatlanná teszi. Ez a segédfüggvény:
+ * 1. törli a LEZÁRT <think>...</think> blokkokat,
+ * 2. ha lezáratlan <think> maradt (timeout/Stop közben), annak KEZDETÉTŐL
+ *    mindent töröl — az előtte lévő tartalom megmarad.
+ */
+export function stripThinkBlocks(text: string): string {
+    if (!text || typeof text !== 'string') return text || '';
+    let out = text.replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const openIdx = out.toLowerCase().lastIndexOf('<think>');
+    if (openIdx !== -1) {
+        // Lezáratlan gondolkodás — a nyitó címke előtti rész marad csak.
+        // Ha a válasz CSAK gondolkodás volt, ez üres stringet ad (ez korrekt:
+        // a modell nem jutott el a tényleges válaszig, és ezt a UI is így
+        // értelmezi: "nem adott javaslatot" — nem pedig hibás JSON-t próbál).
+        out = out.substring(0, openIdx);
+    }
+    return out.trim();
 }
 
 /**
@@ -3644,6 +3829,12 @@ async function readLocalLLMStream(res: Response, signal?: AbortSignal, stopViaPr
     const decoder = new TextDecoder();
     let buffer = '';
     let full = '';
+    // HIBA JAVÍTÁS (2026-11-15): reasoning modellek (LM Studio/Ollama) a
+    // gondolkodást KÜLÖN mezőben streamelik (delta.reasoning / reasoning_content),
+    // a content csak utána jön. Ha a timeout pont a gondolkodás közben vágja le,
+    // a content üres marad — ilyenkor a reasoning-ból még kinyerhető lehet
+    // a JSON (a modell sokszor a gondolkodásában megírja a választ).
+    let reasoning = '';
 
     try {
         while (true) {
@@ -3660,22 +3851,29 @@ async function readLocalLLMStream(res: Response, signal?: AbortSignal, stopViaPr
                 if (!payload || payload === '[DONE]') continue;
                 try {
                     const json = JSON.parse(payload);
-                    const delta = json?.choices?.[0]?.delta?.content
-                        ?? json?.choices?.[0]?.message?.content
-                        ?? json?.choices?.[0]?.text
+                    const choice = json?.choices?.[0];
+                    const delta = choice?.delta?.content
+                        ?? choice?.message?.content
+                        ?? choice?.text
                         ?? '';
                     if (typeof delta === 'string' && delta) full += delta;
+                    // Reasoning-delták gyűjtése (külön — nem keveredik a tartalomba)
+                    const reasoningDelta = choice?.delta?.reasoning
+                        ?? choice?.delta?.reasoning_content
+                        ?? choice?.message?.reasoning
+                        ?? '';
+                    if (typeof reasoningDelta === 'string' && reasoningDelta) reasoning += reasoningDelta;
                 } catch {
                     // Részleges JSON-sor — a következő chunk folytatja
                 }
             }
         }
     } catch (e: any) {
-        const isAbort = e?.name === 'AbortError' || signal?.aborted;
+        const isAbort = e?.name === 'AbortError' || e?.name === 'TimeoutError' || signal?.aborted;
         if (isAbort) {
             stopViaProxy?.();
             logger.info(`[LocalLLM] Megszakítva — ${full.length} karakter részeredmény átadva`, 'LocalLLM');
-            return full;
+            return finalizeLocalStreamResult(full, reasoning, signal);
         }
         throw e;
     } finally {
@@ -3687,7 +3885,24 @@ async function readLocalLLMStream(res: Response, signal?: AbortSignal, stopViaPr
         stopViaProxy?.();
         logger.info(`[LocalLLM] Megszakítva — ${full.length} karakter részeredmény átadva`, 'LocalLLM');
     }
-    return full;
+    return finalizeLocalStreamResult(full, reasoning, signal);
+}
+
+/**
+ * HIBA JAVÍTÁS (2026-11-15): a stream-eredmény véglegesítése.
+ * 1. A tartalomból (full) törli a <think> blokkokat (a gondolkodás ne szennyezze
+ *    a JSON-kinyerést).
+ * 2. Ha a tartalom üres, de a KÜLÖN reasoning-csatorna nem — a reasoning megy
+ *    tovább (a modell csak gondolkodniig jutott, de abban lehet válasz).
+ */
+function finalizeLocalStreamResult(full: string, reasoning: string, signal?: AbortSignal): string {
+    const cleanedFull = stripThinkBlocks(full);
+    if (cleanedFull) return cleanedFull;
+    if (reasoning.trim()) {
+        logger.info(`[LocalLLM] A tartalom üres volt — ${reasoning.length} karakter reasoning-eredmény átadva`, 'LocalLLM');
+        return reasoning.trim();
+    }
+    return '';
 }
 
 /**
@@ -3730,6 +3945,36 @@ export async function testLocalLLMConnection(options?: {
             message = `Nem sikerült csatlakozni az LM Studio szerverhez (${url}). Indítsd el az LM Studio-t, és aktiváld a Local Server-t (Developer → Start Server).`;
         } else if (type === 'gpt4all') {
             message = `Nem sikerült csatlakozni a GPT4All szerverhez (${url}). Indítsd el a GPT4All-t, és aktiváld a Local API-t (Settings → Application → Enable Local API).`;
+        } else if (type === 'lmplayground') {
+            // M22: LM Playground (Android) specifikus diagnózis — a leggyakoribb
+            // okok sorrendben: (1) rossz/hiányzó Bearer kulcs (401), (2) nem
+            // WiFi-n van a telefon (a szerver csak a WiFi IPv4 címhez köt!),
+            // (3) rossz IP/port, (4) az app a preview-szerveren fut, ami nem
+            // éri el a felhasználó helyi hálózatát.
+            const hasKey = !!(settings.localLLMApiKey || '').trim();
+            message = `Nem sikerült csatlakozni az LM Playground (Android) szerverhez (${url}).` +
+                (lastError && /401|api key/i.test(lastError)
+                    ? ` A szerver ELUTASÍTOTTA a kulcsot (401) — ellenőrizd az API kulcs mezőt!`
+                    : !hasKey
+                        ? ` NINCS API kulcs megadva — az LM Playground szerver kötelezően követeli! Nyisd meg: LM Playground → Settings → Local API server, és a generált kulcsot másold be az API kulcs mezőbe.`
+                        : ``) +
+                ` Ellenőrzőlista: 1) A telefon és a számítógép UGYANAZZON a WiFi hálózaton legyen (a szerver CSAK WiFi-n érhető el — mobilnet/VPN alatt nem!). 2) Az LM Playground-ban a Settings → Local API server BE legyen kapcsolva, és a betöltött modell álljon készen. 3) Az URL a telefon WiFi IP-címe legyen (pl. http://192.168.1.50:8080/v1 — az LM Playground mutatja a pontos címet). 4) Az app a telefonod hálózatáról elérhető gépen futtassa (a preview link NEM éri el a telefonod — saját gépen futtatott app vagy tunnel kell).`;
+        } else if (type === 'pocketpal') {
+            // M23 (PocketPal AI Android): a leggyakoribb okok: (1) a LAN mód nincs
+            // bekapcsolva (alapból loopback — csak a telefon saját magából érhető!),
+            // (2) rossz IP/port, (3) Plus-gate (bolti buildben fizetős), (4) 503 —
+            // több mint 2 párhuzamos kérés.
+            message = `Nem sikerült csatlakozni a PocketPal AI (Android) szerverhez (${url}).` +
+                (lastError && /401|api key/i.test(lastError)
+                    ? ` A szerver ELUTASÍTOTTA a kulcsot (401) — ha a PocketPal-ban be van állítva API kulcs, azt ide is be kell másolnod az API kulcs mezőbe.`
+                    : ``) +
+                (lastError && /403|origin/i.test(lastError)
+                    ? ` A szerver 403-mal utasította el a kérést — a PocketPal böngészős (Origin-t küldő) hívásokat zárja ki kulcs nélkül. Az app proxy-n keresztül küldi a kérést, ami nem böngészős — ha ezt a hibát látod, a PocketPal új verzióját használd (v1.23.0+).`
+                    : ``) +
+                (lastError && /503/i.test(lastError)
+                    ? ` A szerver 503-mal válaszolt — a PocketPal egyszerre max. 2 kérést szolgál ki. Az app PocketPal típusnál automatikusan 1 szálat használ, ezért ez ritkán jelentkezik; ha mégis, várd meg az előző generálás végét.`
+                    : ``) +
+                ` Ellenőrzőlista: 1) PocketPal → Settings → Local API server: a szerver BE legyen kapcsolva és a LAN opció is (alapból CSAK loopback — a telefonon kívülről LAN nélkül nem érhető!). 2) Ellenőrizd a portot a Settings-ben (gyakran 8080) és a telefon WiFi IP-jét. 3) A bolti (Play Store) buildben a Local API server Plus-előfizetéshez kötött — a GitHub Release APK-ban/forrásból épített verzióban ingyenes. 4) A telefon és a gép ugyanazon a WiFi hálózaton legyen. 5) Tölts be egy modellt a PocketPal-ban (a szerver csak a betöltött modellt kínálja).`;
         } else {
             message = `Nem sikerült csatlakozni a helyi szerverhez (${type}: ${url}). Ellenőrizd, hogy fut-e a szerver.`;
         }

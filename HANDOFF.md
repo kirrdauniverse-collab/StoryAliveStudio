@@ -4,157 +4,202 @@
 > nélkül is zökkenőmentesen folytatható a projekt.
 > **Használat:** az új csevegésben a felhasználó ennyit ír: *„Olvassd el a `storyalive/HANDOFF.md`
 > fájlt, és onnan folytassuk!"*
-> **Utolsó frissítés:** 2026-11-14, az M18 (ISBN-vonalkód a borítókon +
-> sandbox-helyreállítás) kiadása után — teljesen önálló átadási változat
-> (felváltja minden korábbi HANDOFF-verziót).
+> **Utolsó frissítés:** 2026-12-02, az M24 (átadási dokumentum + állapot-egyesítés) után —
+> teljesen önálló átadási változat, felváltja a 2026-11-14-it.
 
 ---
 
 ## 0. Pillanatnyi állapot EGY BEKEZDÉSBEN (TL;DR)
 
-**Story Alive (v_0.43, M20, 2026-11-14)** — átfogó, magyar alapnyelvű kreatív író
-alkalmazás AI-támogatással: AI-szövegszerkesztő valódi oldal-tördelőmotorral (WYSIWYG),
-könyvkötő nyomdai PDF/EPUB-exporttal (kifutó: trim+2×bleed + vágási jelek), borítókhoz
-HÚZHATÓ KÉPELEMEKKEL (JPG/PNG/GIF/BMP — minden export-út égeti), képregény-, hangoskönyv-,
-film- és játékkészítő modulokkal, offline app-shell-lel (SW). Stack: Vite + React 19 +
-TypeScript + Tailwind 4 (buildkor fordul) + Express (bun). **M20 (legutóbbi):** (1)
-fejléc/lábléc dölt-kövér-aláhúzott átvitel a PDF/PNG-exportba és a könyvkötő-előnézetbe;
-(2) átméretezhető panelek: BookBinderCover húzható osztósáv + ResizableModal (ISBN-modál)
-localStorage-perzisztenciával — élőben bizonyítva; (3) kifutó-szemantika javítva
-(trim+2×bleed lap, vágási jelek; borító-export már helyes volt); (4) CoverImageElement +
-DraggableImage borító-képelemek minden exportútra égetve; (5) dupla-újraindulás javítva
-(foundOnceRef); (6) helyi-modell hibadiagnosztika (exitCode-fordító, ORNITH
-0xC0000409 = modellfájl összeomlás — teendőkkel) + „🧪 Teszt generálás" gomb;
-(7) Pollinations „bazilika" placeholder-felismerés + új seed minden retry-n.
-**M19:** offline shell (SW), lokális modell streaming + abort/reszeredmény, proxy-javítások.
-M18: ISBN-vonalkód; M17: borítók a TOC-ban. FONTOS TANULSÁG: a sandbox-újraindítás a
-storyalive/-t a régi pillanatképre állíthatja vissza és a szerver abból indul — ilyenkor:
-projects mentés → .secrets/gh_token.b64 → ff-pull → projects vissza → puter.js stub →
-rebuild → restart (worklog M18/M19/M20 leírja). Minden commitolva és pusholva, a munkafa tiszta.** Következő lépések: **9. fejezet**.
+**Story Alive** — átfogó, magyar alapnyelvű kreatív író alkalmazás AI-támogatással: AI-szöveg-
+szerkesztő valódi oldal-tördelőmotorral (WYSIWYG), könyvkötő nyomdai PDF/EPUB-exporttal
+(trim+2×kifutó + vágási jelek), borítókon húzható kép-/szövegelemekkel és ISBN-vonalkóddal,
+képregény-, hangoskönyv-, film- és játékkészítő modulokkal, offline app-shell-lel (SW).
+Stack: Vite + React 19 + TypeScript + Tailwind 4 (buildbe fordítva) + Express (bun), :3001.
+**A projekt most HÁROM FEJLESZTÉSI VONAL egyesítésén áll (2026-12-02):** (a) a helyi sandbox
+az M20-ra visszagörgetett fán készítette a M22/M23 telefonos helyi-LLM munkát (sosem volt
+commitolva — az M24 most commitolta); (b) a GitHub `main`-je közben ELŐRETÉRT: M21
+(helyi-modell timeout-javítások, 2026-11-15) + 12 új commit (2026-11-28, „AI editor
+refinement": determinisztikus javaslat-validálás + angol vezérlő-utasítások); (c) az M24
+dokumentálta és részben GitHubra töltötte az egészet. **A push-token LEJÁRT (401)** — a teljes
+push új PAT-ra vár (2. fejezet). A következő nagy fejlesztési feladat: **M25 — Off Grid AI
+Desktop (OGAD) Gateway integráció** (kép+hanggenerálás a telefon/asztal lokális AI-járól,
+protokoll a 6.3 fejezetben, mock szerver a `scripts/dev-mocks/mock_offgrid.py`-ban).
 Rövid Session-vázlat a folytatáshoz: **11. fejezet** (oda-vissza bemutatkozó prompt).
 
 ---
 
-## 1. Kritikus tanulság — olvasd el először!
+## 1. Kritikus tanulságok — olvasd el először!
 
-**A sandbox-újraindítás gördítheti vissza a `storyalive/` mappát egy régebbi snapshotra,
-ÉS törölheti a gyökér Next.js scaffoldot.** Ez már több alkalommal megtörtént (11-07 éjjel,
-11-08 15:41, 11-09). Következmények és szabályok:
+### 1.1 A sandbox-újraindítás ROLLBACKET okozhat (történt: 11-07, 11-08, 11-09, 11-13, 11-14, és 11-15 után is!)
 
-1. **Minden munkamenet végén commit + push kötelező** — a GitHub az egyetlen biztos
-   perzisztencia. A snapshot csak a „legutóbbi session végének" állapotát tartja, sorrend
-   nem garantált.
-2. A push tokenje a `/home/z/my-project/.secrets/gh_token.b64` fájlban él (base64-kódolt
-   GitHub PAT, chmod 600, a repón KÍVÜL). A `scripts/push_sa.sh` futásidőben olvassa,
-   decode-olja és pushol vele. **A tokent SOHA ne írd commitba, e dokumentumba vagy bármilyen
-   repóban lévő fájlba** — a tartalomszűrő/secret scanning visszavonná.
-3. Ha a token lejár/visszavonásra kerül (401 Bad credentials), **új Personal Access Tokent
-   a felhasználótól kell kérni chatben**, és a tartalmát frissíteni:
-   `echo -n "ghp_..." | base64 > /home/z/my-project/.secrets/gh_token.b64 && chmod 600 ...`.
-4. A preview-lánc helyreállítása tudásból (vagy e fájl 8. fejezetéből) lefuttatható.
-5. **Érdemi kód-módosítás ELŐTT teljes biztonsági mentés kötelező** — 5.3 fejezet.
+A konténer-újraindítés a `storyalive/` mappát régebbi pillanatképre állíthatja vissza ÉS törölheti
+a gyökér Next.js scaffoldot. **2026-11-15 után pontosan ez történt:** az M21 commit+push után a
+snapshot az M20-állapotra görgetett vissza; a folytató munkamenet (M22/M23) a visszagörgetett
+fán dolgozott TUDATÁLANUL (az M21 helyileg elveszett, de a GitHubon megvolt). Következmény:
+**szétválás** — a helyi és a távoli main más-más fájlokat változtatott. Szabályok:
+
+1. **Minden munkamenet elején ellenőrizd a szinkront:** `cd storyalive && git status &&
+   git fetch origin && git log --oneline -3 HEAD origin/main` (ha a fetch 401: token-halálás → 1.2).
+   Ha `origin/main` előrébb van: **merge ELŐTT** mentés, aztán 2. fejezet szerinti egyesítés.
+2. **Minden munkamenet végén commit + push kötelező** — a GitHub az egyetlen biztos perzisztencia.
+   A nem-commitolt munka (l. M22/M23) csak a véletlenen múlik.
+3. **Érdemi kód-módosítás ELŐTT teljes biztonsági mentés kötelező** — 5.3 fejezet.
+
+### 1.2 A push-token ÉLETCIKLUSA (most LEJÁRT!)
+
+- A push token a `/home/z/my-project/.secrets/gh_token.b64` fájlban él (base64-kódolt GitHub
+  PAT, chmod 600, a repón KÍVÜL). A `scripts/push_sa.sh` futásidőben olvassa és pushol vele.
+- **2026-12-02-i állapot: a tárolt PAT LEJÁRT (git és REST API egyaránt 401 Bad credentials).**
+  Az M24 ezért a GitHub MCP bővítménnyel töltötte fel a kis fájlokat (kézbesíthető
+  méretkorlát miatt: HANDOFF.md, dev-mocks, konfigok — a nagy fájlok PAT-ra várnak).
+- **Új PAT beszerzése: a felhasználótól kell kérni chatben.** Frissítés:
+  `echo -n "ghp_..." | base64 > /home/z/my-project/.secrets/gh_token.b64 && chmod 600 /home/z/my-project/.secrets/gh_token.b64`
+- **A tokent SOHA ne írd commitba, e dokumentumba vagy bármilyen repóban lévő fájlba** — a
+  tartalomszűrő/secret scanning visszavonná. Az upload/-ba beillesztett naplófájlok API-kulcsokat
+  tartalmaznak — azok sem kerülhetnek a repóba semmilyen úton.
+
+### 1.3 Az AI munkatárs szabályai (a felhasználó által adott „AI viselkedési szabályok" összefoglalója)
+
+A teljes szabályfájl a sandboxban: `upload/AI viselkedési szabályok,.txt` (a projekt-tulajdonos
+adta). Lényeg: **kizárólag magyar kommunikáció**; a tulajdonos NEM tud programozni, de kiválóan
+látja a logikát — érthető, szakzsargon-mentes magyarázat; **hallucináció-minimalizálás**
+(zéró fiktív teszteredmény, ha valami nem működik, őszintén szólni); **stabilitás a dizájn
+előtt** (golyóálló hibakezelés, minden hibára érthető magyar üzenet); **törlési tilalom**
+(soha nem távolít el meglévő funkciót előzetes engedély nélkül); **bővítési tilalom** (új,
+a feladaton kívüli funkció csak előzetes megbeszélés után); **teljes, bemásolható kód**
+(soha félkész kód vagy `TODO` helyőrző); maximális kontextus-tudatosság; minden érdemi munkához
+**biztonsági mentés**, és **naplózás + képernyőkép + letölthető bizonyítékok** a tesztekről.
 
 ---
 
-## 2. Mi az app? — teljes funkcióismertető
+## 2. A JELENLEGI KÜLÖNLEGES HELYZET: három vonal egyesítése (2026-12-02)
+
+### 2.1 Mit hol találunk (fájlszintű leltár)
+
+| Vonal | Hol | Mit |
+|---|---|---|
+| **M20** (a411f42, 11-14) | helyi HEAD + távoli | közös alap; 44. commit; v_0.44 build |
+| **M21** (c757f6f, 11-15) | CSAK távoli main | helyi-modell timeout-javítások: aiBase.ts callLocalLLM kétútvonalas időkorlát (Promise-verseny a fetchre + INAKTIVITÁSI ÓRA a streamre — dolgozó modellt sosem vág le), server.ts proxy ugyanezzel, aiUtils.ts extractJson repairTruncatedArray (félbevágott JSON-tömb megmentése), aiText.ts megtagadás-statisztika (lastErrorWasRefusal), signal-forrásfelismerés; tsconfig kiegészítés; scripts/mock-lmstudio-delayed.ts + 5 teszt-szkript; ai_config kulcs-kiürítés (-1364 sor, higiénia); worklog M21 bejegyzés |
+| **11-28-i sor** (12 commit) | CSAK távoli main | „AI editor refinement": ÚJ services/ai/suggestionValidation.ts (+ .test.ts) determinisztikus javaslat-validálás; aiText.ts átiratok (angol VEZÉRLŐ-utasítások a modellnek — a magyarázatok UI-nyelven maradnak; proofreading-promptok finomítása; üres korrektúra-eredmény érvényes kimenet); whitespace-normalizálás a validátorban; AI_EDITOR_REFINEMENT.md dokumentáció |
+| **M22/M23** (11-15…17) | CSAK helyi (most már commitolva) | SettingsModule.tsx: `lmplayground` és `pocketpal` localLLM-típusok URL-sablonnal, KÖTELEZŐ/opcionális Bearer-kulcs mezővel (localLLMApiKey), lépésről-lépésre súgókkal (hotspot-atjáró IP, LAN-kapcsoló, CORS→proxy, Plus-gate); TextEditor.tsx: AbortError/TimeoutError → DEBUG szint (várt megszakítás), aiSettings localStorage-perzisztencia (`ai_edit_settings`, forcedModel újratöltés után is megmarad); dist-build 11-16 21:05; a felhasználó könyve +30 855 karakterrel bővült (loaded-*.json, lastModified 11-16, új `suggestions` mező) |
+| **M24** (12-02) | mindkettő (részben) | ez a dokumentum; worklog/napló pótlás; dev-mocks; MCP-feltöltés; biztonsági mentés; zip-csomag |
+
+**A vonalak FÁJLSZINTEN diszjunktak** (M21/11-28: server.ts + services/ai/* + tsconfig + docs;
+M22/M23: components/* + config + dist) — kivéve a NAPLÓKAT (worklog/MODOSITASI_NAPLO:
+az M24 verziója felülírja mindkét oldalt) és az apró konfigokat (ai_config.json,
+project-1794682196082.json: a helyi a frissebb — az M24 ezt tolta fel).
+
+### 2.2 Egyesítési útmutató (amint van új PAT)
+
+```bash
+cd /home/z/my-project/storyalive
+# 0. A token frissítése után (1.2 fejezet).
+# 1. Biztonsági mentés a merge előtt:
+bash /home/z/my-project/scripts/backup_sa.sh pre-merge-m21
+# 2. Távoli állapot behívása:
+git fetch origin
+# 3. Merge (a lokális M24-commit tartalma = a távoli MCP-commit tartalma a közös fájlokra
+#    → azok automatikusan feloldódnak; a kód-fájlok diszjunktok → szintén automatikus):
+git merge origin/main
+# 4. Konfliktus-esetek és feloldásuk:
+#    - config/projects/loaded-1767973645973.json → A HELYI (ours) VERZIÓT TARTSD
+#      (a felhasználó könyve, +30 855 karakterrel ÚJABB, mint a távoli M21-változat):
+#      git checkout --ours config/projects/loaded-1767973645973.json
+#    - dist/* → bármelyik ág, utána ÚJRAÉPÍTÉS (l. 5. fejezet build-munkafolyamat);
+#      legegyszerűbb: git checkout --ours dist/ && bun run build
+#    - HANDOFF.md / worklog.md / MODOSITASI_NAPLO.md → a HELYI (M24) verzió
+#      (a távoli M21-verziók tartalmát az M24 már beépítette): git checkout --ours -- <fájl>
+# 5. Verifikáció (5. fejezet rituálé): tsc 0 hiba, bun test (69+ helyi teszt + a távoli
+#    suggestionValidation.test.ts most már helyben is fut), build, élő ellenőrzés.
+# 6. Commit + build + amend + push:
+git add -A && git commit -m "MERGE: M21 + 11-28 sor beolvasztása a helyi M22/M23/M24 vonalba"
+bun run build && git add dist && git commit --amend --no-edit
+bash /home/z/my-project/scripts/push_sa.sh
+```
+
+**M25 indulása előtt ez a merge KÖTELEZŐ** — az M25 (OffGrid) az aiBase/aiText vonalokra épül,
+amikből az M21+11-28 verzió a mérvadó.
+
+### 2.3 Amit az M24 még NEM töltött fel GitHubra (PAT-pending lista)
+
+A GitHub MCP bővítményen át csak kis fájlokat lehetett biztonságosan kézbesíteni. **A helyi
+M24-commit BENNE VAN mindennek** — amint van PAT, a `push_sa.sh` mindent feltölt. Addig:
+
+- `components/TextEditor.tsx` (265 KB), `components/SettingsModule.tsx` (151 KB) — M22/M23 kód
+- `worklog.md` (M24+M22/M23+M21 bejegyzésekkel), `MODOSITASI_NAPLO.md`
+- `config/projects/loaded-1767973645973.json` — **a felhasználó könyvének 11-16-i változata!**
+- `dist/` (új build)
+- Letölthető biztonsági másolat a sandboxon belül is: `download/StoryAlive_atadas_csomag_2026-12-02.zip`
+  (a fenti fájlok + a kézbesített dokumentumok).
+
+---
+
+## 3. Mi az app? — teljes funkcióismertető
 
 **Story Alive** — átfogó kreatív író alkalmazás AI-támogatással, **magyar alapnyelvű UI-val**
-(további nyelvek: angol, német, francia — `services/i18n/`). A felhasználó VALÓDI, több
-millió karakteres könyvet ír benne (a `config/projects/loaded-*.json` — vigyázni rá!).
+(további nyelvek: angol, német, francia — `services/i18n/`). A felhasználó VALÓDI, több millió
+karakteres könyvet ír benne (a `config/projects/loaded-1767973645973.json` — vigyázni rá! A
+távolinál ~31 ezer karakterrel ÚJABB helyi verzió a mérvadó).
 
-### 2.1 A 7 modul (`components/`)
+### 3.1 A 7 modul (`components/`)
 
 | Modul | Fájl | Mit tud |
 |---|---|---|
-| TextEditor | `TextEditor.tsx` (~4542 sor) | AI-támogatott szövegszerkesztő: javítás, bővítés, folytatás, korrektúra, formázás, AI-képgenerálás, színező, keresés/csere, undo/redo, valós oldaltördelőmotor (`components/editor/`), szakaszbeállítások, karakter/szó/oldal-számláló, kurzor-stílusok, zoom |
-| BookBinder | `BookBinder*.tsx` | Könyvkötés: borító-készítő, belső oldalak (fotó/renderelt mód), ISBN vonalkód, élő előnézet, nyomdai PDF / EPUB / FB2 / Apple Books export, korrektúra-jelzés |
+| TextEditor | `TextEditor.tsx` (~4550 sor) | AI-támogatott szövegszerkesztő: javítás, bővítés, folytatás, korrektúra, formázás, AI-képgenerálás, színező, keresés/csere, undo/redo, valós oldaltördelőmotor (`components/editor/`), szakaszbeállítások, karakter/szó/oldal-számláló, kurzor-stílusok, zoom |
+| BookBinder | `BookBinder*.tsx` | Könyvkötés: borító-készítő húzható szövegelemekkel (DraggableText) ÉS képelemekkel (DraggableImage, M20), ISBN-vonalkód (M18), élő előnézet, nyomdai PDF / EPUB / FB2 / Apple Books export, korrektúra-jelzés |
 | ComicCreator | `ComicCreator.tsx` | Képregény-készítés AI-illusztrációkkal, karakterfelismerés, panel-buborékstílusok/-elrendezés |
 | AudiobookCreator | `AudiobookCreator.tsx` | Hangoskönyv-gyártás: Google TTS, karakterenkénti hangok, fejezetek, MP3 (lamejs), lépésről lépésre (beállítás → átnézés → lejátszó) |
 | MovieMaker | `MovieMaker.tsx` | Filmjelenet-vizualizáció: forgatókönyv-formátumok, tempó-elemzés, kameramozgás/zene-meta, AI-képjelenetek |
 | GameCreator | `GameCreator.tsx` | HTML5 játék-generálás AI-val + társasjáték-szabályok: nehézség, elemzés, karakterek, küldetések, tárgyak |
-| AIGenerator | `AIGenerator.tsx` | AI íróasszisztens: történetgenerálás, fordítás, elemzés,GlobalAI menü |
+| AIGenerator | `AIGenerator.tsx` | AI íróasszisztens: történetgenerálás, fordítás, elemzés, GlobalAI menü |
 
-Minden modul adatmegőrző: a modul-állapot a projektbe mentődik (M10), modulváltásnál nem
-veszik el; az AI-promptok közös **Story Bible**-kontextust kapnak (M11).
+Minden modul adatmegőrző: a modul-állapot a projektbe mentődik (M10), modulváltásnál nem vész
+el; az AI-promptok közös **Story Bible**-kontextust kapnak (M11).
 
-### 2.2 A 19 publikációs sablon (`types.ts` → `PublicationType`, tartalom: `components/ProjectTemplates.ts`)
+### 3.2 A 19 publikációs sablon (`types.ts` → `PublicationType`, tartalom: `components/ProjectTemplates.ts`)
 
-- **BOOK** — klasszikus könyv (fejezetújrakezdés + initiálé alapból BE)
+- **BOOK** — klasszikus könyv (fejezetújrakezdés + initiálé alapból BE, K1)
 - **Naptár (6):** CALENDAR_PORTRAIT / LANDSCAPE / SQUARE / DESK / WALL / PLANNER
 - **Újság (4):** NEWSPAPER / NEWSPAPER_CLASSIC / NEWSPAPER_MAGAZINE / NEWSPAPER_TABLOID
 - **SCREENPLAY, BLOG, CV_RESUME, SYNOPSIS, POETRY, RECIPE, COMIC_BOOK, PHOTO_BOOK**
 
-Naptár-eseménykategóriák: 16 db (ASTRONOMY…FILM, `types.ts` `CalendarEventCategory`; AI-esemény-
-keresés modellválasztóval, `BookConfiguration.calendarAiModel`).
+Naptár-eseménykategóriák: 16 db. A sablonok a `ContentSanitizer` **védett zónájában**
+(`.story-template-container`) élnek — l. 4.3!
 
-A sablonok a `ContentSanitizer` **védett zónájában** (`.story-template-container`) élnek —
-lásd 4.3 és 10. fejezet! A BOOK csomag (K1, commit `0feabc7`): `chapterNewPage` (H1 laptetőre),
-initiálé (3.2em díszbetű), `pageBreakStrictness` (1–99% keep-with-next címsorvédelem, 100%
-= verseskötet-mód) — kapcsolók a TextEditorSettingsben (csak BOOK/POETRY/RECIPE típusnál).
-
-### 2.3 AI-képességek
+### 3.3 AI-képességek
 
 - **Szöveg/kép alapszolgáltató: Pollinations** (névtelen, élő modelllista ~86–87 modell,
-  `services/ai/staticRegistry.ts`), **FLUX/Turbo** képgenerálás (okos retry 402/rate-limetre,
-  statikus placeholder-JPEG felismerés és elutasítás — F1/F1b)
+  `services/ai/staticRegistry.ts`), **FLUX/Turbo** képgenerálás (okos retry 402/rate-limitre,
+  statikus placeholder-JPEG felismerés és elutasítás — F1/F1b/M20)
 - **Gemini** (@google/genai), **Hugging Face** (videó), **Google TTS** (hang)
 - További szolgáltatók a Beállításokban: OpenAI, DeepSeek, Grok, Mistral, Qwen, GLM (Zhipu),
-  Kimi, Ernie, Puter.js, OpenRouter, lokális LLM (Ollama, LM Studio, GPT4All)
-- API-kulcsok: Beállítások menü → `config/ai_config.json` (szerver oldali atomikus mentés)
+  Kimi, Ernie, Puter.js, OpenRouter, lokális LLM (Ollama, LM Studio, GPT4All,
+  **LM Playground — Android, M22**, **PocketPal AI — Android, M23**)
+- API-kulcsok: Beállítások menü → `config/ai_config.json` (szerver oldali atomikus mentés).
+  A kulcsok a böngésző localStorage-ból szinkronizálódnak; a repóbeli config a kulcsokat
+  NEM tartalmazza (M21-higiénia).
 - **Story Bible-konzisztencia (M11):** `services/storyBibleService.ts` →
   `buildStoryBibleContext()` injektálja a karakterek/helyszínek/cselekmény-világot a
-  Game/Comic/Audiobook promptokba (MovieMaker a saját `analyzeStoryForBible` útján bővíti)
+  modul-promptokba
+- **M21 (távoli):** a helyi modellhívások kétútvonalas időkorlátot használnak (a dolgozó
+  modellt sosem vágja le a timeout; 300 mp inaktivitás = leállás + részeredmény);
+  a félbevágott JSON-válaszokból az utolsó teljes objektumig minden javaslat megmentődik.
+- **11-28-i sor (távoli):** determinisztikus javaslat-validálás (suggestionValidation.ts) +
+  angol VEZÉRLŐ-utasítások a modellpromptokban (a VÁLASZOK magyarázatai UI-nyelven) —
+  l. `AI_EDITOR_REFINEMENT.md` a repógyökérben.
 
-### 2.4 Export-vonalak (`services/`)
+### 3.4 Export-vonalak (`services/`)
 
 | Fájl | Kimenet |
 |---|---|
 | `textExportService.ts` | PDF, FB2, MD, HTML, TXT (stripHtml-tisztítás) |
-| `mediaExport.ts` | Nyomdai PDF (CMYK-fill, DPI 150/300/600, borító, TOC, élő DOM-rögzítés html2canvas-szal — M7 valós kötőjelek) |
-| `ebookExport.ts` | EPUB 2/3 + FB2 (xhtmlify érvényesítés, h1–h6 fejezetek, M9 motor-nyom-tisztítás) |
-| `appleBooksExport.ts` | Apple Books fixált EPUB3 (FXL, OPF+NCX azonos UUID) |
-| `captureService.ts` | html2canvas DOM-rögzítés (EDITOR_CONTENT_CSS tükör) |
-| `coverExport.ts` | Borító-export |
-
----
-
-## 3. Technológiai felépítés
-
-| Réteg | Technológia |
-|---|---|
-| Frontend | Vite + React 19 + TypeScript + Tailwind CSS 4 |
-| Szerver | Express (`server.ts`, 951 sor) — **bun** futtatja: `bun server.ts` |
-| Éles mód | `NODE_ENV` nélkül is production: a `dist/` mappát szolgálja ki (nincs szükség buildhez) |
-| Dev mód | `SA_DEV=1 bun run dev` (tsx watch + Vite middleware) — CSAK így kapcsol be |
-| Build | `bun run build` = prebuild-stash + `vite build` + postbuild patch_assets; **M2.1 GRACE PERIOD**: az előző generáció assetjei megmaradnak (`.assets_prev` + no-clobber visszamásolás), hogy a cache-elt RÉGI index.html is elinduljon (különben a törölt hash-elt assetek 404-e miatt a felhasználó a „lassú betöltés" vészképernyőn ragad) |
-| Verzió | **AUTOMATIKUS**: a bal felső „AI Studio v_…" a build-időben a gitből származik (`vite.config.ts` → `git rev-list --count HEAD` → `v_0.<szám>`, tooltip: rövid hash) |
-| Teszt | `bun test` — bun natív futtató, **36 teszt / 75 assert, mind zöld** (4.8) |
-| Perzisztencia — projekt | localforage (IndexedDB) **+** szerver-oldali JSON: `config/projects/*.json` |
-| Perzisztencia — AI beállítások | `config/ai_config.json` a `/api/save-ai-config` végponton (atomikus írás) |
-| Puter.js | A @heyputer/puter.js 2.2.15 csomag TÖRÖTT — a `scripts/fix-puter-stub.mjs` postinstall-horog javítja (bun install után automatikus; **ne töröld**!) |
-
-### Kulcsfájlok (sorsszám 2026-11-13)
-
-- `App.tsx` (1777 sor) — fő alkalmazás, modulváltó, startup modal, projekt-érzékelés,
-  `updateProject` funkcionális formája (M10), autosave + `serverSaveError` jelvény
-- `components/TextEditor.tsx` (4542 sor) — a szerkesztő magja (M11 óta bontás alatt, 9. fejezet)
-- `components/editor/EditorLayoutEngine.ts` (1277 sor) — a tördelőmotor (4.1)
-- `components/editor/hungarianHyphenation.ts` (342 sor) — magyar szótagoló (M12)
-- `components/editor/ContentSanitizer.ts`, `SearchManager.ts`, `utils/layoutUtils.ts`,
-  `utils/storyContextUtils.ts` (M11-ből kikerült kurzor-kontextus)
-- `server.ts` (951 sor) — Express: AI-config API, projekt-mentés, statikus kiszolgálás
-- `types.ts` (935 sor) — minden típus (PublicationType, BookConfiguration, Audio*/Comic*/
-  Movie*/Game* modul-state típusok M10-ből)
-- `index.css` (1438 sor) — tördelőmotor + sablon CSS + initiálé + kurzor-stílusok
-- **Munkanaplók:** `worklog.md` (időrendi, mért adatokkal — a RÉSZLETEK itt!),
-  `MODOSITASI_NAPLO.md` (felhasználói összefoglalók), `FUNCTIONAL_REGISTRY.md`,
-  `KIRO_VERZIO_ELEMZES.md`, `VERIFICATION_CHECKLIST.md`, `README.md` (futtatási útmutató)
-
-### Szerver API végpontok
-
-`POST /api/save-ai-config`, `GET /api/load-ai-config`, `GET /api/projects`,
-`POST /api/save-project`, `GET /api/load-project/:id`, `DELETE /api/delete-project`,
-`POST /api/local-llm/proxy`, `GET /api/export-zip`.
+| `mediaExport.ts` | Nyomdai PDF (CMYK-fill, DPI 150/300/600, borító, TOC, élő DOM-rögzítés html2canvas-szal; trim+2×kifutó + vágási jelek — M20) |
+| `ebookExport.ts` | EPUB 2/3 + FB2 (xhtmlify érvényesség, h1–h6 fejezetek, M9 motor-nyom-tisztítás) |
+| `appleBooksExport.ts` | Apple Books fixált EPUB3 (FXL, OPF+NCX azonos UUID, deklarált lapképek) |
+| `ebookCoverRender.ts` | Égetett szövegű e-könyv-borítók (előlap cím+szerző, hátlap blurb, ISBN-vonalkód) |
+| `captureService.ts` | html2canvas DOM-rögzítés (EDITOR_CONTENT_CSS tükör; blokk-pöcítőzés B7) |
+| `coverExport.ts` | Borító-export BMP/PNG/JPG × kiterített/előlap/hátlap/gerinc, 150/300/600 DPI |
 
 ---
 
@@ -163,197 +208,205 @@ initiálé (3.2em díszbetű), `pageBreakStrictness` (1–99% keep-with-next cí
 ### 4.1 Tördelőmotor és a WYSIWYG-szabály
 
 A szöveg a szerkesztőben NEM sima textarea: az `executeLayout` (EditorLayoutEngine) valódi
-oldalakra tördel blokkokkal (lapváltás, sorkizárt mérés mélységi szinteken, margó-őr,
-fejléc/lábléc, oldalszám). **A WYSIWYG-szabály: ugyanaz a motor tördel a szerkesztőben,
+oldalakra tördel blokkokkal. **A WYSIWYG-szabály: ugyanaz a motor tördel a szerkesztőben,
 a belív-előnézetben (BookBinderPreview) és a nyomdai PDF/appleBooks-exportban — betűre
-azonosnak kell maradniuk.** Ezért:
-
-- minden motor-beállítást mind a **4 dims-készítő** átvisz (TextEditor, BookBinderPreview,
-  mediaExport print-út, appleBooksExport) — új motorparaméternél mindet frissíteni kell!
-- a margó-betartatás gépelés közben is él (M4 BETONFAL: `detectMarginViolation()` margó-őr,
-  handleInput szinkron executeLayout 300ms throttle-lel);
-- a kurzorkezelés invariánsai (M5/M5.1): offset-alapú restore (`restoreSelectionPreferOffsets`),
-  `scrollCaretIntoView` KOMFORT-ZÓNA (`MARGIN = max(24, clientHeight*0.15)`), gyökér-kurzornál
-  a saveSelection nem felülír;
-- AI-utasítás a belívben normál szín (cleanContentForExport).
+azonosnak kell maradniuk.** Ezért minden motor-beállítást mind a **4 dims-készítő** átvisz
+(TextEditor, BookBinderPreview, mediaExport print-út, appleBooksExport). A margó-betartatás
+gépelés közben is él (M4 BETONFAL); a kurzorkezelés invariánsai (M5/M5.1): offset-alapú
+restore + 15%-os komfort-zóna.
 
 ### 4.2 Szóelválasztási lánc (M6 → M8 → M12 — bonyolult, változtatás előtt olvasd el!)
 
-- **„Sortörés-kényszerítés" csúszka** (`lineBreakStrictness`): 0–29% anywhere+break-all,
-  30–69% break-word, 70–100% normal — EZ NEM AZ ELVÁLASZTÁS ERŐSSÉGE!
-- **„Szóelválasztás" jelölőnégyzet** (`hyphenation`): a böngésző `hyphens:auto` szótárát
-  kapcsolja be; limit `'5 2 2'` (M8: a '3' hétköznapi szavak töréspontját is kizárta).
-- **„Kényszerített szóelválasztás" csúszka** (`hyphenationForce` 0–100, M12):
-  `components/editor/hungarianHyphenation.ts` — magyar szótagoló motor (AkH 174–179),
-  a szabályos töréspontokba lágy kötőjel (U+00AD) injektálás, a BÖNGÉSZŐ szótárával
-  EGYÜTT (unió); digráf/trigráfvédelem, kétértelmű/kettőzendő pontok kihagyva
-  (va-szon vs hosz-szú; cc/ssz/nny kettűzések); szavak elem-határokon át is. Sávok:
-  minWord 7 (0–33) / 6 (34–66) / 5 (67–100) + minimum betűszámok; 0 = kikapcsolva.
-  Bekötés: `executeLayout` 2b. lépés MINDEN mélységi mérés ELŐTT.
-- **Párbeszéd-jel ragasztás (M8):** `stripDialogueDashGlue` + `applyDialogueDashGlue` —
-  a „–" után WORD JOINER (U+2060) + NBSP, hogy a kötőjel a következő sor elejére kerüljön
-  (magyar tipográfia). Minden tördelés elején visszavonjuk, split-merge után, mérések
-  ELŐTT injektáljuk. A SearchManager (4 hely), ebookExport (3 hely), TOC-címkék
-  kiszűrik a U+2060-ot.
-- **NBSP-blob-gyógyítás (M12):** `normalizeWordGlueNbsp` — a színező &nbsp;-jei 88 szavas
-  törhetetlen blobokat ragasztottak; a 3+ szavas futamok ragasztó NBSP-ei szóközzé alakulnak
-  (az M8-védett párbeszéd-ragasztás és az 1–2 szavas szándékos ragasztások érintetlenek;
-  hosszmegtartó → kurzor-stabil; idempotens).
-- **Export-tisztítás:** `cleanContentForExport` + `stripHtml` (TTS/AI/txt) szűri a
-  U+00AD/U+2060-ot; a PDF-út VALÓDI kötőjelre cseréli (M7 `collectHyphenationPoints`/
-  `applyHyphenationPoints` — a html2canvas a CSS-festett kötőjelet nem tudja rajzolni).
+- „Sortörés-kényszerítés" csúszka (lineBreakStrictness) ≠ elválasztás-erősség!
+- „Szóelválasztás" jelölőnégyzet: böngésző `hyphens:auto`, limit `'5 2 2'`.
+- „Kényszerített szóelválasztás" csúszka (hyphenationForce, M12):
+  `components/editor/hungarianHyphenation.ts` — magyar szótagoló (AkH 174–179), lágy kötőjel
+  (U+00AD) injektálás, a böngésző szótárával EGYÜTT (unió); digráfvédelem, kétértelmű pontok
+  kihagyva. Bekötés: `executeLayout` 2b. lépés MINDEN mélységi mérés ELŐTT.
+- **Párbeszéd-jel ragasztás (M8):** „–" + U+2060 + NBSP — a gondolatjel a következő sor elejére
+  kerül (magyar tipográfia). Minden tördelés elején visszavonjuk, mérések ELŐTT injektáljuk;
+  a SearchManager (4 hely), ebookExport (3 hely), TOC-címkék szűrik a U+2060-ot.
+- **NBSP-blob-gyógyítás (M12):** normalizeWordGlueNbsp — 3+ szavas futamok ragasztó
+  NBSP-ei szóközzé alakulnak.
+- **Export-tisztítás:** `cleanContentForExport` + `stripHtml` (TTS/AI/txt) szűri az
+  U+00AD/U+2060-ot; a PDF-út VALÓDI kötőjelre cseréli (M7 collectHyphenationPoints).
 
 ### 4.3 ContentSanitizer — a VÉDETT ZÓNA
 
-A ContentSanitizer eredetileg minden DIV-et P-vé alakított és törölte az inline stílusokat →
-a CSS-grid alapú naptár/újság rácsok szétestettek (T1–T5, commit `290c6d0`). Most a
-`.story-template-container` VÉDETT ZÓNA (a fertőtlenítő ÉS a tördelőmotor is tiszteli).
-**Bármilyen sanitizer- vagy motor-módosításnál ellenőrizni, hogy a védelem érintetlen-e.**
+A `.story-template-container` védett zóna (T1–T5): a fertőtlenítő ÉS a tördelőmotor is
+tiszteli — a CSS-grid naptár/újság rácsok ettől nem esnek szét. **Bármilyen sanitizer- vagy
+motor-módosításnál ellenőrizni, hogy a védelem érintetlen-e.**
 
 ### 4.4 E-könyv-tisztítás (M9)
 
 `stripLayoutArtifactsForEbook` (ContentSanitizer): a tördelőmotor nyomai
-(`data-layout-shift-*`, split-maradványok, px-margók) kiszűrése az EPUB/FB2/exportokból;
-az `!important`-os SZÁNDÉKOS formázás megmarad. Strukturális regressziós tesztek: 4.8.
+(data-layout-shift-*, px-margók) kiszűrése az EPUB/FB2/exportokból; a szándékos
+`!important`-os formázás megmarad.
 
-### 4.5 Perzisztencia és modul-állapot (M10)
+### 4.5 Perzisztencia és modul-állapot (M10, kiegészítve M22-vel)
 
-1. **Projektek:** böngésző localforage (`current_project` kulcs) + szerver
-   `config/projects/*.json`. A `loaded-*.json` a felhasználó VALÓDI könyve (~4,9 MB) —
-   **éles tesztelés csak ÚJ ID-JÚ MÁSOLATTAL**, az eredetit soha ne írjuk felül!
-   A startup modal „veszélyeztetett mentés" érzékeléssel indul.
-2. **Funkcionális `updateProject`:** `Project | ((prev) => Project)` — a modulok
-   `updateProject(prev => ({...prev, ...}))` formában írnak (stale-closure védelem).
-3. **Modul-állapot típusok** a types.ts-ben (Audio*/Comic*/Movie*/Game* előtag, opcionális
-   mezők) — GameCreator/ComicCreator/MovieMaker/AudiobookCreator local state-je a
-   projektbe mentődik a debounced autosave-láncon.
-4. **Mentés-jelzés:** a `/api/save-project` sikertelensége → `serverSaveError` állapot +
-   piros jelvény jobb alul (i18n 4 nyelven) + logger.warn; sikeres mentésnél eltűnik.
-   A böngészőbeli (IndexedDB) mentés továbbra is elsődleges.
-5. **AI-beállítások:** SettingsModule → `/api/save-ai-config` (atomikus). A `savedAt` mező
-   minden UI-mentésnél változik — önmagában zaj, nem kell commitolni.
+1. **Projektek:** böngésző localforage (`current_project`) + szerver
+   `config/projects/*.json` (64 MB body-limit, H15). A `loaded-*.json` a felhasználó VALÓDI
+   könyve — **éles tesztelés csak ÚJ ID-JÚ MÁSOLATTAL**, az eredetit soha ne írjuk felül!
+2. **Funkcionális `updateProject`** (stale-closure védelem).
+3. **Modul-állapot típusok** a types.ts-ben — a 4 alkotói modul state-je a projektbe mentődik.
+4. **Mentés-jelzés:** a `/api/save-project` sikertelensége → piros jelvény jobb alul.
+5. **AI-beállítások:** SettingsModule → `/api/save-ai-config` (atomikus). Az
+   aiSettings/forcedModel a TextEditorból localStorage-be is perzisztálódik (M22,
+   `ai_edit_settings` kulcs) — újratöltés után is a beállított modell marad kiválasztva.
+6. **Szerveroldali AI-konfig és a böngésző localStorage kettőssége:** ha a böngésző tárhely
+   törlődik (pl. `?reset=1` — SOHA ne tanácsoldd!), a szerveroldali config alaphelyzetbe
+   csúszhat vissza (történt: 11-18) — a kulcsokat ilyenkor újra be kell írni a Beállításokban.
 
 ### 4.6 i18n-szabály
 
-Minden ÚJ UI-SZÖVEG mind a 4 nyelvre bekerül: `services/i18n/hu.ts` (alap), `en.ts`,
-`de.ts`, `fr.ts`. A magyar az elsődleges — a többieket szinkronban tartani (M6/M12 minták).
-**M13 óta mind a 4 fájl 977 kulcs, TÖKÉLETES PARITÁS** — új kulcsnál a paritást
-ellenőrizni (a de/fr korábban 84+3 kulccsal maradt le; a PAPER_COLORS/PAPER_TYPES
-konstansok fordítási kulcsai hiányoztak minden nyelvből — a BELSŐ panel nyers kulcsot
-mutatott). A duplikált kulcssort a tsc azonnal jelzi (TS1117) — beszúrás után futtatni.
+Minden ÚJ UI-SZÖVEG mind a 4 nyelvre bekerül: `services/i18n/hu.ts` (alap), `en.ts`, `de.ts`,
+`fr.ts`. A magyar az elsődleges; paritást ellenőrizni (977+ kulcs, TS1117 duplikátum-jelzés).
 
 ### 4.7 Naplózás
 
-Alapból KI (Beállítások → Rendszernapló kapcsoló; KI állásban csak hibák rögzülnek —
-`services/loggerService.ts`). A DEBUG NAPLÓ gomb törölve (UI1).
+Alapból KI (Beállítások → Rendszernapló kapcsoló; KI állásban csak hibák rögzülnek). A várt
+meggszakítások (AbortError/TimeoutError a Stop-gombból/timeoutból) DEBUG szintűek (M22) —
+nem tűnnek katasztrófának.
 
-### 4.8 Teszt-alap (M10/M12)
+### 4.8 Teszt-alap
 
 ```
-bun test      →  36 teszt / 75 assert, mind zöld  (2 fájl)
-  tests/ebookExport.test.ts           8 teszt / 42 assert  (EPUB/FB2 strukturális, M9/M10)
-  tests/hungarianHyphenation.test.ts 28 teszt / 33 assert  (AkH 175a/175b, kihagyások, csúszka-sávok — M12)
+bun test      →  a helyi fákon 69 teszt zöld (ebookExport, hungarianHyphenation,
+                 ebookCover, appleBooksExport, multiImport) + a merge után a távoli
+                 services/ai/suggestionValidation.test.ts is fut (bun *.test.ts felderítés)
+bun run lint  →  tsc --noEmit — 0 hiba az elvárás
 ```
-A tsconfig a `tests/`-et KIZÁRJA (a teszt bun alatt fut); az ebookExport-teszt jsdom
-globál-injektálást használ a dinamikus import ELŐTT és `URL.createObjectURL`-stubbal
-elkapott Blobon vizsgál — lemezre semmi nem íródik. **Minden motor-módosításnál futtatni:
-`bun test` + `bun run lint` (tsc --noEmit — 0 hiba az elvárás).**
+
+**Minden motor-módosításnál futtatni: `bun test` + `bun run lint` + `bun run build` + élő
+ellenőrzés.** A VERIFICATION_CHECKLIST.md a teljes lista.
 
 ---
 
-## 5. Git / GitHub és a munkamenet-rituálék
+## 5. Git / GitHub, build és a munkamenet-rituálék
+
+### 5.1 Alapok
 
 - **Repo:** `https://github.com/kirrdauniverse-collab/StoryAliveStudio.git` (PRIVÁT,
-  branch: `main`, 33+ commit, LINEÁRIS történet). Klón: `git clone ...`
-- **Push** (token futásidőben, repón kívüli tárból):
-  ```bash
-  bash /home/z/my-project/scripts/push_sa.sh
-  ```
-  A token NINCS a repóban: `/home/z/my-project/.secrets/gh_token.b64`. Ha 401: új PAT a
-  felhasználótól (1. fejezet 3. pont). Token soha commitba/naplóba nem kerül.
-- **Verzió-munkafolyamat** (így mutatja a UI pontosan a pusholt commit sorszámát):
+  branch: `main`, LINEÁRIS történet a merge-ekig). Klón: `git clone ...`
+- **Push** (token futásidőben, repón kívüli tárból): `bash /home/z/my-project/scripts/push_sa.sh`
+  (ha 401: 1.2 fejezet — új PAT a felhasználótól).
+- **Version-munkafolyamat** (így mutatja a UI a pusholt commit sorszámát):
   ```bash
   git add -A && git commit -m "leírás"
   bun run build
   git add dist && git commit --amend --no-edit
   bash /home/z/my-project/scripts/push_sa.sh
   ```
-- **Biztonsági mentés ÉRDEMI MÓDOSÍTÁS ELŐTT** (újrafelhasználható szkript):
-  ```bash
-  bash /home/z/my-project/scripts/backup_sa.sh <cimke>
-  ```
-  Ad: tarball a `backups/`-ba (repón kívül) + projektmásolat + helyi git ág `backup/<cimke>-...`
-  + TÁVOLI GitHub ág ugyanazon néven. Aktuális utolsó: `backup/m11-pre-m12-v0.32-0fa6339-20261113-062819`.
-- **Verifikációs lista minden munka után** (részletesen: `VERIFICATION_CHECKLIST.md`):
-  1. `bun run lint` → tsc 0 hiba
-  2. `bun test` → 36/36 zöld
-  3. `bun run build` → OK (grace-period rendben)
-  4. élő böngészős teszt (preview-lánc) → 0 konzolhiba; a jelzett hiba reprodukálva/javítva
-     mérve (a worklog-ban minden javításnál mért adatok vannak — e szokás tartani!)
-  5. üres teszt-projektek törlése `config/projects/`-ből (`<p><br></p>` tartalmú
-     „Cím Nélküli" JSON-ok — commit előtt törölni)
-  6. WYSIWYG-ellenőrzés: szerkesztő ↔ belív ↔ PDF betűre azonos
-  7. commit → build → amend → **push**
+- **Biztonsági mentés ÉRDEMI MÓDOSÍTÁS ELŐTT:** `bash /home/z/my-project/scripts/backup_sa.sh <cimke>`
+  (tarball a `backups/`-ba + projektmásolat + helyi és TÁVOLI git ág).
+  Utolsó kézi mentés: `backups/storyalive-pre-atadas-m22m23-20261202.tar.gz` (M24, 90 MB).
+
+### 5.2 A puter.js-stub buktató
+
+A @heyputer/puter.js csomag törött — a `scripts/fix-puter-stub.mjs` postinstall-horog javítja.
+**Sandbox-újraindítás után, build ELŐTT futtasd kézzel:**
+`cd storyalive && node scripts/fix-puter-stub.mjs` (ellenőrzés:
+`ls node_modules/@heyputer/puter.js/src/modules/FileSystem/operations/upload`).
+
+### 5.3 Build / éles mód
+
+- `bun run build` = prebuild-stash + `vite build` + patch_assets (grace-period: a régi
+  cache-elt index.html is elindul). **Éles módban a módosítások csak build után látszanak!**
+- Szerver: `bun server.ts` (PORT=3001, production, a `dist/`-et szolgálja ki) — indítás a
+  dupla-fork daemonnal: `python3 /home/z/my-project/storyalive/nextjs-wrapper/start-servers.py start-sa`
+- Dev mód CSAK így: `SA_DEV=1 bun run dev`.
+
+### 5.4 Verifikációs lista minden munka után (rövid)
+
+1. `bun run lint` → tsc 0 hiba; 2. `bun test` → mind zöld; 3. `bun run build` → OK;
+4. élő böngészős teszt a preview-láncon → 0 konzolhiba, a javítás mérve; 5. üres
+teszt-projektek törlése; 6. WYSIWYG-ellenőrzés; 7. commit → build → amend → push.
 
 ---
 
-## 6. Mérföldkő-történet (M1–M13 és korábbi)
+## 6. Helyi AI-integrációk állapota és az OffGrid (OGAD) terv — a következő nagy feladat
 
-| Commit | Dátum | Mit tartalmaz |
+### 6.1 Helyi LLM-útvonalak (szöveg)
+
+- Támogatott típusok: **Ollama** (11434), **LM Studio** (1234), **GPT4All** (4891),
+  **LM Playground** (Android, M22 — kötelező Bearer-kulcs, egyszálas, WiFi-only),
+  **PocketPal AI** (Android, M23 — LAN-kapcsoló kell, max 2 kérés, 1 MiB limit),
+  **custom**.
+- Hívási lánc: böngésző → (direct, ha localhost) / **szerveroldali proxy**
+  (`/api/local-llm/proxy`, M19/M21: SSE-pipe, stop-végpont `X-Gen-Id`, inaktivitási óra) →
+  a helyi szerver. **Egyik telefonos app sem támogat CORS-t → CSAK proxyn át hívhatók**
+  („Közvetlen mód" kapcsoló KI!).
+- Diagnosztika: Beállítások → „🧪 Teszt generálás" gomb (valódi generálási próba a teljes
+  útvonalon) + exitCode-fordító (ORNITH 0xC0000409 = modellfájl-összeomlás stb.).
+
+### 6.2 Mi készült már el a telefonos vonalon (M22/M23 — commitolva az M24-ben)
+
+SettingsModule.tsx: típusválasztó + URL-sablon + Bearer-kulcs mező + magyar lépésről-lépésre
+súgók (hotspot-atjáró IP: `192.168.x.1`, PocketPal LAN-kapcsoló, Plus-gate). A M22/M23
+mock-szerverek: `scripts/dev-mocks/` (README-vel) — külső telefon nélkül tesztelhető.
+
+### 6.3 Off Grid AI Desktop (OGAD) — M25-terv (kutatás lezárva, integrációra vár)
+
+**Mi az:** ingyenes asztali app (getoffgridai.co, github: off-grid-ai/OGAD) — lokális AI
+modulok (chat, vision, képgenerálás, STT, TTS) EGY OpenAI-kompatibilis HTTP API mögött a
+`127.0.0.1:7878`-on. A 7878-as port a helyi hálózaton is figyel (LAN IP-ről más gép — pl. a
+Story Alive szervere — is elérheti). Kulcs alapból KI; server-only mód létezik; modellkezelő
+útvonalak (lista/letöltés/aktiválás) szkriptből hívhatók. Dokumentáció: OGAD `docs/API.md`
+(GitHub), getoffgridai.co/articles/*.
+
+**Mért/forráskódból igazolt protokoll (a mock_offgrid.py ezen alapul):**
+
+| Hívás | Válasz / viselkedés |
+|---|---|
+| `GET /v1/models` | `{ data: [...] }` — az aktív (betöltött) modellek |
+| `POST /v1/images/generations` | **szinkron:** `{ data: [{ b64_json }] }`; **`"async": true`** esetén `202 { request_id, status: 'queued', poll_url }` |
+| `GET /v1/requests/{id}` | `{ status: 'queued'\|'running'\|'completed', result: { data: [{ b64_json }] }, progress: { step, total } }` |
+| `DELETE /v1/requests/{id}` | `{ cancelled: true }` — a futó generálás leállítása |
+| `POST /v1/audio/speech` | BINÁRIS hangtörzs (`audio/wav`) — kokoro TTS |
+| `GET /v1/audio/voices` | `{ voices: ["af_bella", "af_nicole", ...] }` |
+| `GET /health` | nyitott (kulcs nélkül is) |
+| Hitelesítés | alapból KI; ha BE: `Authorization: Bearer <kulcs>` minden útvonalon |
+| CORS | **NINCS** → csak a szerveroldali proxyn át hívható (a telefonos appok mintájára) |
+
+**Integrációs terv (M25) — vázlat, megvalósítás előtt a felhasználóval egyeztetve:**
+1. `services/ai/`-be új OGAD-típus a localLLM-típusok mellé (`ogad`, URL-sablon
+   `http://127.0.0.1:7878`), a Beállításokba súgó + „Teszt generálás" támogatás.
+2. A proxy kiterjesztése a `/v1/requests/{id}` POLL (progress-jelentés!) és a DELETE
+   (megszakítás) útvonalakra — a M19/M21 stop-lánc mintájára.
+3. Képgenerálás: `aiImage.ts` + `/api/image-gen` útvonal OGAD-forrással (b64_json válasz;
+   async mód esetén poll + mégse; progress a UI-ba).
+4. Hangoskönyv: `AudiobookCreator` Google TTS mellé OGAD kokoro-TTS opció
+   (`/v1/audio/speech` + `/v1/audio/voices` hanglistával).
+5. **Mindvégig a mock_offgrid.py-vel tesztelve** (7878), élő teszt a felhasználó OGAD-jával.
+6. A M21 timeout-szemantika marad: a dolgozó modellt sosem vágjuk le; inaktivitási óra.
+
+**Fontos határvonal:** az OGAD integráció csak ÚJ funkció — a meglévő Pollinations/Google
+útvonalak érintetlenül maradnak (törlési tilalom); a választás a Beállításokban történik.
+
+---
+
+## 7. Mérföldkő-történet (rövidítve; részletesen: worklog.md)
+
+| ID | Dátum | Lényeg |
 |---|---|---|
-| `8cd6f59` | 10-30 | Initial commit: teljes Story Alive forrás (111 fájl) |
-| `16cd35f`…`e1f40e1` | 11-06 | Újraépített, javított verzió; SA_DEV dev-gate keményítés; README/start-script; **M3** villanásmentes tördelés + margó-clamp |
-| `571d6ac` | 11-06 | **B5** zoom-rutin belív (WYSIWYG zoom) |
-| `e67cc3c` | 11-06 | **B6** fotó mód + nyomdai PDF valós méretű ÉLŐ DOM-rögzítéssel |
-| `1e66880` | 11-06 | **K1** külső AI-jelentés kritikai ellenőrzése (5 elfogadva, 3 elutasítva), tsc 16→0 |
-| `8d86e5c` | 11-07 | **P1** preview-lánc helyreállítás dokumentálása |
-| `f6930f0` | 11-07 | **B7+H1–H5** EPUB XHTML-érvényesség, FB2 újraírás, Apple Books EPUB3, PDF TOC-lap |
-| `f4d514b` | 11-07 | **F1/F1b FLUX** képgenerálás: alapértelmezett flux modell, okos retry, placeholder-JPEG elutasítás |
-| `49c6e62` | 11-07 | **M1 MERGE**: párhuzamos fejlesztővonalak összevonása (területenként a jobbik impl.) |
-| `290c6d0` | 11-08 | **T1–T5 + A/B/C/D/E**: sablonok megjavítása — GYÖKÉROK a ContentSanitizer volt; `.story-template-container` védett zóna; AI: kurzor-kontextus, keretpromptok, élő modelllista, gyorsformázók, kulcsszerzési linkek, 16 naptárkategória |
-| `0feabc7` | 11-08 | **K1 KÖNYV-CSOMAG**: fejezetújrakezdés, initiálé, pageBreakStrictness életre keltése; puter.js-stub postinstall |
-| `207f2df` | 11-09 | **UI1**: GLM-vízjel/DEBUG-gomb törlése, naplózás alapból KI, verzió auto a gitből, tsc 0 |
-| `82654dc` | 11-09 | **M1**: mobil toolbar + naptár AI modellválasztó (ModelManager 2 belépési ponton) |
-| `4bb9e1f` | 11-09 | **UI2**: toolbar-rend visszavonása + ikonok a zoom mellé |
-| `2d3b04f` | 11-09 | **M2+M2.1**: betöltési robosztusítás (nem blokkoló font/CDN, waitForGlobal) + stale-cache grace period (prebuild_stash + no-clobber) |
-| `8bc02bb` | 11-10 | **M4 BETONFAL**: gépelés közben is betartatott margó (margó-őr + szinkron executeLayout + javíthatatlan-flag) |
-| `78d41ba` | 11-10 | **M5 KURZOR-KÖVETŐ NÉZET**: offset-alapú restore + scrollCaretIntoView; oldalt váltva sem ugrik el a kurzor |
-| `f1786fd` | 11-10 | **M5.1**: KOMFORT-ZÓNA (15% védett sáv) + gyökérre-szorított kurzor gyógyítása |
-| `76cb06a` | 11-10 | **M6 BEÁLLÍTÁSPANEL DUPLIKÁCIÓK**: „Sortörés-kényszerítés" felcímkézve, halott csúszka törölve, fejléc-igazítás (inner/outer) javítva — élő rutint egyiket sem töröltük; mind a 32 konfigmező fogyasztó-ellenőrizve |
-| `56bdeb1` | 11-11 | **M7 EXPORT-HIBÁK**: PDF valós kötőjelek (collectHyphenationPoints), TOC-hely (egyetlen jegyzék a választott helyen), TOC-menü (panel a gomb testvére, X/kívül/Frissítés), EPUB fejezetek h1–h6 |
-| `ba3ea54` | 11-12 | **M8**: elválasztási limit '5 3 2'→'5 2 2' + párbeszéd-jel ragasztás (U+2060+NBSP) — sorvégi kötőjel 9→1 |
-| `bfba8eb` | 11-12 | **M9 E-KÖNYV-TISZTÍTÁS**: stripLayoutArtifactsForEbook — motor-nyomok (data-layout-shift, px-margók) kiszűrése EPUB/FB2-ből; „Formázottként megjelölés" pipa |
-| `c257056` | 11-12 | **M10**: modulváltás-adatmegőrzés (4 modul state → projekt), funkcionális updateProject, mentés-jelvény, teszt-alap (bun test, 8/42) |
-| `0fa6339` | 11-12 | **M11**: Story Bible központosítás (storyBibleService.ts → Game/Comic/Audiobook promptok) + TextEditor-bontás 1. lépés (storyContextUtils.ts kiszervezés, 4605→4503 sor) |
-| `150a88a` | 11-13 | **M12**: statisztika-visszaállítás (robusztus refreshStats — rejtett flow láthatóvá méréskor, U+00AD/U+2060-szűrés; minden stats-író helyen: init, TOC-szinkron, undo/redo, gépelés) + kényszerített szóelválasztás csúszka (hungarianHyphenation.ts, AkH 174–179) + NBSP-blob-gyógyítás (normalizeWordGlueNbsp) + 28 új unit teszt (össz. 36/36) |
-| M13 | 11-13 | **M13**: a „Króm és Kéj" könyvvel (új ID-jú másolat, 12,6 MB) végzett aprólékos élő teszt a szerkesztő/belív/mentés modulokon (agent-browser) + 4 hibajavítás: H1 StartupModal z-[400] (varázsló letakarta), H2 executeSearch vezérlőkarakter-tűrés (U+00AD/U+2060) + összes találat/csomópont, H3 history-alapvonal csere projektcserénél (import után az első Ctrl+Z kiürítette a szerkesztőt, az autosave üres állapotot mentett — élőben reprodukálva), H4 i18n: 11 új papír-kulcs + 84 de/fr lemaradás + 3 fr = 977 kulcs paritás; javaslatok a PDF-méretre (102 MB), a Tailwind-CDN-re és a kereszt-csomópontos keresésre (9. fejezet) |
-
-**M12 élő verifikáció (a minta, amit tartani):** újratöltés+tartalom-megtartás →
-K: 18871 / SZ: 2777 / O: 16 AZONNAL (előtte 0/0); 100% csúszkánál 2212 lágy kötőjel, minden
-hasítás szabályos szótaghatár; a 88 szavas NBSP-blob eltűnt (futamok 94→80, mind 2 szavas);
-a felhasználó valódi könyve (loaded-*.json, 4,9 MB) ERINTETLENÜL — éles tesztelés új ID-jú
-másolattal. Részletes mért adatok: `worklog.md` (M12 fejezet a fájl elején, fordított időrend).
-
----
-
-## 7. Adatfolyamok — összefoglalás
-
-1. **Projekt-szöveg:** szerkesztő → debounced autosave → localforage (elsődleges) +
-   `POST /api/save-project` → `config/projects/*.json` (hiba → piros jelvény, M10).
-2. **AI-konfig:** SettingsModule → `/api/save-ai-config` → `config/ai_config.json` (atomikus).
-3. **Kép-generálás:** Pollinations/FLUX — 402-re okos retry (retry-after kivárás); statikus
-   placeholder-JPEG felismerés és elutasítás.
-4. **Story Bible:** AI-elemzések → `project.storyBible` → `buildStoryBibleContext()` →
-   modul-AI-promptok (konzisztens karakterek/helyszínek).
+| init–M5 | 10-30…11-10 | Újjáépítés sandbox-törlés után; tördelőmotor-mélységek (B2/B5/B6, M3 villanásmentes, M4 betonfal, M5/M5.1 kurzor); K1 külső audit-ellenőrzés |
+| M6–M9 | 11-11…11-12 | beállításpanel-duplikációk; M7 export-hibák (PDF-kötőjel, TOC); M8 párbeszéd-ragasztás; M9 e-könyv-tisztítás |
+| M10–M13 | 11-12…11-13 | modul-adatmegőrzés + teszt-alap; Story Bible; M12 elválasztó-motor + statisztika; M13 élő könyv-teszt + 4 javítás |
+| M14–M15 | 11-13 | import-bővítés (RTF/ODT/EPUB/doc), borító-export, PDF-tömörítés, Pollinations-proxy; sandbox-helyreállítás + 64 MB mentési limit |
+| M16–M18 | 11-14 | égetett e-könyv-borítók; hátsó borító a TOC-ban; ISBN-vonalkód; sandbox-rollback helyreállítás |
+| M19–M20 | 11-14 | offline shell (SW) + streaming + Stop-igazán-leállít; M20: fejléc-stílus-átvitel, átméretezhető panelek, trim+2×kifutó+vágási jelek, borító-képelemek, dupla-újraindítás, exitCode-diagnosztika, bazilika-placeholder |
+| **M21** | **11-15 (távoli)** | helyi-modellek timeout-ölése + félbevágott JSON-mentés + megtagadás-statisztika (a 2.2 merge hozza be) |
+| **M22/M23** | **11-15…17 (helyi, M24-ben commitolva)** | LM Playground + PocketPal típusok; aiSettings-perzisztencia; AbortError→DEBUG; OffGrid-kutatás + mock |
+| **11-28 sor** | **11-28 (távoli)** | suggestionValidation + angol vezérlő-utasítások + prompt-finomítások (AI_EDITOR_REFINEMENT.md) |
+| **M24** | **12-02** | átadási dokumentum; három vonal dokumentálva; M22/M23 mentve; dev-mocks a repóban; MCP-részleges-push; PAT lejárt — teljes pushra vár |
 
 ---
 
 ## 8. Preview-lánc (a „vászon") és helyreállítása
 
-### A lánc architektúrája
-
 ```
-böngésző (vászon/preview domain)
+böngésző (preview domain)
    └─> platform-Caddy :81
         ├─ /assets/*           ──> SA szerver :3001 (közvetlen)
         ├─ ?XTransformPort=NNN ──> localhost:NNN (iframe útvonal)
@@ -362,108 +415,77 @@ böngésző (vászon/preview domain)
                                        src={`/?XTransformPort=3001`} → SA szerver :3001
 ```
 
-- **Next.js wrapper** a gyökérben (`/home/z/my-project`): `src/app/page.tsx` (iframe oldal),
-  `src/app/api/sa/route.ts` (ÖNGYÓGYÍTÓ spawner: a /api/sa hívás elindítja a SA szervert,
-  ha nem fut), `next.config.ts` (+`/assets/*` → :3001 rewrite).
+- **Next.js wrapper** a gyökérben (`/home/z/my-project`): `src/app/page.tsx`, `src/app/api/sa/route.ts`
+  (ÖNGYÓGYÍTÓ spawner), `next.config.ts` (+`/assets/*` → :3001 rewrite).
   **Mentett másolat:** `storyalive/nextjs-wrapper/` — innen kell visszamásolni!
-- **SA szerver** (`storyalive/`): `bun server.ts`, PORT=3001, NODE_ENV=production, a `dist/`-et
-  szolgálja ki.
+- **SA szerver:** `bun server.ts`, PORT=3001, production, a `dist/`-et szolgálja ki.
 
-### Helyreállítás sandbox-újraindítás után (lefuttatandó sorrendben)
+### Helyreállítás sandbox-újraindítás után (sorrendben)
 
 ```bash
-# 1. Ha a gyökér-scaffold hiányzik (nincs /home/z/my-project/src/app/page.tsx):
+# 1. Ha a gyökér-scaffold hiányzik:
 cd /home/z/my-project
 curl -sSL https://z-cdn.chatglm.cn/fullstack/init-fullstack.sh -o /tmp/init.sh && bash /tmp/init.sh
-# (elindítja a Next.js dev szervert :3000-on, .zscripts/dev.sh daemon)
-
-# 2. Wrapper fájlok visszamásolása a mentett másolatból:
-cd /home/z/my-project
+# 2. Wrapper fájlok visszamásolása:
 cp storyalive/nextjs-wrapper/src/app/page.tsx src/app/page.tsx
 mkdir -p src/app/api/sa && cp storyalive/nextjs-wrapper/src/app/api/sa/route.ts src/app/api/sa/route.ts
 cp storyalive/nextjs-wrapper/next.config.ts next.config.ts
-
-# 3. SA szerver indítása (dupla-fork daemon, túléli a shell kilépését):
+# 3. puter.js-stub + SA szerver indítása:
+cd storyalive && node scripts/fix-puter-stub.mjs
 python3 /home/z/my-project/storyalive/nextjs-wrapper/start-servers.py start-sa
-
 # 4. Ellenőrzés:
 python3 /home/z/my-project/storyalive/nextjs-wrapper/start-servers.py status
 curl -s -o /dev/null -w "%{http_code}\n" http://localhost:3001/      # 200 kell
 curl -s "http://localhost:3000/api/sa"                               # ok:true
 ```
 
-- A Next.js :3000-et a `.zscripts/dev.sh` magától elindítja scaffold-init után — **ne futtasd kézzel**.
-- Ha a SA szerver nem fut, de a Next.js igen: az oldal /api/sa hívása magától elindítja.
-- Diagnosztika: `start-servers.py status`, `tail storyalive/sa-server.log`, `tail dev.log` (gyökér).
-- **Puter-hiba esetén a nyomozás itt kezdődik:** `bun install` után a postinstall
-  (`node scripts/fix-puter-stub.mjs`) futott-e le.
+Diagnosztika: `start-servers.py status`, `tail storyalive/sa-server.log`, `tail dev.log` (gyökér).
+**A sandbox újraindítása után a dist a LEMEZEN lévő build marad** — az app verzióját (bal
+felső sarok) mindig ellenőrizd; ha régi, `bun run build` (5.3).
 
 ---
 
 ## 9. Nyitott teendők / útiterv (folytatás innen!)
 
-1. **TextEditor-bontás további lépései (M11-minta, Grok-audit „kis lépésekben" terve):**
-   a 4542 soros `TextEditor.tsx`-ből a tiszta függvény-csoportok kiszervezése a
-   `components/editor/utils/`-ba — a következő jelöltek: **image-utils** (kép-beszúrás/
-   méretezés segédek), **history-hook** (undo/redo gépezet), **selection-hook**
-   (kijelölés-kezelés). A minta: byte-ra azonos kód költözik, csak a helye + exportja új;
-   minden lépés után tsc 0 + bun test + build + élő ellenőrzés.
-2. **CLI/CI-pipeline: KIHAGYVA** a felhasználó kérésére („a CLI most hagyd!") — csak ő
-   kérheti vissza.
-3. **Felhasználói sablon-átvizsgálás a vászonban** — minden publikációs sablon kipróbálása
-   (naptár-variánsok, újság, forgatókönyv, vers, recept, blog, önéletrajz…); hibajelzésekre
-   javítás. (A T1–T5 után a felhasználó még nem járta végig mindet.)
-4. **Esetleges további könyv-finomítások** — a felhasználó konstruktív visszajelzéseire.
-5. **Nagy JS-chunk (~2,3 MB)** — vite warning; chunk-split esztétikai javítás, nem sürgős.
-6. Ha a `dist/` elavul: `bun run build` (grace-period magától fut) — **éles módban a
-   módosítások csak build után látszanak!**
-7. **M13-as JAVASLATOK — elfogadásra várnak (bővítés előzetes egyeztetéssel!):**
-   - **PDF-méret:** a „Króm és Kéj" könyvből készült „Egyszerű PDF" 102 MB (16 oldal) —
-     javaslat: JPEG-tömörítés minőség-vezérléssel + a képernyő-PDF-útvonalon alacsonyabb
-     DPI (a nyomdai útvonal érintetlen marad).
-   - **cdn.tailwindcss.com futásidejű betöltése** (production console warning): a compiled
-     CSS mellett biztonsági háló — eltávolítása gondos, dinamikus-osztály ellenőrzést
-     igényel.
-   - **Keresés oldaltörésnél kettévágott szavakra:** a csomópontonkénti keresés nem talál
-     szavakat, amelyeket a tördelő split-je két csomópontra vág — kereszt-csomópontos
-     egyeztetés (jelentősebb átdolgozás).
-8. Token-életciklus: 401 esetén új PAT kérése a felhasználótól (1. fejezet).
+1. **ÚJ PAT beszerzése a felhasználótól → teljes push** (2.2/2.3) — első lépés!
+2. **A 2.2-s merge lefuttatása** (M21 + 11-28 sor beolvasztása) + rebuild + verifikáció.
+   **Ez ELŐZETE az M25-nek** (az aiBase/aiText fájlokból a távoli verzió a mérvadó).
+3. **M25 — Off Grid AI Desktop (OGAD) Gateway integráció** (6.3 terv): típus a
+   Beállításokba, proxy poll/mégse, képgenerálás (b64 + async + progress), kokoro-TTS a
+   hangoskönyvbe; mock_offgrid.py-vel tesztelve, élő OGAD-on bemutatva.
+4. **LM Playground / PocketPal valós telefonos tesztelés** (M22/M23 súgói kész; a
+   felhasználó telefonján élőben ellenőrizendő).
+5. **TextEditor-bontás további lépései** (M11-minta): image-utils, history-hook,
+   selection-hook kiszervezése — a merge UTÁN.
+6. **A 11-28-i „AI editor refinement" élő ellenőrzése magyar szöveggel** (az angol
+   vezérlő-utasítások + validátor magyar korrektúrán való viselkedése — a sor csak a
+   repóban létezett, élő teszt még nem volt).
+7. **Esetleges további könyv-finomítások** — a felhasználó visszajelzéseire.
+8. Token-életciklus: 401 esetén új PAT kérése (1.2).
+
+Régebbi, alacsonyabb prioritású tételek: nagy JS-chunk (~2,3 MB) split; sablonok teljes
+végigjárása; PDF-méret-csúszka (M13-javaslat).
 
 ---
 
 ## 10. Buktatók, amikre figyelni kell
 
-- **ContentSanitizer védett zóna** (`.story-template-container`): bármilyen sanitizer- vagy
-  motor-módosításnál ellenőrizni (a sablonok ettől estek szét eredetileg!).
-- **WYSIWYG-szabály:** új motorparaméternél mind a 4 dims-készítő átviszi; különben a
-  belív/PDF eltér a szerkesztőtől.
-- **A szóelválasztási lánc** érzékeny: a M8-as párbeszéd-ragasztás (U+2060+NBSP), az M12-es
-  normalizeWordGlueNbsp és a hungarianHyphenation-szűrők egymásra épülnek; módosításnál
-  `bun test` (36) + élő ellenőrzés a valódi könyv ÚJ-ID-JÚ MÁSOLATÁN.
-- **`loaded-*.json` = a felhasználó VALÓDI könyve (~4,9 MB):** soha ne írjuk felül, éles
-  tesztelés csak másolattal, új ID-val. A GitHub-mentés az egyetlen biztos perzisztencia —
-  a projekt-JSON-ok a repóval mentődnek (ezért PRIVÁT a repo!).
-- **`dist/` elavulhat:** éles mód (bun server.ts) a dist-et szolgálja — forrásmódosítás
-  után buildelni kell.
-- **Sandbox-újraindítás rollback** (gyökér-scaffold + .git): lásd 1. és 8. fejezet.
-- **Üres teszt-projektek** (`config/projects/`-ben „Cím Nélküli", `<p><br></p>` tartalom):
-  commit előtt törölni.
-- **ai_config.json `savedAt`:** futásidejű zaj, nem érdemi diff.
-- **`?reset=1` URL ADATVESZTÉST OKOZ** (teljes localStorage-törlés) — tanácsadásnál soha!
-  A „previewben elindul, új ablakban nem" = régi cache-elt index.html + törölt asset-hash
-  404 → a grace-period kezeli; a felhasználónak EGYSZER hard refresh (Ctrl+Shift+R) kell
-  az érintett ablakban.
-- **„Sortörés-kényszerítés" ≠ elválasztás-erősség:** a lineBreakStrictness a sortörési
-  viselkedés; az elválasztás = „Szóelválasztás" jelölőnégyzet + „Kényszerített
-  szóelválasztás" csúszka (M12).
-- **pageBreakStrictness:** a fejezet-törés logika a FŐ tördelőciklusban dönt — utólagos
-  passzba tenni nem lehet (a safety-pass visszatolta volna a címeket — instrumentalizált
-  tanulság, worklog).
-- **puter.js törött:** postinstall-horog javítja; puter-hívási hibáknál ezzel kezdődjön
-  a nyomozás.
-- **Karakter-szűrés mindenhol, ahol szöveg mérik/keresnek/exportálnak:** U+00AD (lágy
-  kötőjel) és U+2060 (WORD JOINER) — a számlálóknál, SearchManagerben, TTS/AI/txt-kimenetben
-  szűrendők; a PDF-úton valós kötőjel (4.2).
+- **A token és a kulcsok:** soha repóba/dokumentumba (upload/-ban lévő naplók
+  API-kulcsokat tartalmaznak — azokból NEM másolunk semmit).
+- **A merge-nél a loaded-könyvből a HELYI verzió** a mérvadó (+30 855 karakter, 11-16);
+  a `?reset=1` URL ADATVESZTÉST OKOZ (teljes localStorage-törlés) — soha ne tanácsoldd.
+- **ContentSanitizer védett zóna; WYSIWYG 4 dims-készítő; szóelválasztási lánc** (4.1–4.3):
+  motor-módosításnál bun test + élő ellenőrzés az ÚJ-ID-JÚ könyvmásolaton.
+- **`dist/` elavulhat:** éles mód a dist-et szolgálja — forrásmódosítás után build.
+- **puter.js törött** — build előtt a stub (5.2). **Sandbox-rollback** — 1.1 + 8. fejezet.
+- **Üres teszt-projektek** a config/projects/-ben: commit előtt törölni.
+- **ai_config.json `savedAt`** futásidejű zaj, nem érdemi diff; a kulcsok hiánya a
+  configban NEM hiba (M21-higiénia) — a böngésző localStorage a forrás.
+- **Telefonos helyi LLM-ek NINCS CORS** → csak proxyn át; LM Playground kulcs KÖTELEZŐ;
+  PocketPal LAN-kapcsoló nélkül külső gép nem éri el.
+- **Karakter-szűrés mindenhol, ahol szöveg mérik/keres/exportálnak:** U+00AD + U+2060.
+- **pageBreakStrictness:** a fejezet-törés logika a FŐ tördelőciklusban dönt (K1).
+- **Bun+Express:** a kapcsolatbontás nem észlelhető — a Stop a stop-végponttal (X-Gen-Id) működik.
 
 ---
 
@@ -472,17 +494,19 @@ curl -s "http://localhost:3000/api/sa"                               # ok:true
 Írd be az új csevegésbe (ez elég):
 
 > Olvasd el a `storyalive/HANDOFF.md` fájlt! Ez a Story Alive projekt átadási dokumentuma
-> (magyar UI-jú kreatív író app, v_0.33, M12-ig kész). A munkát a HANDOFF.md 9. fejezetében
-> lévő nyitott teendőknél folytassuk. Ha a vászon üres vagy a szerver leállt, a HANDOFF.md
-> 8. fejezetében lévő helyreállítási parancsokat futtasd. Ha push kell és a token lejárt
-> (401), szólj, adok újat.
+> (magyar UI-jú kreatív író app). A munkát a HANDOFF 9. fejezetében lévő nyitott teendőknél
+> folytassuk — első lépésként a push-token: adjok új PAT-et, hogy a teljes állapot a
+> GitHubra kerüljön, utána a 2.2 fejezetbeli merge, majd az M25 (OffGrid integráció).
+> Ha a vászon üres vagy a szerver leállt, a HANDOFF 8. fejezetében lévő helyreállítási
+> parancsokat futtasd.
 
 *(A modell ebből az EGY fájlból minden mást megtalál: stack, architektúra-invariánsok,
-rituálék, mérföldkövek, buktatók. A mély részletek és mért adatok a `worklog.md`-ben —
-a modell akkor olvassa, ha az adott feladathoz kell.)*
+rituálék, mérföldkövek, buktatók, az OffGrid-protokoll. A mély részletek és mért adatok a
+`worklog.md`-ben — a modell akkor olvassa, ha az adott feladathoz kell.)*
 
 ---
 
-*Készítette az asszisztens az M12-változat (v_0.33) átadásakor, 2026-11-13. Részletes
-munkatörténet: `worklog.md` (időrendi, mért adatokkal); felhasználói összefoglalók:
-`MODOSITASI_NAPLO.md`; futtatási útmutató: `README.md`.*
+*Készítette az M24-session, 2026-12-02. Mély munkatörténet: `worklog.md` (időrendi, mért
+adatokkal — a M24 bejegyzés a fájl elején); felhasználói összefoglalók: `MODOSITASI_NAPLO.md`;
+futtatási útmutató: `README.md`; az 11-28-i AI-szerkesztési sor dokumentációja:
+`AI_EDITOR_REFINEMENT.md` (a merge után helyben is).*

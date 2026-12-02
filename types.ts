@@ -30,7 +30,7 @@ export type GlobalAIProvider = 'google' | 'openai' | 'deepseek' | 'grok' | 'mist
  * /v1/chat/completions végponton, így a meglévő OpenAI provider
  * logikát tudjuk újrahasznosítani.
  */
-export type LocalLLMType = 'ollama' | 'lmstudio' | 'gpt4all' | 'custom';
+export type LocalLLMType = 'ollama' | 'lmstudio' | 'gpt4all' | 'lmplayground' | 'pocketpal' | 'custom';
 
 /**
  * Egy regisztrált helyi modell (a getLocalLLMModels() eredménye).
@@ -182,6 +182,13 @@ export interface ProviderSettings {
   localLLMType?: LocalLLMType;
   /** A helyi szerver baseURL-je (pl. http://localhost:11434/v1). */
   localLLMUrl?: string;
+  /** Helyi szerver Bearer API kulcsa. LM Playground (Android): KÖTELEZŐ —
+   *  az LM Playground Settings → Local API server képernyőjén generált kulcs.
+   *  PocketPal AI (Android): OPCIÓNÁLIS — csak ha a PocketPal szerveren is
+   *  beállítottál kulcsot; proxyn át kulcs nélkül is működik.
+   *  LM Studio: opcionális (csak ha a szerveren be van állítva kulcs).
+   *  Ollama/GPT4All: nem használt. */
+  localLLMApiKey?: string;
   /** Automatikus kapcsolatfelvétel a helyi szerverrel induláskor. */
   localLLMAutoConnect?: boolean;
   /** KÖZVETLEN MÓD (cron-review/fejlesztés): ha true, a böngésző KÖZVETLENÜL

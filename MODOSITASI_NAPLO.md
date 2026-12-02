@@ -1,7 +1,43 @@
 # MODOSÍTÁSI NAPLÓ (recovery dokumentum)
 
 
-Utolsó frissítés: 2026-11-14 — M20 HAT FELHASZNÁLÓI JELEZÉS (részletesen: worklog.md, Task M20): (1) FEJLÉC DŐLT/ÁLLÓ: a captureService (PDF/PNG export) és a BookBinderPreview NEM vitte át a headerStyle/footerStyle isItalic/isBold/isUnderline-t → a szerkesztőben dölt, a mentett belívben álló betű; mindkettőhöz hozzáadva. (2) ÁTMÉRETEZHETŐ ABLAKOK: BookBinderCover fix 50/50 osztás → húzható osztósáv + perzisztens vw (sa_cover_left_vw, 26–72); új ResizableModal komponens (viewport-arányos, SE/S-fogantyú, localStorage); ISBN-modál áttéve; ÉLŐBEN BIZONYÍTVA (splitter 55vw→704px; modál 60vw→768px újratöltés után). (3) KIFUTÓ: web-utánajárás (Wikipedia Bleed) — a kifutó a TRIM-en TÚL van (trim+2×bleed=nyomtatott lap, vágáskor levágandó, szokásos 3mm); a nyomdai PDF eddig TRIM-lapméretű volt és a bleed csak a margót növelte — MOST a nyomdai PDF trim+2×bleed, vágási jelekkel, kifutósáv=papírszín; a borító-export már helyes volt; magyarázó UI-szöveg a Beállításokba. (4) BORÍTÓ-KÉPELEMEK: CoverImageElement típus + config.coverImages perzisztencia + DraggableImage komponens (húzás/átméretezés/forgatás/réteg/opacity/lekerekítés) + „+ Kép az oldalra" gomb (JPG/PNG/GIF/BMP/WebP) + ÉGETÉS MINDEN EXPORTÚTRA (nyomdai PDF-elő/hátlap, BMP/PNG/JPG borító-export, EPUB/Apple/FB2/HTML e-könyv). (5) DUPLA ÚJRAINDULÁS: a startup retryTimer elavult closure-ből olvasta a state-et és a talált pending_ai_work kulcsot nem törölte → kétszer indult a folytatás; foundOnceRef egyszer-futás védelem. (6) ORNITH exitCode=3221226505=0xC0000409 (Windows STACK_BUFFER_OVERRUN — a modell futtatható fájlja omlik össze, app-oldalról nem javítható): a testConnection local-ágába exitCode-fordító magyar diagnózissal (újraletöltés/AV-kivétel/másik modell/OLLAMA_NO_GPU) + ECONNREFUSED/404/timeout tippek; (7) BAZILIKA: a Pollinations 402-kor STATIKUS PLACEHOLDER-képet ad (ez volt az „ugyanaz a bazilika") és a retry ugyanazzal a seed-del újra a cache-ből hozta — a /api/image-gen most placeholder-felismeréssel (bájtegyezés / <8kB) és ÚJ SEED-del próbál újra minden kísérletben; (8) HELYI MODELL TESZT: új „🧪 Teszt generálás" gomb (valódi generálási próba a teljes útvonalon), görgethető eredménydoboz. VERIFIKÁCIÓ: tsc 0, 69/69 teszt, élő bizonyítások fent; app v_0.43 fut :3001-en.
+Utolsó frissítés: 2026-12-02 — M24 ÁTADÁSI DOKUMENTUM + ÁLLAPOT-EGYESÍTÉS (részletesen: worklog.md, Task M24/M22+M23): a kontextus-kimerülés miatt dokumentálatlan 11-15…11-17-i munkamenet (M22: LM Playground Android helyi-LLM típus kötelező Bearer-kulccsal + súgó; M23: PocketPal AI Android típus LAN-kapcsolóval + súgó; AbortError-várható-leszűrés DEBUG szintre; aiSettings/forcedModel localStorage-perzisztencia; Off Grid AI Desktop (OGAD) protokoll-kutatás + mock szerver) rekonstruálva és ELŐSZÖR COMMITOLVA; a GitHub main az M21 + 12 új (11-28-i „AI editor refinement") commitot kapta, amik a sandboxban hiányoznak — a merge útmutató a HANDOFF-ban; a push-token lejárt (401), a teljes push új PAT-ra vár; HANDOFF.md teljesen új (GitHubon + letölthető); a felhasználó könyve +30 855 karakterrel bővült helyben (11-16), a dev-mocks a repóba kerültek.
+
+---
+
+## 2026-12-02 — M24: ÁTADÁSI DOKUMENTUM + ÁLLAPOT-EGYESÍTÉS
+
+**Mit és miért:** a felhasználó alapos, mindenre kiterjedő átadási dokumentumot kért
+a fejlesztés másik beszélgetésben való folytatásához, a GitHubra ÉS letölthetően is.
+A felmérés három fontos tényt tárt fel:
+
+1. **A GitHub main ELŐRETÉRT a sandboxhoz képest:** az M21 (2026-11-15, „helyi modellek
+   timeout-ölése") és egy 12 commitos, 2026-11-28-i sor (determinisztikus
+   AI-javaslat-validálás: services/ai/suggestionValidation.ts + teszt; angol
+   vezérlő-utasítások és proofreading-promptok az AI szövegszerkesztésben;
+   AI_EDITOR_REFINEMENT.md dokumentáció) NINCS a helyi fán — a sandbox-snapshot az
+   M20-állapotra görgetett vissza. A két vonal fájlszinten diszjunkt → a merge
+   automatikus, útmutató a HANDOFF 2.2 fejezetében.
+2. **A 11-15…11-17-i munkamenet (M22/M23) sosem volt commitolva** — LM Playground és
+   PocketPal AI telefonos helyi-LLM támogatás, AI-beállítások perzisztencia,
+   napló-tisztítás, OffGrid-kutatás. Ez a munka CSAK ebben a sandboxban létezett;
+   az M24 elsőként commitolta (helyi repó + biztonsági mentés + letölthető zip-csomag).
+3. **A push-token lejárt** (401 Bad credentials — git és API egyaránt). A részleges
+   GitHub-feltöltés (HANDOFF.md, dev-mocks, konfigok) a GitHub MCP bővítménnyel
+   történt; a teljes push (TextEditor.tsx, SettingsModule.tsx, worklog, a +30 855
+   karakterrel bővült könyv, új dist) új PAT-ra vár — kérés a felhasználótól.
+
+**Készült:** biztonsági mentés; dev-mocks (OffGrid/LM Playground/PocketPal/Ollama mock
+szerverek) a repó scripts/dev-mocks/ mappájában README-vel; worklog-pótlás (M21 vissza
+a távoli repóból + M22/M23 rekonstrukció + M24); teljesen új HANDOFF.md; szerver-újraindítás.
+MEGJEGYZÉS: a session során a konténer egy újabb rollbackkel a storyalive/-t az
+M24-előtti állapotra görgette — a GitHub-feltöltések épségben maradtak, a lokális
+fájlokat újraépítettük és újra-commitoltuk.
+
+**Következő lépések (részletesen a HANDOFF 9. fejezetében):** (1) új PAT a teljes
+pushhoz; (2) git merge a távoli vonalakkal + rebuild; (3) M25: Off Grid AI Desktop
+(OGAD) Gateway integráció — kép- és hanggenerálás a 7878-as lokális API-n, a mock
+szerverrel tesztelve.
 
 Utolsó frissítés: 2026-11-14 — M19 OFFLINE-MŰKÖDÉS + LOKÁLIS MODELL-JAVÍTÁSOK + MEGSZAKÍTÁS (részletesen: worklog.md, Task M19): a felhasználó jelzése: „elment az internet és kiakadt az app… lassú betöltés de nem indult… a lokális modelljeim mind megtagadta a munkát… megszakítottam a munkát nem állt le a modell a háttérben, fogta a gépet kegytlenül… jó lenne ha a megszakítás megállítaná a folyamatokat, de az elvégzett munkákat akkor is átadná… eltünt belőle a vágolapra másolás". 5 GYÖKÉROK, MIND BIZONYÍTVA: (1) Tailwind NEM fordult (plugin nincs beregisztrálva, @import hiányzik) → a stílus a cdn.tailwindcss.com JIT-jától függött → offline „nem induló" app; a fordított CSS 30 KB (0 utility); (2) a /api/local-llm/proxy FIX 15 mp-es timeoutja minden lokális generálást elhalt („többé kevésbé dolgoztak"); (3) stream:false → megszakításkor a helyi modell a válasz végéig futott tovább („fogta a gépet"); (4) Bun+Express alatt a kapcsolatbontás NEM észlelhető (req.close a testörzs után 1ms-nél elsül, res/socket close SOHA — élő esemény-teszttel bizonyítva); (5) a napló-másolás sosem létezett (git -S: nincs nyoma). JAVÍTÁSOK: Tailwind build-be (plugin + @import "tailwindcss" + @custom-variant dark + @theme fontok + fade-in animációk; Google-Fonts @import → nem-blokkoló link; CDN-script + 130 soros fallback törölve) → bundle-CSS 30→202 KB, VLM: kezdőkép+szerkesztő stílusos; callLocalLLM STREAMING (SSE-feldolgozás, abort → reader.cancel + RÉSZEREDMÉNY-ÁTADÁS, direct-first + proxy-tartalék); proxy átszervezve (kliens timeoutMs — alap 300 mp, SSE-pipe, /api/local-llm/stop?genId + X-Gen-Id fejléc — a Bun bontás-észlelhetetlensége miatt); SERVICE WORKER offline app-shell (cache-first assets, network-first HTML, /api sosem; biztonsági kapu: csak XTransformPort=3001 kérések, localhoston minden); loggerService.copyLogs + „📋 Másolás" gomb a Rendszernaplóban (szűrt bejegyzések); fileService saveFile DOM-takarítás try/catch → a teljes suite flakiness megszűnt (69/69 kétszer). VERIFIKÁCIÓ (mock Ollama, scripts/mock-ollama-sse.ts): T1 direct teljes stream 21 chunk/4012ms ✓; T2 direct+abort 1001ms → 5 chunk részeredmény átadva + mock: „Leállítva 5/20 — NEM fut tovább" ✓; T3 proxy+abort 1007ms → STOP kérés (genId) → mock: „Leállítva 5/20" ✓; SW: regisztrálva, 16 cache-bejegyzés, HTML-cache ✓; tsc 0; 69/69.
 

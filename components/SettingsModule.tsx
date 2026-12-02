@@ -419,6 +419,12 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
             ollama: 'http://localhost:11434/v1',
             lmstudio: 'http://localhost:1234/v1',
             gpt4all: 'http://localhost:4891/v1',
+            // M22: LM Playground (Android) — a telefon WiFi IP-je + alap port 8080.
+            // Ez csak sablon: a felhasználó a saját telefonja IP-jét írja be.
+            lmplayground: 'http://192.168.1.50:8080/v1',
+            // M23: PocketPal AI (Android) — LAN módban a telefon WiFi IP-je,
+            // a port a PocketPal Settings-ben olvasható (gyakran 8080).
+            pocketpal: 'http://192.168.1.50:8080/v1',
             custom: 'http://localhost:8080/v1'
         };
         const currentUrl = providerSettings.localLLMUrl || '';
@@ -703,6 +709,8 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                                 <option value="ollama">Ollama (port 11434)</option>
                                                 <option value="lmstudio">LM Studio (port 1234)</option>
                                                 <option value="gpt4all">GPT4All (port 4891)</option>
+                                                <option value="lmplayground">LM Playground — Android telefon (port 8080)</option>
+                                                <option value="pocketpal">PocketPal AI — Android telefon (port 8080)</option>
                                                 <option value="custom">{translate('settings.localLLM.type.custom')}</option>
                                             </select>
                                         </div>
@@ -719,6 +727,62 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                             />
                                         </div>
                                     </div>
+
+                                    {/* M22 (2026-11-16, LM Playground Android): API kulcs mező —
+                                        az LM Playground szervere MINDEN kérésnél kötelezően
+                                        elvárja a Bearer kulcsot. LM Studio-nál opcionális. */}
+                                    <div>
+                                        <label className="block text-xs font-black text-slate-500 uppercase tracking-widest mb-2">
+                                            API kulcs (Bearer) — LM Playground / PocketPal / védett LM Studio
+                                        </label>
+                                        <input
+                                            type="password"
+                                            value={providerSettings.localLLMApiKey || ''}
+                                            onChange={(e) => handleChange('localLLMApiKey', e.target.value)}
+                                            placeholder={providerSettings.localLLMType === 'lmplayground' ? 'KÖTELEZŐ — az LM Playground által generált kulcs' : providerSettings.localLLMType === 'pocketpal' ? 'Opcionális — csak ha a PocketPal-ban is beállítottál kulcsot' : 'Opcionális (LM Studio szerver kulcs)'}
+                                            autoComplete="off"
+                                            className="w-full p-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-white text-sm font-mono focus:ring-2 focus:ring-emerald-500 outline-none"
+                                        />
+                                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                                            Az LM Playground-ban: Settings → Local API server → a megjelenített kulcs (kötelező). A PocketPal-ban: csak akkor kell, ha ott is beállítottál kulcsot. Kulcs nélkül az LM Playground 401-lel, a rossz kulcsú PocketPal szintén 401-lel utasít el.
+                                        </p>
+                                    </div>
+
+                                    {/* M22: LM Playground (Android) beállítási súgó — csak ennél
+                                        a típusnál jelenik meg. A szerver WiFi-only + Bearer
+                                        kulcsos, ezért a leggyakoribb buktatókat itt soroljuk fel. */}
+                                    {providerSettings.localLLMType === 'lmplayground' && (
+                                        <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl p-4 text-xs leading-relaxed text-amber-900 dark:text-amber-200 space-y-2">
+                                            <p className="font-black uppercase tracking-wider">📱 LM Playground (Android) beállítása — lépésről lépésre</p>
+                                            <ol className="list-decimal list-inside space-y-1.5">
+                                                <li><b>Telefonon:</b> LM Playground → tölts be egy modellt a chat-ben (a szerver csak a betöltött modellt kínálja).</li>
+                                                <li><b>Telefonon:</b> Settings → Local API server → kapcsoló BE, és <b> másold ki a megjelenített URL-t és API kulcsot</b>.</li>
+                                                <li><b>Itt:</b> az URL mezőbe a telefonod WiFi-címe kerül (pl. <code className="font-mono">http://192.168.1.50:8080/v1</code>), az API kulcs mezőbe a másolt kulcs.</li>
+                                                <li><b>Fontos:</b> a telefon és a számítógép <b>ugyanazon a hálózaton</b> legyen — a szerver CSAK WiFi-n érhető el (mobilnet-adat, VPN alatt nem!). Legjobb megoldás: <b>telefonos hotspot</b> — a gép csatlakozik a telefon által osztott WiFi-re, és a telefon IP-je helyett a <b>hotspot átjárócíme</b> megy az URL-be (Androidon tipikusan <code className="font-mono">http://192.168.43.1:8080/v1</code> vagy <code className="font-mono">http://192.168.x.1:8080/v1</code>).</li>
+                                                <li><b>Fontos:</b> a Chrome „Közvetlen mód” kapcsolóját LM Playground-nál hagyd KI — a szerver nem támogat CORS-t, csak a proxyn keresztüli hívás működik.</li>
+                                                <li>Az appnak a telefonod hálózatáról kell elérnie a szervert: <b>saját gépen futtatott app</b> vagy a gépedre irányított tunnel használata szükséges (a távoli preview szerver nem éri el a telefonod).</li>
+                                            </ol>
+                                            <p className="text-amber-700 dark:text-amber-300">Az LM Playground kéréseit egyenként szolgálja ki (egyszálas) — az app ezért automatikusan 1 szálat használ ennél a típusnál.</p>
+                                        </div>
+                                    )}
+
+                                    {/* M23 (PocketPal AI Android) beállítási súgó — csak ennél
+                                        a típusnál jelenik meg. Különbségek az LM Playground-hoz
+                                        képest: opcionális kulcs, LAN kapcsoló kell, Plus-gate. */}
+                                    {providerSettings.localLLMType === 'pocketpal' && (
+                                        <div className="bg-sky-50 dark:bg-sky-900/20 border border-sky-200 dark:border-sky-800 rounded-xl p-4 text-xs leading-relaxed text-sky-900 dark:text-sky-200 space-y-2">
+                                            <p className="font-black uppercase tracking-wider">📱 PocketPal AI (Android) beállítása — lépésről lépésre</p>
+                                            <ol className="list-decimal list-inside space-y-1.5">
+                                                <li><b>Telefonon:</b> PocketPal → Models fül → tölts be (load) egy modellt — a szerver csak a betöltött modellt kínálja.</li>
+                                                <li><b>Telefonon:</b> Settings → Local API server → kapcsoló BE, és a <b>LAN opciót is kapcsold BE</b> (alapból csak loopback — LAN nélkül kívülről nem érhető el a telefon!).</li>
+                                                <li><b>Telefonon:</b> olvasd le a megjelenített <b>portot</b> (gyakran 8080) — ha beállítottál API kulcsot, azt is másold ki.</li>
+                                                <li><b>Itt:</b> az URL mezőbe a telefonod IP-címe + port kerül. Ha a gép a <b>telefonos hotspotra</b> csatlakozik, a telefon címe a hotspot átjárója (Androidon tipikusan <code className="font-mono">http://192.168.43.1:8080/v1</code> vagy <code className="font-mono">http://192.168.x.1:8080/v1</code>); közös otthoni WiFi-n a telefon saját IP-jét keresd (Beállítások → WiFi → hálózat adatai). A kulcs mező csak akkor kell, ha a PocketPal-ban is beállítottál kulcsot.</li>
+                                                <li><b>Fontos:</b> a telefon és a számítógép <b>ugyanazon a hálózaton</b> legyen (közös WiFi vagy telefonos hotspot); a „Közvetlen mód” kapcsolót hagyd KI (a szerver nem támogat CORS-t, csak a proxyn átmenő hívás működik).</li>
+                                                <li><b>Plus:</b> a Play Store-ból telepített PocketPal-ban a Local API server <b>Plus-előfizetéshez</b> kötött — a GitHub Release APK-ban vagy forrásból építve ingyenes (v1.23.0+).</li>
+                                            </ol>
+                                            <p className="text-sky-700 dark:text-sky-300">A PocketPal egyszerre max. 2 kérést szolgál ki — az app automatikusan 1 szálat használ ennél a típusnál. Kérés-méretkorlát: 1 MiB.</p>
+                                        </div>
+                                    )}
 
                                     {/* Gombsor: Kapcsolat tesztelése + Modellek frissítése + Teszt generálás */}
                                     <div className="flex flex-wrap gap-3">

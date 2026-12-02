@@ -15,7 +15,7 @@
     "postinstall": "node scripts/fix-puter-stub.mjs"
   },
   "dependencies": {
-    "@heyputer/puter.js": "^2.2.15",
+    "@heyputer/puter.js": "2.6.5",
     "@tailwindcss/vite": "^4.0.0",
     "@types/archiver": "^7.0.0",
     "@types/express": "^5.0.6",

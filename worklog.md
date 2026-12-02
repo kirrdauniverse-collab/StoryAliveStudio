@@ -5,6 +5,233 @@
 
 ---
 
+## Task ID: M24 — ÁTADÁSI DOKUMENTUM + ÁLLAPOT-EGYESÍTÉS + M22/M23 MENTÉSE (2026-12-02)
+
+**Felhasználói megbízás:** „Kérek egy alapos, mindenre kiterjedő átadási dokumentumot,
+hogy másik beszélgetésben tudjuk folytatni a fejlesztést! Ha lehet a githubra és ide
+is tedd fel!"
+
+**Kiindulási állapot (fel mérve):** a sandbox egy M20-utáni pillanatképen állt
+(HEAD=a411f42, 44 commit) + NEM COMMITOLT M22/M23 munkával (l. alább), miközben a
+GitHub `main`-je ELŐRETÉRT: M21 (c757f6f, 2026-11-15) + 12 idegen stílusú commit
+(2026-11-28, „AI editor refinement" sor: services/ai/suggestionValidation.ts +
+teszt + aiText.ts prompt-átírások + AI_EDITOR_REFINEMENT.md). A sandbox-snapshot
+visszagörgette a storyalive/-t az M20-állapotra — az M21/11-28 fájlok HELYILEG
+HIÁNYOZNAK (a jövőbeli `git merge origin/main` hozza be őket, kód-ütközés nélkül,
+mert a két vonal FÁJLSZINTEN diszjunkt).
+
+**Ezek a teendők készültek el (M24):**
+1. **Teljes biztonsági mentés** a módosítás ELŐTT:
+   `backups/storyalive-pre-atadas-m22m23-20261202.tar.gz` (forrás + dist + .git
+   + projektek, node_modules nélkül, ~90 MB — repón kívül).
+2. **A M22/M23 munka (nem commitolt!) első commitja** — a sandbox-rollback miatt
+   ez a munka CSAK itt létezett; most a lokális repóban + a letölthető
+   átadási csomagban (zip) is biztonságban van.
+3. **Naplók pótolva:** worklog M21-bejegyzés visszapótolva a távoli repóból
+   (helyileg hiányzott a rollback miatt) + M22/M23 rekonstruált bejegyzés +
+   ez a M24 bejegyzés; MODOSITASI_NAPLO.md M24-frissítés.
+4. **Új, teljesen önálló HANDOFF.md** (átadási dokumentum): állapot-összefoglaló,
+   a három fejlesztési vonal (M21 távoli / M22-M23 helyi / 11-28 távoli)
+   leírása, OffGrid (OGAD) integrációs terv protokollal, következő lépések,
+   gyorsindító prompt. Feltöltve a GitHubra ÉS letölthető a download/-ba.
+5. **dev-mocks repóba mentve:** a telefonos/asztali helyi-AI mock szerverek
+   (mock_offgrid.py, mock_lmplayground.py, mock_pocketpal.py, mock-ollama-sse.ts,
+   list_ai_config.py) a `scripts/dev-mocks/` mappába + README — így a következő
+   session a GitHubról is folytathatja az M25 (OffGrid) integrációt.
+6. **Szerver újraindítva** (start-servers.py), a dist a 11-16-os build (M22/M23
+   benne, M21 NÉLKÜL — a merge után rebuild kell!).
+7. **GitHub-push MCV-vel (GitHub MCP bővítmény):** HANDOFF.md + dev-mocks +
+   apró konfigok. A NAGY fájlok (TextEditor.tsx 265 KB, SettingsModule.tsx 151 KB,
+   worklog.md ~175 KB, loaded-könyv ~9 MB, dist) MCP-n nem mozgathatók biztonságosan
+   — a helyi commitben + zip-csomagban biztonságban, PAT-pushra várnak.
+
+**KRITIKUS: a push-token LEJÁRT.** A `.secrets/gh_token.b64` PAT 401-et ad
+(git ÉS API egyaránt) — ezért a CLI-push most nem lehetséges. A GitHub MCP
+bővítmény hitelesítése ÉLŐ, azzal történt a részleges feltöltés. **Teljes pushhoz
+új PAT kell a felhasználótól** (HANDOFF 1. fejezet 3. pont), utána:
+`bash /home/z/my-project/scripts/push_sa.sh` (a lokális commit mindent visz).
+
+**ROLLBACK-MEGJEGYZÉS (2026-12-02, a session során):** a konténer a M24 munka
+közben ÚJRA visszagörgette a storyalive/-t az M24-ELŐTTI állapotra (a kétszer
+dokumentált hiba harmadik előfordulása) — a GitHub-feltöltések ÉPSÉGBEN
+maradtak, a lokális fájlokat (worklog/HANDOFF/dev-mocks/tsconfig) a kontextusból
+ÚJRAÉPÍTETTÜK és újra-commitoltuk; a biztonsági mentés tarball a rollback
+áldozata lett (tartalma = a visszagörgetett állapot — nincs reális veszteség).
+
+**Adatbiztonsági megállapítások:**
+- A `config/ai_config.json`-ból az API-kulcsok már az M21-ben kikerültek
+  (kulcs-higiénia, -1364 sor) — a felhasználó kulcsai a BÖNGÉSZŐ localStorage-jában
+  élnek (a 11-14-i naplók szerint onnan olvasta őket az app); a régi kulcsok a git
+  történetben (a411f42) megkereshetők, de NEM kerülnek semmilyen dokumentumba.
+- A loaded-könyv (loaded-1767973645973.json) HELYI verziója ÚJABB, mint a távoli:
+  4 953 796 → 4 984 651 karakter (+30 855; lastModified 2026-11-16, új `suggestions`
+  mezővel) — a felhasználó 11-15/16-oi munkája; a merge-nél a HELYI verziót kell
+  megtartani! A 11-18-as `savedAt` jelzi, hogy az app még 11-18-án mentett.
+- Az upload/-ban lévő beillesztett naplófájlok API-kulcsokat tartalmaznak — soha
+  nem kerülnek a repóba semmilyen úton.
+
+**Verifikáció (M24):** biztonsági mentés ✓; dev-mocks a repóban ✓; worklog/napló
+pótlás ✓; HANDOFF.md új ✓; tsc 0 hiba + `bun test` 69/69 (a rollback előtti futás,
+azonos forrásra); szerver :3001 és :3000 újraindítva és curl-ellenőrizve (200);
+GitHub-fájlok MCP-n feltöltve; zip-csomag a download/-ban.
+
+---
+
+## Task ID: M22+M23 — TELEFONOS HELYI LLM-TEGRÁLÁS + AI-BEÁLLÍTÁSOK PERZISZTENCIA (2026-11-15…11-17 — REKONSTRUÁLVA a fájlrendszer bizonyítékaiból)
+
+> MEGJEGYZÉS (M24): ez a munkamenet a kontextus-kimerülés miatt DOKUMENTÁLATLANUL
+> maradt — nem volt benne commit, worklog-bejegyzés sem. Az alábbi bejegyzést a
+> munkafán maradt nem-commitolt módosításokból, kódkommentekből, a létrehozott
+> mock-szkriptekből és az upload/-ba került naplókból/képernyőképekből rekonstruálta
+> az M24-session. A M22/M23 azonosítókat a SettingsModule.tsx kódkommentjei
+> használják. A munka a M20-snapshotra visszagörgetett fán készült (M21 NÉLKÜL).
+
+**Bizonyítékok:** components/SettingsModule.tsx (M22/M23 kommentek, lmplayground/
+pocketpal opciók, API-kulcs mező, lépésről-lépésre súgók, mtime 2026-11-16 21:05);
+components/TextEditor.tsx (AbortError-DEBUG 2026-11-15 + aiSettings-perzisztencia
+2026-11-16 kommentek, mtime 11-16 13:19); scripts/mock_lmplayground.py (11-16),
+mock_pocketpal.py (11-16), mock_offgrid.py (11-17 11:08), list_ai_config.py (11-16);
+upload/Pasted Content_*.txt naplók (11-14/15: AbortError „signal is aborted without
+reason" halmok, LM Studio lokális modell — gemma-3-1b…-gguf — munkája, „Kulcs
+használatban: … Forrás: localStorage" sorok); upload/pasted_image_179480*.png (3 db,
+11-16 05:36-05:38: LM Studio „Model Defaults" képernyőképek — Temperature 0.8,
+Context Overflow truncate-middle, Top-K 40, Top-P 0.95 — a felhasználó LM Studio
+modell-beállításainak hangolása); dist build 2026-11-16 21:05 (a módosítások
+BEkerültek az éles buildbe); config/ai_config.json savedAt 2026-11-18 08:08.
+
+**1. (M21-UTÓ, 2026-11-15) Naplóelemzés + AbortError-várható-leszűrés**
+(TextEditor.tsx): a felhasználó két ~500 kB-os naplót elemzett — a Stop-gomb és a
+timeout által okozott `AbortError`/`TimeoutError` rejectionök ERROR szintű
+„KEZELETLEN PROMISE REJECTION"-ként jelentek meg (álmilag katasztrófának tűntek),
+holott a megszakítás ELVÁRT viselkedés. JAVÍTVA: a handleRejection felismeri a
+várt megszakításokat (AbortError/TimeoutError név + abort|timed out minta az
+üzenetben) és azokat DEBUG szinten naplózza; minden más továbbra is ERROR.
+
+**2. (2026-11-16) aiSettings/forcedModel perzisztencia** (TextEditor.tsx): a
+„újraindítás után nem a beállított modell volt kiválasztva" hiba gyökere: az
+aiSettings (így a forcedModel is) CSAK React state volt — frissítés után 'auto'-ra
+pest, és a fallback-lánc indult a modellválasztás helyett. JAVÍTVA: induláskor a
+`ai_edit_settings` localStorage-kulcsból töltés (mély-merge az alapértékekkel —
+új mezők se vesszenek el), minden setAiSettings hívásnál automatikus mentés
+(wrapper useState); a forcedModel a modell-preferenciákkal a szerverre is
+szinkronizálódik.
+
+**3. (M22, 2026-11-16) LM Playground (Android) helyi-LLM típus:** új
+`localLLMType: 'lmplayground'` opció a Beállítások → Helyi modellek szekcióban
++ URL-sablon (`http://192.168.1.50:8080/v1`) + KÖTELEZŐ Bearer API-kulcs mező
+(localLLMApiKey — LM Studio-nál opcionális) + lépésről-lépésre súgó-doboz
+(modell betöltése a telefonon → Settings → Local API server BE → URL+kulcs
+kimásolása → ide beírni; CSAK WiFi-n érhető el — hotspot esetén az átjáró IP-je,
+tipikusan 192.168.43.1; a „Közvetlen mód" kapcsolót KI hagyni, mert a szerver
+NEM támogat CORS-t, csak proxyn át hívható; egyszálas — az app automatikusan
+1 szálat használ ennél a típusnál).
+
+**4. (M23, 2026-11-16/17) PocketPal AI (Android) helyi-LLM típus:** ugyanígy:
+`localLLMType: 'pocketpal'` + URL-sablon + opcionális kulcs + súgó-doboz
+(Models fül → load; Settings → Local API server BE + LAN opció BE — alapból CSAK
+loopback, LAN nélkül kívülről nem érhető el!; port leolvasása — gyakran 8080;
+hotspot-atjáró vagy közös WiFi IP; „Közvetlen mód" KI; max 2 párhuzamos kérés,
+1 MiB méretkorlát; a Play Store-verzióban a Local API Plus-előfizetéshez kötött —
+GitHub Release APK ingyenes, v1.23.0+).
+
+**5. (2026-11-17) Off Grid AI Desktop (OGAD) Gateway-kutatás + mock:** a
+getoffgridai.co dokumentáció + a OGAM telefonos kliens forráskód alapján a
+protokoll levezetve (OpenAI-kompatibilis API a 127.0.0.1:7878-on: /v1/models,
+POST /v1/images/generations — szinkron ÉS async kérések poll_url-lel, GET/DELETE
+/v1/requests/{id} állapot+mégse, POST /v1/audio/speech bináris hang, GET
+/v1/audio/voices kokoro hangokkal, /health; kulcs alapból KI; NINCS CORS — csak
+proxyn át) → `scripts/mock_offgrid.py` (7878). Az INTEGRÁCIÓ MAGA (aiBase/
+aiImage/audiobook útvonalak OGAD-típusa) MÉG NEM készült el — ez a következő
+feladat (M25-terv a HANDOFF-ban). Kiegészítő webkutatás (M24, 2026-12-02):
+OGAD = ingyenes asztali app, „egy lokális HTTP szerver OpenAI API-val",
+chat+vision+képgenerálás+beszéd modulárisan; modellkezelő útvonalak (lista/
+letöltés/aktiválás) szkriptből is hívhatók; server-only mód létezik; a 7878-as
+port a hálózaton is figyel (LAN IP-vel más gépről is elérhető).
+
+**A M22/M23 munka verifikációja (M24 által utólag):** a módosítások a 11-16
+21:05-ös dist-buildben ÉLNEK (build-idő = utolsó forrásmódosítás), a kód
+kompilál (a build lefutott); élő tesztkörnyezet akkor futott (ai_config 11-18-as
+savedAt — az app használatban volt). A tsc/bun test aktuális eredménye az M24
+verifikációjában rögzítve.
+
+---
+
+## Task ID: M21 — HELYI MODELLEK TIMEOUT-ÖLÉSE + FÉLBEVÁGOTT JSON MENTÉS (2026-11-15)
+
+**Kiindulás (felhasználó):** „Nem dolgoznak a helyi modellek... Nem tudom, mi a
+gond de korábban működtek! Az online modellek is gyengék! Ennyire szarul régen
+dolgoztak már... A mistral soha nem tagadott meg munkát!!! Próbáld megjavítani
+őket, de nagyon ügyelj, hogy nehogy rosszabb legyen!!!!!"
+
+**Diagnosztika forrása:** a felhasználó két, összesen ~500 kB-os naplófájlt
+töltött fel (upload/Pasted Content_17946*.txt) — ezekből a teljes hibalánc
+rekonstruálható volt.
+
+**GYÖKÉROK (bizonyítva a naplókból):** az M19-es streaming-átírás óta a
+300 mp-es válaszvárakozás (AbortSignal.timeout) a FOLYAMATRA hatott — a
+`reader.read()` alatt is tüzel. A naplókban a helyi hívások pontosan 300 mp
+után haltak meg (`TimeoutError: signal timed out`), miközben a modell AKTÍVAN
+DOLGOZOTT: „[LocalLLM] Megszakítva — 1184/1641 karakter részeredmény átadva".
+A félbehagyott JSON-ból az extractJson nem tudott javaslatot kinyerni →
+„Nem érkezett javaslat" → a felhasználó úgy látta: a modell nem dolgozik.
+M19 ELŐTT a timeout csak a fetch-re vonatkozott (a response body olvasása
+korlátlan volt) — ezért „korábban működött". A hívások pontosan 5:00 perces
+időkülönbséggel indultak és haltak meg (23:04:31→23:09:32 stb. — 12
+TimeoutError a naplóban).
+
+**Másodlagos megfigyelés (Mistral/online):** a napló statisztikája szerint a
+Mistral VALÓBAN dolgozott (39 sikeres csomag, gyors 10 mp-es válaszok), de a
+stratégia-váltásos újrapróbálkozásokat a kód MIND „AI megtagadás"-ként
+naplózte/statiszikázta — akkor is, amikor a valós ok üres válasz vagy
+időtúllépés volt. Ez a „Mistral megtagad" kép forrása.
+
+**JAVÍTÁSOK (minimális beavatkozás — a M19/M20 többi része változatlan):**
+1. **Kétútvonalas időkorlát (aiBase.ts callLocalLLM):** a fetch időkorlátja
+   most PROMISE-VERSENNYEL hat (csak kapcsolat + első válasz-fejléc) — a
+   fetch signaljába NEM kerül timeout, mert az a response BODY-ra is hatna
+   (izolációs teszt: header 5 ms, de a body-olvasás a 3001. ms-ban halt meg
+   a signal miatt). A STREAM-olvasást a readLocalLLMStream új INAKTIVITÁSI
+   órája védi: minden chunk újraindítja (300 mp az utolsó chunk óta) — ha a
+   modell dolgozik, sosem vágjuk le; ha 300 mpig semmi, leállítás +
+   részeredmény. A Stop-gomb signalja minden szinten azonnal él (T5-B:
+   0.8 mp). Új opcionális `timeoutMs` paraméter; a hívók (aiText 2 hely,
+   aiBase 1 hely) áttértek rá (signal = csak Stop).
+2. **Szerver-proxy (server.ts /api/local-llm/proxy):** ugyanez a logika — a
+   stream-átviteli ciklus Promise-versennyel + chunkonként újrainduló
+   inaktivitási órával; a stop-végpont (X-Gen-Id) változatlan.
+3. **Félbevágott JSON-tömb mentés (aiUtils.ts extractJson):** a levágott
+   válaszból (`[{...},{"origi`) az utolsó TELJES objektumig MINDEN javaslat
+   megmentődik (repairTruncatedArray — stringen kívüli utolsó '}' keresése +
+   lezárás). Korábban csak az ELSŐ objektum menekült meg a regex-illesztéssel.
+4. **Megtagadás-statisztika pontosítás (aiText.ts):** a stratégia-váltás
+   (PROMPT_STRATEGIES rotáció) csak valódi AI_REFUSAL hiba után számít
+   „megtagadásnak" (lastErrorWasRefusal flag); az üres-válasz/timeout
+   újrapróbálkozás külön naplóüzenetet kap („Stratégia váltás (nem
+   megtagadás)").
+5. **Robusztus signal-forrásfelismerés** (böngésző TimeoutError DOMException
+   és Bun 'timed out' üzenet egyaránt) a streamSignal-leválasztáshoz.
+
+**VERIFIKÁCIÓ (mind bizonyított):**
+- T2 (repro): fetch+AbortSignal.timeout a body-t is öli (3001 ms) — a hiba
+  mechanizmusa izolálva.
+- T5 (ÉLES callLocalLLM kód, mock LM Studio OpenAI-SSE): lassú stream 4.5 s
+  > 3 s connect-timeout → TÚLÉLTE, teljes válasz; Stop 0.8 s → azonnal.
+- T6 (extractJson, 6/6): teljes JSON; félbevágott JSON → 2 mentett javaslat;
+  első-objektum-előtti vágás → üres; nem-JSON → üres; kódblokkos JSON → ok.
+- T7 (proxy-út): 9 s lassú stream > 5 s proxy-timeout → TÚLÉLTE.
+- ÉLŐ app (böngésző, :3001): Beállítások → Külső Eszközök → Helyi modellek →
+  URL=mock → „🧪 Teszt generálás" → teljes stream-válasz:
+  „[local:llama3.1] Válasz: Ez egy teszt válasz a helyi modelltől...".
+- tsc 0; bun test 69/69; vite build ✓ (a konténer-újraindítés után a
+  puter-stub kézzel: node scripts/fix-puter-stub.mjs).
+- Mock: scripts/mock-lmstudio-delayed.ts (delay/slow/[SLOW] vezérléssel).
+
+**SZANDÉKOSAN NEM BÁNTOTTUK:** a M19 stream/abort/részeredmény-logika, a
+stop-végpont, az éjjeli műszak, a Pollinations-bazilika-védelem, az M20
+összes javítása — csak a timeout-értelmezés és a JSON-mentés változott.
+
+---
+
 ## Task ID: M20 — HATFÉLE FELHASZNÁLÓI JELEZÉS (2026-11-14)
 
 **Kiindulás (felhasználó, 6 pont):** (1) „A fejléc nem pontos (dölt betűkkel van

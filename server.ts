@@ -68,12 +68,20 @@ async function startServer() {
   app.post("/api/save-ai-config", (req, res) => {
     try {
       ensureConfigDir();
-      const { providerSettings, apiKeys, modelSettings, selectedModelId, lastModels } = req.body;
+      // HIBA JAVÍTÁS (2026-11-16, „újraindítés után nem a beállított modell
+      // volt kiválasztva"): a kliens már 2026-11-04 óta KÜLDI a
+      // modelPreferences mezőt (modellválasztó + éjjeli műszak + fallback +
+      // forcedModel beállítások), de a szerver EDIG ELDOBTA — nem bontotta
+      // ki és nem mentette. Ezért konténer/sandbox újraindulás után ezek a
+      // beállítások mind elvesztek. MOSTANTÓL a modelPreferences is a
+      // config/ai_config.json-be kerül, és a /api/load-ai-config visszadja.
+      const { providerSettings, apiKeys, modelSettings, modelPreferences, selectedModelId, lastModels } = req.body;
       const payload = {
         savedAt: new Date().toISOString(),
         providerSettings: providerSettings || {},
         apiKeys: apiKeys || {},
         modelSettings: modelSettings || {},
+        modelPreferences: modelPreferences || {},
         selectedModelId: selectedModelId || '',
         lastModels: lastModels || {}
       };

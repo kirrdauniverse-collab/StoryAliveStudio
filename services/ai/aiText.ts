@@ -603,7 +603,23 @@ export const getAIEditSuggestions = async (
             logger.info(`[RESUME] Folytatás a ${completedCount}. csomagtól...`, "AIText");
         }
 
-        const concurrencyLimit = isPollinationsProvider ? 1 : (modelConfig.concurrency || 1);
+        let concurrencyLimit = isPollinationsProvider ? 1 : (modelConfig.concurrency || 1);
+        // M22 (LM Playground Android, 2026-11-16): az LM Playground szervere
+        // kéréseket EGYMÁS UTÁN, egyszerre EGYET szolgál ki (forráskódból
+        // igazolva: "requests are served one at a time"). Ha párhuzamosan
+        // küldenénk neki csomagokat, a többlet kérések megaknának/várakoznának.
+        // Ezért LM Playground típusnál a szálat 1-re kényszerítjük.
+        // M23 (PocketPal AI): a PocketPal szervere egyszerre max. 2 kérést
+        // szolgál ki (PR #990; felette 503-at ad). 1 szál biztonságos
+        // (modellfrissítés GET-jével együtt is a limit alatt maradunk).
+        const isLMPlaygroundServer = targetModelId.startsWith('local:') &&
+            globalSettings.localLLMType === 'lmplayground';
+        const isPocketPalServer = targetModelId.startsWith('local:') &&
+            globalSettings.localLLMType === 'pocketpal';
+        if ((isLMPlaygroundServer || isPocketPalServer) && concurrencyLimit > 1) {
+            logger.info(`[AIText] ${isLMPlaygroundServer ? 'LM Playground (egyszálas szerver)' : 'PocketPal AI (max 2 párhuzamos kérés)'}: párhuzamos szálak 1-re korlátozva (eredetileg ${concurrencyLimit}).`, "AIText");
+            concurrencyLimit = 1;
+        }
 
         for (let i = 0; i < finalChunks.length; i += concurrencyLimit) {
             if (signal?.aborted) break;
@@ -999,8 +1015,13 @@ ${strictModeRules}
                         // ÁLLÍTHATÓ (localLLMResponseTimeout, 30–3600 mp = max 1 óra),
                         // alap 300 mp — a gyenge gépen futó helyi modelleknek.
                         const isNightShiftLocal = globalSettings.nightShiftEnabled === true;
+                        // HIBA JAVÍTÁS (2026-11-15, naplóelemzés): thinking/reasoning
+                        // helyi modelleknél az alap 300 mp nem elég (a gondolkodás is
+                        // idő) — ha a felhasználó nem állított be kifejezetten
+                        // timeoutot, thinking jelű modellnél az alap 900 mp.
+                        const defaultLocalTimeoutSec = /thinking|reasoning|heretic/i.test(modelId) ? 900 : 300;
                         const localTimeout = (isNightShiftLocal || modelId.startsWith('local:'))
-                            ? (globalSettings.localLLMResponseTimeout || 300)
+                            ? (globalSettings.localLLMResponseTimeout || defaultLocalTimeoutSec)
                             : (globalSettings.modelResponseTimeout || 60);
                         const timeoutSignal = createSignalWithTimeout(signal, localTimeout);
                         const localReply = await callLocalLLM({
