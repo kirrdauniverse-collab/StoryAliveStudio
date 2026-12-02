@@ -1,7 +1,7 @@
 // --- AI SNIPPETS ---
 const BASE_IMPORT = `import { GoogleGenAI } from "@google/genai";\nconst ai = new GoogleGenAI({ apiKey: process.env.API_KEY });`;
 
-export const getTextGenSnippet = (modelName: string) => {
+export const getTextGenSnippet = (modelName: string, contentLanguage: string = 'Hungarian') => {
   return `${BASE_IMPORT}
 
 // Modell: '${modelName}'
@@ -19,7 +19,7 @@ const response = await ai.models.generateContent({
 console.log(response.text);`;
 };
 
-export const getCodeGenSnippet = (modelName: string, isThinking: boolean) => {
+export const getCodeGenSnippet = (modelName: string, isThinking: boolean, contentLanguage: string = 'Hungarian') => {
   if (isThinking) {
     return `${BASE_IMPORT}
 
@@ -54,7 +54,7 @@ const response = await ai.models.generateContent({
 console.log(response.text);`;
 };
 
-export const getImageGenSnippet = (modelName: string, isImagen: boolean) => {
+export const getImageGenSnippet = (modelName: string, isImagen: boolean, contentLanguage: string = 'Hungarian') => {
   if (isImagen) {
     return `${BASE_IMPORT}
 
@@ -97,7 +97,7 @@ const response = await ai.models.generateContent({
 console.log(response);`;
 };
 
-export const getVideoGenSnippet = (modelName: string) => {
+export const getVideoGenSnippet = (modelName: string, contentLanguage: string = 'Hungarian') => {
   return `${BASE_IMPORT}
 
 // Modell: '${modelName}' (Veo széria)
@@ -132,7 +132,7 @@ const videoUri = operation.response?.generatedVideos?.[0]?.video?.uri;
 console.log('Videó elérhető itt:', videoUri);`;
 };
 
-export const getAudioGenSnippet = (modelName: string) => {
+export const getAudioGenSnippet = (modelName: string, contentLanguage: string = 'Hungarian') => {
   return `${BASE_IMPORT}
 
 // Modell: '${modelName}'
@@ -141,7 +141,7 @@ export const getAudioGenSnippet = (modelName: string) => {
 
 const response = await ai.models.generateContent({
   model: '${modelName}',
-  contents: { parts: [{ text: 'Üdvözöllek! Ez egy szintetizált beszéd a Google Gemini modelltől.' }] },
+  contents: { parts: [{ text: 'Generate spoken audio for this sentence in ${contentLanguage}: Hello! This is synthesized speech from the Google Gemini model.' }] },
   config: {
     // Fontos: Meg kell adni, hogy AUDIO legyen a válasz módja
     responseModalities: ['AUDIO'], speechConfig: {
