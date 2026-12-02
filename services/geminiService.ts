@@ -6,7 +6,8 @@ export * from './ai/aiMedia.ts';
 export * from './ai/storyAnalyzer.ts';
 
 import { generateSpeech } from './ai/aiMedia.ts';
-import { SAMPLE_RATE, getAiClient, runWithFallback, extractJson } from './ai/aiBase.ts';
+import { SAMPLE_RATE, getAiClient, getProviderSettings, runWithFallback, extractJson } from './ai/aiBase.ts';
+import { buildPromptLanguagePolicy, getLanguageName } from './ai/promptLanguagePolicy.ts';
 import { generateImage } from './ai/aiImage.ts';
 
 /**
@@ -63,11 +64,14 @@ export const addWavHeader = (base64Audio: string): string => {
  */
 export const generateTabletopRules = async (content: string, genre: any, customInstruction?: string) => {
     const ai = getAiClient();
-    const customText = customInstruction ? `\nUSER INSTRUCTION: ${customInstruction}` : "";
+    const settings = getProviderSettings();
+    const languagePolicy = buildPromptLanguagePolicy(settings.uiLanguage, settings.contentLanguage);
+    const contentLanguage = getLanguageName(settings.contentLanguage);
+    const customText = customInstruction ? `\nUSER REQUEST (may be written in any language): ${customInstruction}` : "";
     return await runWithFallback(async (m: string) => {
         const r = await ai.generateContent({ 
             model: m, 
-            contents: [{ role: 'user', parts: [{ text: `Tabletop game JSON (rules, assets): ${content.substring(0, 2000)}${customText}` }] }], 
+            contents: [{ role: 'user', parts: [{ text: `${languagePolicy}\nTASK: Generate complete tabletop game rules and supporting assets in valid JSON. All player-facing rules, descriptions, names and text must be in CONTENT_LANGUAGE (${contentLanguage}). Keep JSON keys and enum values exactly as required by the application.\nGENRE: ${genre}\nSOURCE STORY:\n\"\"\"${content.substring(0, 2000)}\"\"\"${customText}` }] }], 
             config: { 
                 temperature: 0.8,
                 responseMimeType: 'application/json' 
