@@ -194,12 +194,11 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
         description: 'Heti bontású asztali naptár — egy oldal = egy hét, nagy íróterülettel.',
         category: 'calendar',
         icon: '🗒️',
-        details: 'Asztali naptár heti bontásban: 52 hét, mindegyik egy oldalon. Minden oldalon 7 nagy cella (egy-egy napra), a hét szám és dátum fejléccel. Magyar névnapok, ünnepek. Nagy íróterület a találkozók feljegyzéséhez. Álló A/4, akcentusszín: narancssárga.',
+        details: 'Asztali naptár heti bontásban: 52 vagy 53 hét az adott év naptári beosztása szerint, minden hét külön oldalon. Minden oldalon 7 nagy, kézzel jegyzetelhető cella, hét- és dátumfejléccel, magyar névnapokkal és ünnepekkel. Álló A/4, narancssárga akcentusszín.',
         config: {
             publicationType: 'CALENDAR_DESK',
             format: 'calendar',
             size: 'a4',
-            calendarPages: 12,
             calendarYear: new Date().getFullYear() + 1,
             calendarLayout: 'minimal',
             calendarWeekStart: 1,
