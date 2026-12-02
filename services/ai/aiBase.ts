@@ -3441,7 +3441,9 @@ export async function getLocalLLMModels(options?: {
     // kulcs nélkül is működik (a proxy szerver→szerver kérése Origin nélkül megy).
     const isLMPlayground = type === 'lmplayground';
     const isPocketPal = type === 'pocketpal';
-    let useProxy = !directMode && isHttpsPage && isHttpTarget;
+    // Use the server-side proxy for HTTP local LLM targets in both HTTPS previews and local HTTP development.
+    // Direct browser calls are opt-in only; otherwise CORS may block a perfectly healthy local model server.
+    let useProxy = !directMode && isHttpTarget;
     if (isLMPlayground || isPocketPal) useProxy = true;
 
     /**
