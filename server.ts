@@ -801,7 +801,8 @@ async function startServer() {
       cleanupGen();
       console.error(`[LocalLLM Proxy] Hiba: ${e?.message || e}`);
       // Egyértelmű hibaüzenet — segít a felhasználónak diagnosztizálni
-      const errMsg = e?.cause?.code || e?.code || e?.message || String(e);
+      // Network libraries may expose numeric error codes; normalize before string checks.
+      const errMsg = String(e?.cause?.code || e?.code || e?.message || e || 'Unknown proxy error');
       let helpfulMsg = errMsg;
       if (errMsg.includes('ECONNREFUSED') || errMsg.includes('fetch failed')) {
         helpfulMsg = `Nem sikerült csatlakozni a célponthoz. Ha a preview linket használod, a lokális LLM szervered a te gépeden fut, de a szerver távoli. Megoldás: 1) Használj ngrok/cloudflare tunnel-t a lokális LLM szerveredhez (pl. \`ngrok http 11434\`), és add meg az ngrok URL-t a Beállításokban. 2) VAGY futtasd az appot saját gépeden (npm run dev:stable).`;
