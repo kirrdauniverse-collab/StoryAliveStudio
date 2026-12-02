@@ -84,7 +84,9 @@ async function startServer() {
       //  (a) ha a bejövő apiKeys ÜRES (nincs egyetlen nem-üres kulcs sem), de
       //      a tárolt konfigban VAN kulcs → a tárolt kulcsok megmaradnak;
       //  (b) ha a bejövő providerSettings-ben NINCS egyetlen localLLM* mező
-      //      sem, de a tároltban van → a localLLM* mezők átemelődnek.
+      //      sem, de a tároltban van → a localLLM* mezők átemelődnek;
+      //  (c) ha a bejövő modelSettings üres, de a tárolt nem → a tárolt
+      //      modellbejegyzések (kedvencek/megjegyzések) megőrződnek.
       // A szándékos törlés (pl. kulcs törlése a UI-ban) NEM blokkolt: akkor a
       // payloadban a TÖBBI kulcs/localLLM mező jelen van, a védelem nem áll be.
       let stored: any = null;
@@ -115,11 +117,22 @@ async function startServer() {
           for (const [k, v] of storedLLMFields) providerSettingsToSave[k] = v;
         }
       }
+      // (c) ugyanez a modelSettings-re: üres bejövő (friss böngésző) vs. nem-üres
+      // tárolt (128 modellbejegyzés: kedvencek, megjegyzések, chunk-beállítások) —
+      // a 2026-12-02 07:07-i élő wiper-támadás pont ezt ürítette ki.
+      const modelSettingsToSave: Record<string, any> = { ...(modelSettings || {}) };
+      if (Object.keys(modelSettingsToSave).length === 0 && stored?.modelSettings) {
+        const storedMsEntries = Object.entries(stored.modelSettings as Record<string, any>);
+        if (storedMsEntries.length > 0) {
+          console.log(`[save-ai-config] VÉDELEM: a bejövő modelSettings üres — ${storedMsEntries.length} tárolt modellbejegyzés megőrizve.`);
+          for (const [k, v] of storedMsEntries) modelSettingsToSave[k] = v;
+        }
+      }
       const payload = {
         savedAt: new Date().toISOString(),
         providerSettings: providerSettingsToSave,
         apiKeys: apiKeysToSave,
-        modelSettings: modelSettings || {},
+        modelSettings: modelSettingsToSave,
         modelPreferences: modelPreferences || {},
         selectedModelId: selectedModelId || '',
         lastModels: lastModels || {}
