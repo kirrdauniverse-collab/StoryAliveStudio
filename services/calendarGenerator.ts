@@ -700,6 +700,7 @@ const generateCalendarDeskHtml = (config: BookConfiguration): string => {
 const generateCalendarWallHtml = (config: BookConfiguration): string => {
     const year = config.calendarYear || new Date().getFullYear();
     const showHolidays = config.calendarShowHolidays !== false;
+    const showEvents = config.includeEvents === true;
     const showMoonPhases = config.calendarShowMoonPhases === true;
     const accentColor = config.calendarAccentColor || '#4f46e5';
     const weekendColor = config.calendarWeekendColor || '#e11d48';
@@ -745,6 +746,8 @@ const generateCalendarWallHtml = (config: BookConfiguration): string => {
         for (let d = 1; d <= daysInMonth; d++) {
             const currentDate = new Date(year, m, d);
             const dow = currentDate.getDay();
+            const dateStr = `${year}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+            const dayEvents = showEvents ? getCalendarEventsForDate(config, dateStr) : [];
             const isWeekend = dow === 0 || dow === 6;
             const holiday = showHolidays ? (HOLIDAYS[`${m + 1}-${d}`] || '') : '';
             const moon = showMoonPhases ? getMoonPhase(currentDate) : null;
@@ -756,6 +759,7 @@ const generateCalendarWallHtml = (config: BookConfiguration): string => {
                 <span style="font-size: 8px; font-weight: ${holiday ? '900' : '600'}; color: ${dayColor};">${d}</span>
                 ${holiday ? `<span style="position: absolute; top: 0; right: 1px; font-size: 5px; color: ${weekendColor};" title="${holiday}">●</span>` : ''}
                 ${moon ? `<span style="position: absolute; bottom: 0; right: 1px; font-size: 5px;" title="${moon.name}">${moon.icon}</span>` : ''}
+                ${dayEvents.length > 0 ? renderCalendarEventList(dayEvents, config, true) : ''}
             </div>`;
         }
         html += `</div></div>`;
