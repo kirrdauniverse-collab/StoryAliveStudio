@@ -39,7 +39,7 @@ import {
     replaceNonTextWithPlaceholders, htmlToCleanText
 } from "./aiUtils";
 import { generateOpenRouterText } from '../externalAPIs';
-import { validateEditSuggestions } from './suggestionValidation';
+import { validateEditSuggestions, normalizeSuggestionCategory, getSuggestionFingerprint } from './suggestionValidation';
 
 /**
  * HIBA JAVÍTÁS (2026-10-04): Kombinált AbortSignal — egyesíti a külső
@@ -609,6 +609,10 @@ export const getAIEditSuggestions = async (
             completedCount = resumeState.completedCount || 0;
             logger.info(`[RESUME] Folytatás a ${completedCount}. csomagtól...`, "AIText");
         }
+
+        // Keep a stable fingerprint set so repeated model suggestions across
+        // chunks or resume operations are not shown to the user more than once.
+        const seenSuggestionKeys = new Set(allSuggestions.map(item => getSuggestionFingerprint(item)));
 
         let concurrencyLimit = isPollinationsProvider ? 1 : (modelConfig.concurrency || 1);
         // M22 (LM Playground Android, 2026-11-16): az LM Playground szervere
@@ -1279,9 +1283,13 @@ ${strictModeRules}
                                 explanation: (fallback.explanation || "AI Suggestion").replace(/<[^>]*>/g, ""),
                                 type: (fallback.type || mode) as AIFixSuggestion['type']
                             };
-                            allSuggestions.push(suggestion);
-                            batchSuggestions.push(suggestion);
-                            batchSuccessful++;
+                            const fingerprint = getSuggestionFingerprint(suggestion);
+                            if (!seenSuggestionKeys.has(fingerprint)) {
+                                seenSuggestionKeys.add(fingerprint);
+                                allSuggestions.push(suggestion);
+                                batchSuggestions.push(suggestion);
+                                batchSuccessful++;
+                            }
                         }
                     }
                     return;
@@ -1399,8 +1407,14 @@ ${strictModeRules}
                         suggestedSnippet: restoreImages(applySafiRule(cleanedSuggested || ""), imageMap),
                         originalSnippet: restoreImages(cleanedOriginal || "", imageMap),
                         explanation: cleanRawTextSnippet((item.explanation || "AI Suggestion").replace(/<[^>]*>/g, "")),
-                        type: item.type || mode
+                        type: normalizeSuggestionCategory(item.type, uiLang, mode) as AIFixSuggestion['type']
                     };
+                    const fingerprint = getSuggestionFingerprint(suggestion);
+                    if (seenSuggestionKeys.has(fingerprint)) {
+                        logger.debug(`[AIText] Duplicate suggestion skipped: "${suggestion.originalSnippet.substring(0, 60)}..."`, "AIText");
+                        return;
+                    }
+                    seenSuggestionKeys.add(fingerprint);
                     allSuggestions.push(suggestion);
                     batchSuggestions.push(suggestion);
                 });
