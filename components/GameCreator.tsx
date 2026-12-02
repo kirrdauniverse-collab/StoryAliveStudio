@@ -510,8 +510,8 @@ SOURCE STORY:
             const ai = getAiClient();
 
             const analysisContext = analysis ? `
-ISMERT KARAKTEREK: ${analysis.characters.map(c => c.name).join(', ') || 'nincs'}
-KONFLIKTUSOK: ${analysis.conflicts.map(c => c.title).join(', ') || 'nincs'}
+ESTABLISHED CHARACTERS: ${analysis.characters.map(c => c.name).join(', ') || 'none'}
+CONFLICTS: ${analysis.conflicts.map(c => c.title).join(', ') || 'none'}
 HELYSZÍNEK: ${analysis.locations.map(l => l.name).join(', ') || 'nincs'}
 ERŐFORRÁSOK: ${analysis.resources.map(r => r.name).join(', ') || 'nincs'}
 ` : '';
@@ -597,7 +597,7 @@ SOURCE STORY:
             const ai = getAiClient();
 
             const analysisContext = analysis ? `
-ISMERT KARAKTEREK: ${analysis.characters.map(c => c.name).join(', ') || 'nincs'}
+ESTABLISHED CHARACTERS: ${analysis.characters.map(c => c.name).join(', ') || 'none'}
 TÖRTÉNET ERŐFORRÁSAI: ${analysis.resources.map(r => `${r.name} (${r.description})`).join('; ') || 'nincs'}
 ` : '';
 
