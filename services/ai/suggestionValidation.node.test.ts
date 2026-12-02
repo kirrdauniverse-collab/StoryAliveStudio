@@ -2,9 +2,28 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     getSuggestionFingerprint,
+    isNoChangeExplanation,
     normalizeSuggestionCategory,
     validateEditSuggestions
 } from './suggestionValidation';
+
+
+test('keeps legitimate Hungarian explanations containing the word helyes', () => {
+    const result = validateEditSuggestions([{
+        originalSnippet: 'unatozó',
+        suggestedSnippet: 'unatkozó',
+        explanation: "A 'unatozó' szó helyesen 'unatkozó'.",
+        type: 'typos'
+    }], 'A nő unatozó volt.', 'fix');
+    assert.equal(result.length, 1);
+    assert.equal(isNoChangeExplanation("A 'unatozó' szó helyesen 'unatkozó'."), false);
+});
+
+test('rejects explicit no-change explanations, but not a correct-form explanation', () => {
+    assert.equal(isNoChangeExplanation('Nincs szükség javításra.'), true);
+    assert.equal(isNoChangeExplanation('A szöveg helyes, nincs benne hiba.'), true);
+    assert.equal(isNoChangeExplanation('A szó helyes alakja „unatkozó”.'), false);
+});
 
 test('proofread guard keeps a genuine source-anchored correction', () => {
     const result = validateEditSuggestions([{
