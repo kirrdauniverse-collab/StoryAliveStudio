@@ -340,6 +340,37 @@ export const extractJson = (text: string): any[] => {
         }
     };
 
+    // M21 (2026-11-15): FÉLBEVÁGOTT JSON-TÖMB JAVÍTÁSA. Gyökérok: a helyi
+    // modellek stream-jét időnként levágják (Stop gomb, inaktivitási timeout,
+    // kapcsolatbontás) — a felgyülemlett szöveg egy hiányos '[{...}, {...' alak.
+    // A lenti regexek ZÁRÓ ']' nélkül nem illeszkednek → a MÁR ELKÉSZÜLT
+    // javaslatok is elvesztek („Nem érkezett javaslat" a naplóban, holott
+    // 1184/1641 karakter állt rendelkezésre). A javítás: az utolsó TELJES
+    // objektumig vágunk és lezárjuk a tömböt. Csak akkor fut, ha a hagyományos
+    // út nem talált semmit — a jó válaszokat nem érinti.
+    const repairTruncatedArray = (raw: string): any[] | null => {
+        const trimmed = raw.trim();
+        if (!trimmed.startsWith('[')) return null;
+        // Keressük az utolsó STRINGEN KÍVÜLI '}' pozícióját — az utolsó
+        // teljes objektum vége. (A stringeken belüli '}' nem számít.)
+        let inString = false, escape = false, lastObjEnd = -1;
+        for (let i = 0; i < trimmed.length; i++) {
+            const c = trimmed[i];
+            if (escape) { escape = false; continue; }
+            if (c === '\\') { escape = true; continue; }
+            if (c === '"') { inString = !inString; continue; }
+            if (inString) continue;
+            if (c === '}') lastObjEnd = i;
+        }
+        if (lastObjEnd < 0) return null;
+        let candidate = trimmed.substring(0, lastObjEnd + 1) + ']';
+        candidate = candidate.replace(/,\s*\]$/, ']'); // felesleges záró vessző
+        try {
+            const parsed = safeJsonParse(candidate);
+            return Array.isArray(parsed) ? parsed : null;
+        } catch { return null; }
+    };
+
     // HIBA 6 JAVÍTÁS: Ha a modell wrapper objektumban adja vissza a tömböt
     // (pl. { "suggestions": [...] } vagy { "results": [...] }), kicsomagoljuk.
     const unwrapIfWrapped = (parsed: any): any[] => {
@@ -411,6 +442,19 @@ export const extractJson = (text: string): any[] => {
     };
 
     candidates.push(...findBlocks(cleanText));
+
+    // M21: félbevágott tömb javítása — a regex-illesztések a levágott szövegből
+    // csak AZ ELSŐ teljes objektumot nyerik ki (1 javaslat), miközben a
+    // későbbi, szintén TELJES objektumok (a vágásig) elvesznének. A repair az
+    // utolsó teljes objektumig mindent megment — a kettő közül a JOBBIKAT
+    // (több javaslatot) adjuk vissza.
+    {
+        const repaired = repairTruncatedArray(cleanText);
+        if (repaired && repaired.length > 0) {
+            candidates.push(repaired);
+        }
+    }
+
     if (candidates.length > 0) {
         return candidates.sort((a, b) => b.length - a.length)[0];
     }

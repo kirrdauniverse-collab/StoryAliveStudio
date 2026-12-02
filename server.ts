@@ -640,6 +640,15 @@ async function startServer() {
       };
       // Timeout a signal és a korlát szerint — AbortSignal.any az abortálhatóság
       // megtartásával adja hozzá az időkorlátot.
+      // M21 (2026-11-15): a timeoutMs a KAPCSOLATFELÉPÍTÉSRE + első fejlécre
+      // hat (fetch). A STREAM-átvitelt NEM vágja el: mivel a fetch() signalja
+      // a body-olvasásra is hatna, stream-út esetén az IDŐKORLÁTOS signalt
+      // leválasztjuk a body-olvasásról, és INAKTIVITÁSI órát használunk
+      // (chunkonként újrainduló timeoutMs) — pontosan a kliens oldali M21
+      // logika szerveroldali párja. Gyökérok: a felhasználó lassú helyi
+      // modellje aktívan streamelt (napló: 1184/1641 karakter), de a fix
+      // összidő-korlát a 300. mp-ben levágta → a generálás elveszett.
+      const isStreamLikely = /chat\/completions$/i.test(parsedUrl.pathname);
       try {
         const timeoutSignal = AbortSignal.timeout(timeoutMs);
         fetchOptions.signal = ((AbortSignal as any).any)
@@ -675,15 +684,41 @@ async function startServer() {
           : null;
         if (reader) {
           try {
+            // M21 (2026-11-15): INAKTIVITÁSI ÓRA a stream-átvitelhez. A fetch()
+            // signalja (AbortSignal.any: stop + időkorlát) a body-olvasásra IS
+            // hatna — ez vágta le a lassú, de aktív helyi modell streamjét a
+            // 300. másodpercnél (a felhasználó naplója: 1184/1641 karakter
+            // veszett el). MOST: a reader.read() Promise-versenyt fut a
+            // stop-signallal és az inaktivitási órával; minden chunk újraindítja
+            // az órát. Stop (kliens bontás / stop-végpont) AZONNALIL leállít.
+            const idleMs = timeoutMs; // ugyanaz a korlát inaktivitásra
+            let idleTimer: ReturnType<typeof setTimeout> | null = null;
+            const idleCtrl = new AbortController();
+            const armIdle = () => {
+              if (idleTimer) clearTimeout(idleTimer);
+              idleTimer = setTimeout(() => {
+                try { idleCtrl.abort(new Error('IDLE_TIMEOUT')); } catch { /* már abortált */ }
+              }, idleMs);
+            };
+            const disarmIdle = () => { if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; } };
+            const stopOrIdlePromise = new Promise<never>((_, reject) => {
+              const onAbort = () => reject(new Error('UPSTREAM_ABORTED'));
+              if (upstreamController.signal.aborted || idleCtrl.signal.aborted) { onAbort(); return; }
+              upstreamController.signal.addEventListener('abort', onAbort, { once: true });
+              idleCtrl.signal.addEventListener('abort', onAbort, { once: true });
+            });
+            armIdle();
             while (true) {
               if (clientGone) break;
-              const { done, value } = await reader.read();
+              const { done, value } = await Promise.race([reader.read(), stopOrIdlePromise]);
               if (done) break;
+              armIdle(); // chunk érkezett → óra újraindul
               if (!clientGone && !res.destroyed) {
                 res.write(Buffer.from(value));
                 (res as any).flush?.();
               }
             }
+            disarmIdle();
           } catch (streamErr: any) {
             // Upstream abort (kliens megszakította) — normál lezárás
             if (!clientGone) console.warn(`[LocalLLM Proxy] Stream hiba: ${streamErr?.message || streamErr}`);

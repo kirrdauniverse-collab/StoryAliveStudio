@@ -38,6 +38,7 @@ import {
     replaceNonTextWithPlaceholders, htmlToCleanText
 } from "./aiUtils";
 import { generateOpenRouterText } from '../externalAPIs';
+import { validateEditSuggestions } from './suggestionValidation';
 
 /**
  * HIBA JAVÍTÁS (2026-10-04): Kombinált AbortSignal — egyesíti a külső
@@ -593,6 +594,10 @@ export const getAIEditSuggestions = async (
         // hogy a batch-ek között is megőrizzük az állapotot — így észleljük,
         // ha a runWithFallback egy modellváltás után új stratégiára vált.
         let lastStrategyName: string | null = null;
+        // M21 (2026-11-15): az előző operation-hívás AI_REFUSAL volt-e —
+        // csak ez számít valódi megtagadásnak a statisztikában (a stratégia-
+        // váltás önmagában lehet üres-válasz retry is).
+        let lastErrorWasRefusal = false;
         let lastModelId: string | null = null;
         const totalBatches = Math.ceil(finalChunks.length / (modelConfig.concurrency || 1));
 
@@ -707,11 +712,25 @@ export const getAIEditSuggestions = async (
                         // Ha a stratégia neve megváltozott (és nem az első hívás),
                         // az azt jelenti, hogy a runWithFallback egy AI_REFUSAL után
                         // új stratégiára váltott — ezt külön logoljuk.
+                        // M21 (2026-11-15) PONTOSÍTÁS: a stratégia-váltás önmagában
+                        // NEM feltétlen megtagadás — a runWithFallback ÜRES VÁLASZ
+                        // vagy TIMEOUT után is stratégiát vált (retryCount++). A
+                        // felhasználó jelzése alapján („az online modellek is
+                        // gyengék... a Mistral soha nem tagadott meg munkát")
+                        // a napló és a statisztika most MEGKÜLÖNBÖZTETI: a
+                        // megtagadás kizárólag AI_REFUSAL hiba után számít, a
+                        // többi stratégia-váltás „újrapróbálkozás".
                         if (lastStrategyName !== null && strategy.name !== lastStrategyName) {
-                            logger.warn(`[AIText] AI megtagadás! Kapu váltás: ${lastStrategyName} → ${strategy.name}`, "AIText");
-                            totalRefused++;
+                            const wasRefusal = lastErrorWasRefusal;
+                            if (wasRefusal) {
+                                logger.warn(`[AIText] AI megtagadás! Kapu váltás: ${lastStrategyName} → ${strategy.name}`, "AIText");
+                                totalRefused++;
+                            } else {
+                                logger.info(`[AIText] Stratégia váltás (nem megtagadás): ${lastStrategyName} → ${strategy.name} — üres válasz / hiba után újrapróbálkozás`, "AIText");
+                            }
                         }
                         lastStrategyName = strategy.name;
+                        lastErrorWasRefusal = false;
 
                         if (isMature && rc > 0) {
                             logger.system(`[18+ ROTATION] Új stratégia alkalmazása: ${strategy.name}`, "AIText");
@@ -728,37 +747,11 @@ export const getAIEditSuggestions = async (
                     let schema = EDIT_SUGGESTION_SCHEMA;
 
                     if (mode === 'fix') {
-                        // JAVÍTÓ SEGÉD (Gemini specifikáció): magyar, strukturált prompt
-                        // a helyesírás, nyelvtan, szóismétlések és stílus javítására.
-                        taskDescription = `JAVÍTÁS (Fix). KIZÁRÓLAG a magyar szöveg tartalmát és mondatait vizsgáld az alábbi szempontok szerint:
-1. Helyesírás és elütések (elgépelések, egybe-különírás, j/ly, központozási hibák).
-2. Nyelvtan és ragozás (vonzathibák, hibás egyeztetés, hibás alakok).
-3. Szóismétlések (közeli mondatokban indokolatlanul ismétlődő azonos szavak cseréje szinonimára).
-4. Stilisztika (gyenge igék, nehézkes vagy pongyola megfogalmazás javítása).
-5. Logikai vagy mondatszerkezeti zavarok.
-
-KRITIKUS SZABÁLY: Csak a TENYLEGES hibákat javítsd! Ha egy szövegrész helyes, NE javaslatként add vissza. A 'suggestedSnippet' mezőnek MINDIG tartalmaznia kell tényleges változtatást az 'originalSnippet'-hez képest — ha a két mező megegyezik, a javaslat felesleges, és NE kerüljön a válaszba. A "Nyelvtanilag helyes", "Nincs szükség módosításra", "A szöveg már jó" típusú megjegyzések TILOSak — ezeket NE add javaslatként!`;
-                        strictModeRules = `SZIGORÚ SZABÁLYOK ÉS TILALMAK:
-- TILOS HTML címkéket (<p>, <div>, <span> stb.) vagy azok attribútumait javasolni vagy javítani!
-- TILOS JSON vagy technikai formátumjeleket javítani!
-- TILOS a helyőrzőket (pl. [KÉP: ...], [IMAGE: ...]) módosítani vagy törölni!
-- TILOS olyan javaslatot adni, ahol a 'suggestedSnippet' megegyezik az 'originalSnippet'-tel (nincs tényleges változás)!
-- TILOS "helyes", "nincs hiba", "nyelvtanilag correct" típusú megjegyzéseket javaslatként visszaadni!
-- Az 'originalSnippet' KIZÁRÓLAG a hibás magyar szövegrészlet (szó, kifejezés vagy mondat) legyen, pontosan úgy, ahogy az alábbi szövegben szerepel!
-- A 'suggestedSnippet' KIZÁRÓLAG a javított magyar szövegrészlet legyen, ami TENYLEGESEN különbözik az originalSnippet-től!
-- Az 'explanation' mezőbe tömör magyar magyarázatot adj — mi a hiba és mit javítottál.
-- A 'type' mező értéke a következők egyike legyen: 'Helyesírás', 'Nyelvtan', 'Stílus', 'Ismétlés', 'Logika'.`;
+                        taskDescription = `EDITING: Identify only justified corrections: spelling, grammar, punctuation, accidental repetition and genuinely awkward or unclear phrasing. Do not synonym-swap or rewrite correct text. Preserve meaning, author voice, literary tone, dialect, names and terminology. Every change must be necessary and minimal.`;
+                        strictModeRules = `Only flag concrete, demonstrable errors or clarity problems. Do not invent errors, translate, or alter meaning. originalSnippet must be an exact quote from INPUT TEXT. suggestedSnippet must be a minimal corrected version. Explain the specific change in the UI language (${uiLang}), even when the source text is in another language. If uncertain, omit it.`;
                     } else if (mode === 'proofread') {
-                        taskDescription = `KORREKTÚRA (Proofread). KIZÁRÓLAG a nyilvánvaló elütéseket, helyesírási hibákat és azonnali nyelvtani hibákat javítsd. Ne változtass stílust, szókincset vagy mondatszerkezetet.
-
-KRITIKUS SZABÁLY: Csak a TENYLEGES hibákat javítsd! Ha egy szövegrész helyes, NE javaslatként add vissza. A 'suggestedSnippet' mezőnek MINDIG tartalmaznia kell tényleges változtatást az 'originalSnippet'-hez képest. A "Nyelvtanilag helyes", "Nincs szükség módosításra" típusú megjegyzések TILOSak — ezeket NE add javaslatként!`;
-                        strictModeRules = `SZIGORÚ SZABÁLYOK:
-- TILOS stilisztikai változtatás, TILOS formázás változtatás, TILOS bekezdésszerkezet módosítása!
-- CSAK tényleges elütéseket, helyesírási hibákat és egyértelmű nyelvtani hibákat javíts!
-- TILOS olyan javaslatot adni, ahol a 'suggestedSnippet' megegyezik az 'originalSnippet'-tel (nincs tényleges változás)!
-- TILOS "helyes", "nincs hiba", "nyelvtanilag correct" típusú megjegyzéseket javaslatként visszaadni!
-- Ha egy mondat helyes, hagyd úgy — NE adj javaslatot hozzá!
-- Minden javaslat egy specifikus szövegrészletre vonatkozzon (originalSnippet) és a javított verziót adja meg (suggestedSnippet), ami TENYLEGESEN különbözik az originalSnippet-től.`;
+                        taskDescription = `STRICT PROOFREADING: Correct only obvious typos, spelling, punctuation and unequivocal grammar errors. Do not alter style, vocabulary, sentence structure or formatting.`;
+                        strictModeRules = `Minimal corrections only. No stylistic polish, synonyms, rewriting or subjective preferences. Respect literary phrasing, dialect, names and technical terms. originalSnippet must be exact source text. Explain briefly in the source language. If no genuine error exists, return no suggestion.`;
                     } else if (mode === 'expand') {
                         // BŐVÍTŐ SEGÉD (Gemini specifikáció): magyar, strukturált prompt
                         // a színhelyek, érzetek, hangulatok és karakterek mélyítésére.
@@ -822,34 +815,22 @@ KÖVETELMÉNYEK:
                         strategy.temperature;
 
                     const fullSystemInstruction = `
-SZEREP: Profi magyar szerkesztő és szövegfeldolgozó motor.
-${taskDescription}
-UI_NYELV: ${uiLang} (A magyarázatok EBEN a nyelven legyenek).
-TARTALMI_NYELV: ${contentLang} (A 'suggestedSnippet' EBEN a nyelven legyen, kivéve, ha kifejezetten fordítást kérsz).
-
-VÁLASZ FORMÁTUM — SZIGORÚ JSON:
-- KIZÁRÓLAG érvényes JSON tömbbel válaszolj! Nincs markdown, nincs próza, nincsenek kód keretek.
-- A válasznak a "[" karakterrel kell kezdődnie és a "]" karakterrel végződnie.
-- A tömb minden eleme egy objektum legyen, ami megfelel a megadott SÉMÁNAK.
-- Ha nincs javaslatod, "[]" (üres tömb) legyen a válasz.
-- JAVÍTÁS (2026-11-04, felesleges javaslatok megelőzése): CSAK tényleges hibákat
-  javíts! Ha egy szövegrész helyes, NE javaslatként add vissza. A 'suggestedSnippet'
-  MINDIG tartalmazzon tényleges változtatást. "Helyes", "nincs hiba", "nyelvtanilag
-  correct" típusú javaslatok TILOSak — ez csak token-pazarlás!
-
-SZIGORÚ MÓD SZABÁLYOK:
+ROLE: Professional editor of literary manuscripts.
+Task: ${taskDescription}
+Editing language: ${contentLang}. Original and corrected snippets must remain in this language.
+Explanation language: ${uiLang}. Every explanation and user-facing category label MUST be written in the UI language, regardless of the source language.
+UI language: ${uiLang}. Explanations and category labels must use the UI language.
+OUTPUT: Return ONLY a valid JSON array. No markdown, no preamble, no afterword. If there are no genuine corrections, return [].
+STRICT RULES:
 ${strictModeRules}
-
-ÁLTALÁNOS SZABÁLYOK:
-1. MINDEN [IMAGE: ...] és [KÉP: ...] helyörzőt meg kell őrizni — ne módosítsd, ne töröld, ne mozgasd!
-2. NE fordítsd a szöveget, hacsak nem kérik kifejezetten. Tartsd ${contentLang} nyelven.
-3. Az 'explanation' mező ${uiLang} nyelven legyen.
-4. Az 'explanation' mező NE tartalmazzon HTML tageket — csak tiszta szöveget.
-5. MONDAT INTEGRITÁS: CSAK teljes mondatokkal dolgozz a forrásból. Az 'originalSnippet' teljes mondatokat tartalmazzon, soha részmondatokat. Ha egy csomaghatár elvág egy mondatot, a teljes mondatot tedd az originalSnippet-be.
-6. Az 'originalSnippet' SZÓRÓL SZÓRA megtalálható legyen a bemeneti szövegben (ne parafrázáld).
-7. A 'suggestedSnippet' az új verzió legyen a kért változtatásokkal alkalmazva.
-8. A 'type' mező kategorizálja a változtatást (pl. "Helyesírás", "Nyelvtan", "Stílus", "Formázás", "Bővítés", "Folytatás").
-9. NE tegyél bevezető szöveget ("Íme a javaslatok:") vagy záró megjegyzést ("Remélem tetszett!") a válaszba!
+- Preserve the author's voice, meaning, style, dialect, names and valid unusual expressions.
+- Do not translate or rewrite correct text.
+- Preserve image placeholders exactly.
+- originalSnippet must be copied verbatim from the input.
+- suggestedSnippet must contain a real, minimal correction.
+- explanations must be plain text, specific and in the UI language (${uiLang}).
+- type/category labels must also use the UI language (${uiLang}).
+- If uncertain, do not suggest a change.
 `;
 
                     // JAVÍTÁS (2026-11-01, Gemini specifikáció): Folytonossági puffer
@@ -1023,7 +1004,11 @@ ${strictModeRules}
                         const localTimeout = (isNightShiftLocal || modelId.startsWith('local:'))
                             ? (globalSettings.localLLMResponseTimeout || defaultLocalTimeoutSec)
                             : (globalSettings.modelResponseTimeout || 60);
-                        const timeoutSignal = createSignalWithTimeout(signal, localTimeout);
+                        // M21 (2026-11-15): az időkorlát NEM signal (a signal a
+                        // response body-ra is hatna → levágná a lassú streamet),
+                        // hanem timeoutMs paraméter: a callLocalLLM a fetch
+                        // Promise-versenyén alkalmazza; a stream-et inaktivitási
+                        // óra védi. A signal CSAK a Stop (külső megszakítás).
                         const localReply = await callLocalLLM({
                             baseUrl,
                             model: cleanModel,
@@ -1033,7 +1018,8 @@ ${strictModeRules}
                             ],
                             temperature: effectiveTemperature,
                             maxTokens: modelConfig.maxTokens,
-                            signal: timeoutSignal
+                            signal,
+                            timeoutMs: localTimeout * 1000
                         });
                         resultJson = extractJson(localReply || '[]');
                     } else {
@@ -1152,7 +1138,7 @@ ${strictModeRules}
                             throw new Error(`API error: ${res.status}`);
                         }
                     }
-                    if (resultJson.length > 0) {
+                    if (Array.isArray(resultJson) && resultJson.length === 0 && (mode === 'proofread' || mode === 'fix')) { return []; } else if (resultJson.length > 0) {
                         logger.info(`[AIText] SIKER: ${globalIdx + 1}. csomag kész (${resultJson.length} javaslat). Típusok: ${[...new Set(resultJson.map((r: any) => r.type))].join(', ')}`, "AIText");
                     } else {
                         // HIBA JAVÍTÁS (2026-11-01): Ha a modell kifogyott a
@@ -1242,6 +1228,10 @@ ${strictModeRules}
                     if (errMsg.includes("ABORTED")) {
                         throw e;
                     }
+                    // M21: jegyezzük meg, hogy AI-megtagadás volt-e — a
+                    // stratégia-váltás statisztikája ezt használja (különben
+                    // minden üres-válasz retry-t is 'megtagadásnak' könyveltünk).
+                    lastErrorWasRefusal = errMsg.includes("AI_REFUSAL");
                     batchFailed++;
                     totalFailed++;
 
@@ -1316,6 +1306,9 @@ ${strictModeRules}
                     // JAVÍTÁS (2026-11-01, Gemini specifikáció): Technika artefaktum
                     // szűrés — ha a modell HTML tag-et vagy JSON szintaxist javasol
                     // (pl. <p>, </span>, "id": "fix-1"), automatikusan eldobja.
+                    const validItems = validateEditSuggestions([item], chunk, mode);
+                    if (validItems.length === 0) { batchFailed++; return; }
+                    item = validItems[0];
                     const suggestedRaw = item.suggestedSnippet || "";
                     const originalRaw = item.originalSnippet || "";
 

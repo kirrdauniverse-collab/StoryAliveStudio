@@ -1283,26 +1283,23 @@ export async function getAIResponse(
             // Task L1 (2026-11-06): a helyi modellek lassúak — állítható válaszvárakozás
             // (localLLMResponseTimeout, max 1 óra = 3600 mp), alap 300 mp. Korábban
             // itt NEM volt timeout: egy nem válaszoló helyi szerver örökre felakasztotta
-            // a hívást. A timeout signal kombinálva van a külső (Stop gomb) signallal.
-            //
-            // HIBA JAVÍTÁS (2026-11-15, naplóelemzés): a thinking/gondolkodós helyi
-            // modelleknél (pl. "...uncensored-thinking_gguf") az alap 300 mp NEM elég,
-            // mert a gondolkodásra (reasoning) is idő megy — a stream a 300. mp körül
-            // MEGSZAKADT, a részeredmény nem adott értelmezhető JSON-t, és a rendszer
-            // újrapróbálkozott (5×5 mp = 25 perc csomagonként!). Ha a felhasználó NEM
-            // állított be kifejezetten timeoutot, thinking jelű modellnél az alap
-            // mostantól 900 mp (15 perc).
+            // a hívást.
+            // M21 (2026-11-15): az időkorlát NEM signal-ként megy tovább (a
+            // signal a response BODY-ra is hatna → a lassú streamet vágná);
+            // a timeoutMs paraméterben adjuk át, a callLocalLLM a fetch
+            // Promise-versenyén alkalmazza (kapcsolat + első fejléc), a
+            // stream-olvasást pedig inaktivitási óra védi. A signal CSAK a
+            // Stop gomb (külső megszakítás).
+            // M24-EGYESÍTÉS (2026-11-15 javítás a helyi vonalról, 2026-12-02
+            // beolvasztva): thinking/gondolkodós helyi modelleknél (pl.
+            // „...uncensored-thinking_gguf") az alap 300 mp helyett 900 mp —
+            // a gondolkodásra (reasoning) is idő megy, a stream korábban a
+            // 300. mp körül szakadt meg, és a részeredmény nem adott
+            // értelmezhető JSON-t. A 900 mp a timeoutMs-on át a kapcsolati
+            // korlátot ÉS az inaktivitási órát is emeli.
             const defaultLocalTimeoutSec = /thinking|reasoning|heretic/i.test(cleanModel) ? 900 : 300;
             const localResponseTimeoutSec = (settings.localLLMResponseTimeout && settings.localLLMResponseTimeout >= 30)
                 ? settings.localLLMResponseTimeout : defaultLocalTimeoutSec;
-            let localSignal = signal;
-            try {
-                const timeoutSignal = AbortSignal.timeout(localResponseTimeoutSec * 1000);
-                localSignal = (signal
-                    && typeof (AbortSignal as any).any === 'function')
-                    ? (AbortSignal as any).any([signal, timeoutSignal])
-                    : (timeoutSignal as AbortSignal);
-            } catch { /* régi böngésző: marad a külső signal */ }
 
             const result = await callLocalLLM({
                 baseUrl,
@@ -1310,7 +1307,8 @@ export async function getAIResponse(
                 messages,
                 temperature: temperature ?? settings.temperature ?? 0.7,
                 maxTokens: maxTokens ?? settings.maxTokens ?? 4096,
-                signal: localSignal
+                signal, // csak Stop — időkorlát nélkül
+                timeoutMs: localResponseTimeoutSec * 1000
             });
 
             if (result.includes("I cannot") || result.includes("Nem áll módomban") || result.includes("As an AI language model")) {
@@ -3630,6 +3628,16 @@ export interface CallLocalLLMOptions {
     maxTokens?: number;
     /** Külső megszakító signal (pl. a Stop gombhoz). */
     signal?: AbortSignal;
+    /**
+     * M21 (2026-11-15): VÁLASZVÁRAKOZÁS másodpercben — a KAPCSOLATFELÉPÍTÉSRE
+     * és az ELSŐ válasz-érkezésre hat (fetch + response fejléc). A STREAM
+     * olvasását NEM korlátozza (a readLocalLLMStream inaktivitási órája
+     * helyette: 300 mp az utolsó chunk óta) — így a lassú, de dolgozó
+     * helyi modell nem vágódik le az összidő-korláttal (M21 gyökérok:
+     * a naplókban 1184/1641 karakternél lett levágva egy aktív stream).
+     * Ha nincs megadva, a signal-ból (ha timeout-signal) vagy 300 mp.
+     */
+    timeoutMs?: number;
 }
 
 /**
@@ -3663,6 +3671,46 @@ export async function callLocalLLM(opts: CallLocalLLMOptions): Promise<string> {
 
     const settings = getProviderSettings();
 
+    // M21 (2026-11-15): IDŐKORLÁT-KÉTÚTVÁLASÚK.
+    // GYÖKÉROK (a felhasználó jelzése: „a helyi modellek továbbra se dolgoznak,
+    // korábban működtek"): az M19-es átírás óta a 300 mp-es AbortSignal.timeout
+    // a FOLYAMATRA (a stream-olvasásra is) hatott — egy lassú, de aktívan
+    // streamelő helyi modellt a 300. másodpercnél keményen levágott (a
+    // naplókban 1184/1641 karakternyi KÉSZ részeredmény veszett el, a
+    // félbehagyott JSON-ból nem lehetett javaslatot kinyerni → „Nem érkezett
+    // javaslat"). M19 ELŐTT a timeout csak a fetch-re hatott, a válasz-test
+    // olvasása korlátlan volt — ezért „korábban működött".
+    //
+    // MOSTANTÓL a kettő szétválik:
+    //  • FETCH-szintű időkorlát (connectTimeoutMs): a kapcsolatfelépítésre +
+    //    első válasz-fejlécre hat (fetch + res). Ha a szerver ennyi idő alatt
+    //    nem válaszol, a hívás hibával elhal — ahogy a felhasználó várja.
+    //  • STREAM inaktivitási óra (readLocalLLMStream): chunkonként újrainduló
+    //    300 mp — HA a modell dolgozik (adat jön), sosem vágjuk le; ha 300 mp-
+    //    ig semmi, leállítjuk és a részeredményt adjuk vissza.
+    // A Stop-gomb signalja (nem időkorlátos!) mindkét szinten él.
+    const settingsTimeoutSec = (settings.localLLMResponseTimeout && settings.localLLMResponseTimeout >= 30)
+        ? settings.localLLMResponseTimeout : 300;
+    const connectTimeoutMs = (opts.timeoutMs && opts.timeoutMs >= 1000)
+        ? opts.timeoutMs
+        : settingsTimeoutSec * 1000;
+    // A külső signalból leválasztjuk az időkorlátot: ha a signal AbortSignal.timeout
+    // (böngésző: reason=TimeoutError DOMException; Bun: 'timed out' üzenet), akkor
+    // a STREAM-olvasásba NEM adjuk át (a saját idle-óránk veszi át a szerepet).
+    // Valódi (Stop) signal → tovább él a streamben is.
+    const isTimeoutOnlySignal = (() => {
+        const s = opts.signal;
+        if (!s || s.aborted) return false;
+        const reason: any = s.reason;
+        if (reason) {
+            const name = String(reason.name || '');
+            const msg = String(reason.message || '');
+            if (name === 'TimeoutError' || /timed? ?out|operation timed out/i.test(msg)) return true;
+        }
+        return false;
+    })();
+    const streamSignal = isTimeoutOnlySignal ? undefined : opts.signal;
+
     // M19: KÖZVETLEN-ELŐSZÖR + proxy-tartalék. Korábban alapból a proxy
     // futott HTTPS-oldalon — de (1) a proxy 15 mp-es timeoutja minden valódi
     // generálást elhalt, (2) az internet-kiesésnél a proxy (amely a távoli
@@ -3695,24 +3743,49 @@ export async function callLocalLLM(opts: CallLocalLLMOptions): Promise<string> {
         tryDirect = false;
     }
 
+    // M21: a FETCH időkorlátja PROMISE-VERSENNYEL — a fetch signalját NEM
+    // terheljük timeouttal, mert az a response BODY-olvasására is hatna
+    // (spec: az AbortSignal a teljes request+response-ra vonatkozik) — ez
+    // ölte volna meg a lassú streamet (a T5-izolációs teszt bizonyította:
+    // header 5ms, de a body-olvasás a 3001. ms-ban halt el a signal miatt).
+    // MOST: a fetch Promise-a versenyez a timeout-promise-szal; ha a fejléc
+    // időben megjön, a timeout ág ELFELEJTŐDIK (nem bántja a streamet), és a
+    // body-olvasást a Stop-signal + inaktivitási óra vigyázza.
+    const fetchWithTimeout = async (input: string, init: RequestInit): Promise<Response> => {
+        let timeoutRef: ReturnType<typeof setTimeout> | null = null;
+        const timeoutPromise = new Promise<never>((_, reject) => {
+            timeoutRef = setTimeout(() => {
+                reject(new Error(`Időtúllépés: a helyi szerver nem küldött válasz-fejlécet ${connectTimeoutMs / 1000} másodpercen belül (első token / kapcsolat). Ha a modell lassú, növeld a „Válaszvárakozás" beállítást.`));
+            }, connectTimeoutMs);
+        });
+        try {
+            const res = await Promise.race([
+                fetch(input, init),
+                timeoutPromise
+            ]);
+            return res as Response;
+        } finally {
+            if (timeoutRef) clearTimeout(timeoutRef);
+        }
+    };
+
     const fetchOnce = async (useProxy: boolean): Promise<Response> => {
         if (useProxy) {
             // M19: a timeoutMs átmegy a szervernek — a proxy eddig FIX 15 mp
             // után elvágta a kérést (minden generálás elhalt, ami tovább
             // tartott). A kliens localLLMResponseTimeout (alap 300 mp)
-            // szerinti timeout-ot kér.
-            const clientTimeoutMs = ((settings.localLLMResponseTimeout && settings.localLLMResponseTimeout >= 30)
-                ? settings.localLLMResponseTimeout : 300) * 1000;
-            // M22: Authorization fejléc (Bearer kulcs) átadása a proxynak —
-            // az LM Playground (Android) szerver kötelezően elvárja.
-            return fetch('/api/local-llm/proxy', {
+            // szerinti timeout-ot kér. M21: connectTimeoutMs + tartalék a
+            // stream lezárására (a szerver inaktivitási órával közvetít).
+            // M22 (LM Playground): Authorization fejléc (Bearer kulcs) is
+            // átmegy a proxynak — az LM Playground szerver kötelezően elvárja.
+            return fetchWithTimeout('/api/local-llm/proxy', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ targetUrl: url, method: 'POST', body, timeoutMs: clientTimeoutMs, headers: getLocalLLMAuthHeaders() }),
+                body: JSON.stringify({ targetUrl: url, method: 'POST', body, timeoutMs: connectTimeoutMs + 60000, headers: getLocalLLMAuthHeaders() }),
                 signal: opts.signal
             });
         }
-        return fetch(url, {
+        return fetchWithTimeout(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...getLocalLLMAuthHeaders() },
             body: JSON.stringify(body),
@@ -3772,14 +3845,16 @@ export async function callLocalLLM(opts: CallLocalLLMOptions): Promise<string> {
     // M19: STREAMING válasz feldolgozása. Az SSE (text/event-stream) a
     // normál út; ha a szerver mégis JSON-t ad (nem tartotta be a stream:true-t,
     // pl. régi proxy válasz), arra marad a régi json-parse.
+    // M21: a streamSignal a fenti kétútvonalas időkorlát-logika eredménye
+    // (időkorlátos signal leválasztva; Stop él).
     const contentType = res.headers.get('content-type') || '';
     if (contentType.includes('text/event-stream') || contentType.includes('text/plain')) {
-        return await readLocalLLMStream(res, opts.signal, stopViaProxy);
+        return await readLocalLLMStream(res, streamSignal, stopViaProxy, opts.timeoutMs);
     }
     // Ha nincs content-type, próbáljuk streamként olvasni és csak akkor
     // esünk vissza JSON-ra, ha az első bájtjaik '{'-cel kezdődnek.
     if (res.body && typeof (res.body as any).getReader === 'function' && !contentType.includes('application/json')) {
-        return await readLocalLLMStream(res, opts.signal, stopViaProxy);
+        return await readLocalLLMStream(res, streamSignal, stopViaProxy, opts.timeoutMs);
     }
     const data = await res.json();
     const text = data?.choices?.[0]?.message?.content
@@ -3824,7 +3899,36 @@ export function stripThinkBlocks(text: string): string {
  *   mert a Bun-alapú szerver a kapcsolatbontást nem észleli.
  * - Ha a stream hibával szakad meg (nem abort), a hibát továbbdobjuk.
  */
-async function readLocalLLMStream(res: Response, signal?: AbortSignal, stopViaProxy?: (() => void) | null): Promise<string> {
+async function readLocalLLMStream(res: Response, signal?: AbortSignal, stopViaProxy?: (() => void) | null, idleTimeoutMs?: number): Promise<string> {
+    // M21 (2026-11-15): INAKTIVITÁSI timeout a stream-olvasásnál.
+    // GYÖKÉROK (a felhasználó jelzése: „a helyi modellek továbbra se dolgoznak"):
+    // az M19-es átírás óta a 300 mp-es AbortSignal.timeout a FOLYAMATRA hatott —
+    // egy lassú, de SZORGALMASAN streamelő helyi modellt (a naplóban 1184/1641
+    // karakter már összegyűlt!) a 300. másodpercnél Keményen LEVÁGTUNK, a
+    // félbehagyott JSON-t az extractJson nem tudta kinyerni → „Nem érkezett
+    // javaslat" → a felhasználó úgy látta: a modell nem dolgozik.
+    // M19 ELŐTT a timeout csak a fetch-re vonatkozott, a válasz-test olvasása
+    // korlátlan volt — a lassú modell befejezhette. MOST visszaállítjuk ezt a
+    // értelmezést STREAMING-nél: az időkorlát AZ UTOLSÓ CHUNK ÓTA számít
+    // (inaktivitás), nem az összidő. Ha a modell dolgozik (chunk jön), sosem
+    // vágjuk le; ha 300 mpig SEMMI nem jön, akkor és csak akkor állunk le.
+    // M24-EGYESÍTÉS: az inaktivitási óra a hívó timeoutMs-ét követi (alap
+    // 300 mp; thinking-modelleknél 900 mp — a gondolkodás alatt a modell
+    // jogosan néma), alsó korlát 300 mp. Így a „Válaszvárakozás" beállítás
+    // növelése a stream inaktivitási türelmét is növeli.
+    const IDLE_TIMEOUT_MS = Math.max(idleTimeoutMs ?? 300_000, 300_000);
+    const idleCtrl = new AbortController();
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    const armIdleTimer = () => {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+            try { idleCtrl.abort(new Error('LOCAL_STREAM_IDLE_TIMEOUT')); } catch { /* már abortált */ }
+        }, IDLE_TIMEOUT_MS);
+    };
+    const disarmIdleTimer = () => {
+        if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+    };
+
     const reader = (res.body as ReadableStream<Uint8Array>).getReader();
     const decoder = new TextDecoder();
     let buffer = '';
@@ -3836,11 +3940,21 @@ async function readLocalLLMStream(res: Response, signal?: AbortSignal, stopViaPr
     // a JSON (a modell sokszor a gondolkodásában megírja a választ).
     let reasoning = '';
 
+    // EGY abort-ígéret a teljes olvasásra (nem iterációnként — nincs
+    // listener-felhalmozás). Bármelyik signal tüzel: Stop gomb vagy inaktivitás.
+    const abortPromise = new Promise<never>((_, reject) => {
+        const onAbort = () => reject(new Error('LOCAL_STREAM_ABORTED'));
+        if (signal?.aborted || idleCtrl.signal.aborted) { onAbort(); return; }
+        signal?.addEventListener('abort', onAbort, { once: true });
+        idleCtrl.signal.addEventListener('abort', onAbort, { once: true });
+    });
+
+    armIdleTimer(); // az első chunkra is érvényes: 300 mp az első adatig
     try {
         while (true) {
-            if (signal?.aborted) break;
-            const { done, value } = await reader.read();
+            const { done, value } = await Promise.race([reader.read(), abortPromise]);
             if (done) break;
+            armIdleTimer(); // chunk jött → az inaktivitási órát újraindítjuk
             buffer += decoder.decode(value, { stream: true });
             const lines = buffer.split('\n');
             buffer = lines.pop() ?? '';
@@ -3869,14 +3983,24 @@ async function readLocalLLMStream(res: Response, signal?: AbortSignal, stopViaPr
             }
         }
     } catch (e: any) {
-        const isAbort = e?.name === 'AbortError' || e?.name === 'TimeoutError' || signal?.aborted;
-        if (isAbort) {
+        // M21-architektúra: Stop (külső signal) és inaktivitási timeout
+        // (idleCtrl) megkülönböztetve. Az AbortError/TimeoutError NEVŰ
+        // hibát is vártnak tekintjük (a böngésző maga is abortálhatja a
+        // streamet) — ilyenkor is a részeredményt adjuk vissza, nem hibát.
+        const isStop = !!signal?.aborted || e?.name === 'AbortError' || e?.name === 'TimeoutError';
+        const isIdle = idleCtrl.signal.aborted;
+        if (isStop || isIdle) {
             stopViaProxy?.();
-            logger.info(`[LocalLLM] Megszakítva — ${full.length} karakter részeredmény átadva`, 'LocalLLM');
+            if (isIdle && !signal?.aborted) {
+                logger.warn(`[LocalLLM] Inaktivitási timeout (${IDLE_TIMEOUT_MS / 1000} mpig nem jött újabb chunk) — ${full.length} karakter részeredmény átadva.`, 'LocalLLM');
+            } else {
+                logger.info(`[LocalLLM] Megszakítva — ${full.length} karakter részeredmény átadva`, 'LocalLLM');
+            }
             return finalizeLocalStreamResult(full, reasoning, signal);
         }
         throw e;
     } finally {
+        disarmIdleTimer();
         if (signal?.aborted) stopViaProxy?.();
         try { reader.cancel(); } catch { /* már lezárva */ }
     }
