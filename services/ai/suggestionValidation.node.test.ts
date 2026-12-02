@@ -12,7 +12,7 @@ test('proofread guard keeps a genuine source-anchored correction', () => {
         suggestedSnippet: 'unatkozó',
         explanation: 'A szó helyes alakja „unatkozó”.',
         type: 'typos'
-    }], 'A nő unatkozó volt.', 'proofread');
+    }], 'A nő unatozó volt.', 'proofread');
     assert.equal(result.length, 1);
 });
 
