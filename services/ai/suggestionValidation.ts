@@ -10,7 +10,7 @@ export function isNoChangeExplanation(value: unknown): boolean {
  if(!text)return false;
  const patterns=[
   /\b(?:no errors?|no changes?|text is correct|nothing to correct|no need to change|nothing needs correcting)\b/i,
-  /\b(?:nincs|nem találtam|nem található|nem látok|nem szükséges|nem kell|nem indokolt)\b.{0,55}\b(?:hiba|hibá|javítás|javítanivaló|módosítás|változtatás)\b/i,
+  /\b(?:nincs|nem találtam|nem található|nem látok|nem szükséges|nem kell|nem indokolt)\b.{0,55}\b(?:hib\w*|javít\w*|módosít\w*|változtat\w*)\b/i,
   /\b(?:a szöveg|a mondat|ez a rész|a bekezdés|az eredeti szöveg)\b.{0,35}\b(?:helyes|hibátlan|megfelelő|rendben van)\b/i,
   /\b(?:the text|the sentence|this passage)\b.{0,35}\b(?:is correct|is fine|has no errors?)\b/i,
   /\b(?:keine fehler|nichts zu korrigieren|der text ist korrekt|der satz ist korrekt)\b/i,
