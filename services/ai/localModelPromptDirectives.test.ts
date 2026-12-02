@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyLocalLLMPromptDirectives } from './aiBase';
+import { applyLocalLLMPromptDirectives } from './localLLMPromptDirectives';
 
 test('adds /no_think to the final user message for Qwen3', () => {
     const input = [
