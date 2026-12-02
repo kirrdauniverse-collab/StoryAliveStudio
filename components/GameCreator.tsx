@@ -12,6 +12,7 @@ import { ModelManager } from './ModelManager';
 import { logger } from '../services/loggerService';
 import { t as translate } from '../services/i18n';
 import { buildStoryBibleContext } from '../services/storyBibleService';
+import { buildPromptLanguagePolicy, getLanguageName } from '../services/ai/promptLanguagePolicy';
 
 interface GameCreatorProps {
     project: Project;
@@ -391,35 +392,32 @@ const GameCreator: React.FC<GameCreatorProps> = ({ project, updateProject, showT
             const ai = getAiClient();
 
             const bibleCtx = buildStoryBibleContext(project.storyBible);
-            const prompt = `Elemezd a következő történetet játékkészítés céljából.
-${bibleCtx}JSON formátumban válaszolj, amely PONTOSAN megfelel a következő struktúrának:
+            const languagePolicy = buildPromptLanguagePolicy(settings.uiLanguage, settings.contentLanguage);
+            const contentLanguage = getLanguageName(settings.contentLanguage);
+            const prompt = `
+${languagePolicy}
+TASK: Analyze the source story for game design. Extract the information needed to build a game adaptation while preserving the original story and its continuity.
+Use the existing Story Bible context as authoritative reference. Do not invent characters, locations, conflicts or resources.
+Return ONLY valid JSON matching this schema:
 {
-  "summary": "Rövid összefoglaló a történetről (2-3 mondat)",
-  "characters": [
-    {
-      "name": "Karakter neve",
-      "description": "Rövid leírás (1-2 mondat a szerepéről)",
-      "strength": 1-10 közötti egész szám (fizikai erő, harci képesség),
-      "agility": 1-10 közötti egész szám (ügyesség, sebesség, reflexek),
-      "intelligence": 1-10 közötti egész szám (intelligencia, tudás, taktika),
-      "charisma": 1-10 közötti egész szám (karizma, meggyőzőkéség, vezetés)
-    }
-  ],
-  "conflicts": [
-    { "title": "Konfliktus neve", "description": "Rövid leírás (1 mondat)" }
-  ],
-  "locations": [
-    { "name": "Helyszín neve", "description": "Rövid leírás" }
-  ],
-  "resources": [
-    { "name": "Fontos tárgy/erőforrás neve", "description": "Miért fontos a történetben" }
-  ]
+  "summary": "A concise 2-3 sentence summary in CONTENT_LANGUAGE",
+  "characters": [{
+    "name": "character name",
+    "description": "1-2 sentence role description in CONTENT_LANGUAGE",
+    "strength": "integer from 1 to 10",
+    "agility": "integer from 1 to 10",
+    "intelligence": "integer from 1 to 10",
+    "charisma": "integer from 1 to 10"
+  }],
+  "conflicts": [{ "title": "conflict title in CONTENT_LANGUAGE", "description": "one-sentence description in CONTENT_LANGUAGE" }],
+  "locations": [{ "name": "location name", "description": "short description in CONTENT_LANGUAGE" }],
+  "resources": [{ "name": "important object or resource in CONTENT_LANGUAGE", "description": "why it matters in the story, in CONTENT_LANGUAGE" }]
 }
-
-A statisztikákat (strength, agility, intelligence, charisma) a karakter szerepe és a történetbeli tettei alapján becsljed. 1-es a gyenge, 10-es a mesterszint.
-
-TÖRTÉNET:
-${project.content.substring(0, 15000)}`;
+Estimate character statistics from demonstrated roles and actions in the story: 1 is very low and 10 is exceptional. Keep all generated story-derived values in CONTENT_LANGUAGE (${contentLanguage}).
+${bibleCtx}
+SOURCE STORY:
+"""${project.content.substring(0, 15000)}"""
+`;
 
             const result = await runWithFallback(async (m: string) => {
                 const r = await ai.generateContent({
@@ -519,24 +517,28 @@ ERŐFORRÁSOK: ${analysis.resources.map(r => r.name).join(', ') || 'nincs'}
 ` : '';
 
             const bibleCtx = buildStoryBibleContext(project.storyBible);
-            const prompt = `A történet alapján generálj küldetéseket egy játékhoz.
-${bibleCtx}A választott nehézségi szint: ${difficulty} — ez befolyásolja a küldetések nehézségének eloszlását.
-${analysisContext}
-JSON formátumban válaszolj: egy tömb, ami 4-7 küldetést tartalmaz, amelyek a történet fő cselekményszálait követik:
+            const languagePolicy = buildPromptLanguagePolicy(settings.uiLanguage, settings.contentLanguage);
+            const contentLanguage = getLanguageName(settings.contentLanguage);
+            const prompt = `
+${languagePolicy}
+TASK: Generate 4-7 varied game quests based on the source story and its main plot threads.
+Respect the selected difficulty level: ${difficulty}. Distribute quest difficulty values around the selected level while retaining variety.
+${bibleCtx}${analysisContext}
+Return ONLY a valid JSON array. Each object must have this structure:
 [
   {
-    "name": "Küldetés neve (rövid, ütős)",
-    "description": "Rövid leírás (2-3 mondat, miért kell megcsinálni)",
-    "objective": "Konkrét cél (1 mondat, mit kell elérni)",
-    "reward": "Jutalom (pl. 'Varázskard +3', '500 arany', 'Új képesség: Tűzgolyó', 'Szövetség a tündékkel')",
+    "name": "short, memorable quest name in CONTENT_LANGUAGE",
+    "description": "2-3 sentence explanation in CONTENT_LANGUAGE",
+    "objective": "specific objective in CONTENT_LANGUAGE",
+    "reward": "reward description in CONTENT_LANGUAGE",
     "difficulty": "EASY" | "NORMAL" | "HARD"
   }
 ]
-
-A küldetések legyenek változatosak (fesztlen felfedezés, harc, diplomácia, rejtély). A nehézségi szintek legyenek vegyesen elosztva a megadott fő nehézségi szint körül.
-
-TÖRTÉNET:
-${project.content.substring(0, 10000)}`;
+Include a balanced mix of exploration, combat, diplomacy and mystery where supported by the story. Do not invent contradictions or unrelated plot arcs.
+All quest names, descriptions, objectives and rewards must be in CONTENT_LANGUAGE (${contentLanguage}).
+SOURCE STORY:
+"""${project.content.substring(0, 10000)}"""
+`;
 
             const rawArr = await runWithFallback(async (m: string) => {
                 const r = await ai.generateContent({
@@ -600,22 +602,26 @@ TÖRTÉNET ERŐFORRÁSAI: ${analysis.resources.map(r => `${r.name} (${r.descript
 ` : '';
 
             const bibleCtx = buildStoryBibleContext(project.storyBible);
-            const prompt = `A történet alapján generálj tárgyakat és varázstárgyakat egy játékhoz.
+            const languagePolicy = buildPromptLanguagePolicy(settings.uiLanguage, settings.contentLanguage);
+            const contentLanguage = getLanguageName(settings.contentLanguage);
+            const prompt = `
+${languagePolicy}
+TASK: Generate 5-10 story-relevant game items or magical artifacts based on the source story.
 ${bibleCtx}${analysisContext}
-JSON formátumban válaszolj: egy tömb, ami 5-10 tárgyat tartalmaz:
+Return ONLY a valid JSON array. Each object must have this structure:
 [
   {
-    "name": "Tárgy neve (kreatív, hangulatos)",
-    "description": "Rövid leírás (1-2 mondat, mire való, hogyan néz ki)",
-    "effect": "Konkrét hatás (pl. '+5 támadóerő', 'Gyógyít 20 HP-t', 'Láthatatlanság 10 másodpercig', 'Visszaad 1 varázspontot')",
+    "name": "creative item name in CONTENT_LANGUAGE",
+    "description": "1-2 sentence description in CONTENT_LANGUAGE",
+    "effect": "specific gameplay effect described in CONTENT_LANGUAGE",
     "rarity": "COMMON" | "UNCOMMON" | "RARE" | "EPIC" | "LEGENDARY"
   }
 ]
-
-A tárgyak kapcsolódjanak a történet fontos elemeihez (szereplők, helyszínek, erőforrások). A ritkaságok legyenek vegyesen: legyen 1-2 LEGENDARY/EPIC is, de a többség legyen COMMON/UNCOMMON/RARE.
-
-TÖRTÉNET:
-${project.content.substring(0, 10000)}`;
+Connect items to established characters, locations and resources. Use a varied rarity distribution with only 1-2 LEGENDARY or EPIC items, and mostly COMMON, UNCOMMON or RARE items. Do not add story facts that contradict the source.
+All names, descriptions and effect text must be in CONTENT_LANGUAGE (${contentLanguage}).
+SOURCE STORY:
+"""${project.content.substring(0, 10000)}"""
+`;
 
             const rawArr = await runWithFallback(async (m: string) => {
                 const r = await ai.generateContent({
