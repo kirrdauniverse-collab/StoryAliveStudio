@@ -21,12 +21,12 @@ export const analyzeStoryForBible = async (text: string, currentBible?: StoryBib
     const existingData = currentBible ? `EXISTING STORY BIBLE DATA (extend it; do not duplicate established entries): ${JSON.stringify(currentBible)}` : '';
     const cachedOutline = getCachedOutline('content:' + hashContent(text), text);
     const outlineContext = cachedOutline
-        ? `\\nKNOWN STORY OUTLINE (reference context; preserve source-language values):\\n${[
+        ? `\nKNOWN STORY OUTLINE (reference context; preserve source-language values):\\n${[
               cachedOutline.logline ? 'WORK: ' + cachedOutline.logline : '',
               cachedOutline.theme ? 'THEME: ' + cachedOutline.theme : '',
               cachedOutline.characters.length ? 'CHARACTERS: ' + cachedOutline.characters.join(' | ') : '',
               cachedOutline.plotPoints.length ? 'PLOT: ' + cachedOutline.plotPoints.join(' | ') : ''
-          ].filter(Boolean).join('\\n')}\\n`
+          ].filter(Boolean).join('\n')}\\n`
         : '';
     const prompt = `
 ${languagePolicy}
