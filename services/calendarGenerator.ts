@@ -1,4 +1,4 @@
-import { BookConfiguration } from '../types';
+import { BookConfiguration, CalendarEventCategory, CalendarEventEntry } from '../types';
 
 // ─── SABLON-KONTÉNER (Task T3, 2026-11-08) ──────────────────────────────────
 // A ContentSanitizer és az EditorLayoutEngine a .story-template-container
@@ -315,6 +315,69 @@ const withAlpha = (hex: string, alphaPct: number): string => {
     return `#${clean}${alphaHex}`;
 };
 
+const DEFAULT_CALENDAR_CATEGORY_STYLES: Record<CalendarEventCategory, { color: string; symbol: string }> = {
+    ASTRONOMY: { color: '#7c3aed', symbol: '✦' },
+    CAR_MOTO: { color: '#dc2626', symbol: '◆' },
+    EXHIBITIONS: { color: '#0d9488', symbol: '▣' },
+    TOURS: { color: '#16a34a', symbol: '➤' },
+    FESTIVALS: { color: '#ea580c', symbol: '★' },
+    CONCERTS: { color: '#9333ea', symbol: '♪' },
+    SPORTS: { color: '#2563eb', symbol: '●' },
+    HISTORY: { color: '#92400e', symbol: '⚑' },
+    TECH: { color: '#0891b2', symbol: '⚙' },
+    GASTRO: { color: '#c2410c', symbol: '◆' },
+    NATURE: { color: '#15803d', symbol: '♧' },
+    ART: { color: '#be185d', symbol: '✿' },
+    NAMEDAYS: { color: '#7c3aed', symbol: '✧' },
+    MOON: { color: '#475569', symbol: '☾' },
+    SCHOOL: { color: '#1d4ed8', symbol: '✎' },
+    FILM: { color: '#0f172a', symbol: '▣' }
+};
+
+const escapeCalendarHtml = (value: unknown): string => String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const getCalendarEventsForDate = (config: BookConfiguration, dateStr: string): CalendarEventEntry[] => {
+    if (config.includeEvents !== true) return [];
+    return (config.discoveredEvents || []).filter((event) =>
+        !!event && event.date === dateStr && event.enabled !== false && !!String(event.title || '').trim()
+    );
+};
+
+/** Render event pills consistently across monthly, photo, weekly and artistic calendars. */
+const renderCalendarEventList = (
+    events: CalendarEventEntry[],
+    config: BookConfiguration,
+    compact = false
+): string => {
+    if (!events.length) return '';
+    const visible = events.slice(0, compact ? 1 : 3);
+    const html = visible.map(event => {
+        const categoryDefault = DEFAULT_CALENDAR_CATEGORY_STYLES[event.category] || { color: '#4f46e5', symbol: '●' };
+        const categoryOverride = config.calendarCategoryStyles?.[event.category];
+        const rawColor = event.color || categoryOverride?.color || categoryDefault.color;
+        const color = /^#[0-9a-f]{6}$/i.test(rawColor) ? rawColor : categoryDefault.color;
+        const symbol = escapeCalendarHtml((event.symbol || categoryOverride?.symbol || categoryDefault.symbol).slice(0, 4));
+        const title = escapeCalendarHtml(event.title);
+        const isConfirmed = event.status === 'confirmed';
+        const marker = isConfirmed ? '●' : '◇';
+        const stateLabel = isConfirmed ? 'megerősített' : 'AI-javaslat — ellenőrizendő';
+        return `<div title="${stateLabel}" style="display:flex; align-items:center; gap:3px; min-width:0; background:${withAlpha(color, 10)}; border-left:2px ${isConfirmed ? 'solid' : 'dashed'} ${color}; padding:2px 3px; border-radius:3px; margin-bottom:2px; overflow:hidden; font-size:${compact ? '5px' : '8px'}; line-height:1.2; color:#334155;">
+            <span style="color:${color}; flex:0 0 auto;">${marker} ${symbol}</span>
+            <b style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:700;">${title}</b>
+            ${!compact && !isConfirmed ? '<small style="flex:0 0 auto; color:#a16207;">AI</small>' : ''}
+        </div>`;
+    }).join('');
+    const more = events.length > visible.length
+        ? `<div style="font-size:${compact ? '5px' : '7px'}; color:#64748b;">+${events.length - visible.length} további</div>`
+        : '';
+    return `<div style="margin-top:3px; min-width:0;">${html}${more}</div>`;
+};
+
 // =====================================================================
 // 1. KLASSZIKUS NAPTÁR (CALENDAR_PORTRAIT / CALENDAR_LANDSCAPE)
 // =====================================================================
@@ -377,7 +440,7 @@ const generateCalendarHtml = (config: BookConfiguration, landscape: boolean): st
             const dow = currentDate.getDay();
             const isWeekend = dow === 0 || dow === 6;
             const dateStr = `${year}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-            const events = showEvents ? (config.discoveredEvents || []).filter((e: any) => e && e.date === dateStr) : [];
+            const events = showEvents ? getCalendarEventsForDate(config, dateStr) : [];
             const nameDays = showNameDays ? (NAMEDAYS[`${m + 1}-${d}`] || '') : '';
             const holiday = showHolidays ? (HOLIDAYS[`${m + 1}-${d}`] || '') : '';
             const moon = showMoonPhases ? getMoonPhase(currentDate) : null;
@@ -402,7 +465,7 @@ const generateCalendarHtml = (config: BookConfiguration, landscape: boolean): st
                     </div>
                     ${holiday ? `<div style="font-size: 8px; color: ${weekendColor}; font-weight: 700; margin-top: 1px; line-height: 1.2;">${holiday}</div>` : ''}
                     ${nameDays ? `<div style="font-size: 8px; color: ${accentColor}; font-weight: 600; margin-top: ${holiday ? '1px' : '0'}; line-height: 1.2;">${nameDays}</div>` : ''}
-                    ${events.length > 0 ? `<div style="font-size: 8px; margin-top: 3px; line-height: 1.25;">${events.map((e: any) => `<div style="background: ${withAlpha(accentColor, 10)}; padding: 2px 3px; border-radius: 3px; margin-bottom: 2px; border-left: 2px solid ${accentColor}; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;"><b>${e.title || ''}</b></div>`).join('')}</div>` : ''}
+                    ${renderCalendarEventList(events, config)}
                 </div>
             `;
         }
@@ -510,7 +573,7 @@ const generateCalendarSquareHtml = (config: BookConfiguration): string => {
                     </div>
                     ${holiday ? `<div style="font-size: 6px; color: ${weekendColor}; font-weight: 700; line-height: 1.1; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${holiday}</div>` : ''}
                     ${nameDays && !holiday ? `<div style="font-size: 6px; color: ${accentColor}; font-weight: 600; line-height: 1.1; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${nameDays}</div>` : ''}
-                    ${events && events.length > 0 ? `<div style="font-size: 5px; color: ${accentColor}; margin-top: 1px; line-height: 1.1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;">● ${events[0].title || ''}</div>` : ''}
+                    ${renderCalendarEventList(events, config, true)}
                 </div>
             `;
         }
@@ -528,6 +591,7 @@ const generateCalendarSquareHtml = (config: BookConfiguration): string => {
 const generateCalendarDeskHtml = (config: BookConfiguration): string => {
     const year = config.calendarYear || new Date().getFullYear();
     const showNameDays = config.includeNameDays !== false;
+    const showEvents = config.includeEvents === true;
     const showHolidays = config.calendarShowHolidays !== false;
     const showMoonPhases = config.calendarShowMoonPhases === true;
     const accentColor = config.calendarAccentColor || '#4f46e5';
@@ -587,6 +651,8 @@ const generateCalendarDeskHtml = (config: BookConfiguration): string => {
             const isInYear = d.getFullYear() === year;
             const dayNum = d.getDate();
             const monthNum = d.getMonth() + 1;
+            const dateStr = `${d.getFullYear()}-${String(monthNum).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+            const dayEvents = showEvents && isInYear ? getCalendarEventsForDate(config, dateStr) : [];
             const nameDay = showNameDays && isInYear ? (NAMEDAYS[`${monthNum}-${dayNum}`] || '') : '';
             const holiday = showHolidays && isInYear ? (HOLIDAYS[`${monthNum}-${dayNum}`] || '') : '';
             const moon = showMoonPhases ? getMoonPhase(d) : null;
@@ -612,7 +678,8 @@ const generateCalendarDeskHtml = (config: BookConfiguration): string => {
                     <div style="display: flex; flex-direction: column; gap: 3px; min-width: 0;">
                         ${holiday ? `<div style="font-size: 11px; font-weight: 800; color: ${weekendColor};">★ ${holiday}</div>` : ''}
                         ${nameDay ? `<div style="font-size: 10px; color: ${accentColor}; font-weight: 600;">Névnap: ${nameDay}</div>` : ''}
-                        ${(!holiday && !nameDay && isInYear) ? `<div style="font-size: 9px; color: #94a3b8; font-style: italic;">— nincs jeles esemény —</div>` : ''}
+                        ${renderCalendarEventList(dayEvents, config)}
+                        ${(!holiday && !nameDay && dayEvents.length === 0 && isInYear) ? `<div style="font-size: 9px; color: #94a3b8; font-style: italic;">— nincs jeles esemény —</div>` : ''}
                         <div contenteditable="true" data-placeholder="Írj ide találkozókat, jegyzeteket…" style="font-size: 11px; color: #334155; min-height: 28px; padding: 5px 8px; border-radius: 6px; background: rgba(255,255,255,0.5); border: 1px dashed #cbd5e1; flex: 1; line-height: 1.4;"></div>
                     </div>
                 </div>
