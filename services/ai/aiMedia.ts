@@ -273,7 +273,7 @@ export const generateMovieScript = async (c: string, customInstruction?: string,
     const isMatureAllowed = settings.allowMatureContent || false;
     const languagePolicy = buildMediaLanguagePolicy(settings.uiLanguage, settings.contentLanguage);
     const contentLanguage = getLanguageName(settings.contentLanguage);
-    const customText = customInstruction ? `\\nUSER REQUEST (may be written in any language): ${customInstruction}` : '';
+    const customText = customInstruction ? `\nUSER REQUEST (may be written in any language): ${customInstruction}` : '';
     const prompt = `
 ${languagePolicy}
 TASK: Convert the source story into a cinematic movie storyboard script in JSON format.
