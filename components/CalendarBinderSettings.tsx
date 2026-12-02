@@ -1,6 +1,6 @@
 import React from 'react';
 import { t as translate } from '../services/i18n';
-import { BookConfiguration, CalendarEventCategory, ProviderSettings } from '../types';
+import { BookConfiguration, CalendarEventCategory, CalendarEventEntry, CalendarCategoryStyle, ProviderSettings } from '../types';
 import { CounterInput } from './CounterInput';
 import { Check, Wand2, Loader2 } from './Icons';
 import { discoverCalendarEvents } from '../services/ai/aiCalendar';
@@ -41,6 +41,31 @@ const CATEGORIES: { id: CalendarEventCategory, label: string }[] = [
     { id: 'FILM', label: 'Filmfesztiválok' }
 ];
 
+const DEFAULT_CATEGORY_STYLES: Record<CalendarEventCategory, { color: string; symbol: string }> = {
+    ASTRONOMY: { color: '#7c3aed', symbol: '✦' },
+    CAR_MOTO: { color: '#dc2626', symbol: '◆' },
+    EXHIBITIONS: { color: '#0d9488', symbol: '▣' },
+    TOURS: { color: '#16a34a', symbol: '➤' },
+    FESTIVALS: { color: '#ea580c', symbol: '★' },
+    CONCERTS: { color: '#9333ea', symbol: '♪' },
+    SPORTS: { color: '#2563eb', symbol: '●' },
+    HISTORY: { color: '#92400e', symbol: '⚑' },
+    TECH: { color: '#0891b2', symbol: '⚙' },
+    GASTRO: { color: '#c2410c', symbol: '◆' },
+    NATURE: { color: '#15803d', symbol: '♧' },
+    ART: { color: '#be185d', symbol: '✿' },
+    NAMEDAYS: { color: '#7c3aed', symbol: '✧' },
+    MOON: { color: '#475569', symbol: '☾' },
+    SCHOOL: { color: '#1d4ed8', symbol: '✎' },
+    FILM: { color: '#0f172a', symbol: '▣' }
+};
+
+const normalizeDateInput = (date: string, year: number): string => {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(date)) return date;
+    if (/^\d{2}-\d{2}$/.test(date)) return `${year}-${date}`;
+    return `${year}-01-01`;
+};
+
 export const CalendarBinderSettings: React.FC<CalendarBinderSettingsProps> = ({ config, setConfig, onEventsDiscovered, providerSettings, setProviderSettings }) => {
     const [isSearching, setIsSearching] = React.useState(false);
 
@@ -53,10 +78,43 @@ export const CalendarBinderSettings: React.FC<CalendarBinderSettingsProps> = ({ 
 
     const toggleCategory = (id: CalendarEventCategory) => {
         const current = config.calendarEventCategories || [];
-        const next = current.includes(id) 
-            ? current.filter(c => c !== id) 
-            : [...current, id];
+        const next = current.includes(id) ? current.filter(c => c !== id) : [...current, id];
         setConfig(prev => ({ ...prev, calendarEventCategories: next }));
+    };
+
+    const updateCategoryStyle = (id: CalendarEventCategory, patch: Partial<CalendarCategoryStyle>) => {
+        setConfig(prev => ({
+            ...prev,
+            calendarCategoryStyles: {
+                ...(prev.calendarCategoryStyles || {}),
+                [id]: { ...DEFAULT_CATEGORY_STYLES[id], ...(prev.calendarCategoryStyles?.[id] || {}), ...patch }
+            }
+        }));
+    };
+
+    const updateEvent = (index: number, patch: Partial<CalendarEventEntry>) => {
+        setConfig(prev => ({
+            ...prev,
+            discoveredEvents: (prev.discoveredEvents || []).map((event, i) => i === index ? { ...event, ...patch } : event)
+        }));
+    };
+
+    const removeEvent = (index: number) => {
+        setConfig(prev => ({ ...prev, discoveredEvents: (prev.discoveredEvents || []).filter((_, i) => i !== index) }));
+    };
+
+    const addManualEvent = () => {
+        const year = config.calendarYear || new Date().getFullYear();
+        const now = new Date();
+        const date = now.getFullYear() === year
+            ? `${year}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+            : `${year}-01-01`;
+        const category = config.calendarEventCategories?.[0] || 'HISTORY';
+        const newEvent: CalendarEventEntry = {
+            id: `manual-${Date.now()}`, date, title: 'Új esemény', description: '',
+            category, status: 'confirmed', source: 'manual', enabled: true
+        };
+        setConfig(prev => ({ ...prev, discoveredEvents: [...(prev.discoveredEvents || []), newEvent], includeEvents: true }));
     };
 
     const handleAIDiscovery = async () => {
@@ -75,18 +133,26 @@ export const CalendarBinderSettings: React.FC<CalendarBinderSettingsProps> = ({ 
             );
             
             if (events.length > 0) {
-                // Here we would store these events in the project's metadata or similar
-                // For now, let's assume we add them to a new property 'discoveredEvents'
-                setConfig(prev => ({ 
-                    ...prev, 
-                    discoveredEvents: events,
-                    includeEvents: true 
+                const incoming: CalendarEventEntry[] = events.map((event, index) => ({
+                    ...event,
+                    id: `ai-${Date.now()}-${index}`,
+                    status: 'suggested',
+                    source: 'ai',
+                    enabled: true
                 }));
-                logger.info(`Sikeresen beillesztve ${events.length} esemény a naptárba.`, "CalendarConfig");
-                // T5: a hívó értesítése — a naptár tartalma így azonnal
-                // újrarendezhető az új eseményekkel (nem kell kézzel újra
-                // generálni a ✨ ELRENDEZÉS gombbal).
-                onEventsDiscovered?.(events.length);
+                setConfig(prev => {
+                    const existing = prev.discoveredEvents || [];
+                    const keys = new Set(existing.map(e => `${e.date}|${e.category}|${String(e.title || '').trim().toLowerCase()}`));
+                    const fresh = incoming.filter(e => {
+                        const key = `${e.date}|${e.category}|${String(e.title || '').trim().toLowerCase()}`;
+                        if (keys.has(key)) return false;
+                        keys.add(key);
+                        return true;
+                    });
+                    return { ...prev, discoveredEvents: [...existing, ...fresh], includeEvents: true };
+                });
+                logger.info(`AI-javaslatok beolvasva: ${incoming.length} esemény (megerősítésre várnak).`, "CalendarConfig");
+                onEventsDiscovered?.(incoming.length);
             }
         } catch (e) {
             logger.error(`Hiba az események AI keresése során: ${e}`, "CalendarConfig");
@@ -175,22 +241,109 @@ export const CalendarBinderSettings: React.FC<CalendarBinderSettingsProps> = ({ 
                     </div>
                 )}
                 
-                <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
-                    {CATEGORIES.map(cat => (
-                        <button
-                            key={cat.id}
-                            onClick={() => toggleCategory(cat.id)}
-                            className={`flex items-center justify-between p-2 rounded-lg border transition-all text-xs font-medium ${
-                                config.calendarEventCategories?.includes(cat.id)
-                                    ? 'bg-indigo-600 border-indigo-500 text-white shadow-md'
-                                    : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:border-indigo-400'
-                            }`}
-                        >
-                            <span>{cat.label}</span>
-                            {config.calendarEventCategories?.includes(cat.id) && <Check className="w-3 h-3" />}
-                        </button>
-                    ))}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    {CATEGORIES.map(cat => {
+                        const selected = !!config.calendarEventCategories?.includes(cat.id);
+                        const categoryStyle = config.calendarCategoryStyles?.[cat.id] || DEFAULT_CATEGORY_STYLES[cat.id];
+                        return (
+                            <div key={cat.id} className="rounded-lg border border-slate-200 dark:border-slate-700 p-2 space-y-2 bg-white dark:bg-slate-800/60">
+                                <button
+                                    onClick={() => toggleCategory(cat.id)}
+                                    className={`w-full flex items-center justify-between p-2 rounded-md border transition-all text-xs font-medium ${
+                                        selected ? 'bg-indigo-600 border-indigo-500 text-white shadow-md' : 'bg-transparent border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:border-indigo-400'
+                                    }`}
+                                >
+                                    <span className="flex items-center gap-2"><span>{categoryStyle.symbol}</span>{cat.label}</span>
+                                    {selected && <Check className="w-3 h-3" />}
+                                </button>
+                                {selected && (
+                                    <div className="flex items-center gap-3 px-1">
+                                        <label className="flex items-center gap-1 text-[10px] text-slate-500">
+                                            Szín <input type="color" value={categoryStyle.color} onChange={e => updateCategoryStyle(cat.id, { color: e.target.value })} className="w-7 h-6 p-0 border-0 bg-transparent cursor-pointer" />
+                                        </label>
+                                        <label className="flex items-center gap-1 text-[10px] text-slate-500">
+                                            Jel <input type="text" value={categoryStyle.symbol} maxLength={3} onChange={e => updateCategoryStyle(cat.id, { symbol: e.target.value })} className="w-12 p-1 text-center border rounded dark:bg-slate-900 dark:border-slate-600 dark:text-white" />
+                                        </label>
+                                    </div>
+                                )}
+                            </div>
+                        );
+                    })}
                 </div>
+            </div>
+
+            <div className="space-y-3 pt-4 border-t dark:border-slate-700">
+                <div className="flex items-center justify-between gap-2">
+                    <div>
+                        <h4 className="text-sm font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">Események szerkesztése</h4>
+                        <p className="text-[10px] text-slate-500">Az AI által javasolt dátumokat ellenőrizd, mielőtt megerősíted őket.</p>
+                    </div>
+                    <button type="button" onClick={addManualEvent} className="text-xs px-3 py-2 rounded-lg border border-indigo-300 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/30">
+                        + Saját esemény
+                    </button>
+                </div>
+                {(config.discoveredEvents || []).length === 0 ? (
+                    <p className="text-xs text-slate-400 italic">Még nincs esemény. Válassz kategóriát, majd kérj AI-javaslatokat, vagy adj hozzá saját eseményt.</p>
+                ) : (
+                    <div className="space-y-3">
+                        {(config.discoveredEvents || []).map((event, index) => {
+                            const eventStyle = config.calendarCategoryStyles?.[event.category] || DEFAULT_CATEGORY_STYLES[event.category];
+                            const color = event.color || eventStyle.color;
+                            return (
+                                <div key={event.id || `${event.date}-${event.category}-${index}`} className={`rounded-lg border p-3 space-y-2 ${event.status === 'confirmed' ? 'border-emerald-300 dark:border-emerald-800' : 'border-amber-300 dark:border-amber-800 border-dashed'}`}>
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className={`text-[10px] font-bold uppercase tracking-wide ${event.status === 'confirmed' ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
+                                            {event.status === 'confirmed' ? 'Megerősített' : event.source === 'manual' ? 'Saját esemény' : 'AI-javaslat · ellenőrizendő'}
+                                        </span>
+                                        <div className="flex items-center gap-3">
+                                            <label className="flex items-center gap-1 text-[10px] text-slate-500">
+                                                <input type="checkbox" checked={event.enabled !== false} onChange={e => updateEvent(index, { enabled: e.target.checked })} />
+                                                Naptárban
+                                            </label>
+                                            <button type="button" onClick={() => removeEvent(index)} className="text-[10px] text-red-600 hover:underline">Törlés</button>
+                                        </div>
+                                    </div>
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                        <label className="text-[10px] text-slate-500 space-y-1">
+                                            Dátum
+                                            <input type="date" value={normalizeDateInput(event.date, config.calendarYear || new Date().getFullYear())} onChange={e => updateEvent(index, { date: e.target.value })} className="w-full p-2 border rounded text-xs dark:bg-slate-900 dark:border-slate-600 dark:text-white" />
+                                        </label>
+                                        <label className="text-[10px] text-slate-500 space-y-1 sm:col-span-2">
+                                            Esemény neve
+                                            <input type="text" value={event.title} onChange={e => updateEvent(index, { title: e.target.value })} className="w-full p-2 border rounded text-xs dark:bg-slate-900 dark:border-slate-600 dark:text-white" />
+                                        </label>
+                                    </div>
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                        <label className="text-[10px] text-slate-500 space-y-1">
+                                            Kategória
+                                            <select value={event.category} onChange={e => updateEvent(index, { category: e.target.value as CalendarEventCategory })} className="w-full p-2 border rounded text-xs dark:bg-slate-900 dark:border-slate-600 dark:text-white">
+                                                {CATEGORIES.map(cat => <option key={cat.id} value={cat.id}>{cat.label}</option>)}
+                                            </select>
+                                        </label>
+                                        <label className="text-[10px] text-slate-500 space-y-1">
+                                            Saját szín
+                                            <input type="color" value={color} onChange={e => updateEvent(index, { color: e.target.value })} className="w-full h-9 p-1 border rounded dark:bg-slate-900 dark:border-slate-600" />
+                                        </label>
+                                        <label className="text-[10px] text-slate-500 space-y-1">
+                                            Jel
+                                            <input type="text" value={event.symbol || eventStyle.symbol} maxLength={3} onChange={e => updateEvent(index, { symbol: e.target.value })} className="w-full p-2 border rounded text-xs dark:bg-slate-900 dark:border-slate-600 dark:text-white" />
+                                        </label>
+                                    </div>
+                                    <label className="block text-[10px] text-slate-500 space-y-1">
+                                        Megjegyzés
+                                        <textarea value={event.description || ''} onChange={e => updateEvent(index, { description: e.target.value })} rows={2} className="w-full p-2 border rounded text-xs dark:bg-slate-900 dark:border-slate-600 dark:text-white" />
+                                    </label>
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-[10px] text-slate-500">A „Megerősített” státusz a saját ellenőrzésedet jelzi.</span>
+                                        <button type="button" onClick={() => updateEvent(index, { status: event.status === 'confirmed' ? 'suggested' : 'confirmed' })} className={`text-xs px-3 py-2 rounded-lg ${event.status === 'confirmed' ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300' : 'bg-emerald-600 text-white'}`}>
+                                            {event.status === 'confirmed' ? 'Vissza javaslatra' : 'Megerősítem'}
+                                        </button>
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                )}
             </div>
 
             <div className="flex flex-col gap-2 pt-4 border-t dark:border-slate-700">
