@@ -1,5 +1,7 @@
 import { logger } from './loggerService';
 import { VideoProvider, AudioProvider, ImageProvider } from '../types';
+import { getProviderSettings } from './ai/aiBase';
+import { buildPromptLanguagePolicy, buildMediaLanguagePolicy, getLanguageName } from './ai/promptLanguagePolicy';
 
 // OPENROUTER TEXT GENERATION (New)
 export const generateOpenRouterText = async (modelId: string, prompt: string, apiKey: string): Promise<string> => {
@@ -24,7 +26,7 @@ export const generateOpenRouterText = async (modelId: string, prompt: string, ap
             body: JSON.stringify({
                 model: openRouterModelId,
                 messages: [
-                    { role: "system", content: "You are a helpful AI assistant. Output strictly valid JSON when requested." },
+                    { role: "system", content: `${buildPromptLanguagePolicy(getProviderSettings().uiLanguage, getProviderSettings().contentLanguage)}\nYou are a helpful AI assistant. Follow the supplied task and return strictly valid JSON when requested.` },
                     { role: "user", content: prompt }
                 ],
                 temperature: 0.7,
@@ -74,7 +76,7 @@ export const generateHuggingFaceVideo = async (prompt: string, token: string, pr
                 "Authorization": `Bearer ${token}`,
                 "Content-Type": "application/json"
             },
-            body: JSON.stringify({ inputs: prompt })
+            body: JSON.stringify({ inputs: `${buildMediaLanguagePolicy(getProviderSettings().uiLanguage, getProviderSettings().contentLanguage)}\nTASK: Generate a video matching the following visual description. Keep any explicitly requested visible text in CONTENT_LANGUAGE (${getLanguageName(getProviderSettings().contentLanguage)}). Do not add unrequested captions or watermarks.\nVISUAL DESCRIPTION: ${prompt}` })
         });
 
         if (!response.ok) {
@@ -149,7 +151,7 @@ export const generateHuggingFaceImage = async (prompt: string, token: string, pr
         const response = await fetch(apiUrl, {
             method: "POST",
             headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
-            body: JSON.stringify({ inputs: prompt })
+            body: JSON.stringify({ inputs: `${buildMediaLanguagePolicy(getProviderSettings().uiLanguage, getProviderSettings().contentLanguage)}\nTASK: Generate one image matching the following visual description. Keep explicitly requested visible text in CONTENT_LANGUAGE (${getLanguageName(getProviderSettings().contentLanguage)}). Do not add unrequested lettering or watermarks.\nVISUAL DESCRIPTION: ${prompt}` })
         });
 
         if (!response.ok) {
@@ -185,7 +187,7 @@ export const generateOpenAIImage = async (prompt: string, apiKey: string): Promi
             },
             body: JSON.stringify({
                 model: "dall-e-3",
-                prompt: prompt,
+                prompt: `${buildMediaLanguagePolicy(getProviderSettings().uiLanguage, getProviderSettings().contentLanguage)}\nTASK: Generate one image matching the following visual description. Keep explicitly requested visible text in CONTENT_LANGUAGE (${getLanguageName(getProviderSettings().contentLanguage)}). Do not add unrequested lettering or watermarks.\nVISUAL DESCRIPTION: ${prompt}`,
                 n: 1,
                 size: "1024x1024",
                 response_format: "b64_json",
@@ -224,7 +226,7 @@ export const generateDeepseekCode = async (prompt: string, apiKey: string): Prom
             body: JSON.stringify({
                 model: "deepseek-coder",
                 messages: [
-                    { role: "system", content: "You are an expert game developer. Return only valid HTML5/JS code." },
+                    { role: "system", content: `${buildPromptLanguagePolicy(getProviderSettings().uiLanguage, getProviderSettings().contentLanguage)}\nYou are an expert game developer. Return only complete, valid HTML5/JavaScript code. All player-facing interface text, dialogue and story content must use CONTENT_LANGUAGE (${getLanguageName(getProviderSettings().contentLanguage)}). Keep code identifiers and syntax valid; use English for code comments.` },
                     { role: "user", content: prompt }
                 ],
                 stream: false
