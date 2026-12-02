@@ -15,7 +15,7 @@ import {
 import { ModelManager } from './ModelManager';
 import { logger } from '../services/loggerService';
 import { buildStoryBibleContext } from '../services/storyBibleService';
-import { getProviderSettings } from '../services/geminiService';
+import { getProviderSettings } from '../services/ai/aiBase';
 import { buildPromptLanguagePolicy, getLanguageName } from '../services/ai/promptLanguagePolicy';
 
 // ════════════════════════════════════════════════════════════════════════
