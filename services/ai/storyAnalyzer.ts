@@ -5,40 +5,47 @@ import { logger } from '../loggerService';
 // (a nagy munkák "Vázlat-kontextus" funkciója), a teljes elemzés is ezt kapja
 // kontextusként — a kismodellek így konzisztensebb Story Bible-t készítenek.
 import { getCachedOutline, hashContent } from './aiOutline';
+import { buildPromptLanguagePolicy, buildMediaLanguagePolicy, getLanguageName } from './promptLanguagePolicy';
 
 /**
  * Analyzes the text and extracts characters, locations, and plot points to build a StoryBible.
  */
 export const analyzeStoryForBible = async (text: string, currentBible?: StoryBible, customInstruction?: string): Promise<StoryBible> => {
     const ai = getAiClient();
-    const existingData = currentBible ? `Már létező adatok (ne ismételd, csak bővítsd): ${JSON.stringify(currentBible)}` : '';
-
-    // Task C1: gyorsítótárazott vázlat (ha van) kontextusként — NINCS extra hívás,
-    // csak az már meglévő vázlatot adjuk oda (a vázlat a batch-munkák során készül).
+    const settings = getProviderSettings();
+    const uiLang = settings.uiLanguage || 'hu';
+    const contentLang = settings.contentLanguage || 'hu';
+    const uiLangName = getLanguageName(uiLang);
+    const contentLangName = getLanguageName(contentLang);
+    const languagePolicy = buildPromptLanguagePolicy(uiLang, contentLang);
+    const existingData = currentBible ? `EXISTING STORY BIBLE DATA (extend it; do not duplicate established entries): ${JSON.stringify(currentBible)}` : '';
     const cachedOutline = getCachedOutline('content:' + hashContent(text), text);
     const outlineContext = cachedOutline
-        ? `\nISMERT VÁZLAT A MŰRŐL (kontextus — ehhez igazítsd az elemzést!):\n${[
-              cachedOutline.logline ? 'MŰ: ' + cachedOutline.logline : '',
-              cachedOutline.theme ? 'TÉMA: ' + cachedOutline.theme : '',
-              cachedOutline.characters.length ? 'KARAKTEREK: ' + cachedOutline.characters.join(' | ') : '',
-              cachedOutline.plotPoints.length ? 'CSELEKMÉNY: ' + cachedOutline.plotPoints.join(' | ') : ''
-          ].filter(Boolean).join('\n')}\n`
+        ? `\\nKNOWN STORY OUTLINE (reference context; preserve source-language values):\\n${[
+              cachedOutline.logline ? 'WORK: ' + cachedOutline.logline : '',
+              cachedOutline.theme ? 'THEME: ' + cachedOutline.theme : '',
+              cachedOutline.characters.length ? 'CHARACTERS: ' + cachedOutline.characters.join(' | ') : '',
+              cachedOutline.plotPoints.length ? 'PLOT: ' + cachedOutline.plotPoints.join(' | ') : ''
+          ].filter(Boolean).join('\\n')}\\n`
         : '';
-
-    const prompt = `Elemezd a következő történetet és nyerd ki belőle a karaktereket, helyszíneket és főbb cselekménypontokat.
-JSON formátumban válaszolj, amely pontosan megfelel a következő struktúrának:
+    const prompt = `
+${languagePolicy}
+TASK: Analyze the supplied story and extract its characters, locations and key plot points.
+Return one valid JSON object matching exactly this structure:
 {
-  "characters": [{ "id": "uuid", "name": "Név", "description": "Rövid leírás", "type": "bio"|"tech"|"other", "importance": "major"|"minor"|"extra", "visualDescription": "Részletes vizuális megjelenés (haj, arc, ruha, kor - képgeneráláshoz)" }],
-  "locations": [{ "id": "uuid", "name": "Név", "description": "Leírás", "visualDescription": "Vizuális megjelenés (fények, stílus, atmoszféra)", "timeOfDay": "Nappal/Éjszaka", "weather": "Időjárás" }],
-  "plotPoints": [{ "id": "uuid", "description": "Esemény", "status": "happened"|"planned" }]
+  "characters": [{ "id": "uuid", "name": "character name", "description": "short description", "type": "bio|tech|other", "importance": "major|minor|extra", "visualDescription": "detailed visual appearance for image generation" }],
+  "locations": [{ "id": "uuid", "name": "location name", "description": "description", "visualDescription": "visual appearance, lighting and atmosphere", "timeOfDay": "day|night", "weather": "weather" }],
+  "plotPoints": [{ "id": "uuid", "description": "event description", "status": "happened|planned" }],
+  "notes": "optional continuity notes"
 }
-
+All names, descriptions, visual descriptions, plot points and notes must be in CONTENT_LANGUAGE (${contentLangName}). Do not translate source material. Keep schema keys and enum values exactly as shown.
+Do not invent characters, locations or events. If information is not present, omit it or return an empty array.
 ${outlineContext}${existingData}
-${customInstruction ? `Különleges instrukció: ${customInstruction}` : ''}
-
-TÖRTÉNET:
-${text.substring(0, 15000)} // Limitáljuk a hosszt a biztonság kedvéért
+${customInstruction ? `USER REQUEST: ${customInstruction}` : ''}
+SOURCE STORY:
+"""${text.substring(0, 15000)}"""
 `;
+
 
     return await runWithFallback(async (modelId: string) => {
         logger.info(`StoryBible generálása indul (${modelId})...`, "StoryAnalyzer");
@@ -72,42 +79,46 @@ ${text.substring(0, 15000)} // Limitáljuk a hosszt a biztonság kedvéért
  */
 export const generateMovieScriptFromBible = async (text: string, bible: StoryBible, mood: string, style: string): Promise<MovieScene[]> => {
     const ai = getAiClient();
-    
+    const settings = getProviderSettings();
+    const uiLang = settings.uiLanguage || 'hu';
+    const contentLang = settings.contentLanguage || 'hu';
+    const uiLangName = getLanguageName(uiLang);
+    const contentLangName = getLanguageName(contentLang);
+    const languagePolicy = buildMediaLanguagePolicy(uiLang, contentLang);
     const bibleContext = `
-KARAKTEREK:
-${bible.characters.map(c => `- ${c.name}: ${c.visualDescription || c.description}`).join('\n')}
+CHARACTERS:
+${bible.characters.map(c => `- ${c.name}: ${c.visualDescription || c.description}`).join('\\n')}
 
-HELYSZÍNEK:
-${bible.locations.map(l => `- ${l.name}: ${l.visualDescription || l.description}`).join('\n')}
+LOCATIONS:
+${bible.locations.map(l => `- ${l.name}: ${l.visualDescription || l.description}`).join('\\n')}
 `;
-
-    const prompt = `Készíts egy profi film forgatókönyvet (jelenetlistát) a következő történetből.
-Használd a megadott karaktereket és helyszíneket!
-
-Hangulat: ${mood}
-Stílus: ${style}
-
-JSON formátumban válaszolj:
+    const prompt = `
+${languagePolicy}
+TASK: Create a professional movie screenplay scene list based on the source story and the supplied Story Bible.
+Use only established characters and locations. Preserve the existing plot, chronology and continuity.
+MOOD: ${mood}
+STYLE: ${style}
+Return only a valid JSON array with objects shaped as:
 [
   {
     "sceneNumber": 1,
-    "title": "Jelenet címe",
-    "description": "A jelenet részletes leírása (mi történik)",
-    "characters": ["Karakter 1", "Karakter 2"],
-    "location": "Helyszín neve",
-    "mood": "Jelenet hangulata (pl. Feszült, Romantikus, Akció)",
-    "camera": "Kamera mozgás/szög (pl. Close-up, Panning, Drone shot)",
-    "audio": "Hangeffektek és zene (pl. Esőcseppek, Drámai vonósok)",
+    "title": "scene title in CONTENT_LANGUAGE",
+    "description": "detailed scene description in CONTENT_LANGUAGE",
+    "characters": ["character names exactly as established"],
+    "location": "established location name",
+    "mood": "scene mood in CONTENT_LANGUAGE",
+    "camera": "camera movement or angle",
+    "audio": "sound effects and music cues",
     "duration": 5
   }
 ]
-
-TÖRTÉNET BIBLE KIVONAT:
+All titles, descriptions, dialogue and other story-derived fields must be in CONTENT_LANGUAGE (${contentLangName}). Keep camera and audio production terminology clear and concise. Any explanations or UI-facing notes must be in UI_LANGUAGE (${uiLangName}). Do not add characters, locations or plot events that contradict the source.
+STORY BIBLE EXTRACT:
 ${bibleContext}
-
-TÖRTÉNET:
-${text.substring(0, 10000)}
+SOURCE STORY:
+"""${text.substring(0, 10000)}"""
 `;
+
 
     return await runWithFallback(async (modelId: string) => {
         logger.info(`Forgatókönyv generálása Bible alapján (${modelId})...`, "StoryAnalyzer");
