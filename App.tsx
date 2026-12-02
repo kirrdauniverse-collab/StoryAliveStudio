@@ -1732,6 +1732,7 @@ const App = () => {
              {/* Task 16: "Story Alive" cím — gradient text effekt (indigo → violet → pink) */}
              <h1 className="gradient-text font-black text-lg leading-none">Story Alive</h1>
              <span className="text-[10px] font-bold uppercase text-indigo-500 tracking-wider" title={`Build: ${__GIT_HASH__} — a verzió automatikusan a GitHub main ágát követi`}>AI Studio v_{__APP_VERSION__}</span>
+             <div className="mt-1 text-[9px] font-semibold text-slate-400 dark:text-slate-500 tracking-wider">Helyi modellek tesztje</div>
              <div className="mt-1 flex items-center gap-1 text-[9px] font-semibold text-slate-400 dark:text-slate-500 tracking-wider">
                <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true"></span>
                <span>Created by GLM · Super Z</span>
