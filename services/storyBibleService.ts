@@ -24,18 +24,18 @@ export const buildStoryBibleContext = (bible?: StoryBible | null): string => {
     const parts: string[] = [];
     const chars = (bible.characters || []).filter(c => (c.name || '').trim());
     if (chars.length) {
-        parts.push('STORY BIBLE — ISMERT KARAKTEREK (ezeket a neveket és leírásokat HASZNÁLD, ne találj ki újakat):');
+        parts.push('STORY BIBLE — ESTABLISHED CHARACTERS (use these names and descriptions; do not invent new ones):');
         chars.forEach(c => {
             let line = `  - ${c.name}`;
-            if (c.importance === 'major') line += ' [főszereplő]';
+            if (c.importance === 'major') line += ' [major character]';
             if (c.description) line += `: ${c.description}`;
-            if (c.visualDescription) line += ` | megjelenés: ${c.visualDescription}`;
+            if (c.visualDescription) line += ` | visual appearance: ${c.visualDescription}`;
             parts.push(line);
         });
     }
     const locs = (bible.locations || []).filter(l => (l.name || '').trim());
     if (locs.length) {
-        parts.push('STORY BIBLE — ISMERT HELYSZÍNEK:');
+        parts.push('STORY BIBLE — ESTABLISHED LOCATIONS:');
         locs.forEach(l => {
             let line = `  - ${l.name}`;
             if (l.description) line += `: ${l.description}`;
@@ -44,11 +44,11 @@ export const buildStoryBibleContext = (bible?: StoryBible | null): string => {
     }
     const plots = (bible.plotPoints || []).filter(p => (p.description || '').trim());
     if (plots.length) {
-        parts.push('STORY BIBLE — FONTOS CSELEKMÉNYPONTOK:');
-        plots.forEach(p => parts.push(`  - ${p.description}${p.status === 'planned' ? ' (tervezett)' : ''}`));
+        parts.push('STORY BIBLE — KEY PLOT POINTS:');
+        plots.forEach(p => parts.push(`  - ${p.description}${p.status === 'planned' ? ' (planned)' : ''}`));
     }
     if (bible.notes && bible.notes.trim()) {
-        parts.push(`STORY BIBLE — VILÁG-MEGJEGYZÉSEK: ${bible.notes.trim()}`);
+        parts.push(`STORY BIBLE — WORLD NOTES: ${bible.notes.trim()}`);
     }
     return parts.length ? `\n${parts.join('\n')}\n` : '';
 };
