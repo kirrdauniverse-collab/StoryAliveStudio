@@ -892,7 +892,7 @@ ${strictModeRules}
                             model: stripProviderPrefix(modelId),
                             messages: [
                                 { role: 'system', content: fullSystemInstruction },
-                                { role: 'user', content: `${localTaskDirective}${fullPrompt}` }
+                                { role: 'user', content: fullPrompt }
                             ],
                             temperature: effectiveTemperature,
                             maxTokens: modelConfig.maxTokens,
@@ -948,7 +948,7 @@ ${strictModeRules}
                             getLocalLLMDefaultUrl(localSettings.localLLMType || 'ollama')
                         ).replace(/\/+$/, '');
                         const cleanModel = modelId.replace(/^local:/, '');
-                        const localTaskDirective = /qwen3/i.test(cleanModel) ? '/no_think\\n' : '';
+                        const localTaskDirective = /qwen3/i.test(cleanModel) ? '/no_think\n' : '';
                         // A callLocalLLM belsőleg kezeli a HTTPS→HTTP proxy-t
                         // (localLLMDirectMode beállítás alapján), így itt nem kell
                         // külön proxy logika.
@@ -975,7 +975,7 @@ ${strictModeRules}
                             model: cleanModel,
                             messages: [
                                 { role: 'system', content: fullSystemInstruction },
-                                { role: 'user', content: fullPrompt }
+                                { role: 'user', content: `${localTaskDirective}${fullPrompt}` }
                             ],
                             temperature: effectiveTemperature,
                             maxTokens: modelConfig.maxTokens,
