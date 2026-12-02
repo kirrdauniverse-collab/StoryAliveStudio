@@ -75,6 +75,41 @@ pótlás ✓; HANDOFF.md új ✓; tsc 0 hiba + `bun test` 69/69 (a rollback elő
 azonos forrásra); szerver :3001 és :3000 újraindítva és curl-ellenőrizve (200);
 GitHub-fájlok MCP-n feltöltve; zip-csomag a download/-ban.
 
+**MÁSODIK MUNKAMENET (2026-12-02, délután — a felhasználó új PAT-t adott):**
+„Akkor ments mindent ghp_…" — a token mentve (.secrets/gh_token.b64, origin URL
+frissítve), érvényesség igazolva (repo: privát, push-jog van). Ezután:
+1. **FETCH + ütközés-elemzés:** a távoli main M20→M21→12×refinement→4 MCP-commit;
+   a mindkét-oldal-módosított fájlok: HANDOFF/NAPLO/worklog, ai_config, loaded-könyv,
+   dist/index.html, dev-mocks(2), server.ts, aiBase, aiText, tsconfig.
+2. **ai_config-visszaállítás (d56b26d):** apiKeys 10 szolgáltató (a411f42-ból — az
+   M21-pillanatkép már üres volt), localLLM* (c757f6f: lmstudio localhost:4571),
+   modelSettings 128, selectedModelId. MEGJEGYZÉS: a restore-ot 06:52:06-kor egy
+   böngésző-szinkron TÖRÖLTE (a commit előtt 5 mp-szel! — l. alább a 4. pontot).
+3. **MERGE (d05ff46) + dist-rebuild (ed97bcb):** az aiBase 3 hunkjának kézi
+   reszolúciója (M21-architektúra + thinking-900s + Bearer-proxy + idleTimeoutMs
+   paraméter; a catch AbortError/TimeoutError-nevekkel + finalizeLocalStreamResult);
+   aiText dupla-zárójel-javítás (auto-merge hiba); tsconfig-exclude az új tesztfájlra;
+   dokok/könyv/config = helyi oldal. VERIFIKÁCIÓ: tsc 0; bun test 73/73 (69+4);
+   build (index-DYEaOEA0.js); szerver-újraindítás élő ellenőrzéssel (24 projekt,
+   :3000 → 200).
+4. **GYÖKÉROK-LELEPÉS — a „config-törlődés" okozója ÉLŐBEN bizonyítva:** a
+   preview-panelen betöltődő app (üres localStorage) 5-perces ritmusban POST-olta a
+   default (kulcsok nélküli) konfigját a még futó régi szerverre (06:52:06, 06:57:06 —
+   utóbbi a restore után!). Ez törölte a kulcsokat 11-18-án is. JAVÍTÁS (7cb37ae):
+   **KULCSMEGŐRZŐ VÉDELEM a /api/save-ai-config-ban** — üres apiKeys-jára érkező mentés
+   a tárolt kulcsokat megtartja; localLLM*-nélküli providerSettings a tárolt localLLM*
+   mezőket emeli át; szándékos törlés nem blokkolt; naplóz („VÉDELEM" sorok).
+   Élő teszt: kulcsok nélküli POST után apiKeys=10 és localLLMUrl épségben (a
+   sa-server.log-ban mindkét VÉDELEM-bejegyzés). A config végleges összeállítása
+   (a71c140 alap + kulcsok/localLLM/modelSettings) és AMENDDEL igazolt commitolt
+   tartalom. A kulcsok visszakerültek a config/ai_config.json-be SZÁNDÉKOSAN (privát
+   repó, a history-ban amúgy is megvoltak; a szerver mostantól a helyreállítási forrás
+   a sandbox-újraindítások után).
+5. **Teljes push a GitHubra (push_sa.sh, új PAT):** a merge-elt main felmászott —
+   SHA-egyezés ls-remote-dal ellenőrizve.
+6. **HANDOFF/worklog/NAPLO frissítés** az új állapotra (merge kész, token él, M25
+   következik) + 1.4 fejezet (config-védelem) a HANDOFF-ba.
+
 ---
 
 ## Task ID: M22+M23 — TELEFONOS HELYI LLM-TEGRÁLÁS + AI-BEÁLLÍTÁSOK PERZISZTENCIA (2026-11-15…11-17 — REKONSTRUÁLVA a fájlrendszer bizonyítékaiból)

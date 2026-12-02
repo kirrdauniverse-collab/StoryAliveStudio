@@ -4,8 +4,10 @@
 > nélkül is zökkenőmentesen folytatható a projekt.
 > **Használat:** az új csevegésben a felhasználó ennyit ír: *„Olvassd el a `storyalive/HANDOFF.md`
 > fájlt, és onnan folytassuk!"*
-> **Utolsó frissítés:** 2026-12-02, az M24 (átadási dokumentum + állapot-egyesítés) után —
-> teljesen önálló átadási változat, felváltja a 2026-11-14-it.
+> **Utolsó frissítés:** 2026-12-02, a M24 második munkamenete után: a három fejlesztési vonal
+> EGYESÍTVE (M24-EGYESÍTÉS merge-commit) és a GitHubra TÖLTVE (teljes push, új PAT); az
+> API-kulcsok helyreállítva a git-történetből + KULCSMEGŐRZŐ szerveri védelemmel. Teljesen
+> önálló átadási változat.
 
 ---
 
@@ -16,15 +18,15 @@ szerkesztő valódi oldal-tördelőmotorral (WYSIWYG), könyvkötő nyomdai PDF/
 (trim+2×kifutó + vágási jelek), borítókon húzható kép-/szövegelemekkel és ISBN-vonalkóddal,
 képregény-, hangoskönyv-, film- és játékkészítő modulokkal, offline app-shell-lel (SW).
 Stack: Vite + React 19 + TypeScript + Tailwind 4 (buildbe fordítva) + Express (bun), :3001.
-**A projekt most HÁROM FEJLESZTÉSI VONAL egyesítésén áll (2026-12-02):** (a) a helyi sandbox
-az M20-ra visszagörgetett fán készítette a M22/M23 telefonos helyi-LLM munkát (sosem volt
-commitolva — az M24 most commitolta); (b) a GitHub `main`-je közben ELŐRETÉRT: M21
-(helyi-modell timeout-javítások, 2026-11-15) + 12 új commit (2026-11-28, „AI editor
-refinement": determinisztikus javaslat-validálás + angol vezérlő-utasítások); (c) az M24
-dokumentálta és részben GitHubra töltötte az egészet. **A push-token LEJÁRT (401)** — a teljes
-push új PAT-ra vár (2. fejezet). A következő nagy fejlesztési feladat: **M25 — Off Grid AI
-Desktop (OGAD) Gateway integráció** (kép+hanggenerálás a telefon/asztal lokális AI-járól,
-protokoll a 6.3 fejezetben, mock szerver a `scripts/dev-mocks/mock_offgrid.py`-ban).
+**A projekt 2026-12-02-án EGYSÉGESÍTVE és SZINKRONBAN VAN:** a korábbi három fejlesztési vonal
+(a helyi M22/M23 + a távoli M21 + a 12 db 11-28-i „AI editor refinement") a **M24-EGYESÍTÉS**
+merge-commitban (d05ff46) egyesült, majd a teljes állapot feltöltésre került a GitHub main-re
+(új PAT, 2026-12-02) — a helyi és a távoli main AZONOS. Az M21 timeout-architektúrájába
+beépült a helyi thinking-modelles 900 mp-es javítás és az M22-es Bearer-kulcs-átadás; az
+`ai_config.json` API-kulcsai (10 szolgáltató) helyreállítva + szerveri védelem védja őket
+(1.4 fejezet). A következő nagy fejlesztési feladat: **M25 — Off Grid AI Desktop (OGAD)
+Gateway integráció** (kép+hanggenerálás a telefon/asztal lokális AI-járól, protokoll a 6.3
+fejezetben, mock szerver a `scripts/dev-mocks/mock_offgrid.py`-ban).
 Rövid Session-vázlat a folytatáshoz: **11. fejezet** (oda-vissza bemutatkozó prompt).
 
 ---
@@ -46,15 +48,17 @@ fán dolgozott TUDATÁLANUL (az M21 helyileg elveszett, de a GitHubon megvolt). 
    A nem-commitolt munka (l. M22/M23) csak a véletlenen múlik.
 3. **Érdemi kód-módosítás ELŐTT teljes biztonsági mentés kötelező** — 5.3 fejezet.
 
-### 1.2 A push-token ÉLETCIKLUSA (most LEJÁRT!)
+### 1.2 A push-token ÉLETCIKLUSA (2026-12-02: MEGÚJÍTVA, működik)
 
 - A push token a `/home/z/my-project/.secrets/gh_token.b64` fájlban él (base64-kódolt GitHub
   PAT, chmod 600, a repón KÍVÜL). A `scripts/push_sa.sh` futásidőben olvassa és pushol vele.
-- **2026-12-02-i állapot: a tárolt PAT LEJÁRT (git és REST API egyaránt 401 Bad credentials).**
-  Az M24 ezért a GitHub MCP bővítménnyel töltötte fel a kis fájlokat (kézbesíthető
-  méretkorlát miatt: HANDOFF.md, dev-mocks, konfigok — a nagy fájlok PAT-ra várnak).
-- **Új PAT beszerzése: a felhasználótól kell kérni chatben.** Frissítés:
-  `echo -n "ghp_..." | base64 > /home/z/my-project/.secrets/gh_token.b64 && chmod 600 /home/z/my-project/.secrets/gh_token.b64`
+- **2026-12-02: a felhasználó új PAT-t adott a chatben — a token működik (git + REST API),
+  és a teljes merge-elt állapot FELTÖLTÉSRE KERÜLT a GitHub main-re.** Ha később 401-et ad:
+  új PAT beszerzése a felhasználótól kell (chatben kérni). Frissítés:
+  `printf '%s' "ghp_..." | base64 > /home/z/my-project/.secrets/gh_token.b64 && chmod 600 /home/z/my-project/.secrets/gh_token.b64`
+  (az `origin` remote URL-jébe is be van éptve az aktuális token — ha a token csere után
+  a sima `git fetch origin` 401-et ad, a set-url parancsal frissítsd: `git remote set-url
+  origin "https://x-access-token:<ÚJTOKEN>@github.com/kirrdauniverse-collab/StoryAliveStudio.git"`)
 - **A tokent SOHA ne írd commitba, e dokumentumba vagy bármilyen repóban lévő fájlba** — a
   tartalomszűrő/secret scanning visszavonná. Az upload/-ba beillesztett naplófájlok API-kulcsokat
   tartalmaznak — azok sem kerülhetnek a repóba semmilyen úton.
@@ -70,6 +74,28 @@ előtt** (golyóálló hibakezelés, minden hibára érthető magyar üzenet); *
 a feladaton kívüli funkció csak előzetes megbeszélés után); **teljes, bemásolható kód**
 (soha félkész kód vagy `TODO` helyőrző); maximális kontextus-tudatosság; minden érdemi munkához
 **biztonsági mentés**, és **naplózás + képernyőkép + letölthető bizonyítékok** a tesztekről.
+
+### 1.4 A config/ai_config.json TÖRLŐDÉSI VESZÉLY — böngésző-szinkron (2026-12-02, gyökérok bizonyítva)
+
+**Történt (élőben, kétszer egy nap):** egy böngésző-kliens (a preview-panelen betöltődő app,
+ÜRES/friss localStorage-val) a default — API-kulcsok NÉLKÜLI — konfigját POST-olta a
+`/api/save-ai-config`-ra, és ezzel FELÜLÍRTA a szerveren tárolt konfigot. Ez törölte a
+kulcsokat 2026-11-18-án ÉS 2026-12-02 06:52/06:57-kor (utóbbi a restore-commit előtt 5
+másodperccel — a commit már a törölt állapotot mentette!). A kulcsok CSAK a git-történetben
+maradtak meg (a411f42).
+
+**SZERVERI VÉDELEM (commit 7cb37ae, server.ts `/api/save-ai-config`):** ha a bejövő mentés
+apiKeys-ja üres, de a tárolt konfigban van nem-üres kulcs → a tárolt kulcsok megmaradnak;
+ha a bejövő providerSettings localLLM* mezők nélkül érkezik → a tárolt localLLM* mezők
+átemelődnek. A szándékos törlés NEM blokkolt (akkor a payload a többi mezőt tartalmazza).
+A védelem naplóz: `[save-ai-config] VÉDELEM: …` a sa-server.log-ban — **ha ilyet látsz,
+tudnod kell: egy friss böngésző wipe-olni próbált, és a védelem megállította.**
+
+**Hátralévő app-oldali hiba (M25-jelölt, alacsony prioritás):** a kliens boot-kor is szinkronizál,
+ezért a providerSettings NEM-localLLM mezői (temperature, uiTheme, késleltetések…) egy friss
+böngésző sync-jében alaphelyzetbe állhatnak. Javítás: a `syncConfigToBackend` hívása csak
+explicit beállítás-változásnál történjen meg, ne boot-kor (aiBase.ts). A kulcsokra/localLLM-re
+ez már NEM veszélyes (szerveri védelem).
 
 ---
 
@@ -90,48 +116,33 @@ M22/M23: components/* + config + dist) — kivéve a NAPLÓKAT (worklog/MODOSITA
 az M24 verziója felülírja mindkét oldalt) és az apró konfigokat (ai_config.json,
 project-1794682196082.json: a helyi a frissebb — az M24 ezt tolta fel).
 
-### 2.2 Egyesítési útmutató (amint van új PAT)
+### 2.2 Egyesítés — ELKÉSZÜLT (2026-12-02, M24-EGYESÍTÉS merge-commit d05ff46)
 
-```bash
-cd /home/z/my-project/storyalive
-# 0. A token frissítése után (1.2 fejezet).
-# 1. Biztonsági mentés a merge előtt:
-bash /home/z/my-project/scripts/backup_sa.sh pre-merge-m21
-# 2. Távoli állapot behívása:
-git fetch origin
-# 3. Merge (a lokális M24-commit tartalma = a távoli MCP-commit tartalma a közös fájlokra
-#    → azok automatikusan feloldódnak; a kód-fájlok diszjunktok → szintén automatikus):
-git merge origin/main
-# 4. Konfliktus-esetek és feloldásuk:
-#    - config/projects/loaded-1767973645973.json → A HELYI (ours) VERZIÓT TARTSD
-#      (a felhasználó könyve, +30 855 karakterrel ÚJABB, mint a távoli M21-változat):
-#      git checkout --ours config/projects/loaded-1767973645973.json
-#    - dist/* → bármelyik ág, utána ÚJRAÉPÍTÉS (l. 5. fejezet build-munkafolyamat);
-#      legegyszerűbb: git checkout --ours dist/ && bun run build
-#    - HANDOFF.md / worklog.md / MODOSITASI_NAPLO.md → a HELYI (M24) verzió
-#      (a távoli M21-verziók tartalmát az M24 már beépítette): git checkout --ours -- <fájl>
-# 5. Verifikáció (5. fejezet rituálé): tsc 0 hiba, bun test (69+ helyi teszt + a távoli
-#    suggestionValidation.test.ts most már helyben is fut), build, élő ellenőrzés.
-# 6. Commit + build + amend + push:
-git add -A && git commit -m "MERGE: M21 + 11-28 sor beolvasztása a helyi M22/M23/M24 vonalba"
-bun run build && git add dist && git commit --amend --no-edit
-bash /home/z/my-project/scripts/push_sa.sh
-```
+A merge LEFUTOTT (a második M24-munkamenetben, új PAT-vel). Eredmény:
 
-**M25 indulása előtt ez a merge KÖTELEZŐ** — az M25 (OffGrid) az aiBase/aiText vonalokra épül,
-amikből az M21+11-28 verzió a mérvadó.
+- **aiBase.ts** — 3 konfliktus-hunk kézi reszolúciója: az M21 timeoutMs-architektúrája maradt
+  (signal = CSAK Stop; fetch Promise-verseny + inaktivitási óra), és beépült a helyi javítás:
+  thinking/reasoning/heretic modellnél alap 300→900 mp — a timeoutMs a kapcsolati korlátot ÉS
+  az inaktivitási órát is emeli (readLocalLLMStream új `idleTimeoutMs` paramétere); a
+  proxy-hívás a M21 `fetchWithTimeout`+`connectTimeoutMs+60s` logikát ÉS az M22 Bearer-fejlécet
+  (`getLocalLLMAuthHeaders`) együtt használja; a stream-catch a Stop/inaktivitás
+  megkülönböztetést + AbortError/TimeoutError-neveket kezeli, és a részeredményt
+  `finalizeLocalStreamResult`-tel véglegesíti.
+- **aiText.ts** — az auto-merge egy dupla zárójelet hagyott (`} } else if`) → javítva; a helyi
+  LM Playground/PocketPal egyszálas-kényszer és thinking-900s az M21 timeoutMs-hívásba épült.
+- **Dokumentumok/könyv/config** → a HELYI (frissebb/teljesebb) oldal; **tsconfig.json** → az új
+  `suggestionValidation.test.ts` az exclude-listára; **dist** → merge után új build
+  (index-DYEaOEA0.js, v_0.5x).
+- **Verifikáció a commit előtt:** tsc 0 hiba; `bun test` 73/73 (69 + 4 új suggestionValidation);
+  build OK; szerver-újraindítás után élő ellenőrzés (/, /api/load-ai-config, /api/list-projects
+  = 24 projekt, :3000 → HTTP 200).
+- **ai_config.json kulcsok helyreállítva + kulcsmegőrző védelem** (l. 1.4; commit 7cb37ae).
 
-### 2.3 Amit az M24 még NEM töltött fel GitHubra (PAT-pending lista)
+### 2.3 PAT-pending lista — MINDEN FELTÖLTVE (2026-12-02)
 
-A GitHub MCP bővítményen át csak kis fájlokat lehetett biztonságosan kézbesíteni. **A helyi
-M24-commit BENNE VAN mindennek** — amint van PAT, a `push_sa.sh` mindent feltölt. Addig:
-
-- `components/TextEditor.tsx` (265 KB), `components/SettingsModule.tsx` (151 KB) — M22/M23 kód
-- `worklog.md` (M24+M22/M23+M21 bejegyzésekkel), `MODOSITASI_NAPLO.md`
-- `config/projects/loaded-1767973645973.json` — **a felhasználó könyvének 11-16-i változata!**
-- `dist/` (új build)
-- Letölthető biztonsági másolat a sandboxon belül is: `download/StoryAlive_atadas_csomag_2026-12-02.zip`
-  (a fenti fájlok + a kézbesített dokumentumok).
+Az új PAT-val a `push_sa.sh` a teljes merge-elt állapotot feltöltötte: TextEditor.tsx,
+SettingsModule.tsx, worklog/NAPLO, a felhasználó könyve (loaded-*.json), dist/, dev-mocks,
+minden. A sandboxban további biztonsági másolat: `download/StoryAlive_atadas_csomag_2026-12-02.zip`.
 
 ---
 
