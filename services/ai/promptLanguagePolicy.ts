@@ -71,7 +71,7 @@ export const buildPromptLanguagePolicy = (
     const content = getLanguageName(contentLanguage);
     return `MANDATORY LANGUAGE POLICY:
 - INTERNAL PROMPT LANGUAGE: English. All task instructions, constraints, system guidance, output rules and schema descriptions in this prompt are written in English.
-- CONTENT LANGUAGE: ${content}. Read and produce the document, story, dialogue, captions, headings and other requested content in this language.
+- SELECTED CONTENT LANGUAGE (default for new content): ${content}. Use this language when creating content without an existing source passage. When editing or generating from an existing document, detect and preserve that document's actual source language even when it differs from this setting.
 - UI LANGUAGE: ${ui}. Write explanations, correction reasons, analysis summaries, feedback, category names, labels and user-facing metadata in this language.
 - Keep CONTENT LANGUAGE and UI LANGUAGE separate. Never translate source content just because the UI uses another language.
 - For existing source text (editing, proofreading, expansion, continuation, formatting or analysis), detect the language of the supplied text and preserve it. The detected source language takes precedence over the CONTENT LANGUAGE setting when they differ; do not silently translate the document.
