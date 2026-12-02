@@ -219,7 +219,7 @@ export const generateVideo = async (prompt: string): Promise<string> => {
     const isMatureAllowed = settings.allowMatureContent || false;
     const languagePolicy = buildMediaLanguagePolicy(settings.uiLanguage, settings.contentLanguage);
     const contentLanguage = getLanguageName(settings.contentLanguage);
-    const safePrompt = `${languagePolicy}\nTASK: Generate a cinematic video based on the supplied scene description. Preserve the source story and character details. If visible words or dialogue are requested, use CONTENT_LANGUAGE (${contentLanguage}). Do not add subtitles, signs or lettering that were not requested.\nSCENE DESCRIPTION: ${prompt}${isMatureAllowed ? '\\nUse the requested mature fictional tone where appropriate.' : ''}`;
+    const safePrompt = `${languagePolicy}\nTASK: Generate a cinematic video based on the supplied scene description. Preserve the source story and character details. If visible words or dialogue are requested, use CONTENT_LANGUAGE (${contentLanguage}). Do not add subtitles, signs or lettering that were not requested.\nSCENE DESCRIPTION: ${prompt}${isMatureAllowed ? '\nUse the requested mature fictional tone where appropriate.' : ''}`;
 
     let op = await ai.models.generateVideos({
         model: 'veo-3.0-generate-001',
@@ -240,7 +240,7 @@ export const generateComicScript = async (c: string, customInstruction?: string,
     const isMatureAllowed = settings.allowMatureContent || false;
     const languagePolicy = buildMediaLanguagePolicy(settings.uiLanguage, settings.contentLanguage);
     const contentLanguage = getLanguageName(settings.contentLanguage);
-    const customText = customInstruction ? `\\nUSER REQUEST (may be written in any language): ${customInstruction}` : '';
+    const customText = customInstruction ? `\nUSER REQUEST (may be written in any language): ${customInstruction}` : '';
     const prompt = `
 ${languagePolicy}
 TASK: Convert the supplied source story into a professional comic-book script in JSON format.
