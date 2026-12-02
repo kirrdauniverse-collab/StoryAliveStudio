@@ -38,7 +38,7 @@ Return one valid JSON object matching exactly this structure:
   "plotPoints": [{ "id": "uuid", "description": "event description", "status": "happened|planned" }],
   "notes": "optional continuity notes"
 }
-All names, descriptions, visual descriptions, plot points and notes must be in CONTENT_LANGUAGE (${contentLangName}). Do not translate source material. Keep schema keys and enum values exactly as shown.
+All names, descriptions, visual descriptions, plot points and notes must be in the detected source language of SOURCE STORY. Use selected CONTENT LANGUAGE (${contentLangName}) only if no source language can be determined. Do not translate source material. Keep schema keys and enum values exactly as shown.
 Do not invent characters, locations or events. If information is not present, omit it or return an empty array.
 ${outlineContext}${existingData}
 ${customInstruction ? `USER REQUEST: ${customInstruction}` : ''}
@@ -112,7 +112,7 @@ Return only a valid JSON array with objects shaped as:
     "duration": 5
   }
 ]
-All titles, descriptions, dialogue and other story-derived fields must be in CONTENT_LANGUAGE (${contentLangName}). Keep camera and audio production terminology clear and concise. Any explanations or UI-facing notes must be in UI_LANGUAGE (${uiLangName}). Do not add characters, locations or plot events that contradict the source.
+All titles, descriptions, dialogue and other story-derived fields must be in the detected source language of SOURCE STORY. Use selected CONTENT LANGUAGE (${contentLangName}) only if no source language can be determined. Keep camera and audio production terminology clear and concise. Any explanations or UI-facing notes must be in UI_LANGUAGE (${uiLangName}). Do not add characters, locations or plot events that contradict the source.
 STORY BIBLE EXTRACT:
 ${bibleContext}
 SOURCE STORY:
