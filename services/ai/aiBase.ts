@@ -3607,6 +3607,41 @@ export async function getLocalLLMModels(options?: {
 /**
  * Paraméter típus a callLocalLLM() számára. Mind kötelező, kivéve a signal.
  */
+/**
+ * Qwen3 local models default to a reasoning mode that can consume a small
+ * completion budget before producing the actual answer. LM Studio/Bionic
+ * recognises the documented /no_think directive when it is placed at the end
+ * of the final user message.
+ *
+ * Apply this only to Qwen3 model IDs. The input array and messages are never
+ * mutated, and an existing directive is not duplicated.
+ */
+export const applyLocalLLMPromptDirectives = (
+    model: string,
+    messages: { role: 'system' | 'user' | 'assistant'; content: string }[]
+): { role: 'system' | 'user' | 'assistant'; content: string }[] => {
+    if (!/qwen3/i.test(model || '')) return messages;
+
+    let lastUserIndex = -1;
+    for (let i = messages.length - 1; i >= 0; i--) {
+        if (messages[i]?.role === 'user') {
+            lastUserIndex = i;
+            break;
+        }
+    }
+    if (lastUserIndex < 0) return messages;
+
+    const lastUserMessage = messages[lastUserIndex];
+    if (/\/no_think\s*$/i.test(lastUserMessage.content || '')) return messages;
+
+    const nextMessages = messages.slice();
+    nextMessages[lastUserIndex] = {
+        ...lastUserMessage,
+        content: `${(lastUserMessage.content || '').trimEnd()}\n/no_think`
+    };
+    return nextMessages;
+};
+
 export interface CallLocalLLMOptions {
     /** A helyi szerver baseURL-je (pl. http://localhost:11434/v1). */
     baseUrl: string;
@@ -3648,7 +3683,9 @@ export async function callLocalLLM(opts: CallLocalLLMOptions): Promise<string> {
     const url = `${baseUrl}/chat/completions`;
     const body = {
         model: opts.model.replace(/^local:/, ''),
-        messages: opts.messages,
+        // Qwen3 reasoning can exhaust a short output budget; disable it only
+        // for Qwen3, leaving other local models' behavior unchanged.
+        messages: applyLocalLLMPromptDirectives(opts.model, opts.messages),
         temperature: opts.temperature ?? 0.7,
         max_tokens: opts.maxTokens ?? 4096,
         // M19 (2026-11-14): STREAMING. Korábban stream:false volt — annál a
