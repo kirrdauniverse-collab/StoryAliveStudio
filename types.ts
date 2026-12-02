@@ -333,6 +333,18 @@ export interface CalendarCategoryStyle {
   symbol?: string;
 }
 
+/** Per-date visual overrides for calendar cells, keyed by YYYY-MM-DD. */
+export interface CalendarDayStyle {
+  backgroundColor?: string;
+  textColor?: string;
+  borderColor?: string;
+  symbol?: string;
+  note?: string;
+  imageUrl?: string;
+  imageOpacity?: number;
+  minHeightPx?: number;
+}
+
 /**
  * A naptár elrendezés stílusa — különböző vizuális megjelenések.
  */
@@ -443,6 +455,14 @@ export interface BookConfiguration {  publicationType: PublicationType;
   calendarAccentColor?: string;
   /** Naptár vasárnap kiemelés színe */
   calendarWeekendColor?: string;
+  /** Egyedi napi cellaformázás (dátumkulcs: YYYY-MM-DD). */
+  calendarDayStyles?: Record<string, CalendarDayStyle>;
+  /** Havi cellák alapmagassága pixelben. */
+  calendarCellMinHeight?: number;
+  /** Háttérkép a naptároldalakhoz. */
+  calendarBackgroundImage?: string;
+  /** A naptár háttérképének átlátszósága (0–100%). */
+  calendarBackgroundImageOpacity?: number;
 
   /** Újság/magazin elrendezés stílusa */
   newspaperLayout?: NewspaperLayout;
