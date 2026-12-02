@@ -194,7 +194,7 @@ ${languagePolicy}
 TASK: Create a complete, playable HTML5 game in the requested genre.
 GENRE: ${genre}
 GAME MODEL / STYLE: ${model}
-CONTENT LANGUAGE: ${contentLanguage}. Any player-facing labels, dialogue, instructions and story text must use this language unless the user explicitly requests another language.
+CONTENT LANGUAGE SETTING: ${contentLanguage}. Detect the source story's actual language and use it for all player-facing labels, dialogue, instructions and story text. Use the selected CONTENT LANGUAGE only if no source language can be determined or the user explicitly requests a language change.
 Implement the requested mechanics and deliver runnable HTML/CSS/JavaScript. Do not return a mockup, pseudocode or explanatory article.
 Return only the complete code. Keep code identifiers and technical syntax valid; code comments may be in English.
 STORY / GAME CONCEPT:
@@ -249,7 +249,7 @@ Break the story into 6–12 dynamic panels. Each panel must include:
 - "dialogue": short speech-bubble text, when needed;
 - "caption": narrative box text, when needed;
 - "onomatopoeia": sound effect, when appropriate.
-All dialogue, captions and any visible text must be in CONTENT_LANGUAGE (${contentLanguage}). Preserve character names and story facts. Do not translate the story because of the UI language.
+All dialogue, captions and visible story text must remain in the detected source language. Use selected CONTENT_LANGUAGE (${contentLanguage}) only if no source language can be determined. Preserve character names and story facts. Do not translate the story because of the UI language.
 Return only a valid JSON array. Do not include markdown or commentary.
 STORY:
 """${c.substring(0, 5000)}"""
@@ -282,7 +282,7 @@ Each scene must include:
 - "camera": suggested camera movement (pan, zoom, tilt, tracking);
 - "audio": sound design or musical cues;
 - "dialogue": spoken lines, when present.
-All dialogue, titles and scene text must be in CONTENT_LANGUAGE (${contentLanguage}). Preserve the source story, names and continuity. Do not translate because of UI language.
+All dialogue, titles and scene text must remain in the detected source language. Use selected CONTENT_LANGUAGE (${contentLanguage}) only if no source language can be determined. Preserve the source story, names and continuity. Do not translate because of UI language.
 Return only a valid JSON array. Do not include markdown or commentary.
 STORY:
 """${c.substring(0, 5000)}"""
