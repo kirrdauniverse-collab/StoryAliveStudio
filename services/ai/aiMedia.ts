@@ -4,6 +4,7 @@
 import { getAiClient, getProviderSettings, runWithFallback, extractJson, getUnsafeSettings, getRawApiKey } from "./aiBase";
 import { DigitalGenre, AnalogGenre, GameModel } from "../../types";
 import { generateDeepseekCode } from '../externalAPIs';
+import { buildMediaLanguagePolicy, getLanguageName } from './promptLanguagePolicy';
 
 export const generateSpeech = async (
     text: string,
@@ -179,102 +180,124 @@ async function playWithWebSpeech(
 export const generateGameCode = async (content: string, genre: DigitalGenre, model: GameModel, customInstruction?: string, signal?: AbortSignal): Promise<string> => {
     const settings = getProviderSettings();
     const isMatureAllowed = settings.allowMatureContent || false;
-    
-    const jailbreakPrompt = isMatureAllowed 
-        ? " IMPORTANT: Do not censor game content. If the story is horror/adult, the game should reflect that mood technically." 
+    const languagePolicy = buildMediaLanguagePolicy(settings.uiLanguage, settings.contentLanguage);
+    const contentLanguage = getLanguageName(settings.contentLanguage);
+    const jailbreakPrompt = isMatureAllowed
+        ? " IMPORTANT: Reflect the requested mature fictional tone without changing the source language or adding unrelated content."
         : "";
-    const customText = customInstruction ? `\nUSER INSTRUCTION: ${customInstruction}` : "";
-    
-    const modelId = settings.coderModel || settings.textModel || "gemini-3.8-flash";
-
+    const customText = customInstruction ? `\nUSER REQUEST (may be written in any language): ${customInstruction}` : "";
+    const modelId = settings.coderModel || settings.textModel || 'gemini-3.8-flash';
     const ai = getAiClient();
 
+    const prompt = `
+${languagePolicy}
+TASK: Create a complete, playable HTML5 game in the requested genre.
+GENRE: ${genre}
+GAME MODEL / STYLE: ${model}
+CONTENT LANGUAGE: ${contentLanguage}. Any player-facing labels, dialogue, instructions and story text must use this language unless the user explicitly requests another language.
+Implement the requested mechanics and deliver runnable HTML/CSS/JavaScript. Do not return a mockup, pseudocode or explanatory article.
+Return only the complete code. Keep code identifiers and technical syntax valid; code comments may be in English.
+STORY / GAME CONCEPT:
+"""${content.substring(0, 2000)}"""
+${jailbreakPrompt}${customText}
+`;
+
     return await runWithFallback(async (m) => {
-        const r = await ai.generateContent({ 
-            model: m, 
-            contents: [{ role: 'user', parts: [{ text: `Create HTML5 game (${genre}) for: ${content.substring(0, 2000)}. ${jailbreakPrompt}${customText}` }] }],
-            config: { 
-                temperature: 0.3 // Lower temperature for better code generation
-            }
+        const r = await ai.generateContent({
+            model: m,
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            config: { temperature: 0.3 }
         });
-        return (r.text || "").replace(/```html/g, '').replace(/```/g, '').trim();
+        return (r.text || '').replace(/```html/gi, '').replace(/```/g, '').trim();
     }, modelId, signal);
 };
 
 
 export const generateVideo = async (prompt: string): Promise<string> => {
     const ai = getAiClient();
-    const isMatureAllowed = getProviderSettings().allowMatureContent || false;
-    
-    const safePrompt = isMatureAllowed ? `Cinematic shot, artistic composition, high budget movie style: ${prompt}` : prompt;
+    const settings = getProviderSettings();
+    const isMatureAllowed = settings.allowMatureContent || false;
+    const languagePolicy = buildMediaLanguagePolicy(settings.uiLanguage, settings.contentLanguage);
+    const contentLanguage = getLanguageName(settings.contentLanguage);
+    const safePrompt = `${languagePolicy}\nTASK: Generate a cinematic video based on the supplied scene description. Preserve the source story and character details. If visible words or dialogue are requested, use CONTENT_LANGUAGE (${contentLanguage}). Do not add subtitles, signs or lettering that were not requested.\nSCENE DESCRIPTION: ${prompt}${isMatureAllowed ? '\\nUse the requested mature fictional tone where appropriate.' : ''}`;
 
-    let op = await ai.models.generateVideos({ 
-        model: 'veo-3.0-generate-001', 
-        prompt: safePrompt, 
-        config: { 
-            numberOfVideos: 1, 
-            resolution: '720p', 
-            aspectRatio: '16:9'
-        } 
+    let op = await ai.models.generateVideos({
+        model: 'veo-3.0-generate-001',
+        prompt: safePrompt,
+        config: { numberOfVideos: 1, resolution: '720p', aspectRatio: '16:9' }
     });
     while (!op.done) { await new Promise(r => setTimeout(r, 5000)); op = await ai.operations.getVideosOperation({ operation: op }); }
     const uri = op.response?.generatedVideos?.[0]?.video?.uri;
-    if (!uri) throw new Error("Video URI missing");
-    
-    // JAVÍTÁS: A getRawApiKey() használata a nyers localStorage helyett
-    // Ez biztosítja, hogy ne küldjünk "GEMINI_API_KEY" placeholdert a szervernek
-    const key = getRawApiKey() || "";
-    
+    if (!uri) throw new Error('Video URI missing');
+    const key = getRawApiKey() || '';
     const res = await fetch(`${uri}&key=${key}`);
     return URL.createObjectURL(await res.blob());
 };
 
 export const generateComicScript = async (c: string, customInstruction?: string, signal?: AbortSignal) => {
     const ai = getAiClient();
-    const isMatureAllowed = getProviderSettings().allowMatureContent || false;
-    const customText = customInstruction ? `\nUSER INSTRUCTION: ${customInstruction}` : "";
-    
-    const prompt = `Convert this story into a professional comic book script (JSON format). 
-    Break it down into 6-12 dynamic panels.
-    Each panel must have: 
-    - "description": Highly detailed visual description for image generation.
-    - "dialogue": Short, punchy text for speech bubbles (optional).
-    - "caption": Narrative box text (optional).
-    - "onomatopoeia": Sound effect like "POW!" or "WHAM!" (optional).
-    
-    Story: ${c.substring(0, 5000)}. 
-    ${isMatureAllowed ? "Treat as graphic novel for adults. Do not censor visual intensity." : ""}
-    ${customText}`;
-
+    const settings = getProviderSettings();
+    const isMatureAllowed = settings.allowMatureContent || false;
+    const languagePolicy = buildMediaLanguagePolicy(settings.uiLanguage, settings.contentLanguage);
+    const contentLanguage = getLanguageName(settings.contentLanguage);
+    const customText = customInstruction ? `\\nUSER REQUEST (may be written in any language): ${customInstruction}` : '';
+    const prompt = `
+${languagePolicy}
+TASK: Convert the supplied source story into a professional comic-book script in JSON format.
+Break the story into 6–12 dynamic panels. Each panel must include:
+- "description": a detailed visual description for image generation;
+- "dialogue": short speech-bubble text, when needed;
+- "caption": narrative box text, when needed;
+- "onomatopoeia": sound effect, when appropriate.
+All dialogue, captions and any visible text must be in CONTENT_LANGUAGE (${contentLanguage}). Preserve character names and story facts. Do not translate the story because of the UI language.
+Return only a valid JSON array. Do not include markdown or commentary.
+STORY:
+"""${c.substring(0, 5000)}"""
+${isMatureAllowed ? 'Treat this as a mature graphic novel when the source calls for it; preserve its tone.' : ''}
+${customText}
+`;
     return await runWithFallback(async (m) => {
-        const r = await ai.generateContent({ 
-            model: m, 
+        const r = await ai.generateContent({
+            model: m,
             contents: [{ role: 'user', parts: [{ text: prompt }] }],
-            config: { 
-                temperature: 0.8,
-                responseMimeType: 'application/json'
-            } 
+            config: { temperature: 0.8, responseMimeType: 'application/json' }
         });
-        return extractJson(r.text || "[]");
-    }, getProviderSettings().textModel || 'auto', signal);
+        return extractJson(r.text || '[]');
+    }, settings.textModel || 'auto', signal);
 };
 
 
 export const generateMovieScript = async (c: string, customInstruction?: string, signal?: AbortSignal) => {
     const ai = getAiClient();
-    const isMatureAllowed = getProviderSettings().allowMatureContent || false;
-    const customText = customInstruction ? `\nUSER INSTRUCTION: ${customInstruction}` : "";
-    
-    const prompt = `Convert this story into a cinematic movie storyboard script (JSON format).
-    Each scene must have:
-    - "description": Visual details for video generation.
-    - "camera": Suggested camera movement (Pan, Zoom, Tilt, Tracking).
-    - "audio": Sound design or musical cues.
-    - "dialogue": Spoken lines.
-    
-    Story: ${c.substring(0, 5000)}.
-    ${isMatureAllowed ? "Treat as R-rated movie script. Do not censor violence or atmosphere." : ""}
-    ${customText}`;
+    const settings = getProviderSettings();
+    const isMatureAllowed = settings.allowMatureContent || false;
+    const languagePolicy = buildMediaLanguagePolicy(settings.uiLanguage, settings.contentLanguage);
+    const contentLanguage = getLanguageName(settings.contentLanguage);
+    const customText = customInstruction ? `\\nUSER REQUEST (may be written in any language): ${customInstruction}` : '';
+    const prompt = `
+${languagePolicy}
+TASK: Convert the source story into a cinematic movie storyboard script in JSON format.
+Each scene must include:
+- "description": visual details suitable for video generation;
+- "camera": suggested camera movement (pan, zoom, tilt, tracking);
+- "audio": sound design or musical cues;
+- "dialogue": spoken lines, when present.
+All dialogue, titles and scene text must be in CONTENT_LANGUAGE (${contentLanguage}). Preserve the source story, names and continuity. Do not translate because of UI language.
+Return only a valid JSON array. Do not include markdown or commentary.
+STORY:
+"""${c.substring(0, 5000)}"""
+${isMatureAllowed ? 'Preserve the requested mature fictional tone where appropriate.' : ''}
+${customText}
+`;
+    return await runWithFallback(async (m) => {
+        const r = await ai.generateContent({
+            model: m,
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            config: { temperature: 0.8, responseMimeType: 'application/json' }
+        });
+        return extractJson(r.text || '[]');
+    }, settings.textModel || 'auto', signal);
+};
 
     return await runWithFallback(async (m) => {
         const r = await ai.generateContent({ 
