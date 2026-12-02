@@ -145,7 +145,7 @@ Return ONLY one valid JSON object (no markdown or prose) with exactly this struc
   "chapterSummaries": ["one-sentence chapter summary; maximum 10 entries, when chapters exist"]
 }
 If a field is not supported by the source, return an empty array or empty string. Never invent information.
-Keep all story-derived values and summaries in CONTENT_LANGUAGE (${contentLanguageName}). Do not translate names, quotations or story facts.
+Keep all story-derived values and summaries in the detected source language of the supplied work. Use selected CONTENT_LANGUAGE (${contentLanguageName}) only when no reliable source language can be detected. Do not translate names, quotations or story facts.
 
 ${headings.length > 0 ? 'CHAPTER HEADINGS:\n' + headings.map(h => '- ' + h).join('\n') + '\n\n' : ''}BEGINNING AND END OF THE WORK (excerpt):
 """
@@ -155,7 +155,7 @@ ${excerpt}
 
     const reply = await getAIResponse(prompt, {
         modelId: modelId || undefined,
-        systemPrompt: `${languagePolicy}\nYou are a professional literary analyst. Return only the requested valid JSON object. Keep all source-derived values in CONTENT_LANGUAGE (${contentLanguageName}). Any explanations outside the structured content must use UI_LANGUAGE (${uiLanguageName}).`,
+        systemPrompt: `${languagePolicy}\nYou are a professional literary analyst. Return only the requested valid JSON object. Keep all source-derived values in the detected source language of the supplied work. Any explanations outside the structured content must use UI_LANGUAGE (${uiLanguageName}).`,
         signal,
         temperature: 0.2,
         maxTokens: settings.maxTokens ?? 2048
