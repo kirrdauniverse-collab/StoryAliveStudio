@@ -413,7 +413,7 @@ Return ONLY valid JSON matching this schema:
   "locations": [{ "name": "location name", "description": "short description in CONTENT_LANGUAGE" }],
   "resources": [{ "name": "important object or resource in CONTENT_LANGUAGE", "description": "why it matters in the story, in CONTENT_LANGUAGE" }]
 }
-Estimate character statistics from demonstrated roles and actions in the story: 1 is very low and 10 is exceptional. Keep all generated story-derived values in CONTENT_LANGUAGE (${contentLanguage}).
+Estimate character statistics from demonstrated roles and actions in the story: 1 is very low and 10 is exceptional. Keep all generated story-derived values in the detected source language of SOURCE STORY. Use selected CONTENT_LANGUAGE (${contentLanguage}) only when no reliable source language can be determined.
 ${bibleCtx}
 SOURCE STORY:
 """${project.content.substring(0, 15000)}"""
@@ -535,7 +535,7 @@ Return ONLY a valid JSON array. Each object must have this structure:
   }
 ]
 Include a balanced mix of exploration, combat, diplomacy and mystery where supported by the story. Do not invent contradictions or unrelated plot arcs.
-All quest names, descriptions, objectives and rewards must be in CONTENT_LANGUAGE (${contentLanguage}).
+All quest names, descriptions, objectives and rewards must use the detected source language of SOURCE STORY. Use selected CONTENT_LANGUAGE (${contentLanguage}) only when no reliable source language can be determined.
 SOURCE STORY:
 """${project.content.substring(0, 10000)}"""
 `;
@@ -618,7 +618,7 @@ Return ONLY a valid JSON array. Each object must have this structure:
   }
 ]
 Connect items to established characters, locations and resources. Use a varied rarity distribution with only 1-2 LEGENDARY or EPIC items, and mostly COMMON, UNCOMMON or RARE items. Do not add story facts that contradict the source.
-All names, descriptions and effect text must be in CONTENT_LANGUAGE (${contentLanguage}).
+All names, descriptions and effect text must use the detected source language of SOURCE STORY. Use selected CONTENT_LANGUAGE (${contentLanguage}) only when no reliable source language can be determined.
 SOURCE STORY:
 """${project.content.substring(0, 10000)}"""
 `;
