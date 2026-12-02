@@ -748,91 +748,44 @@ export const getAIEditSuggestions = async (
 
                     if (mode === 'fix') {
                         taskDescription = `EDITING: Identify only justified corrections: spelling, grammar, punctuation, accidental repetition and genuinely awkward or unclear phrasing. Do not synonym-swap or rewrite correct text. Preserve meaning, author voice, literary tone, dialect, names and terminology. Every change must be necessary and minimal.`;
-                        strictModeRules = `Only flag concrete, demonstrable errors or clarity problems. Do not invent errors, translate, or alter meaning. originalSnippet must be an exact quote from INPUT TEXT. suggestedSnippet must be a minimal corrected version. Explain the specific change in the UI language (${uiLang}), even when the source text is in another language. If uncertain, omit it.`;
+                        strictModeRules = `Flag only concrete, demonstrable errors or clarity problems. Do not invent errors, translate or alter meaning. originalSnippet must be an exact quotation from INPUT TEXT. suggestedSnippet must be a minimal corrected version in CONTENT_LANGUAGE (${contentLanguageName}). Explain the specific correction and label its category in UI_LANGUAGE (${uiLanguageName}). If uncertain, omit it.`;
                     } else if (mode === 'proofread') {
                         taskDescription = `STRICT PROOFREADING: Correct only obvious typos, spelling, punctuation and unequivocal grammar errors. Do not alter style, vocabulary, sentence structure or formatting.`;
-                        strictModeRules = `Minimal corrections only. No stylistic polish, synonyms, rewriting or subjective preferences. Respect literary phrasing, dialect, names and technical terms. originalSnippet must be exact source text. Explain briefly in the source language. If no genuine error exists, return no suggestion.`;
+                        strictModeRules = `Make minimal corrections only. No stylistic polish, synonyms, rewriting or subjective preferences. Respect literary phrasing, dialect, names and technical terms. originalSnippet must be exact source text. suggestedSnippet must remain in CONTENT_LANGUAGE (${contentLanguageName}). Explain briefly in UI_LANGUAGE (${uiLanguageName}). If no genuine error exists, return no suggestion.`;
                     } else if (mode === 'expand') {
-                        // BŐVÍTŐ SEGÉD (Gemini specifikáció): magyar, strukturált prompt
-                        // a színhelyek, érzetek, hangulatok és karakterek mélyítésére.
-                        taskDescription = `BŐVÍTÉS (Expand). A megadott magyar szöveg részleteinek gazdagítása, kibontása. KÖVETELMÉNYEK:
-1. Magyar párbeszéd szabály: használd a gondolatjelet (–) a megszólalásokhoz!
-2. Ne írd újra az egész szöveget egyben; mondat- vagy kifejezésszinten tegyél javaslatokat!
-3. TILOS HTML vagy technikai kódjeleket javítani. Csak tiszta emberi szöveget adj vissza.
-4. Az 'originalSnippet' a bővítendő szövegrészlet legyen a megadott szövegből.
-5. A 'suggestedSnippet' az új, kibővített változat legyen.
-6. Típus: 'Bővítés'.`;
-                        strictModeRules = `- Csak tartalmat ADJ hozzá (leírások, atmoszféra, érzeti részletek). NE javíts ki kapcsolat nélküli hibákat, hacsak nem akadályozzák az olvashatóságot.
-- Őrizd meg az eredeti narratív irányt. Ne vezess be új cselekménypontokat vagy karaktereket.
-- Minden javaslat egy specifikus szövegrészlet kibővítése legyen.`;
+                        taskDescription = `EXPANSION: Enrich the selected passage with meaningful sensory detail, atmosphere, setting, character nuance and clarity. Preserve the source language, narrative voice, facts and continuity. Return focused snippet-level suggestions, not a rewrite of the entire document.`;
+                        strictModeRules = `Add only relevant detail in CONTENT_LANGUAGE (${contentLanguageName}). Do not invent plot events or characters, contradict context or fix unrelated errors. originalSnippet must be an exact source-language quotation. suggestedSnippet must be an expanded version in the same content language. Explain the change and label its category in UI_LANGUAGE (${uiLanguageName}).`;
                     } else if (mode === 'continue') {
-                        // TÖRTÉNET FOLYTATÓ SEGÉD (Gemini specifikáció): magyar, strukturált prompt
-                        // A legfontosabb javítás: a modell gyakran a prompt instrukciókat keverte a
-                        // válaszba és záró megjegyzést fűzött ("ezuttal a formázó AI...").
-                        taskDescription = `FOLYTATÁS (Continue). Feladatod a megkezdett magyar történet befejezésének vagy következő fejezetének megírása az eddigi események alapján.
-
-KÖVETELMÉNYEK:
-1. Folytasd a történetet közvetlenül a legutolsó gondolattól, hűen az előzmények hangulatához, stílusához és szereplőihez!
-2. Tervezett terjedelem: kb. 300-500 szó (több kerek, kidolgozott bekezdés).
-3. Magyar párbeszéd szabály: használd a gondolatjelet (–) a megszólalásokhoz!
-4. A folytatás szövegét formázd HTML bekezdésekkel: <p data-type="normal">Bekezdés szövege...</p>
-5. TILOS a szöveg elé vagy végére felesleges vezérlő karaktereket, megjegyzéseket vagy magyarázó szöveget fűzni!
-6. TILOS a prompt instrukciókat a válaszba keverni!
-7. Válaszolj KIZÁRÓLAG egy érvényes JSON tömbbel pontosan 1 elemmel az alábbi formátumban:
-[
-  {
-    "id": "folytatas-1",
-    "originalSnippet": "[az utolsó mondat a szövegből, mint horgony]",
-    "suggestedSnippet": "<p data-type=\\"normal\\">A folytatás első bekezdése...</p><p data-type=\\"normal\\">A folytatás második bekezdése...</p>",
-    "explanation": "A történet folytatása az előzmények alapján.",
-    "type": "Folytatás"
-  }
-]`;
-                        strictModeRules = `- A suggestedSnippet CSAK a folytatás legyen (új tartalom), nem a meglévő szöveg cseréje.
-- Az originalSnippet a szöveg utolsó néhány mondata legyen (horgony a folytatáshoz).
-- NE változtasd a meglévő szöveget — CSAK új tartalmat adj hozzá utána!
-- NE tegyél bevezető szöveget ("Íme a folytatás:") vagy záró megjegyzést ("Remélem tetszett!")!`;
+                        taskDescription = `CONTINUATION: Continue the story directly from its latest point, maintaining the source content language, tone, style, characters, facts and continuity. Aim for 300–500 words unless user instructions specify otherwise. Return the continuation as HTML paragraphs inside one valid JSON suggestion array. Do not add a preamble or closing commentary.`;
+                        strictModeRules = `Write all new story text in CONTENT_LANGUAGE (${contentLanguageName}), never in the UI language unless both are the same. Follow the source document dialogue punctuation and formatting conventions; do not impose Hungarian punctuation rules on other languages. suggestedSnippet must contain only the new continuation, not a rewrite of existing text. originalSnippet must be a precise final-sentence anchor quoted exactly from INPUT TEXT. The explanation and type label must be in UI_LANGUAGE (${uiLanguageName}).`;
                     } else if (mode === 'format') {
-                        taskDescription = `FORMÁZÁS (Format). Tipográfia, H1/H2 címek, bekezdéstördelés, párbeszéd gondolatjelek (–) rendezése. NE változtass SEMMILYEN szót, helyesírást vagy nyelvtant! VISZONT a felhasználó egyedi utasításában kérhet színezést, képek beillesztését, vagy más HTML formázást — ezeket VÉGRE KELL HAJTANI.`;
-                        strictModeRules = `- FORMÁZÁSI mód. Ez TIPOGRÁFIAI feladat, nem írási feladat.
-- TILOS: bármilyen szó változtatása, helyesírás javítása, nyelvtan javítása, szókincs változtatása, stílus változtatása (kivéve ha az egyedi utasítás kéri).
-- ENGEDELYEZETT: bekezdés törések, H1/H2/H3 cím tagek, párbeszéd gondolatjelek (–), idézőjelek ("" "), em-dash-ek, bekezdésbehúzás, üres bekezdések jelenetváltásoknál.
-- SZÍNEZÉS ÉS KÉPEK (ha a felhasználó egyedi utasításában kéri):
-  - Színezett szöveg: <span style="color: #RRGGBB">szöveg</span> vagy <span style="background-color: #RRGGBB">szöveg</span>
-  - Kép beillesztése: <img alt="leírás" src="[IMAGE: fájlnév]"> vagy [IMAGE: fájlnév] helyőrző
-  - Egyéb HTML formázás: <b>, <i>, <strong>, <em>, <u>, <mark>, <blockquote> stb.
-  - Ezeket az elemeket a suggestedSnippet-ben VÉGRE KELL HAJTANI, ha az egyedi utasítás kéri!
-- MINDEN [IMAGE: ...] helyőrzőt PONTOSAN úgy őrzünk meg, ahogy a bemenetben szerepel (nem módosítjuk, mozgatjuk vagy töröljük) — KIVÉVE ha az egyedi utasítás kéri.
-- PONTOSAN EGY javaslat objektumot adj vissza, aminek 'originalSnippet'-je a TELJES bemeneti szöveg és 'suggestedSnippet'-je a teljesen formázott verzió UGYANAZOKKAL a szavakkal (kivéve az egyedi utasítás által kért formázást).`;
+                        taskDescription = `FORMATTING: Improve typography and document structure only: paragraph breaks, heading hierarchy, dialogue punctuation, indentation, scene breaks and user-requested HTML styling. Preserve all words and the content language unless a user instruction explicitly requests a textual change.`;
+                        strictModeRules = `This is a formatting task, not proofreading. Do not change wording, spelling, grammar, vocabulary, voice or meaning. Preserve all [IMAGE: ...] placeholders exactly unless the user explicitly requests a change. Follow explicit user formatting requests, including colour, image placement or HTML styling. Return valid JSON suggestions. Explanations and category labels, if any, must use UI_LANGUAGE (${uiLanguageName}).`;
                     }
 
-                    // HIBA 2 JAVÍTÁS: A hőmérséklet a feladat típusához igazodik.
-                    // Format és proofread módoknál alacsony hőmérséklet (determinisztikus),
-                    // egyébként a stratégia (strategy.temperature) értéke.
                     const effectiveTemperature =
                         mode === 'format' ? 0.0 :
                         mode === 'proofread' ? 0.1 :
                         strategy.temperature;
 
                     const fullSystemInstruction = `
+${languagePolicy}
 ROLE: Professional editor of literary manuscripts.
-Task: ${taskDescription}
-Editing language: ${contentLang}. Original and corrected snippets must remain in this language.
-Explanation language: ${uiLang}. Every explanation and user-facing category label MUST be written in the UI language, regardless of the source language.
-UI language: ${uiLang}. Explanations and category labels must use the UI language.
-OUTPUT: Return ONLY a valid JSON array. No markdown, no preamble, no afterword. If there are no genuine corrections, return [].
+TASK: ${taskDescription}
+Editing language: CONTENT_LANGUAGE (${contentLanguageName}). Every original and suggested text snippet must remain in this language.
+Explanation language: UI_LANGUAGE (${uiLanguageName}). Every explanation and user-facing category label must use this language, regardless of the source language.
+OUTPUT: Return ONLY a valid JSON array. No markdown, preamble or afterword. If there are no genuine corrections, return [].
 STRICT RULES:
 ${strictModeRules}
-- Preserve the author's voice, meaning, style, dialect, names and valid unusual expressions.
+- Preserve the author voice, meaning, style, dialect, names and valid unusual expressions.
 - Do not translate or rewrite correct text.
 - Preserve image placeholders exactly.
 - originalSnippet must be copied verbatim from the input.
-- suggestedSnippet must contain a real, minimal correction.
-- explanations must be plain text, specific and in the UI language (${uiLang}).
-- type/category labels must also use the UI language (${uiLang}).
+- suggestedSnippet must contain the requested real change and remain in CONTENT_LANGUAGE (${contentLanguageName}).
+- explanations must be plain text, specific and in UI_LANGUAGE (${uiLanguageName}).
+- type/category labels must also be in UI_LANGUAGE (${uiLanguageName}).
 - If uncertain, do not suggest a change.
 `;
-
                     // JAVÍTÁS (2026-11-01, Gemini specifikáció): Folytonossági puffer
                     // (previousContext / nextContext) a korrektúra és formázás módoknál.
                     // A Gemini változat specifikációja szerint: ha a dokumentum több
@@ -847,7 +800,7 @@ ${strictModeRules}
                         const previousContext = prevChunk ? prevChunk.substring(Math.max(0, prevChunk.length - 400)) : '';
                         const nextContext = nextChunk ? nextChunk.substring(0, 250) : '';
                         if (previousContext || nextContext) {
-                            continuityContext = `\n\nFOLYTONOSSÁGI KONTEXTUS (nem szerkesztendő, csak tájékoztató):\nELŐZŐ CSOMAG VÉGE: """${previousContext}"""\nKÖVETKEZŐ CSOMAG KEZDETE: """${nextContext}"""\n`;
+                            continuityContext = `\n\nCONTINUITY CONTEXT (reference only; do not edit this text):\nPREVIOUS CHUNK END: """${previousContext}"""\nNEXT CHUNK START: """${nextContext}"""\n`;
                         }
                     }
                     // JAVÍTÁS (2026-11-01, Gemini specifikáció): continue mód esetén
@@ -858,7 +811,7 @@ ${strictModeRules}
                         const sentences = chunk.split(/[.!?…]\s*/).filter(s => s.trim().length > 0);
                         lastSentenceAnchor = sentences.length > 0 ? sentences[sentences.length - 1].trim() : chunk.substring(chunk.length - 200).trim();
                         if (lastSentenceAnchor) {
-                            continuityContext = `\n\nLEGUTOLSÓ MONDAT (horgony, ehhez illeszkedik a folytatás): """${lastSentenceAnchor}"""\n`;
+                            continuityContext = `\n\nFINAL SENTENCE ANCHOR (reference only; continue immediately after this sentence): """${lastSentenceAnchor}"""\n`;
                         }
                     }
 
