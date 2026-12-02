@@ -9,6 +9,7 @@ import { logger } from '../loggerService';
 import { PROVIDER_BASE_URLS, formatModelName, isPollinationsRateLimitText, isPollinationsRateLimitStrict, callPollinations, fetchPollinationsModels } from './aiConstants.ts';
 import { puter } from '@heyputer/puter.js';
 import { runWithFallback, sessionFailedModels } from './aiFallback.ts';
+import { buildPromptLanguagePolicy, buildMediaLanguagePolicy, getLanguageName } from './promptLanguagePolicy';
 // TASK-5: Egyéni szolgáltatók (custom OpenAI-kompatibilis végpontok) támogatása.
 // A customProviders.ts modul tartalmazza a localStorage olvasást/írást és a
 // baseUrl / apiKey / models kikeresését egy custom-<id> alapján.
@@ -1813,90 +1814,79 @@ export interface TestConnectionResult {
  * A promptok egyszerűsítve, modell-független — kerüljük a zsargont.
  */
 export const CODE_TEST_TASKS = [
-    { id: 'galaga',    label: 'Galaga játék',         emoji: '🚀', prompt: 'Készíts egy egyszerű lövöldözős játékot egyetlen HTML fájlban! Űrhajós téma: a játékos egy űrhajót irányít, ellenségek jönnek felülről. Legyen: irányítás bal/jobbra nyilakkal, lövés szóközzel, pontszám, élet, játék vége. A játék futtatható legyen böngészőben.' },
-    { id: 'racing',    label: 'Autóverseny játék',   emoji: '🏎️', prompt: 'Készíts egy egyszerű autóverseny játékot egyetlen HTML fájlban! A játékos egy autót irányít az úton. Legyen: irányítás bal/jobbra, akadályok az úton, sebesség és pontszám, ütközés esetén játék vége. A játék futtatható legyen böngészőben.' },
-    { id: 'adventure', label: 'Szöveges kalandjáték', emoji: '📜', prompt: 'Készíts egy egyszerű szöveges kalandjátékot egyetlen HTML fájlban! A játékos egy erdőben ébred, és választási lehetőségekkel halad előre. Legyen 5-8 helyszín, tárgyak összegyűjtése, képek emoji-jelöléssel. A játék futtatható legyen böngészőben.' },
-    { id: 'dice',      label: 'Dobókocka szimulátor', emoji: '🎲', prompt: 'Készíts egy egyszerű dobókocka szimulátort egyetlen HTML fájlban! Legyen egy dobókocka (1-6), gomb a dobásra, előzmények (utolsó 10 dobás), átlag számítás. A kocka pöttyei láthatóak legyenek. A játék futtatható legyen böngészőben.' },
-    { id: 'fps',       label: 'FPS demo',           emoji: '🎯', prompt: 'Készíts egy egyszerű lövöldözős játékot egyetlen HTML fájlban, első személyű nézetben! Legyen: egérrel forgás, W/A/S/D gombokkal mozgás, kattintással lövés, célpontok, pontszám. A játék futtatható legyen böngészőben.' },
+    { id: 'galaga', label: 'Galaga játék', emoji: '🚀', prompt: 'Create a simple, playable top-down space shooter in one self-contained HTML file. The player controls a spaceship, enemies enter from the top, and the game includes left/right controls, spacebar shooting, score, lives and a game-over state. Make it runnable in a modern browser.' },
+    { id: 'racing', label: 'Autóverseny játék', emoji: '🏎️', prompt: 'Create a simple, playable car-racing game in one self-contained HTML file. The player steers left and right, avoids road obstacles, sees speed and score, and the game ends after a collision. Make it runnable in a modern browser.' },
+    { id: 'adventure', label: 'Szöveges kalandjáték', emoji: '📜', prompt: 'Create a simple, playable text adventure in one self-contained HTML file. The player wakes up in a forest and progresses through choices across 5-8 locations, collecting items. Use simple emoji scene markers if useful. Make it runnable in a modern browser.' },
+    { id: 'dice', label: 'Dobókocka szimulátor', emoji: '🎲', prompt: 'Create a simple, playable dice simulator in one self-contained HTML file. Include a six-sided die, a roll button, the last 10 results, average calculation and clearly visible die pips. Make it runnable in a modern browser.' },
+    { id: 'fps', label: 'FPS demo', emoji: '🎯', prompt: 'Create a simple, playable first-person shooter demo in one self-contained HTML file. Include mouse-look, WASD movement, click-to-shoot, targets and a score. Make it runnable in a modern browser.' },
 ];
 
-/**
- * HIBA JAVÍTÁS (2026-10-22): Minden teszt típushoz több választási lehetőség.
- * A promptok egyszerűsítve, modell-független — kerüljük a zsargont.
- */
 export const TEXT_TEST_PROMPTS = [
-    { id: 'intro',     label: 'Bemutatkozás (4-6 mondat)', emoji: '👋', prompt: 'Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!' },
-    { id: 'poem',      label: 'Rövid vers',           emoji: '📝', prompt: 'Írj egy rövid, 4-6 soros verset az őszről!' },
-    { id: 'story',     label: 'Rövid történet',       emoji: '📖', prompt: 'Írj egy rövid, 4-6 mondatos történetet egy utazóról, aki rejtett várost talál a dzsungelben!' },
-    { id: 'recipe',    label: 'Recept',              emoji: '🍳', prompt: 'Írj le egy egyszerű levesreceptet 4-6 mondatban: sorold fel az összetevőket és a lépéseket!' },
-    { id: 'explain',   label: 'Magyarázat',          emoji: '💡', prompt: 'Magyarázd el 4-6 mondatban egy gyereknek, hogyan működik az internet!' },
+    { id: 'intro', label: 'Bemutatkozás (4-6 mondat)', emoji: '👋', prompt: 'Write a friendly 4-6 sentence self-introduction. Mention your strengths, the kinds of tasks you can help with and the languages you can communicate in.' },
+    { id: 'poem', label: 'Rövid vers', emoji: '📝', prompt: 'Write a short poem about autumn in 4-6 lines.' },
+    { id: 'story', label: 'Rövid történet', emoji: '📖', prompt: 'Write a short 4-6 sentence story about a traveler who discovers a hidden city in the jungle.' },
+    { id: 'recipe', label: 'Recept', emoji: '🍳', prompt: 'Write a simple soup recipe in 4-6 sentences. List the ingredients and the preparation steps.' },
+    { id: 'explain', label: 'Magyarázat', emoji: '💡', prompt: 'Explain how the internet works to a child in 4-6 sentences.' },
 ];
 
 export const IMAGE_TEST_PROMPTS = [
-    { id: 'fruit',     label: 'Gyümölcsös tál',       emoji: '🍎', prompt: 'Egy gyümölcsös tál az asztalon, szép fényképen' },
-    { id: 'landscape', label: 'Hegyi tájkép',        emoji: '⛰️', prompt: 'Hófedeles hegyek naplementekor, tó előtt, szép tájkép' },
-    { id: 'animal',    label: 'Állat',               emoji: '🦊', prompt: 'Egy róka az erdőben ősszel, szép kép' },
-    { id: 'city',      label: 'Városi éjszaka',       emoji: '🌃', prompt: 'Egy város éjszaka, neonfények, esős utak' },
-    { id: 'abstract',  label: 'Absztrakt művészet',  emoji: '🎨', prompt: 'Absztrakt festmény, színes foltok, lágy átmenetek' },
-    { id: 'portrait',  label: 'Portré',              emoji: '👤', prompt: 'Egy idősebb halász arcképe, öreg kalapban, festmény' },
+    { id: 'fruit', label: 'Gyümölcsös tál', emoji: '🍎', prompt: 'A beautifully photographed bowl of fresh fruit on a wooden table, natural daylight, elegant composition.' },
+    { id: 'landscape', label: 'Hegyi tájkép', emoji: '⛰️', prompt: 'Snow-covered mountains at sunset reflected in a calm alpine lake, cinematic landscape photography.' },
+    { id: 'animal', label: 'Állat', emoji: '🦊', prompt: 'A red fox standing in an autumn forest, golden leaves, soft natural light, detailed wildlife photography.' },
+    { id: 'city', label: 'Városi éjszaka', emoji: '🌃', prompt: 'A futuristic city at night with neon lights, wet reflective streets and atmospheric rain.' },
+    { id: 'abstract', label: 'Absztrakt művészet', emoji: '🎨', prompt: 'An abstract painting with vivid colour fields, soft gradients and expressive brush textures.' },
+    { id: 'portrait', label: 'Portré', emoji: '👤', prompt: 'A dignified elderly fisherman wearing a weathered hat, thoughtful expression, painterly portrait.' },
 ];
 
 export const VIDEO_TEST_PROMPTS = [
-    { id: 'bear',      label: 'Medve a kertben',      emoji: '🐻', prompt: 'Egy medve sétál a kertben, 5 másodperces videó' },
-    { id: 'ocean',     label: 'Hullámok',             emoji: '🌊', prompt: 'Hullámok a parton naplementekor, 5 másodperces videó' },
-    { id: 'city',      label: 'Városi forgalom',       emoji: '🚗', prompt: 'Forgalmas utakereszteződés, 5 másodperces videó' },
-    { id: 'space',     label: 'Űr repülés',           emoji: '🚀', prompt: 'Egy űrhajó repül a csillagok között, 5 másodperces videó' },
+    { id: 'bear', label: 'Medve a kertben', emoji: '🐻', prompt: 'A bear calmly walks through a garden for a five-second cinematic video, natural movement and stable camera.' },
+    { id: 'ocean', label: 'Hullámok', emoji: '🌊', prompt: 'Ocean waves roll onto a beach at sunset for a five-second cinematic video, warm reflections and gentle camera movement.' },
+    { id: 'city', label: 'Városi forgalom', emoji: '🚗', prompt: 'A busy urban intersection with cars and pedestrians moving naturally, five-second cinematic video.' },
+    { id: 'space', label: 'Űr repülés', emoji: '🚀', prompt: 'A small spacecraft glides among stars and distant planets, five-second cinematic science-fiction video.' },
 ];
 
 export const AUDIO_TEST_PROMPTS = [
-    { id: 'test',      label: 'Teszt üzenet',         emoji: '🔊', prompt: 'Mondd: Ez egy teszt hangüzenet.' },
-    { id: 'greeting', label: 'Üdvözlés',             emoji: '👋', prompt: 'Mondd: Üdvözlöm! Én vagyok az AI asszisztens. Miben segíthetek ma?' },
-    { id: 'poem',      label: 'Vers felolvasása',     emoji: '📜', prompt: 'Mondd: Az ősz beköszönt, sárgul a lomb, a szél fütyül, a fagy közeledik.' },
-    { id: 'question',  label: 'Kérdés',              emoji: '❓', prompt: 'Mondd: Milyen kérdést szeretnél feltenni nekem?' },
+    { id: 'test', label: 'Teszt üzenet', emoji: '🔊', prompt: 'Ez egy teszt hangüzenet.' },
+    { id: 'greeting', label: 'Üdvözlés', emoji: '👋', prompt: 'Üdvözlöm! Én vagyok az AI asszisztens. Miben segíthetek ma?' },
+    { id: 'poem', label: 'Vers felolvasása', emoji: '📜', prompt: 'Az ősz beköszönt, sárgul a lomb, a szél fütyül, a fagy közeledik.' },
+    { id: 'question', label: 'Kérdés', emoji: '❓', prompt: 'Milyen kérdést szeretnél feltenni nekem?' },
 ];
 
-/**
- * HIBA JAVÍTÁS (2026-10-03): A tesztpromptokat egyetlen helyen, egy exportált
- * függvényben tároljuk. Ezt használja a `testConnection` (az AI hívás indításakor)
- * ÉS a `ModelManager.handleTest` (az eredmény panel megjelenítésekor).
- *
- * HIBA JAVÍTÁS (2026-10-22): A `codeTask` és `promptId` paraméterek támogatása.
- * A szöveges teszt 4-6 mondatot kér (nem 2-t).
- *
- * @param task A teszt típusa: 'text', 'image', 'video', 'audio', 'code', 'vision', 'ocr'
- * @param codeTask A kódolás teszt játék ID-ja (opcionális): 'galaga', 'racing', 'adventure', 'dice', 'fps'
- * @param promptId A teszt prompt ID-ja (opcionális, minden típushoz)
- * @returns A tesztprompt szövege
- */
 export const getTestPromptForTask = (task: 'text' | 'image' | 'video' | 'audio' | 'code' | 'vision' | 'ocr', codeTask?: string, promptId?: string): string => {
+    const settings = getProviderSettings();
+    const uiLanguage = getLanguageName(settings.uiLanguage);
+    const contentLanguage = getLanguageName(settings.contentLanguage);
+    const languagePolicy = buildPromptLanguagePolicy(settings.uiLanguage, settings.contentLanguage);
+    const mediaLanguagePolicy = buildMediaLanguagePolicy(settings.uiLanguage, settings.contentLanguage);
     switch (task) {
         case 'image': {
             const p = IMAGE_TEST_PROMPTS.find(x => x.id === promptId) || IMAGE_TEST_PROMPTS[0];
-            return p.prompt;
+            return `${mediaLanguagePolicy}\nTASK: Generate one image matching the following visual brief. Do not add text, lettering, signatures or watermarks unless explicitly requested.\nVISUAL BRIEF: ${p.prompt}`;
         }
         case 'video': {
             const p = VIDEO_TEST_PROMPTS.find(x => x.id === promptId) || VIDEO_TEST_PROMPTS[0];
-            return p.prompt;
+            return `${mediaLanguagePolicy}\nTASK: Generate a short video matching the following visual brief. Do not add visible text, captions or watermarks unless explicitly requested.\nVISUAL BRIEF: ${p.prompt}`;
         }
         case 'audio': {
             const p = AUDIO_TEST_PROMPTS.find(x => x.id === promptId) || AUDIO_TEST_PROMPTS[0];
+            // TTS receives speech content, not an instruction prompt; preserve the spoken text verbatim.
             return p.prompt;
         }
         case 'code': {
-            const t = CODE_TEST_TASKS.find(x => x.id === codeTask) || CODE_TEST_TASKS[0];
-            return t.prompt;
+            const p = CODE_TEST_TASKS.find(x => x.id === codeTask) || CODE_TEST_TASKS[0];
+            return `${languagePolicy}\nTASK: ${p.prompt}\nAll player-facing interface text, dialogue, instructions and story content must be written in CONTENT_LANGUAGE (${contentLanguage}). Keep code syntax and identifiers valid. Use English for code comments unless the user explicitly requests otherwise.`;
         }
         case 'vision':
-            return "Mit látsz ezen a képen? Röviden.";
+            return `${languagePolicy}\nTASK: Carefully inspect the supplied image. Describe the main objects, people, scene and relevant visual details. Write the user-facing description in UI_LANGUAGE (${uiLanguage}). Do not guess about details that are not visible.`;
         case 'ocr':
-            return "Mi a szöveg a képen?";
+            return `${languagePolicy}\nTASK: Transcribe all readable text in the supplied image as accurately as possible. Preserve the language, spelling, punctuation and line breaks of the visible source text. Add no translation. If a character is uncertain, mark it as [unclear]. Any brief note about uncertainty must be in UI_LANGUAGE (${uiLanguage}).`;
         case 'text':
         default: {
             const p = TEXT_TEST_PROMPTS.find(x => x.id === promptId) || TEXT_TEST_PROMPTS[0];
-            return p.prompt;
+            return `${languagePolicy}\nTASK: ${p.prompt}\nWrite the generated response in CONTENT_LANGUAGE (${contentLanguage}). Any explanation about the result must be in UI_LANGUAGE (${uiLanguage}).`;
         }
     }
-};
+}
 
 /**
  * Dinamikusan generálja a dedikált OCR teszthez használt képet Canvas API-val.
