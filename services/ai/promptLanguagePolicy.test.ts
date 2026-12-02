@@ -9,14 +9,14 @@ describe('global AI prompt language policy', () => {
     test('keeps internal instructions English when Hungarian UI edits German content', () => {
         const policy = buildPromptLanguagePolicy('hu-HU', 'de-DE');
         expect(policy).toContain('INTERNAL PROMPT LANGUAGE: English');
-        expect(policy).toContain('CONTENT LANGUAGE: German');
+        expect(policy).toContain('SELECTED CONTENT LANGUAGE (default for new content): German');
         expect(policy).toContain('UI LANGUAGE: Hungarian');
         expect(policy).toContain('Never translate source content');
     });
 
     test('keeps corrections in the source language while explanations follow the UI', () => {
         const policy = buildPromptLanguagePolicy('hu', 'de');
-        expect(policy).toContain('preserve the source content language');
+        expect(policy).toContain('detect the language of the supplied text and preserve it');
         expect(policy).toContain('explanations, correction reasons');
         expect(policy).toContain('UI LANGUAGE: Hungarian');
         expect(policy).toContain('CONTENT LANGUAGE: German');
@@ -25,7 +25,7 @@ describe('global AI prompt language policy', () => {
     test('supports a different UI and content language in reverse', () => {
         const policy = buildPromptLanguagePolicy('de', 'hu');
         expect(policy).toContain('UI LANGUAGE: German');
-        expect(policy).toContain('CONTENT LANGUAGE: Hungarian');
+        expect(policy).toContain('SELECTED CONTENT LANGUAGE (default for new content): Hungarian');
         expect(policy).toContain('INTERNAL PROMPT LANGUAGE: English');
     });
 
@@ -38,7 +38,7 @@ describe('global AI prompt language policy', () => {
 
     test('preserves detected source language when it differs from the selected content language', () => {
         const policy = buildPromptLanguagePolicy('hu', 'hu');
-        expect(policy).toContain('detected source language takes precedence over the CONTENT LANGUAGE setting');
+        expect(policy).toContain('The detected source language takes precedence over the CONTENT LANGUAGE setting when they differ');
         expect(policy).toContain('do not silently translate the document');
     });
 
