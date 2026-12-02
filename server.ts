@@ -76,10 +76,49 @@ async function startServer() {
       // beállítások mind elvesztek. MOSTANTÓL a modelPreferences is a
       // config/ai_config.json-be kerül, és a /api/load-ai-config visszadja.
       const { providerSettings, apiKeys, modelSettings, modelPreferences, selectedModelId, lastModels } = req.body;
+      // M24 (2026-12-02) KULCSMEGŐRZŐ VÉDELEM — gyökéroka bizonyítva élőben:
+      // a preview-panelről betöltődő app (üres/friss localStorage) boot-kor
+      // szinkronizálta a DEFAULT (kulcsok NÉLKÜLI) konfigját, és ezzel
+      // FELÜLÍRTA a szerveren tárolt apiKeys-eket (2026-11-18 és 2026-12-02
+      // 06:57 — utóbbi a merge után, a build idején történt meg). MOSTANTÓL:
+      //  (a) ha a bejövő apiKeys ÜRES (nincs egyetlen nem-üres kulcs sem), de
+      //      a tárolt konfigban VAN kulcs → a tárolt kulcsok megmaradnak;
+      //  (b) ha a bejövő providerSettings-ben NINCS egyetlen localLLM* mező
+      //      sem, de a tároltban van → a localLLM* mezők átemelődnek.
+      // A szándékos törlés (pl. kulcs törlése a UI-ban) NEM blokkolt: akkor a
+      // payloadban a TÖBBI kulcs/localLLM mező jelen van, a védelem nem áll be.
+      let stored: any = null;
+      try {
+        if (fs.existsSync(SETTINGS_FILE)) {
+          stored = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf-8'));
+        }
+      } catch { /* sérült tárolt fájl — nincs minta, sima mentés */ }
+      const apiKeysToSave: Record<string, string> = { ...(apiKeys || {}) };
+      const incomingNonEmptyKeys = Object.values(apiKeysToSave)
+        .filter((v: any) => typeof v === 'string' && v.trim().length > 0).length;
+      if (incomingNonEmptyKeys === 0 && stored?.apiKeys) {
+        const storedNonEmpty = Object.entries(stored.apiKeys as Record<string, string>)
+          .filter(([, v]) => typeof v === 'string' && v.trim().length > 0);
+        if (storedNonEmpty.length > 0) {
+          console.log(`[save-ai-config] VÉDELEM: a kliens kulcsok nélkül mentett — ${storedNonEmpty.length} tárolt API-kulcs megőrizve (friss/üres böngésző wipe-blokkolva).`);
+          for (const [k, v] of storedNonEmpty) apiKeysToSave[k] = v;
+        }
+      }
+      const providerSettingsToSave: Record<string, any> = { ...(providerSettings || {}) };
+      const incomingHasLocalLLM = Object.keys(providerSettingsToSave)
+        .some(k => k.startsWith('localLLM'));
+      if (!incomingHasLocalLLM && stored?.providerSettings) {
+        const storedLLMFields = Object.entries(stored.providerSettings as Record<string, any>)
+          .filter(([k]) => k.startsWith('localLLM'));
+        if (storedLLMFields.length > 0) {
+          console.log(`[save-ai-config] VÉDELEM: a bejövő providerSettings localLLM* mezők nélkül — ${storedLLMFields.length} tárolt mező átemelve (localLLMUrl/localLLMType/...).`);
+          for (const [k, v] of storedLLMFields) providerSettingsToSave[k] = v;
+        }
+      }
       const payload = {
         savedAt: new Date().toISOString(),
-        providerSettings: providerSettings || {},
-        apiKeys: apiKeys || {},
+        providerSettings: providerSettingsToSave,
+        apiKeys: apiKeysToSave,
         modelSettings: modelSettings || {},
         modelPreferences: modelPreferences || {},
         selectedModelId: selectedModelId || '',

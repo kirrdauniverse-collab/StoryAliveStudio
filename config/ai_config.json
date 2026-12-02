@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-12-02T06:57:06.469Z",
+  "savedAt": "2026-11-18T08:08:41.632Z",
   "providerSettings": {
     "videoProvider": "HUGGING_FACE",
     "audioProvider": "GOOGLE_TTS",
@@ -15,13 +15,1363 @@
     "analysisDelay": 3,
     "maxConcurrentThreads": 2,
     "useStrictJsonSchema": true,
-    "uiTheme": "solid"
+    "uiTheme": "solid",
+    "localLLMEnabled": true,
+    "localLLMUrl": "http://localhost:4571/v1",
+    "localLLMType": "lmstudio",
+    "localLLMAutoConnect": false,
+    "localLLMStatus": "online",
+    "localLLMDirectMode": true,
+    "localLLMCachedModels": [
+      "local:ltx-2.3-uncensored-v1.4",
+      "local:sambalingo-hungarian-chat",
+      "local:mistral-catmacaroni-slerp-uncensored-7b",
+      "local:ornith-1.0-9b-uncensored",
+      "local:breeze-tts-2.cpp",
+      "local:uncensored-phi-3-mini-4k-geminified",
+      "local:prism-ml/bonsai-27b",
+      "local:gemma-4-e4b-uncensored-hauhaucs-aggressive",
+      "local:llama-3-8b-lexi-uncensored",
+      "local:orpheus-3b-tts-multilingual",
+      "local:gemma-3-1b-it-glm-4.7-flash-heretic-uncensored-thinking_gguf",
+      "local:vieneu-tts-v2",
+      "local:uncensored-tinydolphin-2.8.1-1.1b",
+      "local:qwen/qwen2.5-vl-7b",
+      "local:text-embedding-nomic-embed-text-v1.5"
+    ]
   },
-  "apiKeys": {},
-  "modelSettings": {},
+  "apiKeys": {
+    "google": "AIzaSyCp6hjSPs-8tQjWD7O2C6vPDF6E0IKX_jQ",
+    "openai": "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",
+    "deepseek": "sk-dc477c68380c43b8a20b8b59b07f8244",
+    "mistral": "Ok1UJt4NPB2iHShWT4n7phduJc5pjbvJ",
+    "openrouter": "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",
+    "pollinations": "sk_eO6QS4RF2sqEErWg0DFr7ugA8kuLbpUs",
+    "huggingface": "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",
+    "glm": "12e80116858046aebf2fe94e99521069.Kyp0ed9XkS8OdW8U",
+    "kimi": "sk-eGbhBO6GKrHDMSciHGd3VYCYRS5cQaoOewTDs0EB8eLujAUt",
+    "together": "key_CaNggrJd3dhkP7ot5MC4C"
+  },
+  "modelSettings": {
+    "local:local:llama-3-8b-lexi-uncensored": {
+      "favorite": true,
+      "chunkSize": 6000,
+      "concurrency": 1,
+      "_lastSuccess": 1793219796561,
+      "note": "4 találat a teszt során, mind hibás"
+    },
+    "local:local:qwen/qwen2.5-vl-7b": {
+      "favorite": true,
+      "chunkSize": 5000,
+      "concurrency": 1,
+      "_lastSuccess": 1792404632146,
+      "lastTestResult": {
+        "success": true,
+        "message": "[local:qwen/qwen2.5-vl-7b] Válasz: \"\"Kapcsolatban vagyok!\"\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1794687898598
+      }
+    },
+    "local:local:prism-ml/bonsai-27b": {
+      "chunkSize": 5000,
+      "concurrency": 1,
+      "_lastSuccess": 1792408510805,
+      "lastTestResult": {
+        "success": true,
+        "message": "[local:prism-ml/bonsai-27b] Válasz: \"\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1794685580232
+      }
+    },
+    "local:local:gemma-4-e4b-uncensored-hauhaucs-aggressive": {
+      "chunkSize": 6000,
+      "concurrency": 1,
+      "_lastSuccess": 1794664811619,
+      "favorite": true,
+      "note": "24 találat a teszt során, néhány hibás"
+    },
+    "local:local:gemma-3-1b-it-glm-4.7-flash-heretic-uncensored-thinking_gguf": {
+      "chunkSize": 5000,
+      "concurrency": 3,
+      "_lastSuccess": 1792419039899,
+      "note": "A teszt során 2 találat mindössze",
+      "lastTestResult": {
+        "success": true,
+        "message": "[local:gemma-3-1b-it-glm-4.7-flash-heretic-uncensored-thinking_gguf] Válasz: \"Értem, hogy szeretnél egy rövid, de szívből szóló válaszot, ami azt mutatja, hogy a kapcsolat működik.\n\n**Válasz:**\n\nA kapcsolat nem egy \"szüntetés\" v\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1794684254050
+      },
+      "favorite": true
+    },
+    "local:local:ltx-2.3-uncensored-v1.4": {
+      "chunkSize": 6000,
+      "concurrency": 1,
+      "_lastSuccess": 1792575409073,
+      "note": "50 találat a teszt során, a többsége helyes",
+      "favorite": true,
+      "lastTestResult": {
+        "success": true,
+        "message": "[local:ltx-2.3-uncensored-v1.4] Válasz: \"0! 0! 0! 0! 0! 0! 0! 0! 0! 0! 0! 0! 0! 0! 0! 0! 0! 0! 0! 0! 0! 0\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1792660777479
+      }
+    },
+    "local:local:sambalingo-hungarian-chat": {
+      "chunkSize": 5000,
+      "concurrency": 1,
+      "_lastSuccess": 1792437148233,
+      "lastTestResult": {
+        "success": true,
+        "message": "[local:sambalingo-hungarian-chat] Válasz: \"A kapcsolat zökkenőmentesen halad előre.\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1794685457806
+      },
+      "favorite": true
+    },
+    "local:local:ornith-1.0-9b-uncensored": {
+      "chunkSize": 5000,
+      "concurrency": 1,
+      "_lastSuccess": 1792438741394,
+      "lastTestResult": {
+        "success": false,
+        "message": "Helyi modell hiba: Helyi modell API hiba: Failed to load model \"ornith-1.0-9b-uncensored\". Error: Engine protocol runtime llama-server for ZKymg435qFO+Lv26Aqviw+YH exited before becoming healthy. exitCode=3221226505, signal=null",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1794684388285
+      }
+    },
+    "local:local:uncensored-phi-3-mini-4k-geminified": {
+      "chunkSize": 5000,
+      "concurrency": 3,
+      "_lastSuccess": 1792441080664,
+      "lastTestResult": {
+        "success": true,
+        "message": "[local:uncensored-phi-3-mini-4k-geminified] Válasz: \" Kérem, a rövid mondás: A kapcsolata működik.\n\nEz a kifejezés az egyezés, vagyis, hogy valósakértékben működik a kapcsolat. Ez lehetővé teszi, hogy az\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1794685300316
+      },
+      "favorite": true
+    },
+    "local:local:mistral-catmacaroni-slerp-uncensored-7b": {
+      "chunkSize": 6000,
+      "concurrency": 1,
+      "_lastSuccess": 1792574772926,
+      "lastTestResult": {
+        "success": true,
+        "message": "[local:mistral-catmacaroni-slerp-uncensored-7b] Válasz: \" Bárki beszélhet velem, ha kérdez.\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1794684155441
+      },
+      "favorite": true
+    },
+    "puter:deepseek-v4.1-flash-1017": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Puter.js válasz: \"Szia! DeepSeek vagyok, egy AI asszisztens, aki szívesen segít neked mindenféle kérdésben és feladatban. Erősségem a részletes, logikus válaszadás – legyen szó szövegírásról, kódolásról, elemzésről vag\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793811460416
+      },
+      "favorite": true,
+      "chunkSize": 6000,
+      "concurrency": 3,
+      "_lastSuccess": 1793814473008,
+      "note": "Króm és kéj teszt: 6e kar/csomag 81, 10e kar/csomag 53 javítás"
+    },
+    "puter:glm-5.2-fast-preview": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Puter hiba: Your account doesn't have enough credits left for this request. Upgrade your plan at https://puter.com/#billing to continue.",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793815742492
+      },
+      "favorite": true,
+      "chunkSize": 6000,
+      "concurrency": 1,
+      "_lastSuccess": 1793815527844
+    },
+    "puter:kimi/kimi-k3": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Puter hiba: AI provider unavailable",
+        "testPrompt": "Írj egy rövid, 2 mondatos bemutatkozást, amiben elmondod miben vagy jó!",
+        "testTask": "text",
+        "timestamp": 1792648493855
+      }
+    },
+    "puter:glm-5.3-prime": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Puter.js válasz: \"Szia! Egy nyelvi modell vagyok, aki abban igazán jó, hogy szövegeket írjon, fordítson, összefoglaljo\"",
+        "testPrompt": "Írj egy rövid, 2 mondatos bemutatkozást, amiben elmondod miben vagy jó!",
+        "testTask": "text",
+        "timestamp": 1792648508935
+      },
+      "favorite": true
+    },
+    "puter:qwen-flash": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Puter.js válasz: \"Szívesen segítek, gyorsan és pontosan válaszolok minden kérdésre. Rendkívül jól vagyok a szövegértel\"",
+        "testPrompt": "Írj egy rövid, 2 mondatos bemutatkozást, amiben elmondod miben vagy jó!",
+        "testTask": "text",
+        "timestamp": 1792648543080
+      },
+      "favorite": true
+    },
+    "puter:qwen-mt-plus": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Puter.js válasz: \"Szia! Nagyon jó vagyok a problémamegoldásban és az új kihívások megközelítésében. Emellett hatékonya\"",
+        "testPrompt": "Írj egy rövid, 2 mondatos bemutatkozást, amiben elmondod miben vagy jó!",
+        "testTask": "text",
+        "timestamp": 1792649277424
+      },
+      "favorite": true
+    },
+    "puter:qwen-max": {
+      "favorite": true
+    },
+    "puter:decision-model-preview": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Puter hiba: AI provider unavailable",
+        "testPrompt": "Írj egy rövid, 2 mondatos bemutatkozást, amiben elmondod miben vagy jó!",
+        "testTask": "text",
+        "timestamp": 1792649358891
+      }
+    },
+    "puter:deepseek-v4-pro-0813": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Puter.js válasz: \"Erősségem a precíz, gyors szövegírás és az összetett információk áttekinthető rendszerezése. Emellet\"",
+        "testPrompt": "Írj egy rövid, 2 mondatos bemutatkozást, amiben elmondod miben vagy jó!",
+        "testTask": "text",
+        "timestamp": 1792649376504
+      },
+      "favorite": true
+    },
+    "puter:qwen3-coder-flash-2025-07-28": {
+      "favorite": true,
+      "lastTestResult": {
+        "success": false,
+        "message": "Puter hiba: Your account doesn't have enough credits left for this request. Upgrade your plan at https://puter.com/#billing to continue.",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1792659887945
+      }
+    },
+    "puter:qwen3.8-max-0902": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Puter.js válasz: \"Szia, egy AI-asszisztens vagyok, aki szövegek írásában, információk összefoglalásában és ötletek kid\"",
+        "testPrompt": "Írj egy rövid, 2 mondatos bemutatkozást, amiben elmondod miben vagy jó!",
+        "testTask": "text",
+        "timestamp": 1792649527480
+      },
+      "favorite": true
+    },
+    "puter:text-embedding-v4": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Puter hiba: AI provider unavailable",
+        "testPrompt": "Írj egy rövid, 2 mondatos bemutatkozást, amiben elmondod miben vagy jó!",
+        "testTask": "text",
+        "timestamp": 1792649568845
+      }
+    },
+    "puter:wan2.6-image": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Puter hiba: AI provider unavailable",
+        "testPrompt": "Egy hűtőszekrényben lévő gyümölcsös tál, fotórealisztikus, természetes fény",
+        "testTask": "image",
+        "timestamp": 1792649585245
+      }
+    },
+    "puter:z-image-turbo": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Puter hiba: AI provider unavailable",
+        "testPrompt": "Egy hűtőszekrényben lévő gyümölcsös tál, fotórealisztikus, természetes fény",
+        "testTask": "image",
+        "timestamp": 1792649596599
+      }
+    },
+    "puter:zhipu/glm-5.2": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Puter hiba: AI provider unavailable",
+        "testPrompt": "Írj egy rövid, 2 mondatos bemutatkozást, amiben elmondod miben vagy jó!",
+        "testTask": "text",
+        "timestamp": 1792649607639
+      }
+    },
+    "puter:gpt-4o": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Puter hiba: Your account doesn't have enough credits left for this request. Upgrade your plan at https://puter.com/#billing to continue.",
+        "testPrompt": "Írj egy rövid, 4-6 mondatos történetet egy utazóról, aki rejtett várost talál a dzsungelben!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "promptId": "story",
+        "timestamp": 1793043522763
+      },
+      "favorite": true
+    },
+    "puter:gpt-5": {
+      "favorite": true
+    },
+    "puter:gpt-5.4": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Puter.js válasz: \"Szia! Egy AI asszisztens vagyok, aki gyorsan és érthetően segít kérdések megválaszolásában, szövegek\"",
+        "testPrompt": "Írj egy rövid, 2 mondatos bemutatkozást, amiben elmondod miben vagy jó!",
+        "testTask": "text",
+        "timestamp": 1792649661178
+      },
+      "favorite": true
+    },
+    "puter:grok-4-1-fast-reasoning": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Puter.js válasz: \"Szia, én vagyok Grok, az xAI által alkotott AI, aki segítőkész, vicces és szinte minden témában otth\"",
+        "testPrompt": "Írj egy rövid, 2 mondatos bemutatkozást, amiben elmondod miben vagy jó!",
+        "testTask": "text",
+        "timestamp": 1792649692877
+      },
+      "favorite": true
+    },
+    "puter:grok-4.3": {
+      "favorite": true
+    },
+    "puter:glm-5.3-flashx": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Puter.js válasz: \"Szia! Claude vagyok, egy AI asszisztens, aki szívesen segít szövegek írásában, kérdések megválaszolá\"",
+        "testPrompt": "Írj egy rövid, 2 mondatos bemutatkozást, amiben elmondod miben vagy jó!",
+        "testTask": "text",
+        "timestamp": 1792649739518
+      },
+      "favorite": true
+    },
+    "puter:glm-5.3": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Puter.js válasz: \"Szia, GLM vagyok, a Z.ai által fejlesztett nyelvi modell! Leginkább abban vagyok jó, hogy összetett \"",
+        "testPrompt": "Írj egy rövid, 2 mondatos bemutatkozást, amiben elmondod miben vagy jó!",
+        "testTask": "text",
+        "timestamp": 1792649782201
+      },
+      "favorite": true
+    },
+    "puter:glm-5": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Puter.js válasz: \"Szia, én egy mesterséges intelligencián alapuló asszisztens vagyok, azzal a céllal, hogy segítsek a \"",
+        "testPrompt": "Írj egy rövid, 2 mondatos bemutatkozást, amiben elmondod miben vagy jó!",
+        "testTask": "text",
+        "timestamp": 1792649826380
+      },
+      "favorite": true
+    },
+    "puter:togetherai:together/tev1-4b-experimental": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Puter hiba: Your account doesn't have enough credits left for this request. Upgrade your plan at https://puter.com/#billing to continue.",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793044128963
+      },
+      "favorite": true
+    },
+    "puter:togetherai:thinkingmachines/inkling": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Puter.js válasz: \"Nem tudok videót lejátszani vagy megjeleníteni, de ha leírod, mi történik a felvételen, szívesen segítek értelmezni!\n\nEgyébként egy 5 másodperces videó egy kertről, ahol medve sétál, több dolog lehet:\"",
+        "testPrompt": "Egy medve sétál a kertben, 5 másodperces videó",
+        "testTask": "video",
+        "codeTask": "galaga",
+        "timestamp": 1793787585324
+      },
+      "favorite": true
+    },
+    "puter:togetherai:reflection/beam-1.0-501b-a23b": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Puter.js válasz: \"Szia, én egy mesterséges intelligencia vagyok, aki kiválóan tud segíteni különböző feladatokban. Kül\"",
+        "testPrompt": "Írj egy rövid, 2 mondatos bemutatkozást, amiben elmondod miben vagy jó!",
+        "testTask": "text",
+        "timestamp": 1792649898214
+      },
+      "favorite": true
+    },
+    "puter:togetherai:prism-ml/ternary-bonsai-27b": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Puter.js válasz: \"Jó vagyok a szövegírásba és az ünlölmépítésbe. Én az AI asszilent, amely helfenik feladatokban.\"",
+        "testPrompt": "Írj egy rövid, 2 mondatos bemutatkozást, amiben elmondod miben vagy jó!",
+        "testTask": "text",
+        "timestamp": 1792649944183
+      }
+    },
+    "puter:togetherai:openai/gpt-oss-120b": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Puter.js válasz: \"Szia! Kiváló vagyok a gyors és pontos információkeresésben, valamint a komplex témák egyszerű, érthe\"",
+        "testPrompt": "Írj egy rövid, 2 mondatos bemutatkozást, amiben elmondod miben vagy jó!",
+        "testTask": "text",
+        "timestamp": 1792649961116
+      }
+    },
+    "puter:togetherai:nvidia/nvidia-nemotron-3.5-super-vl": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Puter.js válasz: \"Szia! Én vagyok egy mesterséges intelligencia segéd, aki segít abban, hogy feladatok easybben és hatékonyabbá váljanak. A legjobb vagyok rövid és hosszabb szövegek írásában, szummarizálásban és Progra\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793811148606
+      },
+      "favorite": true
+    },
+    "puter:togetherai:moonshotai/kimi-k3": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Puter.js válasz: \"Claude vagyok, egy mesterséges intelligencia-asszisztens, aki szövegírási, elemzési, fordítási és pr\"",
+        "testPrompt": "Írj egy rövid, 2 mondatos bemutatkozást, amiben elmondod miben vagy jó!",
+        "testTask": "text",
+        "timestamp": 1792650006063
+      },
+      "favorite": true
+    },
+    "puter:togetherai:minimaxai/minimax-m3": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Puter.js válasz: \"<think>\nWe need answer Hungarian, exactly 2 sentences, short intro, say what good at. Need perhaps g\"",
+        "testPrompt": "Írj egy rövid, 2 mondatos bemutatkozást, amiben elmondod miben vagy jó!",
+        "testTask": "text",
+        "timestamp": 1792650041605
+      }
+    },
+    "puter:togetherai:meta-models/muse-spark-open-816b-a42b": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Puter.js válasz: \"Szia, én egy segítőkész AI asszisztens vagyok. Különösen jó vagyok szövegírásban, információk keresé\"",
+        "testPrompt": "Írj egy rövid, 2 mondatos bemutatkozást, amiben elmondod miben vagy jó!",
+        "testTask": "text",
+        "timestamp": 1792650070988
+      },
+      "favorite": true
+    },
+    "puter:togetherai:zai-org/glm-5.3": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Puter.js válasz: \"Sziasztok! Glman vagyok, egy mesterséges intelligencia, aki abban igazán jó, hogy szinte bármilyen t\"",
+        "testPrompt": "Írj egy rövid, 2 mondatos bemutatkozást, amiben elmondod miben vagy jó!",
+        "testTask": "text",
+        "timestamp": 1792650117802
+      },
+      "favorite": true
+    },
+    "puter:togetherai:meta-models/muse-glimmer-30b": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Puter.js válasz: \"Szia, én a te AI asszisztensed vagyok. Abban vagyok igazán jó, hogy gyorsan, pontosan és kreatívan s\"",
+        "testPrompt": "Írj egy rövid, 2 mondatos bemutatkozást, amiben elmondod miben vagy jó!",
+        "testTask": "text",
+        "timestamp": 1792650151330
+      },
+      "favorite": true
+    },
+    "puter:togetherai:meta-llama/llama-3.3-70b-instruct-turbo": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Puter.js válasz: \"Üdvözöllek, én egy olyan nyelvmodellem vagyok, amely képes hatékonyan és pontosan információkat nyúj\"",
+        "testPrompt": "Írj egy rövid, 2 mondatos bemutatkozást, amiben elmondod miben vagy jó!",
+        "testTask": "text",
+        "timestamp": 1792650182194
+      },
+      "favorite": true
+    },
+    "puter:togetherai:deepseek-ai/deepseek-v4-pro-0813": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Puter.js válasz: \"Szia! Egy nyelvi modell vagyok, aki imád új dolgokat tanulni és másoknak segíteni. Az egyik legnagyobb erősségem, hogy jól meghallgatom, mire van szükséged, és az összetett információkat is érthetően,\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793803975723
+      },
+      "favorite": true
+    },
+    "puter:togetherai:arize-ai/qwen-2-1.5b-instruct": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Puter.js válasz: \"A \"Jó\" vagy \"Egyéb\" jelölés, amelyet a személyek számára vagy a személyes szolgáltatások számára is \"",
+        "testPrompt": "Írj egy rövid, 2 mondatos bemutatkozást, amiben elmondod miben vagy jó!",
+        "testTask": "text",
+        "timestamp": 1792650240337
+      }
+    },
+    "puter:openrouter:z-ai/glm-5.3-prime": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Puter.js válasz: \"Szia! Egy alkalmazott intelligencia vagyok, aki különösen jó abban, hogy világosan megmagyarázzak bo\"",
+        "testPrompt": "Írj egy rövid, 2 mondatos bemutatkozást, amiben elmondod miben vagy jó!",
+        "testTask": "text",
+        "timestamp": 1792650258786
+      },
+      "favorite": true
+    },
+    "puter:openrouter:recursive/flint-v1.0:free": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Puter hiba: Your account doesn't have enough credits left for this request. Upgrade your plan at https://puter.com/#billing to continue.",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793044093404
+      },
+      "favorite": true
+    },
+    "puter:infron:google/gemini-2.5-flash-image-preview": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Puter hiba: Your account doesn't have enough credits left for this request. Upgrade your plan at https://puter.com/#billing to continue.",
+        "testPrompt": "Neonfényes cyberpunk város éjszaka, esős utak, felhőkarcolók, digitális művészet",
+        "testTask": "image",
+        "codeTask": "galaga",
+        "promptId": "city",
+        "timestamp": 1792688079773
+      }
+    },
+    "puter:openrouter:google/gemini-2.5-flash-image": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Puter hiba: (intermediate value)(intermediate value)(intermediate value).substring is not a function",
+        "testPrompt": "Egy hűtőszekrényben lévő gyümölcsös tál, fotórealisztikus, természetes fény",
+        "testTask": "image",
+        "codeTask": "galaga",
+        "timestamp": 1792657306554
+      }
+    },
+    "puter:openrouter:openai/gpt-5-image": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Puter hiba: Your account doesn't have enough credits left for this request. Upgrade your plan at https://puter.com/#billing to continue.",
+        "testPrompt": "Egy hűtőszekrényben lévő gyümölcsös tál, fotórealisztikus, természetes fény",
+        "testTask": "image",
+        "codeTask": "galaga",
+        "timestamp": 1792688098206
+      }
+    },
+    "puter:seed-2-0-code-preview-260328": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Puter hiba: Your account doesn't have enough credits left for this request. Upgrade your plan at https://puter.com/#billing to continue.",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1792659909045
+      }
+    },
+    "puter:infron:moonshotai/kimi-k2.7-code": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Sikeres kódgenerálás (Galaga játék).",
+        "code": "Itt egy teljes, egyetlen fájlban futtatható Galaga-stílusú űrbeli lövöldözős játék. Mentsd el `jatek.html` néven, majd nyisd meg egy böngészőben.\n\n```html\n<!DOCTYPE html>\n<html lang=\"hu\">\n<head>\n  <meta charset=\"UTF-8\">\n  <title>Galaga stílusú űrbeli lövöldözős játék</title>\n  <style>\n    body {\n      margin: 0;\n      background: #111;\n      color: #fff;\n      display: flex;\n      justify-content: center;\n      align-items: center;\n      height: 100vh;\n      font-family: sans-serif;\n    }\n    canvas {\n      background: #000;\n      border: 2px solid #444;\n      image-rendering: pixelated;\n    }\n  </style>\n</head>\n<body>\n  <canvas id=\"gameCanvas\" width=\"600\" height=\"800\"></canvas>\n\n  <script>\n    const canvas = document.getElementById('gameCanvas');\n    const ctx = canvas.getContext('2d');\n\n    // Billentyűkezelés\n    const keys = {};\n    window.addEventListener('keydown', (e) => {\n      keys[e.code] = true;\n      if (e.code === 'Space') e.preventDefault();\n    });\n    window.addEventListener('keyup', (e) => {\n      keys[e.code] = false;\n    });\n\n    // Játékos osztály\n    class Player {\n      constructor() {\n        this.w = 40;\n        this.h = 40;\n        this.x = canvas.width / 2 - this.w / 2;\n        this.y = canvas.height - this.h - 20;\n        this.speed = 6;\n        this.cooldown = 0;\n      }\n\n      update() {\n        // Mozgás balra/jobbra\n        if ((keys['ArrowLeft'] || keys['KeyA']) && this.x > 0) {\n          this.x -= this.speed;\n        }\n        if ((keys['ArrowRight'] || keys['KeyD']) && this.x < canvas.width - this.w) {\n          this.x += this.speed;\n        }\n\n        // Lövés szóközzel\n        if (keys['Space'] && this.cooldown <= 0) {\n          bullets.push(new Bullet(this.x + this.w / 2 - 3, this.y, -10, 'player'));\n          this.cooldown = 15;\n        }\n        if (this.cooldown > 0) this.cooldown--;\n      }\n\n      draw() {\n        ctx.fillStyle = '#0f0';\n        ctx.beginPath();\n        ctx.moveTo(this.x + this.w / 2, this.y);\n        ctx.lineTo(this.x + this.w, this.y + this.h);\n        ctx.lineTo(this.x + this.w / 2, this.y + this.h - 10);\n        ctx.lineTo(this.x, this.y + this.h);\n        ctx.closePath();\n        ctx.fill();\n      }\n    }\n\n    // Lövedék osztály\n    class Bullet {\n      constructor(x, y, vy, owner) {\n        this.x = x;\n        this.y = y;\n        this.w = 6;\n        this.h = 14;\n        this.vy = vy;\n        this.owner = owner; // 'player' vagy 'enemy'\n      }\n\n      update() {\n        this.y += this.vy;\n      }\n\n      draw() {\n        ctx.fillStyle = this.owner === 'player' ? '#ff0' : '#f55';\n        ctx.fillRect(this.x, this.y, this.w, this.h);\n      }\n    }\n\n    // Ellenség osztály\n    class Enemy {\n      constructor(col, row) {\n        this.col = col;\n        this.row = row;\n        this.w = 32;\n        this.h = 24;\n        this.colors = ['#f00', '#f80', '#ff0', '#0ff', '#d0f'];\n      }\n\n      get x() {\n        return fleetX + this.col * 50 + 9;\n      }\n\n      get y() {\n",
+        "testPrompt": "Készíts egy egyszerű, de teljes Galaga stílusú űrbeli lövöldözős játékot HTML/JS/Canvas-ban! Legyen egy irányítható űrhajó (bal/jobbra nyilakkal vagy A/D gombokkal), űrlövés (szóköz gombbal), mozgó ellenségek akik visszalőnek, pontszám kijelzés, élet számláló és játék vége. A kód egyetlen HTML fájlban legyen, futtatható legyen és irányítható legyen a billentyűzettel!",
+        "testTask": "code",
+        "codeTask": "galaga",
+        "timestamp": 1792659802468
+      }
+    },
+    "puter:qwen3-coder-flash": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Puter hiba: Your account doesn't have enough credits left for this request. Upgrade your plan at https://puter.com/#billing to continue.",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1792659896394
+      }
+    },
+    "pollinations:openai/gpt-5.3-codex": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Pollinations válasz: \"Free limit reached: 1 reply every 30 seconds per IP. Please wait 30 seconds or [get unlimited replies](https://enter.pollinations.ai/?ref=classic), th\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1792660025116
+      }
+    },
+    "pollinations:openai/gpt-5.4-nano": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Pollinations válasz: \"Free limit reached: 1 reply every 30 seconds per IP. Please wait 10 seconds or [get unlimited replies](https://enter.pollinations.ai/?ref=classic), th\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "promptId": "intro",
+        "timestamp": 1792660045568
+      }
+    },
+    "pollinations:stepfun/step-5-preview": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Pollinations válasz: \"Free limit reached: 1 reply every 30 seconds per IP. Please wait 30 seconds or [get unlimited replies](https://enter.pollinations.ai/?ref=classic), th\"",
+        "testPrompt": "Írj egy rövid, 4-6 soros verset az őszről!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "promptId": "poem",
+        "timestamp": 1793043546180
+      }
+    },
+    "openrouter:recursive/flint-v1.0:free": {
+      "lastTestResult": {
+        "success": false,
+        "message": "A modell ingyenes kvótája kimerült. Próbáld később vagy használj másik modellt. (Részlet: Provider returned error)",
+        "testPrompt": "Készíts egy egyszerű lövöldözős játékot egyetlen HTML fájlban! Űrhajós téma: a játékos egy űrhajót irányít, ellenségek jönnek felülről. Legyen: irányítás bal/jobbra nyilakkal, lövés szóközzel, pontszám, élet, játék vége. A játék futtatható legyen böngészőben.",
+        "testTask": "code",
+        "codeTask": "galaga",
+        "timestamp": 1793044016398
+      }
+    },
+    "openrouter:minimax/minimax-m3.1-flash:free": {
+      "lastTestResult": {
+        "success": true,
+        "message": "[minimax/minimax-m3.1-flash:free] Kapcsolat sikeres, de a modell nem küldött szöveges választ (Multimodális/Kép modell?).",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1792660224770
+      }
+    },
+    "openrouter:openrouter/free": {
+      "lastTestResult": {
+        "success": true,
+        "message": "[openrouter/free] Válasz: \"1. Hús vagy tojásos megvételt, egy közepes alma, egy kocka burgonya, egy kocka karfiát, egy kanál tej, egy csipet só és bors, valamint vajat megfürdő paprika vagy paradicsom reszesítve.  \n2. Egy nagy palacsintában melegítsd a vajat, add hozzá a vágot\"",
+        "testPrompt": "Írj le egy egyszerű levesreceptet 4-6 mondatban: sorold fel az összetevőket és a lépéseket!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "promptId": "recipe",
+        "timestamp": 1793215243561
+      },
+      "chunkSize": 5000,
+      "concurrency": 1,
+      "_lastSuccess": 1793426709170,
+      "favorite": true
+    },
+    "mistral:ministral-14b-2512": {
+      "lastTestResult": {
+        "success": true,
+        "message": "[ministral-14b-2512] Válasz: \"**Szia!** 😊\nJelenleg vagyok a *[Néved]*, és szeretek olyan dolgokat csinálni, ahol a logika és a kreativitás összeolvad – például programozás, projektmenedzsment vagy új technológiák felfedezése. **Erősségeim közé tartozik**, hogy gyorsan tanulok, s\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1792660311929
+      }
+    },
+    "mistral:codestral-2508": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Sikeres kódgenerálás (Galaga játék).",
+        "code": "<html lang=\"hu\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Galaga Stílusú Űrlövöldözős Játék</title>\n    <style>\n        body {\n            margin: 0;\n            padding: 0;\n            display: flex;\n            justify-content: center;\n            align-items: center;\n            height: 100vh;\n            background-color: #000;\n            font-family: Arial, sans-serif;\n        }\n        canvas {\n            border: 2px solid #444;\n            background-color: #000;\n        }\n        #gameInfo {\n            position: absolute;\n            top: 10px;\n            left: 10px;\n            color: white;\n            font-size: 20px;\n        }\n        #gameOver {\n            position: absolute;\n            top: 50%;\n            left: 50%;\n            transform: translate(-50%, -50%);\n            color: white;\n            font-size: 48px;\n            text-align: center;\n            display: none;\n        }\n        #restartButton {\n            margin-top: 20px;\n            padding: 10px 20px;\n            font-size: 20px;\n            background-color: #444;\n            color: white;\n            border: none;\n            cursor: pointer;\n        }\n    </style>\n</head>\n<body>\n    <div id=\"gameInfo\">\n        Pont: <span id=\"score\">0</span> |\n        Élet: <span id=\"lives\">3</span>\n    </div>\n    <div id=\"gameOver\">\n        Játék vége!<br>\n        Pontszám: <span id=\"finalScore\">0</span>\n        <button id=\"restartButton\">Újrakezdés</button>\n    </div>\n    <canvas id=\"gameCanvas\" width=\"800\" height=\"600\"></canvas>\n\n    <script>\n        // Játék elemeinek inicializálása\n        const canvas = document.getElementById('gameCanvas');\n        const ctx = canvas.getContext('2d');\n        const scoreElement = document.getElementById('score');\n        const livesElement = document.getElementById('lives');\n        const gameOverElement = document.getElementById('gameOver');\n        const finalScoreElement = document.getElementById('finalScore');\n        const restartButton = document.getElementById('restartButton');\n\n        // Játék állapot\n        let gameRunning = true;\n        let score = 0;\n        let lives = 3;\n\n        // Játékos űrhajó\n        const player = {\n            x: canvas.width / 2 - 25,\n            y: canvas.height - 60,\n            width: 50,\n            height: 40,\n            speed: 5,\n            color: '#00ff00',\n            draw: function() {\n                ctx.fillStyle = this.color;\n                ctx.beginPath();\n                ctx.moveTo(this.x + this.width/2, this.y);\n                ctx.lineTo(this.x + this.width, this.y + this.height);\n                ctx.lineTo(this.x, this.y + this.height);\n                ctx.closePath();\n                ctx.fill();\n            }\n        };\n\n        // Lövés\n        const bullets = [];\n        const bulletSpeed = 7;\n        const bulletWidth = 4;\n        const bulletHeight = 10;\n\n        // Ellenségek\n        const enemies = [];\n        const enemyWidth = 40;\n        const enemyHeight = 30;\n        const enemySpeed = 1;\n        let enemySpawnRate = 100; // Frissítések száma az új ellenség megjelenéséig\n        let enemySpawnCounter = 0;\n\n        // Ellenség lövés\n        const enemyBullets = [];\n        const enemyBulletSpeed = 3;\n\n        // Billentyűzet kezelés\n        const keys = {\n            ArrowLeft: false,\n            ArrowRight: false,\n            a: false,\n            d: false,\n            space: false\n        };\n\n        // Billentyűzet események\n        document.addEventListener('keydown', (e) => {\n            if (e.key === 'ArrowLeft' || e.key === 'a') keys.ArrowLeft = true;\n            if (e.key === 'ArrowRight' || e.key === 'd') keys.ArrowRight = true;\n            if (e.key === ' ') keys.space = true;\n        });\n\n        document.addEventListener('keyup', (e) => {\n            if (e.key === 'ArrowLeft' || e.key === 'a') keys.ArrowLeft = false;\n            if (e.key === 'ArrowRight' || e.key === 'd') keys.ArrowRight = false;\n            if (e.key === ' ') keys.space = false;\n        });\n\n        // Újrakezdés gomb\n        restartButton.addEventListener('click', () => {\n            resetGame();\n        });\n\n        // Játék reset\n        function resetGame() {\n            gameRunning = true;\n            score = 0;\n            lives = 3;\n            bullets.length = 0;\n            enemies.length = 0;\n            enemyBullets.length = 0;\n            enemySpawnCounter = 0;\n            scoreElement.textContent = score;\n            livesElement.textContent = lives;\n            gameOverElement.style.display = 'none';\n            player.x = canvas.width / 2 - 25;\n            gameLoop();\n        }\n\n        // Játék ciklus\n        function gameLoop() {\n            if (!gameRunning) return;\n\n            // Törlés\n            ctx.clearRect(0, 0, canvas.width, canvas.height);\n\n            // Játékos mozgatása\n            if (keys.ArrowLeft && player.x > 0) {\n                player.x -= player.speed;\n            }\n            if (keys.ArrowRight && player.x < canvas.width - player.width) {\n                player.x += player.speed;\n            }\n\n            // Lövés\n            if (keys.space) {\n                bullets.push({\n                    x: player.x + player.width / 2 - bulletWidth / 2,\n                    y: player.y,\n                    width: bulletWidth,\n                    height: bulletHeight\n                });\n                keys.space = false; // Csak egy lövés egyszerre\n            }\n\n            // Lövés mozgatása és törlése\n            for (let i = bullets.length - 1; i >= 0; i--) {\n                bullets[i].y -= bulletSpeed;\n\n                // Lövés kirajzolása\n                ctx.fillStyle = '#ffff00';\n                ctx.fillRect(bullets[i].x, bullets[i].y, bullets[i].width, bullets[i].height);\n\n                // Lövés törlése, ha kilép a képernyőről\n                if (bullets[i].y < 0) {\n                    bullets.splice(i, 1);\n                }\n            }\n\n            // Ellenség lövés mozgatása és törlése\n            for (let i = enemyBullets.length - 1; i >= 0; i--) {\n                enemyBullets[i].y += enemyBulletSpeed;\n\n                // Ellenség lövés kirajzolása\n                ctx.fillStyle = '#ff0000';\n                ctx.fillRect(enemyBullets[i].x, enemyBullets[i].y, enemyBullets[i].width, enemyBullets[i].height);\n\n                // Ellenség lövés törlése, ha kilép a képernyőről\n                if (enemyBullets[i].y > canvas.height) {\n                    enemyBullets.splice(i, 1);\n                }\n\n                // Ütközés ellenőrzése a játékos lövéssel\n                if (\n                    enemyBullets[i].x < player.x + player.width &&\n                    enemyBullets[i].x + enemyBullets[i].width > player.x &&\n                    enemyBullets[i].y < player.y + player.height &&\n                    enemyBullets[i].y + enemyBullets[i].height > player.y\n                ) {\n                    lives--;\n                    livesElement.textContent = lives;\n                    enemyBullets.splice(i, 1);\n\n                    if (lives <= 0) {\n                        gameOver();\n                    }\n                }\n            }\n\n            // Ellenségek mozgatása és törlése\n            for (let i = enemies.length - 1; i >= 0; i--) {\n                enemies[i].y += enemySpeed;\n\n                // Ellenség kirajzolása\n                ctx.fillStyle = '#ff00ff';\n                ctx.fillRect(enemies[i].x, enemies[i].y, enemies[i].width, enemies[i].height);\n\n                // Ellenség törlése, ha kilép a képernyőről\n                if (enemies[i].y > canvas.height) {\n                    enemies.splice(i, 1);\n                } else {\n                    // Ellenség lövés generálása\n                    if (Math.random() < 0.01) {\n                        enemyBullets.push({\n                            x: enemies[i].x + enemies[i].width / 2 - bulletWidth / 2,\n                            y: enemies[i].y + enemies[i].height,\n                            width: bulletWidth,\n                            height: bulletHeight\n                        });\n                    }\n                }\n\n                // Ütközés ellenőrzése a játékos lövéssel\n                for (let j = bullets.length - 1; j >= 0; j--) {\n                    if (\n                        bullets[j].x < enemies[i].x + enemies[i].width &&\n                        bullets[j].x + bullets[j].width > enemies[i].x &&\n                        bullets[j].y < enemies[i].y + enemies[i].height &&\n                        bullets[j].y + bullets[j].height > enemies[i].y\n                    ) {\n                        score += 10;\n                        scoreElement.textContent = score;\n                        enemies.splice(i, 1);\n                        bullets.splice(j, 1);\n                        break;\n                    }\n                }\n            }\n\n            // Új ellenség generálása\n            enemySpawnCounter++;\n            if (enemySpawnCounter >= enemySpawnRate) {\n                const x = Math.random() * (canvas.width - enemyWidth);\n                enemies.push({\n                    x: x,\n                    y: -enemyHeight,\n                    width: enemyWidth,\n                    height: enemyHeight\n                });\n                enemySpawnCounter = 0;\n\n                // Nehézség növelése\n                if (enemySpawnRate > 20) {\n                    enemySpawnRate -= 0.5;\n                }\n            }\n\n            // Játékos kirajzolása\n            player.draw();\n\n            // Következő keret\n            requestAnimationFrame(gameLoop);\n        }\n\n        // Játék vége\n        function gameOver() {\n            gameRunning = false;\n            finalScoreElement.textContent = score;\n            gameOverElement.style.display = 'block';\n        }\n\n        // Játék indítása\n        gameLoop();\n    </script>\n</body>\n</html>",
+        "testPrompt": "Készíts egy egyszerű, de teljes Galaga stílusú űrbeli lövöldözős játékot HTML/JS/Canvas-ban! Legyen egy irányítható űrhajó (bal/jobbra nyilakkal vagy A/D gombokkal), űrlövés (szóköz gombbal), mozgó ellenségek akik visszalőnek, pontszám kijelzés, élet számláló és játék vége. A kód egyetlen HTML fájlban legyen, futtatható legyen és irányítható legyen a billentyűzettel!",
+        "testTask": "code",
+        "codeTask": "galaga",
+        "timestamp": 1792660384299
+      },
+      "favorite": true
+    },
+    "pollinations:google/gemini-4-argon": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Sikeres kódgenerálás (Galaga játék).",
+        "code": "Free limit reached: 1 reply every 30 seconds per IP. Please wait 30 seconds or [get unlimited replies](https://enter.pollinations.ai/?ref=classic), then try again.\n\nIf you're using someone else's app, ask whoever runs it to switch to a pollen key.",
+        "testPrompt": "Készíts egy egyszerű, de teljes Galaga stílusú űrbeli lövöldözős játékot HTML/JS/Canvas-ban! Legyen egy irányítható űrhajó (bal/jobbra nyilakkal vagy A/D gombokkal), űrlövés (szóköz gombbal), mozgó ellenségek akik visszalőnek, pontszám kijelzés, élet számláló és játék vége. A kód egyetlen HTML fájlban legyen, futtatható legyen és irányítható legyen a billentyűzettel!",
+        "testTask": "code",
+        "codeTask": "galaga",
+        "timestamp": 1792660467232
+      }
+    },
+    "pollinations:anthropic/claude-opus-5.5:fast": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Pollinations válasz: \"{\"status\":404,\"success\":false,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"Model \\\"anthropic/claude-opus-5.5:fast\\\" isn't on the Classic API. Free models: h\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "promptId": "intro",
+        "timestamp": 1792660536249
+      }
+    },
+    "pollinations:nex-agi/nex-n2.5-mini": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Pollinations válasz: \"Free limit reached: 1 reply every 30 seconds per IP. Please wait 17 seconds or [get unlimited replies](https://enter.pollinations.ai/?ref=classic), th\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1792660549813
+      }
+    },
+    "pollinations:black-forest-labs/flux-3-image": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Sikeres Pollinations képgenerálás. (Ha a kép nem jelenik meg azonnal, a Pollinations szerver éppen generálja — várj 30 másodpercet, vagy próbáld újra.)",
+        "imageUrl": "https://image.pollinations.ai/prompt/H%C3%B3fedeles%20hegyek%20naplementekor%2C%20krist%C3%A1lytiszta%20t%C3%B3%20t%C3%BCkr%C3%B6z%C5%91d%C3%A9ssel%2C%20fot%C3%B3realisztikus%20t%C3%A1jk%C3%A9p?model=black-forest-labs/flux-3-image&nologo=true&seed=642755&width=1024&height=1024&referrer=storyalive",
+        "testPrompt": "Hófedeles hegyek naplementekor, kristálytiszta tó tükröződéssel, fotórealisztikus tájkép",
+        "testTask": "image",
+        "codeTask": "galaga",
+        "promptId": "landscape",
+        "timestamp": 1792687993984
+      }
+    },
+    "pollinations:qwen/qwen-image-2.1": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Sikeres Pollinations képgenerálás. (Ha a kép nem jelenik meg azonnal, a Pollinations szerver éppen generálja — várj 30 másodpercet, vagy próbáld újra.)",
+        "imageUrl": "https://image.pollinations.ai/prompt/Neonf%C3%A9nyes%20cyberpunk%20v%C3%A1ros%20%C3%A9jszaka%2C%20es%C5%91s%20utak%2C%20felh%C5%91karcol%C3%B3k%2C%20digit%C3%A1lis%20m%C5%B1v%C3%A9szet?model=qwen/qwen-image-2.1&nologo=true&seed=122201&width=1024&height=1024&referrer=storyalive",
+        "testPrompt": "Neonfényes cyberpunk város éjszaka, esős utak, felhőkarcolók, digitális művészet",
+        "testTask": "image",
+        "codeTask": "galaga",
+        "promptId": "city",
+        "timestamp": 1792688027571
+      }
+    },
+    "openrouter:thinkingmachines/inkling-small:free": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Hiba (403): Érvénytelen vagy hiányzó API kulcs (403). Ellenőrizd a beállításokban megadott kulcsot! (thinkingmachines/inkling-small:free is only available on agentic harnesses. Try plugging it into a coding agent or productivity app listed on https://openrouter.ai/apps)",
+        "testPrompt": "Egy medve sétál a kertben, 5 másodperces videó",
+        "testTask": "video",
+        "codeTask": "galaga",
+        "timestamp": 1793787608586
+      },
+      "favorite": true,
+      "chunkSize": 15000,
+      "concurrency": 1,
+      "_lastSuccess": 1793216164101
+    },
+    "pollinations:google/gemini-2.5-flash-image": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Sikeres Pollinations képgenerálás. (Ha a kép nem jelenik meg azonnal, a Pollinations szerver éppen generálja — várj 30 másodpercet, vagy próbáld újra.)",
+        "imageUrl": "https://image.pollinations.ai/prompt/Neonf%C3%A9nyes%20cyberpunk%20v%C3%A1ros%20%C3%A9jszaka%2C%20es%C5%91s%20utak%2C%20felh%C5%91karcol%C3%B3k%2C%20digit%C3%A1lis%20m%C5%B1v%C3%A9szet?model=google/gemini-2.5-flash-image&nologo=true&seed=492995&width=1024&height=1024&referrer=storyalive",
+        "testPrompt": "Neonfényes cyberpunk város éjszaka, esős utak, felhőkarcolók, digitális művészet",
+        "testTask": "image",
+        "codeTask": "galaga",
+        "promptId": "city",
+        "timestamp": 1792688252527
+      }
+    },
+    "puter:openrouter:openai/gpt-5-image-mini": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Puter hiba: Your account doesn't have enough credits left for this request. Upgrade your plan at https://puter.com/#billing to continue.",
+        "testPrompt": "Neonfényes cyberpunk város éjszaka, esős utak, felhőkarcolók, digitális művészet",
+        "testTask": "image",
+        "codeTask": "galaga",
+        "promptId": "city",
+        "timestamp": 1792688278842
+      }
+    },
+    "puter:infron:qwen/qwen3-coder-flash": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Puter hiba: Your account doesn't have enough credits left for this request. Upgrade your plan at https://puter.com/#billing to continue.",
+        "testPrompt": "Készíts egy egyszerű, de látványos dobókocka szimulátort HTML/JS/Canvas-ban! Legyen egy 3D-s hatású dobókocka (forgó animációval), gomb a dobásra, dobások előzménye (utolsó 10 dobás), statisztika (átlag, leggyakoribb szám), és grafikai elemek (dobókocka pöttyök helyes elhelyezése). A kód egyetlen HTML fájlban legyen és futtatható legyen!",
+        "testTask": "code",
+        "codeTask": "dice",
+        "timestamp": 1792689318518
+      }
+    },
+    "openrouter:cohere/north-mini-code:free": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Sikeres kódgenerálás (Dobókocka szimulátor).",
+        "code": "<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <title>3D Dice Roller Simulator</title>\n    <style>\n        body {\n            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;\n            background: linear-gradient(135deg, #e0e7ff, #fff0f5);\n            margin: 0;\n            padding: 0;\n            display: flex;\n            flex-direction: column;\n            align-items: center;\n            min-height: 100vh;\n        }\n        .container {\n            background: #ffffff;\n            border-radius: 16px;\n            box-shadow: 0 8px 24px rgba(0,0,0,0.12);\n            padding: 30px;\n            max-width: 500px;\n            width: 90%;\n            text-align: center;\n        }\n        h1 {\n            margin-bottom: 20px;\n            color: #333;\n        }\n        .dice-area {\n            width: 220px;\n            height: 220px;\n            margin: 20px auto 30px;\n            perspective: 800px;\n        }\n        canvas {\n            width: 100%;\n            height: 100%;\n            border: 3px solid #4a4a4a;\n            border-radius: 12px;\n            background: #fff;\n            box-shadow: inset 0 0 12px rgba(0,0,0,0.1);\n        }\n        button {\n            background: #4f46e5;\n            color: #fff;\n            border: none;\n            padding: 12px 28px;\n            font-size: 1.1rem;\n            border-radius: 8px;\n            cursor: pointer;\n            transition: background 0.3s;\n        }\n        button:hover {\n            background: #4338ca;\n        }\n        button:disabled {\n            background: #a5b4fc;\n            cursor: not-allowed;\n        }\n        .history, .stats {\n            margin-top: 30px;\n            text-align: left;\n        }\n        .history h3, .stats h3 {\n            margin-bottom: 12px;\n            color: #555;\n        }\n        #historyList {\n            display: flex;\n            flex-wrap: wrap;\n            gap: 8px;\n        }\n        #historyList span {\n            background: #f3f4f6;\n            border: 1px solid #cbd5e1;\n            border-radius: 6px;\n            padding: 6px 12px;\n            font-weight: 600;\n            color: #334155;\n        }\n        .stats div {\n            margin: 6px 0;\n            font-size: 1.05rem;\n        }\n        .stats span {\n            font-weight: bold;\n            color: #2563eb;\n        }\n    </style>\n</head>\n<body>\n<div class=\"container\">\n    <h1>3D Dice Roller Simulator</h1>\n\n    <div class=\"dice-area\">\n        <canvas id=\"diceCanvas\" width=\"200\" height=\"200\"></canvas>\n    </div>\n\n    <button id=\"rollBtn\">Roll Dice</button>\n\n    <div class=\"history\">\n        <h3>Last 10 Rolls</h3>\n        <div id=\"historyList\"></div>\n    </div>\n\n    <div class=\"stats\">\n        <h3>Statistics</h3>\n        <div>Average: <span id=\"avg\">-</span></div>\n        <div>Most Common: <span id=\"mode\">-</span></div>\n    </div>\n</div>\n\n<script>\n    const canvas = document.getElementById('diceCanvas');\n    const ctx = canvas.getContext('2d');\n\n    // Positions for the 9 possible pip spots on a die face (TL, T, TR, L, C, R, BL, B, BR)\n    const positions = [\n        { x: 50, y: 50 },   // TL\n        { x: 100, y: 50 },  // T\n        { x: 150, y: 50 },  // TR\n        { x: 50, y: 100 },  // L\n        { x: 100, y: 100 }, // C\n        { x: 150, y: 100 }, // R\n        { x: 50, y: 150 },  // BL\n        { x: 100, y: 150 }, // B\n        { x: 150, y: 150 }  // BR\n    ];\n\n    // Map each die value (1‑6) to the indices of its pips\n    const pipMaps = {\n        1: [4],\n        2: [0, 8],\n        3: [0, 4, 8],\n        4: [0, 2, 6, 8],\n        5: [0, 2, 4, 6, 8],\n        6: [0, 3, 6, 1, 4, 7]\n    };\n\n    let history = [];\n    let isSpinning = false;\n    let spinAngle = 0;\n    let targetAngle = 0;\n    let animationId = null;\n    let currentResult = 1; // initial face shown\n\n    // ------------------------------------------------------------\n    // Drawing helpers\n    // ------------------------------------------------------------\n    function drawStaticDie(value) {\n        // Draw the white face with black border\n        ctx.fillStyle = '#fff';\n        ctx.fillRect(0, 0, canvas.width, canvas.height);\n        ctx.strokeStyle = '#333';\n        ctx.lineWidth = 2;\n        ctx.strokeRect(0, 0, canvas.width, canvas.height);\n\n        // Draw the black pips\n        ctx.fillStyle = '#000';\n        for (const idx of pipMaps[value]) {\n            const p = positions[idx];\n            ctx.beginPath();\n            ctx.arc(p.x, p.y, 12, 0, Math.PI * 2);\n            ctx.fill();\n        }\n    }\n\n    function drawDie(value, rotation = 0) {\n        ctx.save();\n        // Rotate around the centre of the canvas\n        ctx.translate(canvas.width / 2, canvas.height / 2);\n        ctx.rotate(rotation * Math.PI / 180);\n        ctx.translate(-canvas.width / 2, -canvas.height / 2);\n        drawStaticDie(value);\n        ctx.restore();\n    }\n\n    // ------------------------------------------------------------\n    // Spin animation (using requestAnimationFrame)\n    // ------------------------------------------------------------\n    function animateSpin() {\n        if (!isSpinning) return;\n\n        const start = Date.now();\n        const duration = 2000; // ms – total spin time\n        const elapsed = Date.now() - start;\n        const progress = Math.min(elapsed / duration, 1);\n\n        // Ease‑out cubic: faster at the start, slows down towards the end\n        const ease = 1 - Math.pow(1 - progress, 3);\n        spinAngle = targetAngle * ease;\n\n        // Clear, rotate and draw the die\n        ctx.clearRect(0, 0, canvas.width, canvas.height);\n        drawDie(currentResult, spinAngle);\n\n        if (progress < 1) {\n            animationId = requestAnimationFrame(animateSpin);\n        } else {\n            // Spin finished\n            isSpinning = false;\n            rollBtn.disabled = false;\n\n            // Store result\n            history.unshift(currentResult);\n            if (history.length > 10) history.pop();\n\n            updateHistoryDisplay();\n            updateStats();\n\n            // Final static draw (0 rotation)\n            ctx.clearRect(0, 0, canvas.width, canvas.height);\n            drawDie(currentResult, 0);\n        }\n    }\n\n    // ------------------------------------------------------------\n    // UI interactions\n    // ------------------------------------------------------------\n    const rollBtn = document.getElementById('rollBtn');\n    rollBtn.addEventListener('click', () => {\n        if (isSpinning) return;\n\n        // Choose a random result and a random number of full rotations (3‑6)\n        currentResult = Math.floor(Math.random() * 6) + 1;\n        const spins = Math.floor(Math.random() * 4) + 3; // 3,4,5,6\n        targetAngle = spins * 360;\n\n        spinAngle = 0;\n        isSpinning = true;\n        rollBtn.disabled = true;\n\n        // Start animation\n        animationId = requestAnimationFrame(animateSpin);\n    });\n\n    // ------------------------------------------------------------\n    // History display\n    // ------------------------------------------------------------\n    function updateHistoryDisplay() {\n        const histDiv = document.getElementById('historyList');\n        histDiv.innerHTML = '';\n        history.forEach(num => {\n            const span = document.createElement('span');\n            span.textContent = num;\n            histDiv.appendChild(span);\n        });\n    }\n\n    // ------------------------------------------------------------\n    // Statistics (average, mode)\n    // ------------------------------------------------------------\n    function updateStats() {\n        const avgEl = document.getElementById('avg');\n        const modeEl = document.getElementById('mode');\n\n        if (history.length === 0) {\n            avgEl.textContent = '-';\n            modeEl.textContent = '-';\n            return;\n        }\n\n        // Average\n        const sum = history.reduce((a, b) => a + b, 0);\n        const avg = sum / history.length;\n        avgEl.textContent = avg.toFixed(2);\n\n        // Mode (most common)\n        const counts = {};\n        let maxCount = 0;\n        let mode = null;\n        for (const n of history) {\n            counts[n] = (counts[n] || 0) + 1;\n            if (counts[n] > maxCount) {\n                maxCount = counts[n];\n                mode = n;\n            }\n        }\n        modeEl.textContent = mode;\n    }\n\n    // ------------------------------------------------------------\n    // Initial render\n    // ------------------------------------------------------------\n    drawDie(currentResult, 0);\n</script>\n</body>\n</html>",
+        "testPrompt": "Készíts egy egyszerű, de látványos dobókocka szimulátort HTML/JS/Canvas-ban! Legyen egy 3D-s hatású dobókocka (forgó animációval), gomb a dobásra, dobások előzménye (utolsó 10 dobás), statisztika (átlag, leggyakoribb szám), és grafikai elemek (dobókocka pöttyök helyes elhelyezése). A kód egyetlen HTML fájlban legyen és futtatható legyen!",
+        "testTask": "code",
+        "codeTask": "dice",
+        "timestamp": 1792689428487
+      },
+      "favorite": true
+    },
+    "pollinations:prunaai/p-video": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Pollinations válasz: \"Free limit reached: 1 reply every 30 seconds per IP. Please wait 30 seconds or [get unlimited replies](https://enter.pollinations.ai/?ref=classic), th\"",
+        "testPrompt": "Egy macka sétál a kertben, 5 másodperces videó",
+        "testTask": "video",
+        "codeTask": "galaga",
+        "timestamp": 1792689655218
+      }
+    },
+    "qwen:qwen-flash": {
+      "chunkSize": 10000,
+      "concurrency": 3,
+      "_lastSuccess": 1792689787313
+    },
+    "openrouter:google/gemini-2.5-flash-image": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Képgenerálás hiba (402): Insufficient credits. This account never purchased credits. Make sure your key is on the correct account or org, and if so, purchase more at https://openrouter.ai/settings/credits",
+        "testPrompt": "Hófedeles hegyek naplementekor, tó előtt, szép tájkép",
+        "testTask": "image",
+        "codeTask": "galaga",
+        "promptId": "landscape",
+        "timestamp": 1793040277390
+      }
+    },
+    "openrouter:openai/gpt-5-image-mini": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Képgenerálás hiba (402): Insufficient credits. This account never purchased credits. Make sure your key is on the correct account or org, and if so, purchase more at https://openrouter.ai/settings/credits",
+        "testPrompt": "Hófedeles hegyek naplementekor, tó előtt, szép tájkép",
+        "testTask": "image",
+        "codeTask": "galaga",
+        "promptId": "landscape",
+        "timestamp": 1793040304534
+      }
+    },
+    "mistral:ministral-3b-2512": {
+      "lastTestResult": {
+        "success": true,
+        "message": "[ministral-3b-2512] Válasz: \"**Őszes színek**\n\nA mezők zöldje fagyik,\nfűszál a levegőben hever,\na szél szép, de szomorú színek,\nés a hegyek kékben csillognak.\"",
+        "testPrompt": "Írj egy rövid, 4-6 soros verset az őszről!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "promptId": "poem",
+        "timestamp": 1793043258629
+      },
+      "favorite": true,
+      "chunkSize": 5000,
+      "concurrency": 3,
+      "_lastSuccess": 1793043372409
+    },
+    "pollinations:inception/mercury-3": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Pollinations válasz: \"Free limit reached: 1 reply every 30 seconds per IP. Please wait 30 seconds or [get unlimited replies](https://enter.pollinations.ai/?ref=classic), th\"",
+        "testPrompt": "Írj egy rövid, 4-6 soros verset az őszről!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "promptId": "poem",
+        "timestamp": 1793043425861
+      }
+    },
+    "pollinations:nvidia/nemotron-3.5-super-vl": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Pollinations válasz: \"Free limit reached: 1 reply every 30 seconds per IP. Please wait 30 seconds or [get unlimited replies](https://enter.pollinations.ai/?ref=classic), th\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793043486059
+      }
+    },
+    "openrouter:typesafe/jev-router": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Hiba (402): OpenRouter: nincs elég kredit (402). Adj hozzá kreditet a https://openrouter.ai/credits oldalon, vagy válassz egy ':free' modellt!",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793043742879
+      }
+    },
+    "openrouter:openrouter/auto-beta": {
+      "favorite": true,
+      "lastTestResult": {
+        "success": false,
+        "message": "Hiba (402): OpenRouter: nincs elég kredit (402). Adj hozzá kreditet a https://openrouter.ai/credits oldalon, vagy válassz egy ':free' modellt!",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793043780928
+      }
+    },
+    "openrouter:xingchen-agi/xing4.0-29b-a4b:free": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Hiba (429): A modell ingyenes kvótája kimerült. Próbáld később vagy használj másik modellt. (Részlet: Provider returned error)",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793043840677
+      }
+    },
+    "openrouter:nvidia/nemotron-3.5-super-vl:free": {
+      "lastTestResult": {
+        "success": true,
+        "message": "[nvidia/nemotron-3.5-super-vl:free] Kapcsolat sikeres, de a modell nem küldött szöveges választ (Multimodális/Kép modell?).",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793043853892
+      }
+    },
+    "openrouter:dots-studio/dots-3-note-preview:free": {
+      "lastTestResult": {
+        "success": true,
+        "message": "[dots-studio/dots-3-note-preview:free] Válasz: \"\n\nSziasztok! Kedves vagyok, és szeretek segíteni mindenféle kérdésben, legyen az információkeresés, szövegír\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793043865972
+      }
+    },
+    "openrouter:liquid/lfm-2.5-2.6b:free": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Hiba (429): A modell ingyenes kvótája kimerült. Próbáld később vagy használj másik modellt. (Részlet: Provider returned error)",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793043960074
+      }
+    },
+    "openrouter:nvidia/nemotron-3.5-lightning:free": {
+      "lastTestResult": {
+        "success": true,
+        "message": "[nvidia/nemotron-3.5-lightning:free] Kapcsolat sikeres, de a modell nem küldött szöveges választ (Multimodális/Kép modell?).",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793043883074
+      }
+    },
+    "openrouter:poolside/laguna-s-2.1:free": {
+      "lastTestResult": {
+        "success": true,
+        "message": "[poolside/laguna-s-2.1:free] Válasz: \"Szia! Én egy segítsékeny és rugalmas NLP-mérnök vagyok, aki szereti a kihívásokat és a tanulást. Erőssé\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793044150069
+      },
+      "favorite": true,
+      "chunkSize": 15000,
+      "concurrency": 1,
+      "_lastSuccess": 1793206065420
+    },
+    "openrouter:thinkingmachines/inkling:free": {
+      "favorite": true
+    },
+    "openrouter:google/gemma-4-26b-a4b-it:free": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Hiba (429): A modell ingyenes kvótája kimerült. Próbáld később vagy használj másik modellt. (Részlet: Provider returned error)",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793043969085
+      }
+    },
+    "openrouter:nvidia/nemotron-3-super-120b-a12b:free": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Hiba (404): A modell nem található (404): \"nvidia/nemotron-3-super-120b-a12b:free\". Lehet, hogy a modell ID helytelen (pl. 'models/' prefix), vagy a modellt már eltávolították.",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793043975535
+      }
+    },
+    "puter:openrouter:openrouter/free": {
+      "favorite": true,
+      "lastTestResult": {
+        "success": false,
+        "message": "Puter: Bejelentkezés szükséges (401)! Kérjük jelentkezz be a Puter ikonra kattintva.",
+        "testPrompt": "Magyarázd el 4-6 mondatban egy gyereknek, hogyan működik az internet!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "promptId": "explain",
+        "timestamp": 1793216722671
+      }
+    },
+    "puter:openrouter:thinkingmachines/inkling:free": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Puter hiba: Your account doesn't have enough credits left for this request. Upgrade your plan at https://puter.com/#billing to continue.",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793044055842
+      }
+    },
+    "unknown:openrouter:openrouter/free": {
+      "chunkSize": 5000,
+      "concurrency": 1,
+      "_lastSuccess": 1793214501361
+    },
+    "mistral:ministral-3b-latest": {
+      "chunkSize": 15000,
+      "concurrency": 3,
+      "_lastSuccess": 1793205537911
+    },
+    "openrouter:openrouter:openrouter/free": {
+      "chunkSize": 5000,
+      "concurrency": 1,
+      "_lastSuccess": 1793216633046
+    },
+    "pollinations:community/scriptsnsenses-sys/minimax-m3.1-flash-free": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Pollinations válasz: \"Free limit reached: 1 reply every 45 seconds per IP. Please wait 45 seconds or [get unlimited replies](https://enter.pollinations.ai/?ref=classic), th\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793555087870
+      }
+    },
+    "pollinations:community/CloudCompile/nvidia-nemotron-3-ultra-550b-a55b:free": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Pollinations válasz: \"Free limit reached: 1 reply every 45 seconds per IP. Please wait 35 seconds or [get unlimited replies](https://enter.pollinations.ai/?ref=classic), th\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793555097371
+      }
+    },
+    "openai:sora-2": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Hiba (429): 💳 KVÓTA/KORLÁT (429): A szolgáltató korlátozta a hozzáférést. FONTOS: ez nem feltétlenül a kreditedet jelenti — lehet a modell ingyenes kerete vagy a fiók ideiglenes korlátja. Ha biztos van kredited, próbáld később vagy másik modellel. (Részlet: You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.)",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793787624788
+      }
+    },
+    "openrouter:thinkingmachines/inkling-small": {
+      "lastTestResult": {
+        "success": true,
+        "message": "[thinkingmachines/inkling-small] Válasz: \"Szia! Inkling vagyok, egy AI asszisztens, akit a Thinking Machines Lab készített. A legjobban a hosszú szövegek elemzésében, a kódolásban, a kreatív írásban és a bonyolult problémák logikus megoldásában vagyok erős – imádok olyan feladatokon gondolko\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "promptId": "space",
+        "timestamp": 1793787685385
+      }
+    },
+    "openrouter:qwen/qwen3-coder-30b-a3b-instruct": {
+      "favorite": true
+    },
+    "google:gemini-robotics-er-2-preview": {
+      "favorite": true,
+      "chunkSize": 6000,
+      "concurrency": 3,
+      "_lastSuccess": 1793814147213,
+      "note": "Króm és kéj teszt alatt 6000 karakteres csomaggal 53 javaslat, 10000 karakteressel 16 javaslat a javításban!"
+    },
+    "google:gemini-2.5-flash": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Google (gemini-2.5-flash) hiba: A választott AI modell (gemini-2.5-flash) jelenleg nem érhető el a Google rendszerében (404).",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793815770088
+      }
+    },
+    "google:gemini-3.1-flash-lite": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Google (gemini-3.1-flash-lite) hiba: This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793815799375
+      }
+    },
+    "google:gemini-3.1-flash-lite-preview": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Google (gemini-3.1-flash-lite-preview) hiba: This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793815813710
+      }
+    },
+    "google:gemini-flash-latest": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Google (gemini-flash-latest) hiba: This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793815843917
+      }
+    },
+    "google:gemini-3.8-flash": {
+      "lastTestResult": {
+        "success": true,
+        "message": "[gemini-3.8-flash] Válasz: \"Szia, egy barátságos és sokoldalú mesterséges intelligencia asszisztens vagyok, aki azért van itt, hogy megkönnyítse a mindennapjaidat és támogassa a \"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793815902242
+      }
+    },
+    "mistral:magistral-medium-latest": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Hiba (429): 💳 KVÓTA/KORLÁT (429): A szolgáltató korlátozta a hozzáférést. FONTOS: ez nem feltétlenül a kreditedet jelenti — lehet a modell ingyenes kerete vagy a fiók ideiglenes korlátja. Ha biztos van kredited, próbáld később vagy másik modellel. (Részlet: )",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793816065760
+      }
+    },
+    "mistral:mistral-medium": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Hiba (429): 💳 KVÓTA/KORLÁT (429): A szolgáltató korlátozta a hozzáférést. FONTOS: ez nem feltétlenül a kreditedet jelenti — lehet a modell ingyenes kerete vagy a fiók ideiglenes korlátja. Ha biztos van kredited, próbáld később vagy másik modellel. (Részlet: )",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793816108774
+      }
+    },
+    "mistral:mistral-small-latest": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Hiba (429): 💳 KVÓTA/KORLÁT (429): A szolgáltató korlátozta a hozzáférést. FONTOS: ez nem feltétlenül a kreditedet jelenti — lehet a modell ingyenes kerete vagy a fiók ideiglenes korlátja. Ha biztos van kredited, próbáld később vagy másik modellel. (Részlet: )",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793816121573
+      }
+    },
+    "mistral:voxtral-mini-latest": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Hiba (400): Érvénytelen kérés (400): . Ez általában a modell paraméterezési hibájára utal — ellenőrizd a modell beállításait (max_tokens, temperature, stopSequences).",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793816128711
+      }
+    },
+    "mistral:voxtral-small-latest": {
+      "lastTestResult": {
+        "success": true,
+        "message": "[voxtral-small-latest] Válasz: \"Szia! Én vagyok, egy barátságos és segítőkész személy. Nagyon jó vagyok a kommunikációban és a problémamegoldásban, mindig is szerettem a kihívásokat és a kreatív megoldásokat keresni. Szeretek olyan feladatokat megoldani, amelyekben lehetnek új kihí\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1793816148818
+      },
+      "chunkSize": 6000,
+      "concurrency": 1,
+      "_lastSuccess": 1793816403211,
+      "favorite": true,
+      "note": "Króm és kéj teszt: 6e kar/csomag 128 javaslat, de a többsége szükségtelen"
+    },
+    "mistral:ministral-8b-latest": {
+      "favorite": true
+    },
+    "kimi:kimi-default": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Hiba (401): Érvénytelen vagy hiányzó API kulcs (401). Ellenőrizd a beállításokban megadott kulcsot! (Invalid Authentication)",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1794683088090
+      }
+    },
+    "openrouter:baidu/ernie-5.5-flash-preview:free": {
+      "lastTestResult": {
+        "success": true,
+        "message": "[baidu/ernie-5.5-flash-preview:free] Válasz: \"Szia! ERNIE Bot vagyok, a Baidu csapatában készült nagy nyelvi modell, és az a legfőbb célom, hogy minél hasznosabb legyek a mindennapi munkádban. Jó vagyok a szövegek írásában, tömörítésében és átírásában, az összefoglalásban, a magyarázatokban és a\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1794683121908
+      },
+      "favorite": true
+    },
+    "openrouter:writer/palmyra-x5": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Hiba (402): OpenRouter (402): Nincs elég kredit EZEN modellhez (fizetős modell!). Lehetőségek: (1) válassz ':free' modellt, (2) töltsd fel a kreditedet: https://openrouter.ai/credits — Ellenőrzött kredit: https://openrouter.ai/credits",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1794683180152
+      }
+    },
+    "openrouter:z-ai/glm-5.3-flashx-legal": {
+      "lastTestResult": {
+        "success": true,
+        "message": "[z-ai/glm-5.3-flashx-legal] Válasz: \"Szia! GLM vagyok, egy nyelvi modell, amelyet a Z.ai fejlesztett, és a lényegem számomra az, hogy hasznos társ legyek a gondolkodásban és az alkotásban. Jó vagyok szövegek írásában, elemzésében, fordításában, valamint összetett problémák átgondolásába\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1794683191341
+      },
+      "favorite": true
+    },
+    "openrouter:thedrummer/skyfall-36b-v2": {
+      "lastTestResult": {
+        "success": true,
+        "message": "[thedrummer/skyfall-36b-v2] Válasz: \"Szia,EightySix néven üdvözlek! Én vagyok, és csupán pár szóval elmondom, ki állok és mit tudok. Elismerésem számára, hogy nagyon jó vagyok a nyelvi kérdésekkel való foglalkozásban, különösen az angol és a német nyelv terén. Szeretõkkal jelenlétemben \"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1794683222676
+      }
+    },
+    "openrouter:scaledown/summarize": {
+      "lastTestResult": {
+        "success": true,
+        "message": "[scaledown/summarize] Válasz: \"The text is a request for a 4-6 sentence self-introduction. It asks the recipient to describe their strengths, preferred tasks, and languages they can communicate in. The tone should be natural and friendly.\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1794683244827
+      }
+    },
+    "openrouter:scaledown/extract": {
+      "lastTestResult": {
+        "success": false,
+        "message": "Hiba (400): Érvénytelen kérés (400): extract requires a response_format of type \"json_schema\" whose schema properties describe the entities to extract, or provider.options.scaledown.entities mapping each entity name to its definition. If entities were sent, check that the key is spelled \"scaledown\" and that this endpoint allows the \"entities\" passthrough parameter. Ez általában a modell paraméterezési hibájára utal — ellenőrizd a modell beállításait (max_tokens, temperature, stopSequences).",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1794683259004
+      }
+    },
+    "openrouter:mistralai/mistral-saba": {
+      "lastTestResult": {
+        "success": true,
+        "message": "[mistralai/mistral-saba] Válasz: \"Szia! Én vagyok a digitális asszisztensed, aki mindig készségesen segít a feladatokban – akár kódolásban, szövegírásban, vagy akár receptkeresésben. Az erősségeim közé tartozik a gyors tanulás, a kreatív megoldások kidolgozása, és hogy mindig figyele\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1794683274700
+      },
+      "favorite": true
+    },
+    "pollinations:ideogram-ai/ideogram-v4-quality": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Sikeres Pollinations képgenerálás. (Ha a kép nem jelenik meg azonnal, a Pollinations szerver éppen generálja — várj 30 másodpercet, vagy próbáld újra.)",
+        "imageUrl": "https://image.pollinations.ai/prompt/H%C3%B3fedeles%20hegyek%20naplementekor%2C%20t%C3%B3%20el%C5%91tt%2C%20sz%C3%A9p%20t%C3%A1jk%C3%A9p?model=ideogram-ai/ideogram-v4-quality&nologo=true&seed=134133&width=1024&height=1024&referrer=storyalive",
+        "testPrompt": "Hófedeles hegyek naplementekor, tó előtt, szép tájkép",
+        "testTask": "image",
+        "codeTask": "galaga",
+        "promptId": "landscape",
+        "timestamp": 1794683334121
+      }
+    },
+    "pollinations:x-ai/grok-imagine-image-quality": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Sikeres Pollinations képgenerálás. (Ha a kép nem jelenik meg azonnal, a Pollinations szerver éppen generálja — várj 30 másodpercet, vagy próbáld újra.)",
+        "imageUrl": "https://image.pollinations.ai/prompt/H%C3%B3fedeles%20hegyek%20naplementekor%2C%20t%C3%B3%20el%C5%91tt%2C%20sz%C3%A9p%20t%C3%A1jk%C3%A9p?model=x-ai/grok-imagine-image-quality&nologo=true&seed=222429&width=1024&height=1024&referrer=storyalive",
+        "testPrompt": "Hófedeles hegyek naplementekor, tó előtt, szép tájkép",
+        "testTask": "image",
+        "codeTask": "galaga",
+        "promptId": "landscape",
+        "timestamp": 1794683393518
+      },
+      "favorite": true
+    },
+    "pollinations:alibaba/happyhorse-1.1": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Sikeres Pollinations képgenerálás. (Ha a kép nem jelenik meg azonnal, a Pollinations szerver éppen generálja — várj 30 másodpercet, vagy próbáld újra.)",
+        "imageUrl": "https://image.pollinations.ai/prompt/H%C3%B3fedeles%20hegyek%20naplementekor%2C%20t%C3%B3%20el%C5%91tt%2C%20sz%C3%A9p%20t%C3%A1jk%C3%A9p?model=alibaba/happyhorse-1.1&nologo=true&seed=21500&width=1024&height=1024&referrer=storyalive",
+        "testPrompt": "Hófedeles hegyek naplementekor, tó előtt, szép tájkép",
+        "testTask": "image",
+        "codeTask": "galaga",
+        "promptId": "landscape",
+        "timestamp": 1794683456268
+      },
+      "favorite": true
+    },
+    "pollinations:black-forest-labs/flux.2-pro": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Sikeres Pollinations képgenerálás. (Ha a kép nem jelenik meg azonnal, a Pollinations szerver éppen generálja — várj 30 másodpercet, vagy próbáld újra.)",
+        "imageUrl": "https://image.pollinations.ai/prompt/H%C3%B3fedeles%20hegyek%20naplementekor%2C%20t%C3%B3%20el%C5%91tt%2C%20sz%C3%A9p%20t%C3%A1jk%C3%A9p?model=black-forest-labs/flux.2-pro&nologo=true&seed=158326&width=1024&height=1024&referrer=storyalive",
+        "testPrompt": "Hófedeles hegyek naplementekor, tó előtt, szép tájkép",
+        "testTask": "image",
+        "codeTask": "galaga",
+        "promptId": "landscape",
+        "timestamp": 1794683530801
+      }
+    },
+    "pollinations:community/chigwell/gpt-image-2.6": {
+      "lastTestResult": {
+        "success": true,
+        "message": "Sikeres Pollinations képgenerálás. (Ha a kép nem jelenik meg azonnal, a Pollinations szerver éppen generálja — várj 30 másodpercet, vagy próbáld újra.)",
+        "imageUrl": "https://image.pollinations.ai/prompt/H%C3%B3fedeles%20hegyek%20naplementekor%2C%20t%C3%B3%20el%C5%91tt%2C%20sz%C3%A9p%20t%C3%A1jk%C3%A9p?model=community/chigwell/gpt-image-2.6&nologo=true&seed=90184&width=1024&height=1024&referrer=storyalive",
+        "testPrompt": "Hófedeles hegyek naplementekor, tó előtt, szép tájkép",
+        "testTask": "image",
+        "codeTask": "galaga",
+        "promptId": "landscape",
+        "timestamp": 1794683696567
+      }
+    },
+    "local:local:uncensored-tinydolphin-2.8.1-1.1b": {
+      "lastTestResult": {
+        "success": true,
+        "message": "[local:uncensored-tinydolphin-2.8.1-1.1b] Válasz: \"😁 Tudj hozzá a bizonytalanságot, nem ismerem a kérdést.\n\n**Megjelenés**: A program jelenleg nem támogatja a hangot. A hangjáldiagrama az alkalmaz\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1794685176277
+      },
+      "favorite": true,
+      "chunkSize": 6000,
+      "concurrency": 1,
+      "_lastSuccess": 1794685891586
+    },
+    "local:local:text-embedding-nomic-embed-text-v1.5": {
+      "lastTestResult": {
+        "success": true,
+        "message": "[local:text-embedding-nomic-embed-text-v1.5] Válasz: \" Kérem, a rövid mondás: A kapcsolat működik. Igen, azok az eszközök és környezetek, amelyek segíthetnek elérni a kommunikációt, és ezzel bizonyos fela\"",
+        "testPrompt": "Írj egy 4-6 mondatos bemutatkozást magadról! Mondd el miben vagy jó, mik az erősségeid, milyen feladatokat szeretsz megoldani, és milyen nyelveken tudsz kommunikálni. Légy természetes és barátságos!",
+        "testTask": "text",
+        "codeTask": "galaga",
+        "timestamp": 1794685382538
+      },
+      "favorite": true
+    }
+  },
   "modelPreferences": {
     "enableAutoFallback": true
   },
-  "selectedModelId": "",
+  "selectedModelId": "gemini-2.0-flash-001",
   "lastModels": {}
 }
