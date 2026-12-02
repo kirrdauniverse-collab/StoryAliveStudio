@@ -408,6 +408,9 @@ export const getAIEditSuggestions = async (
     const globalSettings = getProviderSettings();
     const uiLang = globalSettings.uiLanguage || 'hu';
     const contentLang = globalSettings.contentLanguage || 'hu';
+    const uiLanguageName = getLanguageName(uiLang);
+    const contentLanguageName = getLanguageName(contentLang);
+    const languagePolicy = buildPromptLanguagePolicy(uiLang, contentLang);
 
     try {
         const { protectedHtml, imageMap } = protectImages(textOrHtml);
@@ -1451,7 +1454,10 @@ export const generateBlurb = async (content: string): Promise<string> => {
     return await runWithFallback(async (modelId) => {
         const model = getAvailableModels().find(m => m.id === modelId);
         const providerId = model?.providerId || inferProviderFromModelId(modelId);
-        const prompt = `Generate a short blurb for: ${content.substring(0, 2000)}`;
+        const settings = getProviderSettings();
+        const languagePolicy = buildPromptLanguagePolicy(settings.uiLanguage, settings.contentLanguage);
+        const contentLanguageName = getLanguageName(settings.contentLanguage);
+        const prompt = `${languagePolicy}\nTASK: Write a concise, engaging blurb for the supplied work in CONTENT_LANGUAGE (${contentLanguageName}). Do not translate the work. Return only the blurb text.\nSOURCE CONTENT:\n\"\"\"${content.substring(0, 2000)}\"\"\"`;
 
         if (providerId === 'google') {
             const ai = getAiClient();
