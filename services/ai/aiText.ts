@@ -683,7 +683,7 @@ export const getAIEditSuggestions = async (
                             // HIBA JAVÍTÁS (2026-10-03): Most már a STRATÉGIA nevét is
                             // mutatja, hogy a felhasználó lássa, melyik stratégia aktív.
                             const completedSoFar = completedCount + (globalIdx - i);
-                            const statusMsg = `${Math.min(completedSoFar + 1, finalChunks.length)}/${finalChunks.length} csomag kész (${totalSuccessful} sikeres, ${totalFailed} sikertelen, ${totalRefused} megtagadva) — [${providerId.toUpperCase()}] Modell: ${modelId}`;
+                            const statusMsg = `${Math.min(completedSoFar + 1, finalChunks.length)}/${finalChunks.length} feldolgozás alatt (nem üres JSON-válasz: ${totalSuccessful}, sikertelen kérés: ${totalFailed}, megtagadva: ${totalRefused}, használható javaslat: ${allSuggestions.length}) — [${providerId.toUpperCase()}] Modell: ${modelId}`;
                             onProgress(
                                 Math.min(globalIdx + 1, finalChunks.length),
                                 finalChunks.length,
@@ -705,7 +705,7 @@ export const getAIEditSuggestions = async (
                         if (onProgress) {
                             const completedSoFar = completedCount + (globalIdx - i);
                             const strategyName = strategy.name || 'Alapértelmezett';
-                            const statusMsgWithStrategy = `${Math.min(completedSoFar + 1, finalChunks.length)}/${finalChunks.length} csomag kész (${totalSuccessful} sikeres, ${totalFailed} sikertelen, ${totalRefused} megtagadva) — [${providerId.toUpperCase()}] Modell: ${modelId} | Stratégia: ${strategyName}`;
+                            const statusMsgWithStrategy = `${Math.min(completedSoFar + 1, finalChunks.length)}/${finalChunks.length} feldolgozás alatt (nem üres JSON-válasz: ${totalSuccessful}, sikertelen kérés: ${totalFailed}, megtagadva: ${totalRefused}, használható javaslat: ${allSuggestions.length}) — [${providerId.toUpperCase()}] Modell: ${modelId} | Stratégia: ${strategyName}`;
                             onProgress(
                                 Math.min(globalIdx + 1, finalChunks.length),
                                 finalChunks.length,
@@ -1128,7 +1128,7 @@ ${strictModeRules}
                         }
                     }
                     if (Array.isArray(resultJson) && resultJson.length === 0 && (mode === 'proofread' || mode === 'fix')) { return []; } else if (resultJson.length > 0) {
-                        logger.info(`[AIText] SIKER: ${globalIdx + 1}. csomag kész (${resultJson.length} javaslat). Típusok: ${[...new Set(resultJson.map((r: any) => r.type))].join(', ')}`, "AIText");
+                        logger.info(`[AIText] Nem üres JSON-válasz: ${globalIdx + 1}. csomag (${resultJson.length} nyers elem). Típusok: ${[...new Set(resultJson.map((r: any) => r.type))].join(', ')}`, "AIText");
                     } else {
                         // HIBA JAVÍTÁS (2026-11-01): Ha a modell kifogyott a
                         // tokenekből (finish_reason: length), egyértelmű hibaüzenetet
@@ -1414,6 +1414,15 @@ ${strictModeRules}
             // felülírta az állapotot a legutóbbi batch-tel, ami miatt a korábbi javaslatok
             // "eltűntek" a UI-ról, és úgy tűnt, csak a szöveg egy részéről jöttek javaslatok.
             if (onBatchComplete) onBatchComplete(allSuggestions, completedCount);
+            // A nyers JSON-válasz és a valóban átment javaslatok külön számlálva jelennek meg.
+            if (onProgress) {
+                onProgress(
+                    Math.min(completedCount, finalChunks.length),
+                    finalChunks.length,
+                    `${Math.min(completedCount, finalChunks.length)}/${finalChunks.length} csomag ellenőrizve — JSON-válasz: ${totalSuccessful}, sikertelen kérés: ${totalFailed}, megtagadva: ${totalRefused}, használható javaslat: ${allSuggestions.length}`,
+                    requestId
+                );
+            }
 
             // Sikeres futás regisztrálása az automatikus beállításokhoz
             recordModelSuccess(targetModelId, { chunkSize, concurrency: concurrencyLimit });
@@ -1464,7 +1473,7 @@ ${strictModeRules}
         // sikerességi arányt és külön kiemeli a megtagadásokat.
         const totalProcessed = totalSuccessful + totalFailed + totalRefused;
         const successRate = totalProcessed > 0 ? Math.round((totalSuccessful / totalProcessed) * 100) : 0;
-        logger.info(`[AIText] ÖSSZEGZÉS — ${finalChunks.length} csomag | ${totalSuccessful} sikeres, ${totalFailed} sikertelen, ${totalRefused} megtagadva | Sikerességi arány: ${successRate}% | ${allSuggestions.length} javaslat összesen.`, "AIText");
+        logger.info(`[AIText] ÖSSZEGZÉS — ${finalChunks.length} csomag | ${totalSuccessful} nem üres JSON-válasz, ${totalFailed} sikertelen kérés, ${totalRefused} megtagadva | JSON-válasz arány: ${successRate}% | ${allSuggestions.length} használható javaslat.`, "AIText");
 
         // HIBA JAVÍTÁS (2026-10-22): Ha a sikerességi arány nagyon alacsony
         // (< 30%), külön figyelmeztetést adunk a felhasználónak.
