@@ -10,6 +10,7 @@ import { PROVIDER_BASE_URLS, formatModelName, isPollinationsRateLimitText, isPol
 import { puter } from '@heyputer/puter.js';
 import { runWithFallback, sessionFailedModels } from './aiFallback.ts';
 import { buildPromptLanguagePolicy, buildMediaLanguagePolicy, getLanguageName } from './promptLanguagePolicy';
+import { applyLocalLLMPromptDirectives } from './localLLMPromptDirectives';
 // TASK-5: Egyéni szolgáltatók (custom OpenAI-kompatibilis végpontok) támogatása.
 // A customProviders.ts modul tartalmazza a localStorage olvasást/írást és a
 // baseUrl / apiKey / models kikeresését egy custom-<id> alapján.
@@ -3607,41 +3608,6 @@ export async function getLocalLLMModels(options?: {
 /**
  * Paraméter típus a callLocalLLM() számára. Mind kötelező, kivéve a signal.
  */
-/**
- * Qwen3 local models default to a reasoning mode that can consume a small
- * completion budget before producing the actual answer. LM Studio/Bionic
- * recognises the documented /no_think directive when it is placed at the end
- * of the final user message.
- *
- * Apply this only to Qwen3 model IDs. The input array and messages are never
- * mutated, and an existing directive is not duplicated.
- */
-export const applyLocalLLMPromptDirectives = (
-    model: string,
-    messages: { role: 'system' | 'user' | 'assistant'; content: string }[]
-): { role: 'system' | 'user' | 'assistant'; content: string }[] => {
-    if (!/qwen3/i.test(model || '')) return messages;
-
-    let lastUserIndex = -1;
-    for (let i = messages.length - 1; i >= 0; i--) {
-        if (messages[i]?.role === 'user') {
-            lastUserIndex = i;
-            break;
-        }
-    }
-    if (lastUserIndex < 0) return messages;
-
-    const lastUserMessage = messages[lastUserIndex];
-    if (/\/no_think\s*$/i.test(lastUserMessage.content || '')) return messages;
-
-    const nextMessages = messages.slice();
-    nextMessages[lastUserIndex] = {
-        ...lastUserMessage,
-        content: `${(lastUserMessage.content || '').trimEnd()}\n/no_think`
-    };
-    return nextMessages;
-};
-
 export interface CallLocalLLMOptions {
     /** A helyi szerver baseURL-je (pl. http://localhost:11434/v1). */
     baseUrl: string;
@@ -3649,6 +3615,15 @@ export interface CallLocalLLMOptions {
     model: string;
     /** Üzenetek listája (OpenAI formátum: { role, content }). */
     messages: { role: 'system' | 'user' | 'assistant'; content: string }[];
+    /** Optional OpenAI-compatible JSON Schema response constraint (used selectively). */
+    responseFormat?: {
+        type: 'json_schema';
+        json_schema: {
+            name: string;
+            strict?: boolean;
+            schema: Record<string, any>;
+        };
+    };
     /** Hőmérséklet (0.0 - 2.0). Alapértelmezett: 0.7. */
     temperature?: number;
     /** Maximális tokenek száma. Alapértelmezett: 4096. */
@@ -3695,7 +3670,8 @@ export async function callLocalLLM(opts: CallLocalLLMOptions): Promise<string> {
         // bontása AZONNAL leállítja a modellt, és a részeredmény is
         // megmenthető (a felhasználó kérése: „az elvégzett munkákat akkor
         // is átadná").
-        stream: true
+        stream: true,
+        ...(opts.responseFormat ? { response_format: opts.responseFormat } : {})
     };
 
     const settings = getProviderSettings();
