@@ -9,7 +9,7 @@ export const getTextGenSnippet = (modelName: string) => {
 
 const response = await ai.models.generateContent({
   model: '${modelName}',
-  contents: 'Írj egy rövid esszét a mesterséges intelligencia jövőjéről.',
+  contents: 'Write a short essay about the future of artificial intelligence. Write the essay in the application's selected content language.',
   config: {
     temperature: 0.7, // Kreativitás (0.0 - 2.0)
     topK: 40,
@@ -28,7 +28,7 @@ export const getCodeGenSnippet = (modelName: string, isThinking: boolean) => {
 
 const response = await ai.models.generateContent({
   model: '${modelName}',
-  contents: 'Írj egy Python scriptet, ami tőzsdei adatokat elemez és vizualizál.',
+  contents: 'Write a Python script that analyzes and visualizes financial market data.',
   config: {
     // Kódoláshoz kritikus: Thinking budget beállítása
     thinkingConfig: {
@@ -46,7 +46,7 @@ console.log(response.text);`;
 
 const response = await ai.models.generateContent({
   model: '${modelName}',
-  contents: 'Írj egy React komponenst, ami egy visszaszámláló órát jelenít meg.',
+  contents: 'Write a React component that displays a countdown timer.',
   config: {
     temperature: 0.2, // Kódnál alacsonyabb hőmérséklet javasolt a pontosságért
   }
@@ -64,7 +64,7 @@ export const getImageGenSnippet = (modelName: string, isImagen: boolean) => {
 
 const response = await ai.models.generateImages({
   model: '${modelName}',
-  prompt: 'Egy futurisztikus város látképe neon fényekkel, olajfestmény stílusban.',
+  prompt: 'A futuristic city skyline with neon lights, rendered in an oil-painting style.',
   config: {
     numberOfImages: 1,
     aspectRatio: '16:9',
@@ -83,7 +83,7 @@ console.log('Kép legenerálva, méret:', base64Image.length);`;
 
 const response = await ai.models.generateContent({
   model: '${modelName}',
-  contents: { parts: [{ text: 'Rajzolj egy macskát űrhajós ruhában.' }] },
+  contents: { parts: [{ text: 'Create an illustration of a cat wearing a space suit.' }] },
   config: {
     // Gemini specifikus kép konfiguráció
     imageConfig: {
@@ -108,7 +108,7 @@ export const getVideoGenSnippet = (modelName: string) => {
 // 1. Generálás indítása
 let operation = await ai.models.generateVideos({
   model: '${modelName}',
-  prompt: 'Drónfelvétel egy vízesésről naplementekor, 4k minőség.',
+  prompt: 'A cinematic drone shot of a waterfall at sunset, with detailed natural scenery.',
   config: {
     numberOfVideos: 1,
     resolution: '720p', // Jelenleg 720p vagy 1080p támogatott
