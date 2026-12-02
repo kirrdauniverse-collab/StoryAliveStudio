@@ -97,6 +97,11 @@ böngésző sync-jében alaphelyzetbe állhatnak. Javítás: a `syncConfigToBack
 explicit beállítás-változásnál történjen meg, ne boot-kor (aiBase.ts). A kulcsokra/localLLM-re
 ez már NEM veszélyes (szerveri védelem).
 
+**Elvárt jelenség (nem hiba):** amíg a preview-böngésző nyitva van, ~5-percenként élő szinkron
+írja a configot (savedAt frissül, selectedModelId a böngésző aktuális választására áll) — a
+`git status`-ban egy `M config/ai_config.json` (kizárólag savedAt/selectedModelId eltérés)
+EZÉRT NORMÁLIS; a kulcsok, a localLLM* mezők és a modelSettings a védelem miatt stabilak.
+
 ---
 
 ## 2. A JELENLEGI KÜLÖNLEGES HELYZET: három vonal egyesítése (2026-12-02)
