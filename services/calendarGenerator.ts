@@ -343,9 +343,15 @@ const escapeCalendarHtml = (value: unknown): string => String(value ?? '')
 
 const getCalendarEventsForDate = (config: BookConfiguration, dateStr: string): CalendarEventEntry[] => {
     if (config.includeEvents !== true) return [];
-    return (config.discoveredEvents || []).filter((event) =>
-        !!event && event.date === dateStr && event.enabled !== false && !!String(event.title || '').trim()
-    );
+    const year = config.calendarYear || new Date().getFullYear();
+    return (config.discoveredEvents || []).filter((event) => {
+        if (!event || event.enabled === false || !String(event.title || '').trim()) return false;
+        // Backward compatibility: older projects stored recurring annual dates as MM-DD.
+        const normalizedDate = /^\\d{2}-\\d{2}$/.test(event.date)
+            ? `${year}-${event.date}`
+            : event.date;
+        return normalizedDate === dateStr;
+    });
 };
 
 /** Render event pills consistently across monthly, photo, weekly and artistic calendars. */
@@ -554,7 +560,7 @@ const generateCalendarSquareHtml = (config: BookConfiguration): string => {
             const weekNumCell = showWeekNumbers ? isoWeekNumber(currentDate) : 0;
             const prevWeekNum = showWeekNumbers && d > 1 ? isoWeekNumber(new Date(year, m, d - 1)) : weekNumCell;
             const dateStr = `${year}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-            const events = showEvents ? (config.discoveredEvents || []).filter((e: any) => e && e.date === dateStr) : [];
+            const events = showEvents ? getCalendarEventsForDate(config, dateStr) : [];
 
             if (showWeekNumbers && weekNumCell !== prevWeekNum) {
                 html += `<div style="padding: 3px 2px; border-right: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; background: #f8fafc; font-size: 8px; font-weight: bold; text-align: center; color: #94a3b8;">${weekNumCell}</div>`;
