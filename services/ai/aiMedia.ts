@@ -298,16 +298,3 @@ ${customText}
         return extractJson(r.text || '[]');
     }, settings.textModel || 'auto', signal);
 };
-
-    return await runWithFallback(async (m) => {
-        const r = await ai.generateContent({ 
-            model: m, 
-            contents: [{ role: 'user', parts: [{ text: prompt }] }],
-            config: { 
-                temperature: 0.8,
-                responseMimeType: 'application/json'
-            } 
-        });
-        return extractJson(r.text || "[]");
-    }, getProviderSettings().textModel || 'auto', signal);
-};
