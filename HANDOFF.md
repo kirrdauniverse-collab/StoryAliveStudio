@@ -147,7 +147,17 @@ A merge LEFUTOTT (a második M24-munkamenetben, új PAT-vel). Eredmény:
 
 Az új PAT-val a `push_sa.sh` a teljes merge-elt állapotot feltöltötte: TextEditor.tsx,
 SettingsModule.tsx, worklog/NAPLO, a felhasználó könyve (loaded-*.json), dist/, dev-mocks,
-minden. A sandboxban további biztonsági másolat: `download/StoryAlive_atadas_csomag_2026-12-02.zip`.
+minden. A sandboxban (`download/`) biztonsági másolatok — **három szint, csökkenő
+részletességben**:
+
+| Fájl | Tartalom | Méret |
+|---|---|---|
+| `StoryAlive_repo_teljes_2026-12-02.bundle` | **TELJES repó a teljes történettel** (git bundle, `git clone <bundle>`-lel helyreállítható — végső esetben ez az egy fájl is elég a projekt újjáépítéséhez) | ~21 MB |
+| `StoryAlive_teljes_forras_2026-12-02.zip` | **Teljes forrás** a pusholt állapotból (`git archive HEAD`, 225 követett fájl: components/, services/, config/, scripts/, tests/, dist/…) | ~13 MB |
+| `StoryAlive_atadas_csomag_2026-12-02.zip` | VÁLOGATOTT átadási csomag (52 fájl: dokumentumok + kulcsforrások + a felhasználó könyve + a lefordított dist) — gyors áttekintéshez, nem teljes forrás! | ~12 MB |
+
+A `git archive`-zipet és a bundle-t minden nagyobb push után érdemes frissíteni
+(`git archive --format=zip -o <zip> HEAD` és `git bundle create <bundle> --all`).
 
 ---
 
