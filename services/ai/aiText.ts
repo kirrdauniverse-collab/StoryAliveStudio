@@ -1462,7 +1462,7 @@ export const generateBlurb = async (content: string): Promise<string> => {
         const settings = getProviderSettings();
         const languagePolicy = buildPromptLanguagePolicy(settings.uiLanguage, settings.contentLanguage);
         const contentLanguageName = getLanguageName(settings.contentLanguage);
-        const prompt = `${languagePolicy}\nTASK: Write a concise, engaging blurb for the supplied work in CONTENT_LANGUAGE (${contentLanguageName}). Do not translate the work. Return only the blurb text.\nSOURCE CONTENT:\n\"\"\"${content.substring(0, 2000)}\"\"\"`;
+        const prompt = `${languagePolicy}\nTASK: Write a concise, engaging blurb for the supplied work in its detected source language. Use the selected CONTENT_LANGUAGE (${contentLanguageName}) only when no reliable source language can be determined. Do not translate the work. Return only the blurb text.\nSOURCE CONTENT:\n\"\"\"${content.substring(0, 2000)}\"\"\"`;
 
         if (providerId === 'google') {
             const ai = getAiClient();
