@@ -71,7 +71,7 @@ export const generateTabletopRules = async (content: string, genre: any, customI
     return await runWithFallback(async (m: string) => {
         const r = await ai.generateContent({ 
             model: m, 
-            contents: [{ role: 'user', parts: [{ text: `${languagePolicy}\nTASK: Generate complete tabletop game rules and supporting assets in valid JSON. All player-facing rules, descriptions, names and text must be in CONTENT_LANGUAGE (${contentLanguage}). Keep JSON keys and enum values exactly as required by the application.\nGENRE: ${genre}\nSOURCE STORY:\n\"\"\"${content.substring(0, 2000)}\"\"\"${customText}` }] }], 
+            contents: [{ role: 'user', parts: [{ text: `${languagePolicy}\nTASK: Generate complete tabletop game rules and supporting assets in valid JSON. All player-facing rules, descriptions, names and text must be in the detected source language of SOURCE STORY. Use selected CONTENT_LANGUAGE (${contentLanguage}) only when no reliable source language can be determined. Keep JSON keys and enum values exactly as required by the application.\nGENRE: ${genre}\nSOURCE STORY:\n\"\"\"${content.substring(0, 2000)}\"\"\"${customText}` }] }], 
             config: { 
                 temperature: 0.8,
                 responseMimeType: 'application/json' 
