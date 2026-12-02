@@ -2,8 +2,11 @@
 export function validateEditSuggestions(items: any[], source: string, mode: string): any[] {
  if (!Array.isArray(items)) return [];
  if (mode !== 'fix' && mode !== 'proofread') return items;
- const normalize=(s:string)=>String(s??'').replace(/\\s+/g,' ').replace(/[“”„]/g,'"').replace(/[’‘]/g,"'").trim().toLowerCase();
- const patterns=[/no errors?|no changes?|text is correct|nothing to correct|no need to change/i,/(nincs hiba|nincs javít|nincs módos|helyes a szöveg|nem szükséges változtat|nem kell javít)/i];
+ const normalize=(s:string)=>String(s??'').replace(/\s+/g,' ').replace(/[“”„]/g,'"').replace(/[’‘]/g,"'").trim().toLowerCase();
+ const patterns=[
+  /no errors?|no changes?|text is correct|nothing to correct|no need to change/i,
+  /(nincs hiba|nincs javít|nincs módos|helyes a szöveg|nem szükséges változtat|nem kell javít|nincs szükség.{0,30}javítás)/i
+ ];
  return items.filter((item:any)=>{
   if(!item||typeof item!=='object')return false;
   const original=String(item.originalSnippet??'').trim(), suggested=String(item.suggestedSnippet??'').trim(), explanation=String(item.explanation??'').trim();
@@ -23,14 +26,14 @@ export function validateEditSuggestions(items: any[], source: string, mode: stri
  */
 export function normalizeSuggestionCategory(type: unknown, uiLanguage = 'hu', mode = 'fix'): string {
  const raw=String(type??'').trim();
- const key=raw.toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').replace(/[_-]+/g,' ').trim();
+ const key=raw.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[_-]+/g,' ').trim();
  const categories: Record<string, string[]> = {
   spelling: ['spelling','typo','typos','orthography','misspelling','helyesiras','rechtschreibung','orthographe'],
   grammar: ['grammar','grammatical','syntax','word order','nyelvtan','grammatik','grammaire'],
-  punctuation: ['punctuation','punctuation mark','kozelep','kozpontozas','zeichensetzung','ponctuation'],
+  punctuation: ['punctuation','punctuation mark','koezpontozas','kozpontozas','zeichensetzung','ponctuation'],
   style: ['style','stylistic','stilus','stil','stylistique'],
-  clarity: ['clarity','readability','awkward phrasing','erthetoseg','verstaendlichkeit','clarte'],
-  repetition: ['repetition','duplicate','redundancy','ismetles','wiederholung','repetition'],
+  clarity: ['clarity','readability','awkward phrasing','erthetoseg','verstandlichkeit','verstaendlichkeit','clarte'],
+  repetition: ['repetition','duplicate','redundancy','ismetles','wiederholung'],
   formatting: ['format','formatting','layout','formazas','formatierung','mise en forme'],
   wordChoice: ['word choice','vocabulary','wording','szo hasznalat','szohasznalat','wortwahl','choix des mots']
  };
@@ -40,7 +43,7 @@ export function normalizeSuggestionCategory(type: unknown, uiLanguage = 'hu', mo
   en:{spelling:'Spelling',grammar:'Grammar',punctuation:'Punctuation',style:'Style',clarity:'Clarity',repetition:'Repetition',formatting:'Formatting',wordChoice:'Word choice'},
   fr:{spelling:'Orthographe',grammar:'Grammaire',punctuation:'Ponctuation',style:'Style',clarity:'Clarté',repetition:'Répétition',formatting:'Mise en forme',wordChoice:'Choix des mots'}
  };
- let category=Object.keys(categories).find(name=>categories[name].some(alias=>key===alias || key.includes(alias)));
+ const category=Object.keys(categories).find(name=>categories[name].some(alias=>key===alias || key.includes(alias)));
  const locale=(uiLanguage||'hu').toLowerCase().split(/[-_]/)[0];
  const langLabels=labels[locale]||labels.en;
  if(category) return langLabels[category];
@@ -52,10 +55,10 @@ export function normalizeSuggestionCategory(type: unknown, uiLanguage = 'hu', mo
 /** Stable key for avoiding duplicate suggestions returned across model chunks. */
 export function getSuggestionFingerprint(item: { originalSnippet?: unknown; suggestedSnippet?: unknown }): string {
  const normalize=(value:unknown)=>String(value??'')
-  .replace(/\\s+/g,' ')
+  .replace(/\s+/g,' ')
   .replace(/[“”„]/g,'"')
   .replace(/[’‘]/g,"'")
   .trim()
   .toLocaleLowerCase();
- return normalize(item.originalSnippet)+'\\u0000'+normalize(item.suggestedSnippet);
+ return normalize(item.originalSnippet)+'\u0000'+normalize(item.suggestedSnippet);
 }
