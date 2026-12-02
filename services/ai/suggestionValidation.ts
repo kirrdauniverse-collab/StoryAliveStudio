@@ -1,19 +1,35 @@
 /** Deterministic guardrails for AI editing suggestions. */
+
+/**
+ * Detect an explicit "no correction needed" explanation without confusing it
+ * with a legitimate explanation that uses the word "correct" or "helyes"
+ * (for example: "A szó helyes alakja ...").
+ */
+export function isNoChangeExplanation(value: unknown): boolean {
+ const text=String(value??'').replace(/\s+/g,' ').trim();
+ if(!text)return false;
+ const patterns=[
+  /\b(?:no errors?|no changes?|text is correct|nothing to correct|no need to change|nothing needs correcting)\b/i,
+  /\b(?:nincs|nem találtam|nem található|nem látok|nem szükséges|nem kell|nem indokolt)\b.{0,55}\b(?:hiba|hibá|javítás|javítanivaló|módosítás|változtatás)\b/i,
+  /\b(?:a szöveg|a mondat|ez a rész|a bekezdés|az eredeti szöveg)\b.{0,35}\b(?:helyes|hibátlan|megfelelő|rendben van)\b/i,
+  /\b(?:the text|the sentence|this passage)\b.{0,35}\b(?:is correct|is fine|has no errors?)\b/i,
+  /\b(?:keine fehler|nichts zu korrigieren|der text ist korrekt|der satz ist korrekt)\b/i,
+  /\b(?:aucune erreur|rien à corriger|le texte est correct|la phrase est correcte)\b/i
+ ];
+ return patterns.some(pattern=>pattern.test(text));
+}
+
 export function validateEditSuggestions(items: any[], source: string, mode: string): any[] {
  if (!Array.isArray(items)) return [];
  if (mode !== 'fix' && mode !== 'proofread') return items;
  const normalize=(s:string)=>String(s??'').replace(/\s+/g,' ').replace(/[“”„]/g,'"').replace(/[’‘]/g,"'").trim().toLowerCase();
- const patterns=[
-  /no errors?|no changes?|text is correct|nothing to correct|no need to change/i,
-  /(nincs hiba|nincs javít|nincs módos|helyes a szöveg|nem szükséges változtat|nem kell javít|nincs szükség.{0,30}javítás)/i
- ];
  return items.filter((item:any)=>{
   if(!item||typeof item!=='object')return false;
   const original=String(item.originalSnippet??'').trim(), suggested=String(item.suggestedSnippet??'').trim(), explanation=String(item.explanation??'').trim();
   const type=String(item.type??'').trim().toLowerCase();
   if(!original||!suggested||!explanation||original===suggested||normalize(original)===normalize(suggested))return false;
   if(type==='no_error'||type==='no-change'||type==='no_change')return false;
-  if(patterns.some(p=>p.test(explanation))||!String(source??'').includes(original))return false;
+  if(isNoChangeExplanation(explanation)||!String(source??'').includes(original))return false;
   if(mode==='proofread'){const ratio=suggested.length/Math.max(original.length,1);if(ratio<0.65||ratio>1.45)return false;}
   return true;
  });
