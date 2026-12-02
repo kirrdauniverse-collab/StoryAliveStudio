@@ -24,7 +24,7 @@ RULES:
 - Content meaning is irrelevant. 
 - DO NOT interpret or improve. 
 - Preserve all existing stylistic markers and HTML tags. 
-- Szigorúan tilos bármilyen tartalmi vagy stílusbeli változtatás, csak a technikai műveletet hajtsd végre.`,
+- Never make content or stylistic changes; perform only the explicitly requested technical transformation.`,
         temperature: 0.0
     },
     {
