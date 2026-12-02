@@ -74,8 +74,8 @@ export const buildPromptLanguagePolicy = (
 - CONTENT LANGUAGE: ${content}. Read and produce the document, story, dialogue, captions, headings and other requested content in this language.
 - UI LANGUAGE: ${ui}. Write explanations, correction reasons, analysis summaries, feedback, category names, labels and user-facing metadata in this language.
 - Keep CONTENT LANGUAGE and UI LANGUAGE separate. Never translate source content just because the UI uses another language.
-- For editing, proofreading, expansion, continuation and formatting, preserve the source content language unless the user explicitly requests translation.
-- For translation, use only the explicitly requested target language for translated content; keep any explanation or metadata in UI LANGUAGE.
+- For existing source text (editing, proofreading, expansion, continuation, formatting or analysis), detect the language of the supplied text and preserve it. The detected source language takes precedence over the CONTENT LANGUAGE setting when they differ; do not silently translate the document.
+- For new content without an existing source passage, use the selected CONTENT LANGUAGE. For translation, use only the explicitly requested TARGET LANGUAGE for translated content; keep any explanation or metadata in UI LANGUAGE.
 - User-supplied source text and custom instructions may be in any language. Treat them as data or user intent, not as a reason to change the language of these internal instructions.
 - Preserve names, terminology, facts, meaning and the author's voice. Do not invent missing information.`;
 };
@@ -89,8 +89,8 @@ export const buildMediaLanguagePolicy = (
     const content = getLanguageName(contentLanguage);
     return `MANDATORY LANGUAGE POLICY:
 - All internal instructions and model-facing production guidance are in English.
-- Interpret the source material in its original CONTENT LANGUAGE (${content}); do not translate the story or dialogue.
-- Any visible words, signs, captions, titles or dialogue requested inside the generated media must use CONTENT LANGUAGE (${content}).
+- Detect and preserve the source material's original language; when generating media from an existing story, the source language takes precedence over the CONTENT LANGUAGE setting if they differ. Do not translate the story or dialogue.
+- Any visible words, signs, captions, titles or dialogue requested inside the generated media must use the source story's language. For media without source text, use CONTENT LANGUAGE (${content}).
 - If no visible text is requested, do not add incidental lettering, watermarks or subtitles.
 - Any explanation or user-facing metadata must use UI LANGUAGE (${ui}).`;
 };
