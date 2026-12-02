@@ -1,6 +1,7 @@
-import { getAIResponse } from './aiBase.ts';
+import { getAIResponse, getProviderSettings } from './aiBase.ts';
 import { CalendarEventCategory } from '../../types';
 import { logger } from '../loggerService';
+import { buildPromptLanguagePolicy, getLanguageName } from './promptLanguagePolicy';
 
 export interface CalendarEvent {
     date: string; // ISO format or just "MM-DD"
@@ -22,46 +23,52 @@ export async function discoverCalendarEvents(
 
     logger.info(`AI Naptár Események keresése: ${year}, Ország: ${country}, Kategóriák: ${categories.join(', ')}`, "AICalendar");
 
+    const settings = getProviderSettings();
+    const uiLang = settings.uiLanguage || 'hu';
+    const contentLang = settings.contentLanguage || 'hu';
+    const uiLanguageName = getLanguageName(uiLang);
+    const contentLanguageName = getLanguageName(contentLang);
+    const languagePolicy = buildPromptLanguagePolicy(uiLang, contentLang);
     const prompt = `
-    Find important events for the year ${year} in ${country === 'hu' ? 'Hungary' : country} for the following categories: ${categories.join(', ')}.
-    
-    Categories and specific requirements:
-    - EXHIBITIONS: Major art, tech or history exhibitions.
-    - TOURS: Famous organized hikes, city tours, or pilgrimage events.
-    - FESTIVALS: Music, gastro, or cultural festivals.
-    - CONCERTS: Major world tours or local concert series.
-    - SPORTS: Major tournaments, races (e.g. F1, Marathons).
-    - HISTORY: Important anniversaries or historical commemorations.
-    - TECH: Key tech conferences or product launches.
-    - GASTRO: Food festivals, wine weeks.
-    - NATURE: Meteor showers, solstice events, or natural flowerings (e.g. cherry blossom).
-    - ASTRONOMY: Eclipses, planetary alignments.
-    - CAR_MOTO: Car meets, vintage rallies, motorsports.
-    - ART: Gallery openings, film festivals.
-    - NAMEDAYS: The complete list of Hungarian name days (névnapok) for each month — return the most common Hungarian first names per day, at least 2-4 names per day where applicable, following the traditional Hungarian name day calendar.
-    - MOON: Moon phases for the year — new moon, first quarter, full moon, last quarter dates (calculate astronomical approximations).
-    - SCHOOL: Hungarian school calendar — first day of school, autumn/winter/spring/summer breaks, national school competitions and exam periods (írásbeli/szóbeli érettségi dates).
-    - FILM: Major film festivals and cinema events (e.g. Budapest Film Marathon, Oscar ceremony, Cannes, Berlinale, Venice — with Hungarian screening/festival dates where applicable).
+${languagePolicy}
+TASK: Find calendar events for year ${year} in ${country === 'hu' ? 'Hungary' : country} for these category IDs: ${categories.join(', ')}.
 
-    Return the result as a JSON array of objects:
-    {
-      "date": "YYYY-MM-DD",
-      "title": "Short descriptive title",
-      "description": "Short explanation (1 sentence)",
-      "category": "One of the category IDs listed above"
-    }
+Return only events that have a reliable date basis. Do not invent dates, venues or event names. If a date is uncertain, omit that event instead of guessing. Clearly distinguish recurring astronomical dates from one-off event dates.
 
-    Return ONLY the JSON array. Do not include any other text.
-    Return at least 2-3 events for each requested category across the year.
-    For NAMEDAYS and MOON, return the most important dates (for name days: focus on the most commonly celebrated names, max 2 per day).
-    If exact dates for ${year} are not yet fixed, use the most likely date or typical timing.
-    `;
+Category requirements:
+- EXHIBITIONS: major art, technology or history exhibitions.
+- TOURS: organized hikes, city tours or pilgrimage events.
+- FESTIVALS: music, food or cultural festivals.
+- CONCERTS: major tours or established local concert series.
+- SPORTS: major tournaments, races and championships.
+- HISTORY: important anniversaries or historical commemorations.
+- TECH: established technology conferences or product launches.
+- GASTRO: established food festivals and gastronomic events.
+- NATURE: meteor showers, solstices and seasonal natural events.
+- ASTRONOMY: eclipses, planetary alignments and major astronomical events.
+- CAR_MOTO: car meets, classic rallies and motorsport events.
+- ART: gallery openings, art events and film festivals.
+- NAMEDAYS: commonly celebrated Hungarian name days from the traditional calendar. Use only a date/name pairing supported by that calendar.
+- MOON: new moon, first quarter, full moon and last quarter dates. Use reliable astronomical calculations or omit uncertain dates.
+- SCHOOL: official Hungarian school-year dates and breaks only when published by an authoritative source; do not guess unpublished dates.
+- FILM: major film festivals and cinema events with confirmed dates.
+
+All event titles and descriptions must be written in CONTENT_LANGUAGE (${contentLanguageName}). Category values must be one of the supplied category IDs.
+Return ONLY a JSON array with objects shaped as:
+{
+  "date": "YYYY-MM-DD",
+  "title": "Short event title in CONTENT_LANGUAGE",
+  "description": "One-sentence description in CONTENT_LANGUAGE",
+  "category": "One of the requested category IDs"
+}
+Return no prose, markdown fences or commentary.
+`;
 
     try {
         const response = await getAIResponse(prompt, { 
             modelId: modelId || 'auto', 
             signal,
-            systemPrompt: "You are a specialized calendar event researcher. You provide accurate, verified event dates and titles in JSON format."
+            systemPrompt: `${languagePolicy}\nYou are a careful calendar event researcher. Return only reliably dated events in the requested JSON schema. Keep event titles and descriptions in CONTENT_LANGUAGE (${contentLanguageName}); any explanation or UI-facing metadata must use UI_LANGUAGE (${uiLanguageName}).`
         });
 
         // Clean JSON response (remove markdown if present)
