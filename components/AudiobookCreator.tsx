@@ -15,6 +15,8 @@ import {
 import { ModelManager } from './ModelManager';
 import { logger } from '../services/loggerService';
 import { buildStoryBibleContext } from '../services/storyBibleService';
+import { getProviderSettings } from '../services/geminiService';
+import { buildPromptLanguagePolicy, getLanguageName } from '../services/ai/promptLanguagePolicy';
 
 // ════════════════════════════════════════════════════════════════════════
 // ÚJ TÍPUSOK — AI Stúdió funkciókhoz
@@ -414,32 +416,32 @@ const AudiobookCreator: React.FC<AudiobookCreatorProps> = ({ project, updateProj
 
         try {
             const bibleCtx = buildStoryBibleContext(project.storyBible);
-            const prompt = `Elemezd a következő irodalmi szöveget és azonosítsd a szereplőket.
-${bibleCtx}Minden karakterhez add meg a következőket:
-- name: a karakter neve (pontosan úgy, ahogy a szövegben szerepel — pl. "János", "Anna néni")
-- age: becsült életkor kategória (child/young/adult/old)
-- gender: nem (male/female/unknown)
-- role: a karakter szerepe a történetben (rövid, 1-2 mondat)
-- voiceSuggestion: javasolt hang a következők közül: Puck (fiatal/semleges), Charon (mély férfi), Kore (lágy nő), Fenrir (erős narrátor), Zephyr (kedves)
-- sampleSentence: egy rövid mondat a karaktertől a szövegből (max 100 karakter)
-- occurrences: hányszor szerepel/beszél a szövegben
-
-Csak azokat a karaktereket vedd fel, akik tényleg megjelennek vagy megszólalnak a szövegben (minimum 1 említés).
-
-JSON formátumban válaszolj PONTOSAN ezzel a struktúrával:
+            const settings = getProviderSettings();
+            const uiLanguage = getLanguageName(settings.uiLanguage);
+            const contentLanguage = getLanguageName(settings.contentLanguage);
+            const languagePolicy = buildPromptLanguagePolicy(settings.uiLanguage, settings.contentLanguage);
+            const prompt = `
+${languagePolicy}
+TASK: Analyze the supplied literary text and identify every character who appears or speaks at least once.
+Return ONLY one valid JSON object with this structure:
 {
   "characters": [
-    { "name": "Név", "age": "young", "gender": "male", "role": "Főszereplő", "voiceSuggestion": "Puck", "sampleSentence": "...", "occurrences": 5 }
+    { "name": "exact character name from the source", "age": "child|young|adult|old", "gender": "male|female|unknown", "role": "short role description in UI_LANGUAGE", "voiceSuggestion": "Puck|Charon|Kore|Fenrir|Zephyr", "sampleSentence": "short exact quotation from the source, maximum 100 characters", "occurrences": 5 }
   ]
 }
-
-SZÖVEG:
-${plainText.substring(0, 12000)}`;
+Preserve names and sampleSentence exactly in the source language. Write role descriptions in UI_LANGUAGE (${uiLanguage}). Do not invent characters, ages, genders or quotations. Choose voiceSuggestion only from the allowed values.
+EXISTING STORY BIBLE:
+${bibleCtx}
+SOURCE TEXT:
+"""${plainText.substring(0, 12000)}"""
+`;
 
             const response = await getAIResponse(prompt, {
                 temperature: 0.3,
-                maxTokens: 4096
+                maxTokens: 4096,
+                systemPrompt: `${languagePolicy}\nYou are a careful audiobook character analyst. Return only the specified JSON. Preserve source-language names and quotations; write role explanations in UI_LANGUAGE (${uiLanguage}).`
             });
+
 
             // Próbáljuk meg JSON-ként kinyerni
             let parsedCharacters: DetectedCharacter[] = [];
@@ -501,34 +503,34 @@ ${plainText.substring(0, 12000)}`;
             const toAnalyze = paragraphs.slice(0, 30);
             const formattedText = toAnalyze.map((p, i) => `[${i}] ${p.substring(0, 500)}`).join('\n\n');
 
-            const prompt = `Elemzd a következő szöveg bekezdéseit. Minden bekezdéshez rendelj:
-- emotion: a bekezdés érzelme (neutral, happy, sad, angry, fear, surprise, anticipation)
-- pacing: javasolt beszédtempó (slow = leíró/belső monológ, medium = normál narráció, fast = akció/feszült párbeszéd)
-- pacingReason: rövid indoklás miért ez a tempó (1 mondat)
-
-Érzelem irányelvek:
-- neutral: semleges narráció
-- happy: vidám, pozitív, derűs
-- sad: szomorú, veszteség, melankólia
-- angry: düh, konfliktus, agresszió
-- fear: félelem, rettegés, szorongás
-- surprise: meglepetés, hirtelen fordulat
-- anticipation: várakozás, feszült várakozás, rejtély
-
-JSON formátumban válaszolj:
+            const settings = getProviderSettings();
+            const uiLanguage = getLanguageName(settings.uiLanguage);
+            const languagePolicy = buildPromptLanguagePolicy(settings.uiLanguage, settings.contentLanguage);
+            const prompt = `
+${languagePolicy}
+TASK: Analyze the supplied text paragraphs for emotion and recommended narration pace.
+For each paragraph, return:
+- index: the original paragraph index;
+- emotion: one of neutral, happy, sad, angry, fear, surprise, anticipation;
+- pacing: slow (description or inner monologue), medium (normal narration), fast (action or tense dialogue);
+- pacingReason: one concise explanation in UI_LANGUAGE (${uiLanguage}).
+Return ONLY a valid JSON object:
 {
   "paragraphs": [
-    { "index": 0, "emotion": "neutral", "pacing": "medium", "pacingReason": "Normál narráció" }
+    { "index": 0, "emotion": "neutral", "pacing": "medium", "pacingReason": "short explanation in UI_LANGUAGE" }
   ]
 }
-
-BEKEZDÉSEK:
-${formattedText}`;
+Do not alter, translate or reproduce the source paragraphs. Use only the allowed enum values.
+PARAGRAPHS:
+${formattedText}
+`;
 
             const response = await getAIResponse(prompt, {
                 temperature: 0.2,
-                maxTokens: 4096
+                maxTokens: 4096,
+                systemPrompt: `${languagePolicy}\nYou are an audiobook narration analyst. Keep reasons and explanations in UI_LANGUAGE (${uiLanguage}); return only the requested JSON.`
             });
+
 
             let parsed: ParagraphAnalysis[] = [];
             try {
@@ -587,30 +589,33 @@ ${formattedText}`;
         logger.info('Fejezetfelosztás indítása...', 'AudiobookAI');
 
         try {
-            const prompt = `Oszd fel a következő szöveget fejezetekre. Vegyél figyelembe:
-1. Cím szerinti jelölőket (pl. "I. fejezet", "Második rész", "Harmadik fejezet: A titok")
-2. Témaváltásokat (amikor a cselekmény új helyszínre vagy témára vált)
-3. Időugrásokat (amikor a történet időben előreugrik)
-
-Minden fejezethez:
-- title: fejezet címe (ha nincs explicit cím, generálj egyet a tartalom alapján, max 5 szó)
-- startText: a fejezet első 1-2 mondata (max 150 karakter) — ez segít megtalálni a pozíciót
-- estimatedMinutes: becsült hossz percben (150 szó/perc alapján)
-
-JSON formátumban válaszolj:
+            const settings = getProviderSettings();
+            const languagePolicy = buildPromptLanguagePolicy(settings.uiLanguage, settings.contentLanguage);
+            const contentLanguage = getLanguageName(settings.contentLanguage);
+            const prompt = `
+${languagePolicy}
+TASK: Divide the supplied source text into logical audiobook chapters. Consider explicit chapter headings, changes of topic or setting, and time jumps.
+For each chapter return:
+- title: a concise title in CONTENT_LANGUAGE (${contentLanguage}); if no explicit title exists, create one of no more than five words;
+- startText: the first one or two sentences copied verbatim from the source, maximum 150 characters;
+- estimatedMinutes: numeric duration estimate using approximately 150 spoken words per minute.
+Return ONLY a valid JSON object:
 {
   "chapters": [
-    { "title": "Bevezetés", "startText": "...", "estimatedMinutes": 5 }
+    { "title": "chapter title in CONTENT_LANGUAGE", "startText": "exact opening text from source", "estimatedMinutes": 5 }
   ]
 }
-
-SZÖVEG:
-${plainText.substring(0, 15000)}`;
+Do not translate, rewrite or omit source text. Preserve the exact source quotation used as startText.
+SOURCE TEXT:
+"""${plainText.substring(0, 15000)}"""
+`;
 
             const response = await getAIResponse(prompt, {
                 temperature: 0.3,
-                maxTokens: 4096
+                maxTokens: 4096,
+                systemPrompt: `${languagePolicy}\nYou are a careful audiobook chapter editor. Keep chapter titles in CONTENT_LANGUAGE (${contentLanguage}) and copy startText verbatim from the source.`
             });
+
 
             let parsedChapters: ChapterInfo[] = [];
             try {
@@ -701,26 +706,34 @@ ${plainText.substring(0, 15000)}`;
                 `${i + 1}. "${c.title}" (${c.estimatedMinutes} p) — induló: ${c.startText.substring(0, 100)}`
             ).join('\n');
 
-            const prompt = `Minden fejezethez javasolj háttérzenét a tartalom alapján.
-- mood: neutral, tense, melancholic, comic, epic, romantic
-- style: classical (klasszikus), ambient (ambient), cinematic (filmzene), folk (népzene)
-- volume: low (narráció alatt), medium (átmenetek), high (bevezető/záró fejezetek)
-- description: rövid leírás (1 mondat)
-
-JSON formátumban:
+            const settings = getProviderSettings();
+            const uiLanguage = getLanguageName(settings.uiLanguage);
+            const languagePolicy = buildPromptLanguagePolicy(settings.uiLanguage, settings.contentLanguage);
+            const prompt = `
+${languagePolicy}
+TASK: Recommend background music for each supplied audiobook chapter based on its content and emotional tone.
+Use only these enum values:
+- mood: neutral, tense, melancholic, comic, epic, romantic;
+- style: classical, ambient, cinematic, folk;
+- volume: low (under narration), medium (transitions), high (opening or closing chapter);
+- description: one short recommendation explanation in UI_LANGUAGE (${uiLanguage}).
+Return ONLY a valid JSON object:
 {
   "suggestions": [
-    { "chapterIndex": 0, "mood": "epic", "style": "cinematic", "volume": "high", "description": "Nyitó jelenet zenekari aláfestéssel" }
+    { "chapterIndex": 0, "mood": "epic", "style": "cinematic", "volume": "high", "description": "short explanation in UI_LANGUAGE" }
   ]
 }
-
-FEJEZETEK:
-${chaptersList}`;
+Do not translate chapter names or source quotations. Do not invent details that are absent from the chapter list.
+CHAPTERS:
+${chaptersList}
+`;
 
             const response = await getAIResponse(prompt, {
                 temperature: 0.4,
-                maxTokens: 4096
+                maxTokens: 4096,
+                systemPrompt: `${languagePolicy}\nYou are an audiobook music supervisor. Write recommendation descriptions in UI_LANGUAGE (${uiLanguage}) and return only the requested JSON.`
             });
+
 
             let parsed: MusicSuggestion[] = [];
             try {
@@ -784,27 +797,35 @@ ${chaptersList}`;
         logger.info('Szöveg előkészítése indul...', 'AudiobookAI');
 
         try {
-            const prompt = `Készítsd elő a következő szöveget hangoskönyv-gyártáshoz:
-1. Távolítsd el a formázási hibákat (dupla szóközök, felesleges üres sorok, hibás karakterek)
-2. Normalizáld az idézőjeleket magyar tipográfiai formátumra („...”)
-3. Normalizáld a párbeszédek jelölését — em-dash (–) vagy idézőjel konzisztens használat
-4. Számold meg a narrátori és párbeszéd-részeket
-
-JSON formátumban válaszolj:
+            const settings = getProviderSettings();
+            const uiLanguage = getLanguageName(settings.uiLanguage);
+            const contentLanguage = getLanguageName(settings.contentLanguage);
+            const languagePolicy = buildPromptLanguagePolicy(settings.uiLanguage, settings.contentLanguage);
+            const prompt = `
+${languagePolicy}
+TASK: Prepare the supplied source text for audiobook production.
+1. Remove obvious spacing and encoding defects, such as duplicate spaces and excessive blank lines.
+2. Normalize quotation marks and dialogue punctuation according to the source language and its existing typographic conventions. Do not impose Hungarian punctuation on other languages.
+3. Preserve all words, meaning, names, paragraph order and the original CONTENT_LANGUAGE (${contentLanguage}). Do not translate or rewrite the text.
+4. Count narrator segments and dialogue segments.
+Return ONLY a valid JSON object:
 {
-  "cleaned": "tisztított szöveg",
-  "changes": ["változás 1", "változás 2", "..."],
+  "cleaned": "the complete cleaned source text in CONTENT_LANGUAGE",
+  "changes": ["brief change explanation in UI_LANGUAGE", "another change explanation"],
   "narratorSegmentCount": 5,
   "dialogueSegmentCount": 3
 }
-
-SZÖVEG:
-${plainText.substring(0, 12000)}`;
+Write the cleaned field in CONTENT_LANGUAGE (${contentLanguage}) and change explanations in UI_LANGUAGE (${uiLanguage}). Do not truncate or summarize the source text.
+SOURCE TEXT:
+"""${plainText.substring(0, 12000)}"""
+`;
 
             const response = await getAIResponse(prompt, {
                 temperature: 0.2,
-                maxTokens: 8192
+                maxTokens: 8192,
+                systemPrompt: `${languagePolicy}\nYou are a precise audiobook text-preparation editor. Preserve the entire source text in CONTENT_LANGUAGE (${contentLanguage}); write change explanations in UI_LANGUAGE (${uiLanguage}). Return only the specified JSON.`
             });
+
 
             let parsed: PreparedTextResult | null = null;
             try {
