@@ -18,6 +18,7 @@
 
 import { logger } from '../loggerService';
 import { getAIResponse, getProviderSettings } from './aiBase';
+import { buildPromptLanguagePolicy, getLanguageName } from './promptLanguagePolicy';
 
 export interface StoryOutline {
     /** Egy-két mondat: miről szól a mű. */
@@ -125,28 +126,36 @@ export const ensureStoryOutline = async (
         : text;
 
     const settings = getProviderSettings();
-    const prompt = `Készíts TÖMÖR vázlatot az alábbi magyar történetről, hogy egy szövegszerkesztő AI minden részletnél értse a nagy egészet.
+    const uiLang = settings.uiLanguage || 'hu';
+    const contentLang = settings.contentLanguage || 'hu';
+    const uiLanguageName = getLanguageName(uiLang);
+    const contentLanguageName = getLanguageName(contentLang);
+    const languagePolicy = buildPromptLanguagePolicy(uiLang, contentLang);
+    const prompt = `
+${languagePolicy}
+TASK: Create a concise outline of the supplied work so that an editing AI can preserve global continuity while processing individual sections.
 
-Válaszolj KIZÁRÓLAG érvényes JSON objektummal (nincs markdown, nincs próza), pontosan ezzel a szerkezettel:
+Return ONLY one valid JSON object (no markdown or prose) with exactly this structure:
 {
-  "logline": "1-2 mondat: miről szól a mű",
-  "theme": "téma + hangnem + műfaj, 1 mondat",
-  "style": "stílusjegyek (narratíva, időkezelés, nyelvi jellemzők), 1 mondat",
-  "characters": ["Név: 1 mondat a szerepéről", "... max 6 karakter"],
-  "plotPoints": ["esemény, időrendben", "... max 8 pont"],
-  "chapterSummaries": ["fejezet: 1 mondat", "... max 10 sor, ha vannak fejezetek"]
+  "logline": "1-2 sentences describing the work",
+  "theme": "theme, tone and genre in one sentence",
+  "style": "narrative style, point of view, time handling and language characteristics in one sentence",
+  "characters": ["name and one-sentence role; maximum 6 characters"],
+  "plotPoints": ["event in chronological order; maximum 8 points"],
+  "chapterSummaries": ["one-sentence chapter summary; maximum 10 entries, when chapters exist"]
 }
-Ha egy mezőhöz nincs elég információ, üres tömb vagy üres string legyen — NE találmány!
+If a field is not supported by the source, return an empty array or empty string. Never invent information.
+Keep all story-derived values and summaries in CONTENT_LANGUAGE (${contentLanguageName}). Do not translate names, quotations or story facts.
 
-${headings.length > 0 ? 'FEJEZETCÍMEK:\n' + headings.map(h => '- ' + h).join('\n') + '\n\n' : ''}A MŰ KEZDETE ÉS VÉGE (rövidítve):
+${headings.length > 0 ? 'CHAPTER HEADINGS:\n' + headings.map(h => '- ' + h).join('\n') + '\n\n' : ''}BEGINNING AND END OF THE WORK (excerpt):
 """
 ${excerpt}
-"""`;
+"""
+`;
 
-    logger.info(`[AIOutline] Vázlat generálása indul (${modelId || 'auto'}, ${text.length} karakter alapján)...`, "AIOutline");
     const reply = await getAIResponse(prompt, {
         modelId: modelId || undefined,
-        systemPrompt: 'Te egy magyar irodalmi elemző asszisztens vagy. Kizárólag érvényes JSON-nal válaszolsz, magyar nyelven, tömören.',
+        systemPrompt: `${languagePolicy}\nYou are a professional literary analyst. Return only the requested valid JSON object. Keep all source-derived values in CONTENT_LANGUAGE (${contentLanguageName}). Any explanations outside the structured content must use UI_LANGUAGE (${uiLanguageName}).`,
         signal,
         temperature: 0.2,
         maxTokens: settings.maxTokens ?? 2048
@@ -199,16 +208,16 @@ export const buildContextPreamble = (
 ): string => {
     if (!outline) return '';
     const parts: string[] = [];
-    parts.push('=== MUNKA-VÁZLAT (kontextus a nagy egészhez — NEM szerkesztendő) ===');
-    if (outline.logline) parts.push(`MŰ: ${outline.logline}`);
-    if (outline.theme) parts.push(`TÉMA/HANGNEM: ${outline.theme}`);
-    if (outline.style) parts.push(`STÍLUS: ${outline.style}`);
-    if (outline.characters.length > 0) parts.push(`KARAKTEREK: ${outline.characters.join(' | ')}`);
-    if (outline.plotPoints.length > 0) parts.push(`CSELEKMÉNY: ${outline.plotPoints.join(' | ')}`);
+    parts.push('=== STORY OUTLINE (global continuity reference; DO NOT EDIT) ===');
+    if (outline.logline) parts.push(`WORK SUMMARY: ${outline.logline}`);
+    if (outline.theme) parts.push(`THEME AND TONE: ${outline.theme}`);
+    if (outline.style) parts.push(`STYLE: ${outline.style}`);
+    if (outline.characters.length > 0) parts.push(`CHARACTERS: ${outline.characters.join(' | ')}`);
+    if (outline.plotPoints.length > 0) parts.push(`PLOT POINTS: ${outline.plotPoints.join(' | ')}`);
     if (previousDigests.length > 0) {
-        parts.push(`EDDIGI EREDMÉNYEK RÖVIDEN (a ${previousDigests.length}. eddig feldolgozott csomagból): ${previousDigests.slice(-3).join(' | ')}`);
+        parts.push(`PREVIOUS RESULTS (${previousDigests.length} earlier chunks; most recent summaries): ${previousDigests.slice(-3).join(' | ')}`);
     }
-    parts.push(`EZ A ${chunkIndex + 1}. RÉSZ (összesen ${totalChunks} csomag) — az itt következő SZÖVEGRÉSZETET dolgozd fel a fenti kontextus ismeretében!`);
-    parts.push('=== VÁZLAT VÉGE ===');
+    parts.push(`CURRENT SECTION: ${chunkIndex + 1} of ${totalChunks}. Process the following source section using this outline for context.`);
+    parts.push('=== END STORY OUTLINE ===');
     return parts.join('\n').substring(0, 1400);
 };
