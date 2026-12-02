@@ -382,7 +382,7 @@ SOURCE STORY:
 TASK: Analyze the comic script and extract every distinct character.
 Return ONLY a valid JSON array. Each entry must contain:
 - name: exact character name as written in the source;
-- appearance: visual description useful for image generation, written in CONTENT_LANGUAGE (${contentLanguage});
+- appearance: visual description useful for image generation, written in the detected source language of the comic script; use selected CONTENT_LANGUAGE (${contentLanguage}) only if no source language can be determined;
 - role: short user-facing role label in UI_LANGUAGE (${uiLanguage});
 - occurrences: number of panels in which the character appears.
 Preserve character names and visual facts. Do not invent characters or translate names.
