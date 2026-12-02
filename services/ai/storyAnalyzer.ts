@@ -1,4 +1,4 @@
-import { getAiClient, runWithFallback, extractJson } from './aiBase';
+import { getAiClient, getProviderSettings, runWithFallback, extractJson } from './aiBase';
 import { StoryBible, MovieScene } from '../../types';
 import { logger } from '../loggerService';
 // Task C1 (2026-11-06): ha már van gyorsítótárazott történet-vázlat a tartalomhoz
