@@ -596,7 +596,7 @@ ${formattedText}
 ${languagePolicy}
 TASK: Divide the supplied source text into logical audiobook chapters. Consider explicit chapter headings, changes of topic or setting, and time jumps.
 For each chapter return:
-- title: a concise title in CONTENT_LANGUAGE (${contentLanguage}); if no explicit title exists, create one of no more than five words;
+- title: a concise title in the detected source language of SOURCE TEXT; if no explicit title exists, create one of no more than five words. Use selected CONTENT_LANGUAGE (${contentLanguage}) only if no source language can be determined;
 - startText: the first one or two sentences copied verbatim from the source, maximum 150 characters;
 - estimatedMinutes: numeric duration estimate using approximately 150 spoken words per minute.
 Return ONLY a valid JSON object:
@@ -613,7 +613,7 @@ SOURCE TEXT:
             const response = await getAIResponse(prompt, {
                 temperature: 0.3,
                 maxTokens: 4096,
-                systemPrompt: `${languagePolicy}\nYou are a careful audiobook chapter editor. Keep chapter titles in CONTENT_LANGUAGE (${contentLanguage}) and copy startText verbatim from the source.`
+                systemPrompt: `${languagePolicy}\nYou are a careful audiobook chapter editor. Keep chapter titles in the detected source language of SOURCE TEXT and copy startText verbatim from the source.`
             });
 
 
@@ -806,16 +806,16 @@ ${languagePolicy}
 TASK: Prepare the supplied source text for audiobook production.
 1. Remove obvious spacing and encoding defects, such as duplicate spaces and excessive blank lines.
 2. Normalize quotation marks and dialogue punctuation according to the source language and its existing typographic conventions. Do not impose Hungarian punctuation on other languages.
-3. Preserve all words, meaning, names, paragraph order and the original CONTENT_LANGUAGE (${contentLanguage}). Do not translate or rewrite the text.
+3. Preserve all words, meaning, names, paragraph order and the detected source language of SOURCE TEXT. Do not translate or rewrite the text.
 4. Count narrator segments and dialogue segments.
 Return ONLY a valid JSON object:
 {
-  "cleaned": "the complete cleaned source text in CONTENT_LANGUAGE",
+  "cleaned": "the complete cleaned source text in its detected source language", 
   "changes": ["brief change explanation in UI_LANGUAGE", "another change explanation"],
   "narratorSegmentCount": 5,
   "dialogueSegmentCount": 3
 }
-Write the cleaned field in CONTENT_LANGUAGE (${contentLanguage}) and change explanations in UI_LANGUAGE (${uiLanguage}). Do not truncate or summarize the source text.
+Write the cleaned field in the detected source language of SOURCE TEXT and change explanations in UI_LANGUAGE (${uiLanguage}). Do not truncate or summarize the source text.
 SOURCE TEXT:
 """${plainText.substring(0, 12000)}"""
 `;
@@ -823,7 +823,7 @@ SOURCE TEXT:
             const response = await getAIResponse(prompt, {
                 temperature: 0.2,
                 maxTokens: 8192,
-                systemPrompt: `${languagePolicy}\nYou are a precise audiobook text-preparation editor. Preserve the entire source text in CONTENT_LANGUAGE (${contentLanguage}); write change explanations in UI_LANGUAGE (${uiLanguage}). Return only the specified JSON.`
+                systemPrompt: `${languagePolicy}\nYou are a precise audiobook text-preparation editor. Preserve the entire source text in its detected source language; write change explanations in UI_LANGUAGE (${uiLanguage}). Return only the specified JSON.`
             });
 
 
