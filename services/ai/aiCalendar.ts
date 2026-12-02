@@ -1,14 +1,9 @@
 import { getAIResponse, getProviderSettings } from './aiBase.ts';
-import { CalendarEventCategory } from '../../types';
+import { CalendarEventCategory, CalendarEventEntry } from '../../types';
 import { logger } from '../loggerService';
 import { buildPromptLanguagePolicy, getLanguageName } from './promptLanguagePolicy';
 
-export interface CalendarEvent {
-    date: string; // ISO format or just "MM-DD"
-    title: string;
-    description: string;
-    category: CalendarEventCategory;
-}
+export interface CalendarEvent extends CalendarEventEntry {}
 
 export async function discoverCalendarEvents(
     year: number, 
@@ -33,7 +28,7 @@ export async function discoverCalendarEvents(
 ${languagePolicy}
 TASK: Find calendar events for year ${year} in ${country === 'hu' ? 'Hungary' : country} for these category IDs: ${categories.join(', ')}.
 
-Return only events that have a reliable date basis. Do not invent dates, venues or event names. If a date is uncertain, omit that event instead of guessing. Clearly distinguish recurring astronomical dates from one-off event dates.
+Return only plausible candidate events with a clear date basis. Do not invent venues, official schedules or unsupported facts. This model call does not perform live web verification: every returned item is an UNVERIFIED SUGGESTION that a human must confirm before publication. If a date is uncertain, omit the event instead of guessing. Clearly distinguish recurring calendar dates from one-off event dates.
 
 Category requirements:
 - EXHIBITIONS: major art, technology or history exhibitions.
@@ -53,7 +48,7 @@ Category requirements:
 - SCHOOL: official Hungarian school-year dates and breaks only when published by an authoritative source; do not guess unpublished dates.
 - FILM: major film festivals and cinema events with confirmed dates.
 
-All event titles and descriptions must be written in CONTENT_LANGUAGE (${contentLanguageName}). Category values must be one of the supplied category IDs.
+All event titles and descriptions must be written in CONTENT_LANGUAGE (${contentLanguageName}). Category values must be one of the supplied category IDs. Do not add status, source, color or symbol fields; the application marks every result as an unverified AI suggestion.
 Return ONLY a JSON array with objects shaped as:
 {
   "date": "YYYY-MM-DD",
