@@ -312,6 +312,27 @@ export type PublicationType =
 
 export type CalendarEventCategory = 'ASTRONOMY' | 'CAR_MOTO' | 'EXHIBITIONS' | 'TOURS' | 'FESTIVALS' | 'CONCERTS' | 'SPORTS' | 'HISTORY' | 'TECH' | 'GASTRO' | 'NATURE' | 'ART' | 'NAMEDAYS' | 'MOON' | 'SCHOOL' | 'FILM';
 
+/** Calendar events discovered by AI or entered by the user. AI entries remain
+ * suggestions until a person confirms their dates and details. */
+export interface CalendarEventEntry {
+  id?: string;
+  date: string;
+  title: string;
+  description?: string;
+  category: CalendarEventCategory;
+  status?: 'suggested' | 'confirmed';
+  source?: 'ai' | 'manual';
+  enabled?: boolean;
+  color?: string;
+  symbol?: string;
+}
+
+/** Per-category display settings used by calendar previews and print output. */
+export interface CalendarCategoryStyle {
+  color?: string;
+  symbol?: string;
+}
+
 /**
  * A naptár elrendezés stílusa — különböző vizuális megjelenések.
  */
@@ -398,6 +419,8 @@ export interface BookConfiguration {  publicationType: PublicationType;
   includeNameDays?: boolean;
   includeEvents?: boolean; 
   calendarEventCategories?: CalendarEventCategory[];
+  /** Per-category event color and symbol overrides. */
+  calendarCategoryStyles?: Partial<Record<CalendarEventCategory, CalendarCategoryStyle>>;
   calendarCountry?: string;
   /** AI eseménykeresés modellje (2026-11-09): ha nincs beállítva, a
    * providerSettings.textModel / defaultTextModel, végül 'auto' használódik. */
@@ -463,7 +486,7 @@ export interface BookConfiguration {  publicationType: PublicationType;
    *  pozíció/méret a 480px-es preview-rendszerben %-os koordinátákkal él
    *  (a szövegekhez hasonlóan), így különböző exportméreteken arányosan skálázódik. */
   coverImages?: CoverImageElement[];
-  discoveredEvents?: any[];
+  discoveredEvents?: CalendarEventEntry[];
   generateToc?: boolean;
   tocPosition?: 'front' | 'back';
   tocStyle?: 'simple' | 'classic' | 'modern';
