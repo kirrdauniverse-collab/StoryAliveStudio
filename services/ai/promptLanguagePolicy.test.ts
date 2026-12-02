@@ -36,6 +36,12 @@ describe('global AI prompt language policy', () => {
         expect(getLanguageName('unknown-language')).toBe('unknown-language');
     });
 
+    test('preserves detected source language when it differs from the selected content language', () => {
+        const policy = buildPromptLanguagePolicy('hu', 'hu');
+        expect(policy).toContain('detected source language takes precedence over the CONTENT LANGUAGE setting');
+        expect(policy).toContain('do not silently translate the document');
+    });
+
     test('uses the same language separation for image and video prompts', () => {
         const policy = buildMediaLanguagePolicy('hu', 'de');
         expect(policy).toContain('All internal instructions and model-facing production guidance are in English');
