@@ -39,7 +39,7 @@ import {
     replaceNonTextWithPlaceholders, htmlToCleanText
 } from "./aiUtils";
 import { generateOpenRouterText } from '../externalAPIs';
-import { validateEditSuggestions, normalizeSuggestionCategory, getSuggestionFingerprint } from './suggestionValidation';
+import { validateEditSuggestions, normalizeSuggestionCategory, getSuggestionFingerprint, isNoChangeExplanation } from './suggestionValidation';
 
 /**
  * HIBA JAVÍTÁS (2026-10-04): Kombinált AbortSignal — egyesíti a külső
@@ -1383,20 +1383,8 @@ ${strictModeRules}
                         // "helyes", "nincs hiba", "szükségtelen" típusú javaslatokat is.
                         // Ha az explanation ilyen, és a suggested megegyezik az original-lel,
                         // az is felesleges.
-                        const explanation = (item.explanation || '').toLowerCase();
-                        const isNoChangeExplanation = (
-                            explanation.includes('helyes') ||
-                            explanation.includes('nincs hiba') ||
-                            explanation.includes('nincs szükség') ||
-                            explanation.includes('szükségtelen') ||
-                            explanation.includes('nincs módosítás') ||
-                            explanation.includes('megfelelő') ||
-                            explanation.includes('correct') ||
-                            explanation.includes('no change') ||
-                            explanation.includes('no need')
-                        );
-                        if (isNoChangeExplanation) {
-                            logger.debug(`[AIText] Felesleges javaslat eldobva (explanation: "${(item.explanation || '').substring(0, 60)}..."): original="${cleanedOriginal.substring(0, 60)}..."`, "AIText");
+                        if (isNoChangeExplanation(item.explanation)) {
+                            logger.debug(`[AIText] Explicit no-change suggestion skipped (explanation: "${(item.explanation || '').substring(0, 60)}..."): original="${cleanedOriginal.substring(0, 60)}..."`, "AIText");
                             return;
                         }
                     }
