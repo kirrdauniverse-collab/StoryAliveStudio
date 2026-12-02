@@ -97,7 +97,7 @@ const EDIT_SUGGESTION_SCHEMA = {
             explanation: { type: "STRING", description: "Brief explanation of WHY the change was made (in UI_LANGUAGE)." },
             type: { type: "STRING", description: "User-facing category label, written in UI_LANGUAGE." }
         },
-        required: ["originalSnippet", "suggestedSnippet", "explanation"]
+        required: ["originalSnippet", "suggestedSnippet", "explanation", "type"]
     }
 };
 
@@ -750,10 +750,10 @@ export const getAIEditSuggestions = async (
 
                     if (mode === 'fix') {
                         taskDescription = `EDITING: Identify only justified corrections: spelling, grammar, punctuation, accidental repetition and genuinely awkward or unclear phrasing. Do not synonym-swap or rewrite correct text. Preserve meaning, author voice, literary tone, dialect, names and terminology. Every change must be necessary and minimal.`;
-                        strictModeRules = `Flag only concrete, demonstrable errors or clarity problems. Do not invent errors, translate or alter meaning. originalSnippet must be an exact quotation from INPUT TEXT. suggestedSnippet must be a minimal corrected version in CONTENT_LANGUAGE (${contentLanguageName}). Explain the specific correction and label its category in UI_LANGUAGE (${uiLanguageName}). If uncertain, omit it.`;
+                        strictModeRules = `Flag only concrete, demonstrable errors or clarity problems. Do not invent errors, translate or alter meaning. originalSnippet must be an exact quotation from INPUT TEXT. suggestedSnippet must be a minimal corrected version in CONTENT_LANGUAGE (${contentLanguageName}). Explain the specific correction and label its category in UI_LANGUAGE (${uiLanguageName}). The explanation is for a reader who may not understand CONTENT_LANGUAGE: do not use CONTENT_LANGUAGE in the explanation. If UI_LANGUAGE is Hungarian and CONTENT_LANGUAGE is German, write fluent Hungarian wording such as "A német nyelvtanban..."; use a Hungarian type label such as "Nyelvtan", "Helyesírás", "Központozás" or "Szórend". If uncertain, omit it.`;
                     } else if (mode === 'proofread') {
                         taskDescription = `STRICT PROOFREADING: Correct only obvious typos, spelling, punctuation and unequivocal grammar errors. Do not alter style, vocabulary, sentence structure or formatting.`;
-                        strictModeRules = `Make minimal corrections only. No stylistic polish, synonyms, rewriting or subjective preferences. Respect literary phrasing, dialect, names and technical terms. originalSnippet must be exact source text. suggestedSnippet must remain in CONTENT_LANGUAGE (${contentLanguageName}). Explain briefly in UI_LANGUAGE (${uiLanguageName}). If no genuine error exists, return no suggestion.`;
+                        strictModeRules = `Make minimal corrections only. No stylistic polish, synonyms, rewriting or subjective preferences. Respect literary phrasing, dialect, names and technical terms. originalSnippet must be exact source text. suggestedSnippet must remain in CONTENT_LANGUAGE (${contentLanguageName}). Explain briefly in UI_LANGUAGE (${uiLanguageName}), never in the source language. If UI_LANGUAGE is Hungarian and CONTENT_LANGUAGE is German, use fluent Hungarian wording such as "A német nyelvtanban..." and a Hungarian type label such as "Nyelvtan", "Helyesírás", "Központozás" or "Szórend". If no genuine error exists, return no suggestion.`;
                     } else if (mode === 'expand') {
                         taskDescription = `EXPANSION: Enrich the selected passage with meaningful sensory detail, atmosphere, setting, character nuance and clarity. Preserve the source language, narrative voice, facts and continuity. Return focused snippet-level suggestions, not a rewrite of the entire document.`;
                         strictModeRules = `Add only relevant detail in CONTENT_LANGUAGE (${contentLanguageName}). Do not invent plot events or characters, contradict context or fix unrelated errors. originalSnippet must be an exact source-language quotation. suggestedSnippet must be an expanded version in the same content language. Explain the change and label its category in UI_LANGUAGE (${uiLanguageName}).`;
@@ -770,8 +770,13 @@ export const getAIEditSuggestions = async (
                         mode === 'proofread' ? 0.1 :
                         strategy.temperature;
 
+                    const uiLanguageExamples = uiLang.toLowerCase().startsWith('hu')
+                        ? 'HUNGARIAN UI OUTPUT: Explanations must be natural Hungarian prose, not German. For a German grammar change, phrase the reason for a Hungarian reader, e.g. "A német nyelvtanban a melléknév végződése az esethez igazodik." The type must be a Hungarian label such as "Nyelvtan", "Helyesírás", "Központozás" or "Szórend". Never copy German sentences or German category names into these fields.'
+                        : '';
+
                     const fullSystemInstruction = `
 ${languagePolicy}
+${uiLanguageExamples}
 ROLE: Professional editor of literary manuscripts.
 TASK: ${taskDescription}
 Editing language: CONTENT_LANGUAGE (${contentLanguageName}). Every original and suggested text snippet must remain in this language.
@@ -887,7 +892,7 @@ ${strictModeRules}
                             model: stripProviderPrefix(modelId),
                             messages: [
                                 { role: 'system', content: fullSystemInstruction },
-                                { role: 'user', content: fullPrompt }
+                                { role: 'user', content: `${localTaskDirective}${fullPrompt}` }
                             ],
                             temperature: effectiveTemperature,
                             maxTokens: modelConfig.maxTokens,
@@ -943,6 +948,7 @@ ${strictModeRules}
                             getLocalLLMDefaultUrl(localSettings.localLLMType || 'ollama')
                         ).replace(/\/+$/, '');
                         const cleanModel = modelId.replace(/^local:/, '');
+                        const localTaskDirective = /qwen3/i.test(cleanModel) ? '/no_think\\n' : '';
                         // A callLocalLLM belsőleg kezeli a HTTPS→HTTP proxy-t
                         // (localLLMDirectMode beállítás alapján), így itt nem kell
                         // külön proxy logika.
