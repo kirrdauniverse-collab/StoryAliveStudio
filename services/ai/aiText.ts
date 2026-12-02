@@ -948,7 +948,7 @@ ${strictModeRules}
                             getLocalLLMDefaultUrl(localSettings.localLLMType || 'ollama')
                         ).replace(/\/+$/, '');
                         const cleanModel = modelId.replace(/^local:/, '');
-                        const localTaskDirective = /qwen3/i.test(cleanModel) ? '/no_think\n' : '';
+                        const isQwen3Local = /qwen3/i.test(cleanModel);
                         // A callLocalLLM belsőleg kezeli a HTTPS→HTTP proxy-t
                         // (localLLMDirectMode beállítás alapján), így itt nem kell
                         // külön proxy logika.
@@ -975,10 +975,34 @@ ${strictModeRules}
                             model: cleanModel,
                             messages: [
                                 { role: 'system', content: fullSystemInstruction },
-                                { role: 'user', content: `${localTaskDirective}${fullPrompt}` }
+                                { role: 'user', content: fullPrompt }
                             ],
                             temperature: effectiveTemperature,
                             maxTokens: modelConfig.maxTokens,
+                            // LM Studio/Bionic supports strict JSON Schema. Qwen3
+                            // otherwise may emit several partial JSON objects even
+                            // when the editing prompt requests one JSON array.
+                            responseFormat: isQwen3Local ? {
+                                type: 'json_schema',
+                                json_schema: {
+                                    name: 'storyalive_edit_suggestions',
+                                    strict: true,
+                                    schema: {
+                                        type: 'array',
+                                        items: {
+                                            type: 'object',
+                                            properties: {
+                                                originalSnippet: { type: 'string' },
+                                                suggestedSnippet: { type: 'string' },
+                                                explanation: { type: 'string' },
+                                                type: { type: 'string' }
+                                            },
+                                            required: ['originalSnippet', 'suggestedSnippet', 'explanation', 'type'],
+                                            additionalProperties: false
+                                        }
+                                    }
+                                }
+                            } : undefined,
                             signal,
                             timeoutMs: localTimeout * 1000
                         });
