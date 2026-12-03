@@ -22,6 +22,7 @@ import {
 } from "./aiBase";
 import { runWithFallback, sessionFailedModels } from "./aiFallback";
 import { buildPromptLanguagePolicy, getLanguageName } from "./promptLanguagePolicy";
+import { getThinkingControlSupport, getThinkingRequestOverrides, appendNoThinkDirective } from './thinkingControl';
 // Task C1 (2026-11-06): vázlat-kontextus nagy munkákhoz (teljes elemzés,
 // formázás, teljes könyv) — a történet vázlata + eddigi eredmények kivonata
 // minden kisebb csomag elé, hogy a kismodellek megőrizzék a kontextust.
@@ -847,15 +848,21 @@ ${strictModeRules}
                     let reasoningExhausted = false;
                     if (providerId === 'google') {
                         const aiClient = getAiClient();
+                        const thinkingSupport = getThinkingControlSupport('google', modelId, model?.isThinking);
+                        const thinkingOverrides = modelConfig.disableThinking === true && thinkingSupport.adapter
+                            ? getThinkingRequestOverrides(thinkingSupport.adapter)
+                            : {};
+                        const googleConfig = {
+                            responseMimeType: 'application/json',
+                            responseSchema: schema,
+                            // HIBA 2: A hőmérséklet a feladat típusához igazodik
+                            temperature: effectiveTemperature,
+                            ...(thinkingOverrides.googleConfig || {})
+                        };
                         const response = await aiClient.generateContent({
                             model: stripProviderPrefix(modelId),
                             contents: [{ role: 'user', parts: [{ text: fullPrompt }] }],
-                            config: {
-                                responseMimeType: 'application/json',
-                                responseSchema: schema,
-                                // HIBA 2: A hőmérséklet a feladat típusához igazodik
-                                temperature: effectiveTemperature
-                            }
+                            config: googleConfig
                         });
                         resultJson = extractJson(response.text || "[]");
                     }
@@ -989,6 +996,7 @@ ${strictModeRules}
                             // LM Studio/Bionic supports strict JSON Schema. Qwen3
                             // otherwise may emit several partial JSON objects even
                             // when the editing prompt requests one JSON array.
+                            disableThinking: modelConfig.disableThinking === true,
                             responseFormat: isQwen3Local ? {
                                 type: 'json_schema',
                                 json_schema: {
@@ -1085,14 +1093,23 @@ ${strictModeRules}
                         // HIBA JAVÍTÁS (2026-10-28): A `stop` paraméter `undefined` vagy
                         // üres tömb esetén 422-es (Mistral) vagy 404-es (OpenRouter) hibát
                         // okoz. Csak akkor küldjük, ha érvényes (nem undefined, nem üres).
+                        const thinkingSupport = getThinkingControlSupport(effectiveProviderId, modelId, model?.isThinking);
+                        const thinkingOverrides = modelConfig.disableThinking === true && thinkingSupport.supported && thinkingSupport.adapter
+                            ? getThinkingRequestOverrides(thinkingSupport.adapter)
+                            : {};
+                        const requestMessages = [
+                            { role: 'system', content: fullSystemInstruction },
+                            { role: 'user', content: `Return ONLY a valid JSON array (starting with "[" and ending with "]") matching the SCHEMA. NO markdown, NO prose. Process this INPUT TEXT:\n"""${chunk}"""` }
+                        ];
+                        const finalMessages = thinkingOverrides.appendNoThink
+                            ? appendNoThinkDirective(requestMessages)
+                            : requestMessages;
                         const requestBody: any = {
                             model: stripProviderPrefix(modelId),
-                            messages: [
-                                { role: 'system', content: fullSystemInstruction },
-                                { role: 'user', content: `Return ONLY a valid JSON array (starting with "[" and ending with "]") matching the SCHEMA. NO markdown, NO prose. Process this INPUT TEXT:\n"""${chunk}"""` }
-                            ],
+                            messages: finalMessages,
                             temperature: effectiveTemperature,
-                            max_tokens: effectiveMaxTokens
+                            max_tokens: effectiveMaxTokens,
+                            ...(thinkingOverrides.body || {})
                         };
                         if (modelConfig.stopSequences && Array.isArray(modelConfig.stopSequences) && modelConfig.stopSequences.length > 0) {
                             requestBody.stop = modelConfig.stopSequences;
