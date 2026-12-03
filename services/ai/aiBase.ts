@@ -2080,6 +2080,18 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
     const normalizedModelId = (modelId && modelId !== 'auto')
         ? stripProviderPrefix(modelId)
         : undefined;
+    const testModelInfo = getAvailableModels().find(m =>
+        m.id === modelId || m.id === normalizedModelId || m.id === `models/${normalizedModelId || ''}`
+    );
+    const testThinkingDisabled = !!modelId && modelId !== 'auto'
+        && getModelConfig(modelId).disableThinking === true;
+    const testThinkingSupport = getThinkingControlSupport(providerId, modelId || normalizedModelId || '', testModelInfo?.isThinking);
+    const testThinkingOverrides = testThinkingDisabled && testThinkingSupport.supported && testThinkingSupport.adapter
+        ? getThinkingRequestOverrides(testThinkingSupport.adapter)
+        : {};
+    const googleTestConfig = testThinkingSupport.adapter === 'gemini-thinking-budget-zero' && testThinkingDisabled
+        ? (testThinkingOverrides.googleConfig || {})
+        : {};
 
     const key = getRawApiKey(providerId);
     // HIBA #4 javítás: Puter/Pollinations/OpenRouter/HuggingFace specifikus auth kezelése.
@@ -2360,7 +2372,8 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                 try {
                     const response = await ai.generateContent({
                         model: targetModel,
-                        contents: [{ role: 'user', parts: [{ text: testPrompt }] }]
+                        contents: [{ role: 'user', parts: [{ text: testPrompt }] }],
+                        config: googleTestConfig
                     });
                     const text = response.text || "";
                     const codeMatch = text.match(/<html[\s\S]*<\/html>/i) || text.match(/```html([\s\S]*?)```/i) || [null, text];
@@ -2386,7 +2399,8 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                                 { text: testPrompt },
                                 { inlineData: { mimeType: "image/png", data: TEST_IMAGE_B64 } }
                             ]
-                        }]
+                        }],
+                        config: googleTestConfig
                     });
                     const text = response.text || "OK";
                     return { success: true, message: `Vizuális elemzés sikeres. [${targetModel}] Válasz: "${text}"`, imageUrl: `data:image/png;base64,${TEST_IMAGE_B64}` };
@@ -2456,7 +2470,8 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
             try {
                 const response = await ai.generateContent({
                     model: targetModel,
-                    contents: [{ role: 'user', parts: [{ text: testPrompt }] }]
+                    contents: [{ role: 'user', parts: [{ text: testPrompt }] }],
+                    config: googleTestConfig
                 });
                 const text = response.text || "";
                 return {
@@ -2756,8 +2771,11 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                     headers,
                     body: JSON.stringify({
                         model: testModelId,
-                        messages: [{ role: 'user', content: testPrompt }],
-                        max_tokens: 8000
+                        messages: testThinkingOverrides.appendNoThink
+                            ? appendNoThinkDirective([{ role: 'user', content: testPrompt }])
+                            : [{ role: 'user', content: testPrompt }],
+                        max_tokens: 8000,
+                        ...(testThinkingOverrides.body || {})
                     })
                 });
                 if (res.ok) {
@@ -2842,10 +2860,11 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
             headers,
             body: JSON.stringify({
                 model: testModelId,
-                messages: [
-                    { role: 'user', content: testPrompt }
-                ],
-                max_tokens: 4000
+                messages: testThinkingOverrides.appendNoThink
+                    ? appendNoThinkDirective([{ role: 'user', content: testPrompt }])
+                    : [{ role: 'user', content: testPrompt }],
+                max_tokens: 4000,
+                ...(testThinkingOverrides.body || {})
             })
         });
 
