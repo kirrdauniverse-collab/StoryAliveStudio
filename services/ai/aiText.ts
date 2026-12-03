@@ -753,8 +753,8 @@ export const getAIEditSuggestions = async (
                     let schema = EDIT_SUGGESTION_SCHEMA;
 
                     if (mode === 'fix') {
-                        taskDescription = `EDITING: Identify only justified corrections: spelling, grammar, punctuation, accidental repetition and genuinely awkward or unclear phrasing. Do not synonym-swap or rewrite correct text. Preserve meaning, author voice, literary tone, dialect, names and terminology. Every change must be necessary and minimal.`;
-                        strictModeRules = `Flag only concrete, demonstrable errors or clarity problems. Do not invent errors, translate or alter meaning. originalSnippet must be an exact quotation from INPUT TEXT. suggestedSnippet must be a minimal corrected version in the detected source language of INPUT TEXT. Use the selected CONTENT LANGUAGE only if the source language cannot be determined. Explain the specific correction and label its category in UI_LANGUAGE (${uiLanguageName}). The explanation is for a reader who may not understand CONTENT_LANGUAGE: do not use CONTENT_LANGUAGE in the explanation. If UI_LANGUAGE is Hungarian and CONTENT_LANGUAGE is German, write fluent Hungarian wording such as "A német nyelvtanban..."; use a Hungarian type label such as "Nyelvtan", "Helyesírás", "Központozás" or "Szórend". If uncertain, omit it.`;
+                        taskDescription = `PROOFREAD AND CORRECT: Inspect every word and sentence in INPUT TEXT carefully. Identify objective spelling mistakes, typographical errors, doubled/missing letters, incorrect word forms, grammar mistakes, punctuation errors and accidental repetitions. Correct every clear error with the smallest possible change. Do not skip an obvious error merely because the source is literary, informal, technical or explicit. Do not synonym-swap, paraphrase or rewrite correct prose. Preserve meaning, author voice, literary tone, dialect, names and terminology.`;
+                        strictModeRules = `Check the complete input carefully rather than judging its style. Every clear, objective spelling or grammar error must produce one correction suggestion; do not return an empty array when such errors are present. Return at most 8 high-confidence suggestions, one per distinct source span. Do not create duplicate suggestions, unchanged suggestions or "no error" entries. Do not invent errors, translate or alter meaning. originalSnippet must be an exact quotation from INPUT TEXT. suggestedSnippet must be a minimal corrected version in the detected source language of INPUT TEXT. Use the selected CONTENT LANGUAGE only if the source language cannot be determined. Explain the specific correction and label its category in UI_LANGUAGE (${uiLanguageName}). The explanation is for a reader who may not understand CONTENT_LANGUAGE: do not use CONTENT_LANGUAGE in the explanation. If UI_LANGUAGE is Hungarian and CONTENT_LANGUAGE is German, write fluent Hungarian wording such as "A német nyelvtanban..."; use a Hungarian type label such as "Nyelvtan", "Helyesírás", "Központozás" or "Szórend". If uncertain, omit it.`;
                     } else if (mode === 'proofread') {
                         taskDescription = `STRICT PROOFREADING: Correct only obvious typos, spelling, punctuation and unequivocal grammar errors. Do not alter style, vocabulary, sentence structure or formatting.`;
                         strictModeRules = `Make minimal corrections only. No stylistic polish, synonyms, rewriting or subjective preferences. Respect literary phrasing, dialect, names and technical terms. originalSnippet must be exact source text. suggestedSnippet must remain in the detected source language of INPUT TEXT. Use the selected CONTENT LANGUAGE only if the source language cannot be determined. Explain briefly in UI_LANGUAGE (${uiLanguageName}), never in the source language. If UI_LANGUAGE is Hungarian and CONTENT_LANGUAGE is German, use fluent Hungarian wording such as "A német nyelvtanban..." and a Hungarian type label such as "Nyelvtan", "Helyesírás", "Központozás" or "Szórend". If no genuine error exists, return no suggestion.`;
@@ -771,7 +771,7 @@ export const getAIEditSuggestions = async (
 
                     const effectiveTemperature =
                         mode === 'format' ? 0.0 :
-                        mode === 'proofread' ? 0.1 :
+                        (mode === 'proofread' || mode === 'fix') ? 0.1 :
                         strategy.temperature;
 
                     const uiLanguageExamples = uiLang.toLowerCase().startsWith('hu')
@@ -836,7 +836,10 @@ ${strictModeRules}
                         } catch { /* a kontextus hiánya nem állíthatja le a munkát */ }
                     }
 
-                    const fullPrompt = `${fullSystemInstruction}\n\n${strategy.context}${continuityContext}${outlineContext}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""${chunk}"""`;
+                    const strategyContext = (mode === 'fix' || mode === 'proofread')
+                        ? `${strategy.context}\n\nEDITORIAL PRIORITY OVERRIDE: This task is objective proofreading, not creative writing. Correct clear spelling, typographical and grammar errors even while preserving the author's voice and style. Style preservation must never be used as a reason to leave an obvious typo uncorrected. Keep every correction minimal and source-anchored.`
+                        : strategy.context;
+                    const fullPrompt = `${fullSystemInstruction}\n\n${strategyContext}${continuityContext}${outlineContext}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""${chunk}"""`;
                     let resultJson: any[] = [];
                     // HIBA JAVÍTÁS (2026-11-01): reasoningExhausted flag — akkor
                     // igaz, ha a modell kifogyott a tokenekből (finish_reason: length)
