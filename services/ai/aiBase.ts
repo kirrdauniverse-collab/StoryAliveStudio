@@ -11,6 +11,7 @@ import { puter } from '@heyputer/puter.js';
 import { runWithFallback, sessionFailedModels } from './aiFallback.ts';
 import { buildPromptLanguagePolicy, buildMediaLanguagePolicy, getLanguageName } from './promptLanguagePolicy';
 import { applyLocalLLMPromptDirectives } from './localLLMPromptDirectives';
+import { getThinkingControlSupport, getThinkingRequestOverrides, appendNoThinkDirective } from './thinkingControl';
 // TASK-5: Egyéni szolgáltatók (custom OpenAI-kompatibilis végpontok) támogatása.
 // A customProviders.ts modul tartalmazza a localStorage olvasást/írást és a
 // baseUrl / apiKey / models kikeresését egy custom-<id> alapján.
@@ -287,6 +288,8 @@ export const getModelConfig = (modelId: string) => {
         delay: saved.delay || providerSettings.textGenerationDelay || 0.5,
         temperature: saved.temperature || providerSettings.temperature || 0.7,
         stopSequences: saved.stopSequences ? saved.stopSequences.split(',').map((s:string) => s.trim()) : undefined,
+        // Per-model reasoning preference. False by default; only supported adapters apply it.
+        disableThinking: saved.disableThinking === true,
         // HIBA 1: context window info az adaptív chunk méretezéshez
         contextWindowTokens,
         contextWindowChars
@@ -1236,6 +1239,11 @@ export async function getAIResponse(
                 temperature: temperature ?? 0.7,
                 maxOutputTokens: maxTokens ?? 4096,
             };
+            const thinkingDisabled = getModelConfig(activeModelId).disableThinking === true;
+            const thinkingSupport = getThinkingControlSupport('google', activeModelId, modelInfo?.isThinking);
+            if (thinkingDisabled && thinkingSupport.adapter === 'gemini-thinking-budget-zero') {
+                Object.assign(config, getThinkingRequestOverrides(thinkingSupport.adapter).googleConfig || {});
+            }
             
             const response = await ai.generateContent({
                 model: activeModelId.replace(/^models\//, ''),
@@ -1307,6 +1315,7 @@ export async function getAIResponse(
                 baseUrl,
                 model: cleanModel,
                 messages,
+                disableThinking: getModelConfig(activeModelId).disableThinking === true,
                 temperature: temperature ?? settings.temperature ?? 0.7,
                 maxTokens: maxTokens ?? settings.maxTokens ?? 4096,
                 signal, // csak Stop — időkorlát nélkül
@@ -1337,9 +1346,18 @@ export async function getAIResponse(
                 }
             }
             
-            const messages = [];
+            const messages: { role: string; content: string }[] = [];
             if (systemPrompt) messages.push({ role: 'system', content: systemPrompt });
             messages.push({ role: 'user', content: prompt });
+
+            const thinkingDisabled = getModelConfig(activeModelId).disableThinking === true;
+            const thinkingSupport = getThinkingControlSupport(effectiveProviderId, activeModelId, modelInfo?.isThinking);
+            const thinkingOverrides = thinkingDisabled && thinkingSupport.supported && thinkingSupport.adapter
+                ? getThinkingRequestOverrides(thinkingSupport.adapter)
+                : {};
+            const requestMessages = thinkingOverrides.appendNoThink
+                ? appendNoThinkDirective(messages)
+                : messages;
             
             const headers: Record<string, string> = { 'Content-Type': 'application/json' };
             const effectiveApiKey = getRawApiKey(effectiveProviderId);
@@ -1358,9 +1376,10 @@ export async function getAIResponse(
                 headers,
                 body: JSON.stringify({
                     model: stripProviderPrefix(activeModelId),
-                    messages,
+                    messages: requestMessages,
                     temperature: temperature ?? 0.7,
-                    max_tokens: maxTokens ?? 4096
+                    max_tokens: maxTokens ?? 4096,
+                    ...(thinkingOverrides.body || {})
                 }),
                 signal
             });
@@ -3628,6 +3647,8 @@ export interface CallLocalLLMOptions {
     temperature?: number;
     /** Maximális tokenek száma. Alapértelmezett: 4096. */
     maxTokens?: number;
+    /** Opt-in model-specific reasoning disable preference. */
+    disableThinking?: boolean;
     /** Külső megszakító signal (pl. a Stop gombhoz). */
     signal?: AbortSignal;
     /**
@@ -3658,9 +3679,14 @@ export async function callLocalLLM(opts: CallLocalLLMOptions): Promise<string> {
     const url = `${baseUrl}/chat/completions`;
     const body = {
         model: opts.model.replace(/^local:/, ''),
-        // Qwen3 reasoning can exhaust a short output budget; disable it only
-        // for Qwen3, leaving other local models' behavior unchanged.
-        messages: applyLocalLLMPromptDirectives(opts.model, opts.messages),
+        // Thinking is enabled by default. Only an explicit per-model setting
+        // may add /no_think, and only for a documented local hybrid Qwen model.
+        messages: applyLocalLLMPromptDirectives(
+            opts.model,
+            opts.messages,
+            (opts.disableThinking ?? getModelConfig(opts.model).disableThinking) === true
+                && getThinkingControlSupport('local', opts.model, true).supported
+        ),
         temperature: opts.temperature ?? 0.7,
         max_tokens: opts.maxTokens ?? 4096,
         // M19 (2026-11-14): STREAMING. Korábban stream:false volt — annál a
