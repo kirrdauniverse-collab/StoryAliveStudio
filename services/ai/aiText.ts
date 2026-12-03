@@ -848,7 +848,7 @@ ${strictModeRules}
                     let reasoningExhausted = false;
                     if (providerId === 'google') {
                         const aiClient = getAiClient();
-                        const thinkingSupport = getThinkingControlSupport('google', modelId, model?.isThinking);
+                        const thinkingSupport = getThinkingControlSupport('google', modelId, modelInfo?.isThinking);
                         const thinkingOverrides = modelConfig.disableThinking === true && thinkingSupport.adapter
                             ? getThinkingRequestOverrides(thinkingSupport.adapter)
                             : {};
@@ -1093,7 +1093,7 @@ ${strictModeRules}
                         // HIBA JAVÍTÁS (2026-10-28): A `stop` paraméter `undefined` vagy
                         // üres tömb esetén 422-es (Mistral) vagy 404-es (OpenRouter) hibát
                         // okoz. Csak akkor küldjük, ha érvényes (nem undefined, nem üres).
-                        const thinkingSupport = getThinkingControlSupport(effectiveProviderId, modelId, model?.isThinking);
+                        const thinkingSupport = getThinkingControlSupport(effectiveProviderId, modelId, modelInfo?.isThinking);
                         const thinkingOverrides = modelConfig.disableThinking === true && thinkingSupport.supported && thinkingSupport.adapter
                             ? getThinkingRequestOverrides(thinkingSupport.adapter)
                             : {};
