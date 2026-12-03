@@ -270,6 +270,8 @@ export interface ModelCapability {
      *  jobban megőrzik a nagy munka (teljes elemzés, formázás, teljes
      *  könyv írás) kontextusát. */
     contextOutline?: boolean;
+    /** Disable internal reasoning for this model where its API explicitly supports it. Default false. */
+    disableThinking?: boolean;
     /** Belső használatra — az utolsó sikeres hívás ideje (timestamp).
      *  Nem minden modellnél van kitöltve, csak a recordModelSuccess() hívás után. */
     _lastSuccess?: number;
