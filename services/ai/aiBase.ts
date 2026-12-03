@@ -2128,7 +2128,8 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                 model: targetModel,
                 messages: [{ role: 'user', content: 'Hello! Válaszolj egy rövid mondattal, hogy a kapcsolat működik.' }],
                 temperature: 0.3,
-                maxTokens: 64
+                maxTokens: 64,
+                disableThinking: !!modelId && getModelConfig(modelId).disableThinking === true
             });
             return {
                 success: true,
