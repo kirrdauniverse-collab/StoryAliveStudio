@@ -7,6 +7,7 @@ import { ModelCapability, ProviderSettings } from '../types.ts';
 import { Download, Upload } from './Icons.tsx';
 import { t as translate } from '../services/i18n';
 import { logger } from '../services/loggerService';
+import { getThinkingControlSupport } from '../services/ai/thinkingControl';
 // TASK-5: Egyéni szolgáltatók (custom OpenAI-kompatibilis végpontok) kezelése.
 // A customProviders.ts modul tartalmazza a localStorage olvasást/írást és a
 // CRUD segédfüggvényeket (addCustomProvider, removeCustomProvider, stb.).
@@ -198,7 +199,7 @@ export const ModelManager: React.FC<ModelManagerProps> = ({ selectedModelId, onS
     const [showExportMenu, setShowExportMenu] = useState(false);
     const [realModels, setRealModels] = useState<Record<string, ModelCapability[]>>({});
     const [isLoadingModels, setIsLoadingModels] = useState(false);
-    const [modelSettings, setModelSettings] = useState<Record<string, { favorite?: boolean, note?: string, blacklisted?: boolean, isFallback?: boolean, isDefault?: boolean, lastTestResult?: { success: boolean, message: string, imageUrl?: string, videoUrl?: string, audioUrl?: string, code?: string, testPrompt?: string, testTask?: string, codeTask?: string, promptId?: string, timestamp: number } }>>({});
+    const [modelSettings, setModelSettings] = useState<Record<string, { favorite?: boolean, note?: string, blacklisted?: boolean, isFallback?: boolean, isDefault?: boolean, disableThinking?: boolean, lastTestResult?: { success: boolean, message: string, imageUrl?: string, videoUrl?: string, audioUrl?: string, code?: string, testPrompt?: string, testTask?: string, codeTask?: string, promptId?: string, timestamp: number } }>>({});
     const [testTypeOverride, setTestTypeOverride] = useState<Record<string, string>>({});
     // HIBA JAVÍTÁS (2026-10-22): Kódolás teszt játék választó.
     const [codeTaskOverride, setCodeTaskOverride] = useState<Record<string, string>>({});
@@ -1189,6 +1190,8 @@ useEffect(() => {
                                     const result = testResult?.id === model.id ? testResult : (persistentResult ? { id: model.id, ...persistentResult } : null);
                                     // HIBA #5 javítás: A modell tartalék / alapértelmezett státusza.
                                     const modelSetting = modelSettings[`${activeProvider}:${model.id}`] || {};
+                                    const thinkingSupport = getThinkingControlSupport(model.providerId, model.id, model.isThinking);
+                                    const thinkingDisabled = modelSetting.disableThinking === true || model.disableThinking === true;
                                     const isFallback = !!modelSetting.isFallback ||
                                         providerSettings.fallbackModel1 === model.id ||
                                         providerSettings.fallbackModel2 === model.id ||
@@ -1502,6 +1505,30 @@ useEffect(() => {
                                                                     title="Vázlat-kontextus be/ki nagy munkákhoz"
                                                                 >
                                                                     <div className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow-sm transition-all ${model.contextOutline === true ? 'left-5' : 'left-0.5'}`} />
+                                                                </button>
+                                                            </div>
+                                                            {/* Per-model, opt-in reasoning control. Unsupported combinations fail closed. */}
+                                                            <div className={`col-span-2 flex items-start justify-between gap-3 p-3 rounded-lg border ${thinkingSupport.supported ? 'bg-violet-50/60 dark:bg-violet-900/20 border-violet-200/60 dark:border-violet-800/50' : 'bg-slate-100/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700'}`}>
+                                                                <div className="min-w-0">
+                                                                    <div className="flex items-center gap-1.5">
+                                                                        <label className={`text-[10px] font-black uppercase tracking-wide ${thinkingSupport.supported ? 'text-violet-700 dark:text-violet-300' : 'text-slate-500'}`}>Gondolkodás kikapcsolása</label>
+                                                                        <span className="text-[9px] text-slate-400">(alapból kikapcsolva)</span>
+                                                                    </div>
+                                                                    <p className="text-[9px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                                                                        {thinkingSupport.supported
+                                                                            ? thinkingSupport.explanation + ' Bekapcsolva a modell gyorsabb, de összetett feladatoknál kevésbé alapos lehet.'
+                                                                            : thinkingSupport.explanation}
+                                                                    </p>
+                                                                </div>
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={!thinkingSupport.supported}
+                                                                    aria-pressed={thinkingDisabled}
+                                                                    onClick={() => saveModelSetting(model.id, { disableThinking: !thinkingDisabled }, model.providerId)}
+                                                                    className={`w-10 h-5 rounded-full transition-all relative flex-shrink-0 mt-1 ${!thinkingSupport.supported ? 'bg-slate-200 dark:bg-slate-700 opacity-50 cursor-not-allowed' : thinkingDisabled ? 'bg-violet-600' : 'bg-slate-300 dark:bg-slate-700'}`}
+                                                                    title={thinkingSupport.supported ? 'Gondolkodás kikapcsolása ennél a modellnél' : thinkingSupport.explanation}
+                                                                >
+                                                                    <div className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow-sm transition-all ${thinkingDisabled ? 'left-5' : 'left-0.5'}`} />
                                                                 </button>
                                                             </div>
                                                             <div className="col-span-2">
