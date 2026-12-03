@@ -22,6 +22,7 @@ import {
 } from "./aiBase";
 import { runWithFallback, sessionFailedModels } from "./aiFallback";
 import { buildPromptLanguagePolicy, getLanguageName } from "./promptLanguagePolicy";
+import { buildEditUserPrompt } from './editPromptBuilder';
 import { getThinkingControlSupport, getThinkingRequestOverrides, appendNoThinkDirective } from './thinkingControl';
 // Task C1 (2026-11-06): vázlat-kontextus nagy munkákhoz (teljes elemzés,
 // formázás, teljes könyv) — a történet vázlata + eddigi eredmények kivonata
@@ -840,7 +841,14 @@ ${strictModeRules}
                     const strategyContext = (mode === 'fix' || mode === 'proofread')
                         ? `${strategy.context}\n\nEDITORIAL PRIORITY OVERRIDE: This is conservative, evidence-based proofreading, not creative writing or stylistic editing. Correct only an objectively demonstrable error. A valid inflected word, suffix, case ending, conjugation, compound or particle construction is NOT an error. For agglutinative languages, preserve grammatical endings exactly. Never replace a valid form with a synonym, dictionary root or alternative word order. If a form could be grammatical in context, keep it unchanged. Return fewer suggestions rather than speculate.`
                         : strategy.context;
-                    const fullPrompt = `${fullSystemInstruction}\n\n${strategyContext}${continuityContext}${outlineContext}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""${chunk}"""`;
+                    const fullPrompt = buildEditUserPrompt({
+                        strategyContext,
+                        customInstruction: settings?.customInstruction,
+                        continuityContext,
+                        outlineContext,
+                        schema,
+                        inputText: chunk
+                    });
                     let resultJson: any[] = [];
                     // HIBA JAVÍTÁS (2026-11-01): reasoningExhausted flag — akkor
                     // igaz, ha a modell kifogyott a tokenekből (finish_reason: length)
