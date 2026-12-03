@@ -858,6 +858,23 @@ const App = () => {
       try { localStorage.setItem('theme', darkMode ? 'dark' : 'light'); } catch {}
   }, [darkMode]);
 
+  // Fresh-browser bootstrap: capture whether a user-local configuration existed
+  // BEFORE any effect writes defaults. Without this guard, the save effect below
+  // created provider_settings on the first render, causing loadFromBackend to
+  // mistake defaults for user data and skip the saved local-model configuration.
+  const localAISettingsAtBoot = useRef<boolean | null>(null);
+  if (localAISettingsAtBoot.current === null) {
+      try {
+          localAISettingsAtBoot.current = !!(
+              localStorage.getItem('provider_settings') ||
+              localStorage.getItem('ai_model_settings')
+          );
+      } catch {
+          localAISettingsAtBoot.current = false;
+      }
+  }
+  const [providerSettingsHydrated, setProviderSettingsHydrated] = useState(false);
+
   const [providerSettings, setProviderSettings] = useState<ProviderSettings>(() => {
       try {
         const saved = localStorage.getItem('provider_settings');
@@ -912,8 +929,13 @@ const App = () => {
   });
 
   useEffect(() => {
-      localStorage.setItem('provider_settings', JSON.stringify(providerSettings));
-  }, [providerSettings]);
+      // Do not persist the first-render defaults until the server bootstrap has
+      // had a chance to restore a saved configuration in a fresh browser.
+      if (!providerSettingsHydrated) return;
+      try {
+          localStorage.setItem('provider_settings', JSON.stringify(providerSettings));
+      } catch { /* localStorage may be unavailable or full */ }
+  }, [providerSettings, providerSettingsHydrated]);
 
   // ─── UI NYELV ALKALMAZÁSA ──────────────────────────────────────────────
   // Amikor a felhasználó megváltoztatja az uiLanguage beállítást, frissítjük:
@@ -980,18 +1002,56 @@ const App = () => {
   // aiBase.ts loadFromBackend) — a modellválasztó mezőket SOHA nem
   // írja felül.
   useEffect(() => {
-    import('./services/ai/aiBase').then(async m => {
-      const localSettings = localStorage.getItem('provider_settings');
-      const localModelSettings = localStorage.getItem('ai_model_settings');
-      const hasLocalData = !!localSettings || !!localModelSettings;
-      if (!hasLocalData) {
-        // Nincs helyi adat — töltsük be a szerverről
-        const loaded = await m.loadFromBackend();
-        logger.info('[Startup] Nincs helyi adat — szerverről betöltve.', 'App');
-      } else {
-        logger.info('[Startup] Helyi adat található — szerver betöltés átugorva (modellválasztás stabilizálva).', 'App');
+    let cancelled = false;
+    const bootstrapAISettings = async () => {
+      try {
+        const m = await import('./services/ai/aiBase');
+        // Use the values captured at boot, not localStorage after the first
+        // render. The defaults must not masquerade as an existing user config.
+        if (!localAISettingsAtBoot.current) {
+          const loaded = await m.loadFromBackend();
+          if (loaded && !cancelled) {
+            let restored: any = {};
+            let preferences: any = {};
+            let editSettings: any = {};
+            try { restored = JSON.parse(localStorage.getItem('provider_settings') || '{}'); } catch {}
+            try { preferences = JSON.parse(localStorage.getItem('ai_model_preferences') || '{}'); } catch {}
+            try { editSettings = JSON.parse(localStorage.getItem('ai_edit_settings') || '{}'); } catch {}
+
+            // The selected text model is stored separately from providerSettings.
+            // Project it into React state so the editor's "auto" mode uses the
+            // model restored from the server on this same first visit.
+            const restoredTextModel =
+              restored.textModel ||
+              preferences.textModel ||
+              preferences.defaultTextModel ||
+              preferences.forcedModel ||
+              editSettings.forcedModel ||
+              localStorage.getItem('selected_model_id') ||
+              'auto';
+            const hydratedSettings: ProviderSettings = {
+              ...restored,
+              textModel: restoredTextModel,
+              defaultTextModel: restored.defaultTextModel || preferences.defaultTextModel || restoredTextModel,
+              activeModelId: restored.activeModelId || preferences.activeModelId || restoredTextModel,
+              enableAutoFallback: preferences.enableAutoFallback ?? restored.enableAutoFallback
+            };
+            setProviderSettings(prev => ({ ...prev, ...hydratedSettings }));
+            logger.info('[Startup] Friss böngésző: AI-beállítások és modellpreferenciák betöltve a szerverről.', 'App');
+          } else {
+            logger.info('[Startup] Nincs korábbi szerverkonfiguráció; alapbeállítások használata.', 'App');
+          }
+        } else {
+          logger.info('[Startup] Meglévő helyi AI-beállítások megőrizve; szerveres modellválasztás nem írja felül őket.', 'App');
+        }
+      } catch (e) {
+        logger.warn(`[Startup] AI-beállítások betöltési hiba: ${e}`, 'App');
+      } finally {
+        if (!cancelled) setProviderSettingsHydrated(true);
       }
-    }).catch(() => {});
+    };
+    bootstrapAISettings();
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
