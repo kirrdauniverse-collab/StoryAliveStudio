@@ -1,6 +1,6 @@
 /**
  * Model-specific prompt suffixes for local OpenAI-compatible LLMs.
- * Kept pure and isolated so behavior can be tested without initializing the UI.
+ * Thinking stays enabled unless the user explicitly disables it for this model.
  */
 export type LocalLLMChatMessage = {
     role: 'system' | 'user' | 'assistant';
@@ -8,15 +8,18 @@ export type LocalLLMChatMessage = {
 };
 
 /**
- * Qwen3 can spend a short completion budget on hidden reasoning before it
- * emits the requested answer. LM Studio/Bionic recognises /no_think at the
- * end of the final user message. Apply only to Qwen3, without mutating input.
+ * Qwen3/Qwen4 hybrid models support /no_think. This is opt-in and applies
+ * only to the final user message. Thinking-only variants are not modified.
  */
 export const applyLocalLLMPromptDirectives = (
     model: string,
-    messages: LocalLLMChatMessage[]
+    messages: LocalLLMChatMessage[],
+    disableThinking = false
 ): LocalLLMChatMessage[] => {
-    if (!/qwen3/i.test(model || '')) return messages;
+    if (!disableThinking || !/^qwen[34](?:[.-]|$)/i.test(String(model || '').replace(/^local:/i, ''))
+        || /(?:qwq|thinking[-_]?only|[-_.]thinking(?:[-_.]|$))/i.test(model || '')) {
+        return messages;
+    }
 
     let lastUserIndex = -1;
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -33,7 +36,7 @@ export const applyLocalLLMPromptDirectives = (
     const nextMessages = messages.slice();
     nextMessages[lastUserIndex] = {
         ...lastUserMessage,
-        content: `${(lastUserMessage.content || '').trimEnd()}\n/no_think`
+        content: (lastUserMessage.content || '').trimEnd() + '\n/no_think'
     };
     return nextMessages;
 };
