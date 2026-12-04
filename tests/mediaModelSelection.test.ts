@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
     DEFAULT_VIDEO_MODEL_ID,
     isSupportedGoogleVideoModel,
+    isSupportedGoogleVideoProvider,
     resolveVideoModelId
 } from '../services/ai/mediaModelSelection';
 
@@ -19,6 +20,12 @@ describe('StoryAlive video model selection', () => {
     test('normalizes Google model prefixes', () => {
         expect(resolveVideoModelId('models/veo-3.1-fast-generate-preview')).toBe('veo-3.1-fast-generate-preview');
         expect(resolveVideoModelId('google/veo-3.1-fast-generate-preview')).toBe('veo-3.1-fast-generate-preview');
+    });
+
+    test('only accepts configured Google video providers in the current adapter', () => {
+        expect(isSupportedGoogleVideoProvider(undefined)).toBe(true);
+        expect(isSupportedGoogleVideoProvider('GOOGLE_VEO')).toBe(true);
+        expect(isSupportedGoogleVideoProvider('HUGGING_FACE')).toBe(false);
     });
 
     test('only accepts Google Veo IDs in the current Google video adapter', () => {
