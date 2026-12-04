@@ -3,6 +3,7 @@
 // egyetlen aktív importtal sem húzódik a bundle-be.
 import { getAiClient, getProviderSettings, runWithFallback, extractJson, getUnsafeSettings, getRawApiKey } from "./aiBase";
 import { DigitalGenre, AnalogGenre, GameModel } from "../../types";
+import { isSupportedGoogleVideoModel, resolveVideoModelId } from './mediaModelSelection';
 import { generateDeepseekCode } from '../externalAPIs';
 
 export const generateSpeech = async (
@@ -204,12 +205,17 @@ export const generateGameCode = async (content: string, genre: DigitalGenre, mod
 
 export const generateVideo = async (prompt: string): Promise<string> => {
     const ai = getAiClient();
-    const isMatureAllowed = getProviderSettings().allowMatureContent || false;
+    const settings = getProviderSettings();
+    const isMatureAllowed = settings.allowMatureContent || false;
+    const videoModelId = resolveVideoModelId(settings.videoModel);
+    if (!isSupportedGoogleVideoModel(videoModelId)) {
+        throw new Error(`A kiválasztott videómodell (${videoModelId}) még nincs bekötve a StoryAlive videógenerátorába. Jelenleg Google Veo modellek használhatók; LTX/Hugging Face modellekhez külön inference endpoint szükséges.`);
+    }
     
     const safePrompt = isMatureAllowed ? `Cinematic shot, artistic composition, high budget movie style: ${prompt}` : prompt;
 
     let op = await ai.models.generateVideos({ 
-        model: 'veo-3.0-generate-001', 
+        model: videoModelId, 
         prompt: safePrompt, 
         config: { 
             numberOfVideos: 1, 
