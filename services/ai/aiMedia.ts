@@ -3,7 +3,7 @@
 // egyetlen aktív importtal sem húzódik a bundle-be.
 import { getAiClient, getProviderSettings, runWithFallback, extractJson, getUnsafeSettings, getRawApiKey } from "./aiBase";
 import { DigitalGenre, AnalogGenre, GameModel } from "../../types";
-import { isSupportedGoogleVideoModel, resolveVideoModelId } from './mediaModelSelection';
+import { isSupportedGoogleVideoModel, isSupportedGoogleVideoProvider, resolveVideoModelId } from './mediaModelSelection';
 import { generateDeepseekCode } from '../externalAPIs';
 
 export const generateSpeech = async (
@@ -207,6 +207,9 @@ export const generateVideo = async (prompt: string): Promise<string> => {
     const ai = getAiClient();
     const settings = getProviderSettings();
     const isMatureAllowed = settings.allowMatureContent || false;
+    if (!isSupportedGoogleVideoProvider(settings.videoProvider)) {
+        throw new Error('A beállított videóprovider Hugging Face, de a StoryAlive jelenleg csak Google Veo modelleket tud közvetlenül hívni. Az LTX-2.3 uncensored modellhez külön GPU-s inference endpoint szükséges; a standard Hugging Face Inference API nem szolgálja ki ezt a modellt. Nem váltok át automatikusan Veo-ra.');
+    }
     const videoModelId = resolveVideoModelId(settings.videoModel);
     if (!isSupportedGoogleVideoModel(videoModelId)) {
         throw new Error(`A kiválasztott videómodell (${videoModelId}) még nincs bekötve a StoryAlive videógenerátorába. Jelenleg Google Veo modellek használhatók; LTX/Hugging Face modellekhez külön inference endpoint szükséges.`);
