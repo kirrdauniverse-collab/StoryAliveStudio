@@ -861,6 +861,7 @@ ${strictModeRules}
                             ? getThinkingRequestOverrides(thinkingSupport.adapter)
                             : {};
                         const googleConfig = {
+                            systemInstruction: fullSystemInstruction,
                             responseMimeType: 'application/json',
                             responseSchema: schema,
                             // HIBA 2: A hőmérséklet a feladat típusához igazodik
@@ -1107,7 +1108,7 @@ ${strictModeRules}
                             : {};
                         const requestMessages = [
                             { role: 'system', content: fullSystemInstruction },
-                            { role: 'user', content: `Return ONLY a valid JSON array (starting with "[" and ending with "]") matching the SCHEMA. NO markdown, NO prose. Process this INPUT TEXT:\n"""${chunk}"""` }
+                            { role: 'user', content: fullPrompt }
                         ];
                         const finalMessages = thinkingOverrides.appendNoThink
                             ? appendNoThinkDirective(requestMessages)
