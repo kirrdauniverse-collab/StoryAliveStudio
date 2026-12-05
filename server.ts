@@ -1240,7 +1240,9 @@ async function startServer() {
   // A "0.0.0.0" helyett "::" — IPv6 dual-stack, így a Caddy (amely IPv6-on
   // (localhost → ::1) próbál csatlakozni) is eléri a szervert. A Node.js
   // dual-stack támogatása miatt IPv4 (127.0.0.1) is elérhető marad.
-  const server = app.listen(PORT, "::", () => {
+  // Set HOST=127.0.0.1 for a private, local-only desktop instance.
+  const HOST = process.env.HOST || "::";
+  const server = app.listen(PORT, HOST, () => {
     console.log(`Server running on http://localhost:${PORT}`);
   });
 

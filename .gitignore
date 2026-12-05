@@ -7,3 +7,11 @@ shims/
 .assets_prev/
 testfiles/
 tool-results/
+
+# Local-only secrets and user data
+config/ai_config.json
+config/ai_config.json.tmp.*
+projects/*.json
+.env
+.env.*
+!.env.example
