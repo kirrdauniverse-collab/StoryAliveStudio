@@ -1155,7 +1155,7 @@ const generateNewspaperTabloidHtml = (config: BookConfiguration): string => {
 const generateScreenplayHtml = (config: BookConfiguration): string => {
     return `
         <p class="screenplay-title">A FORGATÓKÖNYV CÍME</p>
-        <p class="screenplay-author">Írta: Szerző Neve</p>
+        <p class="screenplay-author author">Írta: Szerző Neve</p>
         <p class="screenplay-page">1.</p>
         <p class="screenplay-scene"><b>FADE IN:</b></p>
         <p class="screenplay-scene"><b>EXT. UTCASOR - ÉJJEL</b></p>

@@ -364,6 +364,12 @@ html, #root {
   margin-top: 0.5em;
   margin-bottom: 0.5em;
 }
+
+/* Kiemelt jegyzetek és blog-lead blokkok: nincs könyvbekezdés-behúzás. */
+.editor-content .note,
+.editor-content.blog .blog-lead {
+  text-indent: 0 !important;
+}
 /* ═════════════════════════════════════════════════════════════════════════
    FORGATÓKÖNYV ÉS ÖNÉLETRAJZ SABLON-OSZTÁLYOK (Task T3, 2026-11-08)
    A ContentSanitizer az inline stílusokat törli a bekezdésekről, de a
@@ -747,6 +753,7 @@ input[type="number"] {
     margin: 0;
     line-height: 1.1;
     min-height: 1.1em;
+    text-indent: 0 !important;
 }
 .editor-content.screenplay .slugline {
     font-weight: bold;
@@ -1487,4 +1494,17 @@ nav button {
 .dark .custom-scrollbar::-webkit-scrollbar-thumb:hover,
 .dark .no-scrollbar::-webkit-scrollbar-thumb:hover {
   background: rgba(99, 102, 241, 0.8);
+}
+
+
+/* 2026-12-05 — template preview/editor parity: heading rhythm. */
+.editor-content.calendar_desk h2,
+.editor-content.calendar_landscape h1,
+.editor-content.calendar_portrait h1,
+.editor-content.calendar_wall h1,
+.editor-content.newspaper h1,
+.editor-content.newspaper h3,
+.editor-content.newspaper_classic h1,
+.editor-content.newspaper_magazine h1 {
+    line-height: 1.5 !important;
 }
