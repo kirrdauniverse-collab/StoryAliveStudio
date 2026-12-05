@@ -1508,3 +1508,9 @@ nav button {
 .editor-content.newspaper_magazine h1 {
     line-height: 1.5 !important;
 }
+
+
+/* A verscímek térköze fix pixelértékű az előnézet és a szerkesztő eltérő méretezési kontextusában. */
+.editor-content.poetry h2 {
+    margin-top: 44px !important;
+}
