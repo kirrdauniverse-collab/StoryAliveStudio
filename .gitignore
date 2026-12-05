@@ -15,3 +15,6 @@ projects/*.json
 .env
 .env.*
 !.env.example
+
+# Saved StoryAlive projects (user manuscripts and documents)
+config/projects/
