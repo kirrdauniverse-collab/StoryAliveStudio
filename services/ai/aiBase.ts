@@ -501,7 +501,8 @@ export const getRawApiKey = (providerId: string = 'google'): string | null => {
 
     if (key) {
         // USER REQUESTED: Lássuk a teljes kulcsot a naplóban a hibakereséshez
-        logger.info(`[AIBase] Kulcs használatban: ${providerId} (Forrás: ${source}, Kód: ${key})`, "AIBase");
+        // API-kulcsot soha nem írunk naplóba (sem teljesen, sem részleteiben).
+        logger.info(`[AIBase] API-kulcs használatban: ${providerId} (Forrás: ${source})`, "AIBase");
     }
 
     return key;
