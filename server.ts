@@ -1255,51 +1255,6 @@ async function startServer() {
     }
   });
 
-  // ─── Vite middleware for development ──────────────────────────────────
-  // HIBA JAVÍTÁS (2026-11-06, "nem indul, csak a kényszerített betöltésig", Task S1):
-  // Korábban a dev mód akkor is bekapcsolt, ha NODE_ENV nem volt production
-  // (pl. sima `bun server.ts`) — ilyenkor a Vite dev modulokat szolgálta ki,
-  // amelyek query paraméterek nélkül a gateway-en át 404-et kaptak, a React
-  // sosem töltött be, és csak a watchdog overlay maradt élő.
-  // EZÉRT: a dev mód mostantól CSAK explicit SA_DEV=1 esetén kapcsol be;
-  // alapértelmezés (minden env nélkül is) a production dist/ kiszolgálás.
-  // A tests/beliv/*.html fej nélküli tesztekhez: SA_DEV=1 bun server.ts
-  if (process.env.SA_DEV === "1") {
-    console.log("[server] DEV mód (SA_DEV=1): Vite middleware — CSAK lokális teszthez!");
-    const vite = await createViteServer({
-      server: {
-        middlewareMode: true,
-        hmr: false,
-        watch: null, // Kikapcsoljuk a fájlnézőt — nem kell dev módban újraindítani
-      },
-      appType: "spa",
-      optimizeDeps: { noDiscovery: false },
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distPath = path.join(process.cwd(), 'dist');
-    // JAVÍTÁS (böngésző gyorsítótár probléma): az express.static alapból
-    // cache-elja a fájlokat. Mostantól KIFEJEZETTEN no-cache fejlécet
-    // küldünk MINDEN fájllal — a HTML, JS, CSS sosem gyorsítótárazódik.
-    // Ez megoldja, hogy a külön fülön a régi (hibás) verzió töltődjön be.
-    app.use(express.static(distPath, {
-      setHeaders: (res, path) => {
-        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-        res.setHeader('Pragma', 'no-cache');
-        res.setHeader('Expires', '0');
-      }
-    }));
-    app.use((req, res) => {
-      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-      res.setHeader('Pragma', 'no-cache');
-      res.setHeader('Expires', '0');
-      res.sendFile(path.join(distPath, 'index.html'));
-    });
-  }
-
-  // A "0.0.0.0" helyett "::" — IPv6 dual-stack, így a Caddy (amely IPv6-on
-  // (localhost → ::1) próbál csatlakozni) is eléri a szervert. A Node.js
-  // dual-stack támogatása miatt IPv4 (127.0.0.1) is elérhető marad.
   // ─── COMFYUI LOCAL / REMOTE GPU GATEWAY ───────────────────────────────
   // A ComfyUI host kizárólag szerveroldali környezeti változóból érkezik.
   // A böngésző nem adhat meg cél URL-t, így az API nem használható tetszőleges
@@ -1430,6 +1385,51 @@ async function startServer() {
     }
   });
 
+  // ─── Vite middleware for development ──────────────────────────────────
+  // HIBA JAVÍTÁS (2026-11-06, "nem indul, csak a kényszerített betöltésig", Task S1):
+  // Korábban a dev mód akkor is bekapcsolt, ha NODE_ENV nem volt production
+  // (pl. sima `bun server.ts`) — ilyenkor a Vite dev modulokat szolgálta ki,
+  // amelyek query paraméterek nélkül a gateway-en át 404-et kaptak, a React
+  // sosem töltött be, és csak a watchdog overlay maradt élő.
+  // EZÉRT: a dev mód mostantól CSAK explicit SA_DEV=1 esetén kapcsol be;
+  // alapértelmezés (minden env nélkül is) a production dist/ kiszolgálás.
+  // A tests/beliv/*.html fej nélküli tesztekhez: SA_DEV=1 bun server.ts
+  if (process.env.SA_DEV === "1") {
+    console.log("[server] DEV mód (SA_DEV=1): Vite middleware — CSAK lokális teszthez!");
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        watch: null, // Kikapcsoljuk a fájlnézőt — nem kell dev módban újraindítani
+      },
+      appType: "spa",
+      optimizeDeps: { noDiscovery: false },
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.join(process.cwd(), 'dist');
+    // JAVÍTÁS (böngésző gyorsítótár probléma): az express.static alapból
+    // cache-elja a fájlokat. Mostantól KIFEJEZETTEN no-cache fejlécet
+    // küldünk MINDEN fájllal — a HTML, JS, CSS sosem gyorsítótárazódik.
+    // Ez megoldja, hogy a külön fülön a régi (hibás) verzió töltődjön be.
+    app.use(express.static(distPath, {
+      setHeaders: (res, path) => {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
+      }
+    }));
+    app.use((req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  // A "0.0.0.0" helyett "::" — IPv6 dual-stack, így a Caddy (amely IPv6-on
+  // (localhost → ::1) próbál csatlakozni) is eléri a szervert. A Node.js
+  // dual-stack támogatása miatt IPv4 (127.0.0.1) is elérhető marad.
   const server = app.listen(PORT, "::", () => {
     console.log(`Server running on http://localhost:${PORT}`);
   });
