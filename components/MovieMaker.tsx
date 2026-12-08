@@ -1534,10 +1534,12 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
                                     onClick={() => !isProcessing && generateOneScene(scene.id)}
                                     className={`min-w-[180px] h-full rounded-2xl border relative overflow-hidden group cursor-pointer transition-all ${scene.status === 'loading' ? 'border-indigo-500 ring-2 ring-indigo-500/20' : scene.status === 'success' ? 'border-emerald-500/50' : 'border-white/5 bg-black/40 hover:border-white/20'}`}
                                 >
-                                    {scene.imageUrl ? (
-                                        <img src={scene.imageUrl} className="w-full h-full object-cover opacity-60 group-hover:opacity-100 transition-opacity" alt="Keyframe" />
+                                    {scene.videoUrl?.startsWith('data:image/gif') ? (
+                                        <img src={scene.videoUrl} className="w-full h-full object-cover opacity-60 group-hover:opacity-100 transition-opacity" alt="Animated scene preview" />
                                     ) : scene.videoUrl ? (
-                                        <video src={scene.videoUrl} className="w-full h-full object-cover opacity-60 group-hover:opacity-100 transition-opacity" />
+                                        <video src={scene.videoUrl} poster={scene.imageUrl || undefined} controls muted loop playsInline className="w-full h-full object-cover opacity-60 group-hover:opacity-100 transition-opacity" aria-label="Generated scene video" />
+                                    ) : scene.imageUrl ? (
+                                        <img src={scene.imageUrl} className="w-full h-full object-cover opacity-60 group-hover:opacity-100 transition-opacity" alt="Keyframe" />
                                     ) : (
                                         <div className="w-full h-full flex flex-col items-center justify-center gap-2">
                                             {scene.status === 'loading' ? (
