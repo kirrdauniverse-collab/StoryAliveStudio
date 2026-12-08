@@ -189,6 +189,8 @@ export interface ProviderSettings {
    *  LM Studio: opcionális (csak ha a szerveren be van állítva kulcs).
    *  Ollama/GPT4All: nem használt. */
   localLLMApiKey?: string;
+  /** Engedélyezi a támogatott helyi LLM szerver indítását a helyi StoryAlive szerveren keresztül. */
+  localLLMAutoStart?: boolean;
   /** Automatikus kapcsolatfelvétel a helyi szerverrel induláskor. */
   localLLMAutoConnect?: boolean;
   /** KÖZVETLEN MÓD (cron-review/fejlesztés): ha true, a böngésző KÖZVETLENÜL
