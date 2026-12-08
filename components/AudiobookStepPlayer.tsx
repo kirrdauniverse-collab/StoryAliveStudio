@@ -3,6 +3,8 @@ import { t as translate } from '../services/i18n';
 import { AudioSegment, VoiceSettings, VideoSettings } from '../types';
 import { generateSpeech } from '../services/geminiService';
 import { logger } from '../services/loggerService';
+import { mergeAndExportAudio } from '../services/mediaExport';
+import { saveFile } from '../services/fileService';
 import { 
     Play, Pause, SkipBack, SkipForward, Loader2, Volume2, 
     Download, RefreshCw, AlertCircle, Headphones, CheckCircle, 
@@ -115,6 +117,16 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
       setIsProcessingAll(false);
   };
 
+  const exportAudio = async (items: AudioSegment[], filename: string) => {
+      try {
+          const blob = await mergeAndExportAudio(items, 'mp3');
+          await saveFile(blob, filename, 'MP3 hangoskönyv');
+      } catch (error: any) {
+          logger.error(`Audio export hiba: ${error?.message || error}`, 'AudiobookPlayer');
+          window.alert(error?.message || 'A hangfájl exportálása nem sikerült.');
+      }
+  };
+
   const handleNext = () => {
       if (currentIndex < segments.length - 1) {
           setCurrentIndex(prev => prev + 1);
@@ -148,6 +160,15 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
                     <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
                     <span className="text-[10px] font-black text-indigo-400 uppercase tracking-widest">Smart Enhance Aktív</span>
                 </div>
+                <button
+                    onClick={() => exportAudio(segments, 'hangoskonyv_teljes.mp3')}
+                    disabled={segments.length === 0 || !segments.some(s => s.status === 'success' && s.audioUrl && s.audioUrl !== 'webspeech:live')}
+                    title="Az elkészült, letölthető részek mentése egy MP3 fájlba"
+                    className="flex items-center gap-2 bg-emerald-700 hover:bg-emerald-600 border border-white/5 px-4 py-1.5 rounded-full text-[10px] font-black uppercase tracking-widest text-white transition-all disabled:opacity-40"
+                >
+                    <Download className="w-3.5 h-3.5" />
+                    Teljes MP3 mentése
+                </button>
                 <button 
                     onClick={processAll} 
                     disabled={isProcessingAll || segments.every(s => s.status === 'success')}
@@ -302,8 +323,16 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
                                     <Loader2 className="w-4 h-4 animate-spin text-indigo-500" />
                                 ) : s.status === 'error' ? (
                                     <AlertCircle className="w-4 h-4 text-red-500" />
+                                ) : s.status === 'success' && s.audioUrl && s.audioUrl !== 'webspeech:live' ? (
+                                    <button
+                                        type="button"
+                                        onClick={(e) => { e.stopPropagation(); exportAudio([s], `hangoskonyv_resz_${idx + 1}.mp3`); }}
+                                        title={`Rész ${idx + 1} mentése MP3-ként`}
+                                        aria-label={`Rész ${idx + 1} mentése MP3-ként`}
+                                        className="p-2 text-zinc-500 hover:text-white transition-colors"
+                                    ><Download className="w-4 h-4" /></button>
                                 ) : s.status === 'success' ? (
-                                    <Download className="w-4 h-4 text-zinc-500 hover:text-white transition-colors" />
+                                    <span title="Az élő böngészős beszéd nem menthető hangfájlként" className="text-[9px] text-zinc-500">ÉLŐ</span>
                                 ) : (
                                     <button onClick={(e) => { e.stopPropagation(); generateOneAudio(s.id); }} className="p-2 bg-white/5 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity">
                                         <Play className="w-3 h-3 text-zinc-300" />
