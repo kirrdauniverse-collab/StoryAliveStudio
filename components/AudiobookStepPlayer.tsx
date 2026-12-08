@@ -86,7 +86,7 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
       }
 
       // Hagyományos base64 audió (ha a Web Speech API nem elérhető)
-      const url = `data:audio/mp3;base64,${data}`;
+      const url = data.startsWith('data:audio/') ? data : `data:audio/mp3;base64,${data}`;
       onUpdateSegment(id, { audioUrl: url, status: 'success' });
 
       if (id === currentSegment.id) {
