@@ -11,6 +11,7 @@ import {
 } from './Icons';
 import { ModelManager } from './ModelManager';
 import { t as translate } from '../services/i18n';
+import { isLocalComfyUIEnabled } from '../services/comfyUiGeneration';
 
 interface MovieMakerProps {
   project: Project;
@@ -449,10 +450,29 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
               
           logger.info(`Keyframe generálása: ${sceneId} Prompt: ${fullPrompt}`, "MovieMaker");
           
-          let imageUri = await generateImage(fullPrompt);
-          
-          updateScene(sceneId, { status: 'success', imageUrl: imageUri });
-          showToast(`${translate('movie.scene')} #${scenes.findIndex(s => s.id === sceneId) + 1} kész!`, 'success');
+          const imageUri = await generateImage(fullPrompt);
+          const localVideoEnabled = isLocalComfyUIEnabled('video');
+          let videoUri: string | null = null;
+          if (localVideoEnabled) {
+              try {
+                  videoUri = await generateVideo(fullPrompt);
+              } catch (videoError: any) {
+                  logger.error(`Helyi videógenerálási hiba (${sceneId}): ${videoError?.message || videoError}`, "MovieMaker");
+              }
+          }
+
+          updateScene(sceneId, {
+              status: 'success',
+              imageUrl: imageUri,
+              ...(localVideoEnabled ? { videoUrl: videoUri } : {})
+          });
+          const sceneNumber = scenes.findIndex(s => s.id === sceneId) + 1;
+          showToast(
+              localVideoEnabled && !videoUri
+                  ? `${translate('movie.scene')} #${sceneNumber} képe kész, a videó nem sikerült.`
+                  : `${translate('movie.scene')} #${sceneNumber} kész!`,
+              localVideoEnabled && !videoUri ? 'info' : 'success'
+          );
       } catch (e: any) {
           logger.error(`Generálási hiba (${sceneId}): ${e}`, "MovieMaker");
           updateScene(sceneId, { status: 'error' });
