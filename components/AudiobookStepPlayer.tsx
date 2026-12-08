@@ -127,6 +127,17 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
       }
   };
 
+  const chapterGroups = useMemo(() => {
+      const groups = new Map<string, { title: string; segments: AudioSegment[] }>();
+      segments.forEach((segment) => {
+          if (!segment.chapterId || !segment.chapterTitle) return;
+          const group = groups.get(segment.chapterId) || { title: segment.chapterTitle, segments: [] };
+          group.segments.push(segment);
+          groups.set(segment.chapterId, group);
+      });
+      return Array.from(groups.entries()).map(([id, group]) => ({ id, ...group }));
+  }, [segments]);
+
   const handleNext = () => {
       if (currentIndex < segments.length - 1) {
           setCurrentIndex(prev => prev + 1);
@@ -284,6 +295,21 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
                     </div>
                     <span className="text-[10px] font-bold text-zinc-600">{segments.length} Rész</span>
                 </div>
+
+                {chapterGroups.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                        {chapterGroups.map((chapter, index) => (
+                            <button
+                                key={chapter.id}
+                                type="button"
+                                disabled={!chapter.segments.some(s => s.status === 'success' && s.audioUrl && s.audioUrl !== 'webspeech:live')}
+                                onClick={() => exportAudio(chapter.segments, `hangoskonyv_${index + 1}_fejezet.mp3`)}
+                                title={chapter.title}
+                                className="flex items-center gap-2 bg-zinc-900 hover:bg-zinc-800 border border-white/5 px-3 py-1.5 rounded-full text-[10px] font-bold text-zinc-300 transition-all disabled:opacity-40"
+                            ><Download className="w-3 h-3" />{chapter.title} MP3</button>
+                        ))}
+                    </div>
+                )}
 
                 <div className="space-y-3 max-h-[600px] overflow-y-auto pr-2 custom-scrollbar">
                     {segments.map((s, idx) => (
