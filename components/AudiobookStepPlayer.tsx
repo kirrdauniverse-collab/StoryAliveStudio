@@ -325,7 +325,6 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
                                 type="button"
                                 disabled={!chapter.segments.some(s => s.status === 'success' && s.audioUrl && s.audioUrl !== 'webspeech:live')}
                                 onClick={() => exportVideo(chapter.segments, `hangoskonyv_${index + 1}_fejezet.mp4`)}
-                                onDoubleClick={() => exportAudio(chapter.segments, `hangoskonyv_${index + 1}_fejezet.mp3`)}
                                 title={chapter.title}
                                 className="flex items-center gap-2 bg-zinc-900 hover:bg-zinc-800 border border-white/5 px-3 py-1.5 rounded-full text-[10px] font-bold text-zinc-300 transition-all disabled:opacity-40"
                             ><Download className="w-3 h-3" />{chapter.title} MP4</button>
