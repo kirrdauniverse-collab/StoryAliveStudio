@@ -3,7 +3,7 @@ import { t as translate } from '../services/i18n';
 import { AudioSegment, VoiceSettings, VideoSettings } from '../types';
 import { generateSpeech } from '../services/geminiService';
 import { logger } from '../services/loggerService';
-import { mergeAndExportAudio } from '../services/mediaExport';
+import { generateFullVideo, mergeAndExportAudio } from '../services/mediaExport';
 import { saveFile } from '../services/fileService';
 import { 
     Play, Pause, SkipBack, SkipForward, Loader2, Volume2, 
@@ -127,6 +127,18 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
       }
   };
 
+  const exportVideo = async (items: AudioSegment[], filename: string) => {
+      try {
+          const exportable = items.filter(s => s.status === 'success' && s.audioUrl && s.audioUrl !== 'webspeech:live');
+          const audio = await mergeAndExportAudio(exportable, 'wav');
+          const video = await generateFullVideo(exportable, audio, videoSettings.aspectRatio || '16:9', videoSettings.burnSubtitles, 'mp4');
+          await saveFile(video, filename, 'MP4 hangoskönyv');
+      } catch (error: any) {
+          logger.error(`MP4 export hiba: ${error?.message || error}`, 'AudiobookPlayer');
+          window.alert(error?.message || 'A hangoskönyv MP4 exportja nem sikerült.');
+      }
+  };
+
   const chapterGroups = useMemo(() => {
       const groups = new Map<string, { title: string; segments: AudioSegment[] }>();
       segments.forEach((segment) => {
@@ -171,6 +183,15 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
                     <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
                     <span className="text-[10px] font-black text-indigo-400 uppercase tracking-widest">Smart Enhance Aktív</span>
                 </div>
+                <button
+                    onClick={() => exportVideo(segments, 'hangoskonyv_teljes.mp4')}
+                    disabled={segments.length === 0 || !segments.some(s => s.status === 'success' && s.audioUrl && s.audioUrl !== 'webspeech:live')}
+                    title="Teljes hangoskönyv exportja MP4 videóként; kép nélkül automatikus címkártyával"
+                    className="flex items-center gap-2 bg-indigo-700 hover:bg-indigo-600 border border-white/5 px-4 py-1.5 rounded-full text-[10px] font-black uppercase tracking-widest text-white transition-all disabled:opacity-40"
+                >
+                    <Download className="w-3.5 h-3.5" />
+                    Teljes MP4 mentése
+                </button>
                 <button
                     onClick={() => exportAudio(segments, 'hangoskonyv_teljes.mp3')}
                     disabled={segments.length === 0 || !segments.some(s => s.status === 'success' && s.audioUrl && s.audioUrl !== 'webspeech:live')}
@@ -299,14 +320,22 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
                 {chapterGroups.length > 0 && (
                     <div className="flex flex-wrap gap-2">
                         {chapterGroups.map((chapter, index) => (
+                            <React.Fragment key={chapter.id}>
                             <button
-                                key={chapter.id}
+                                type="button"
+                                disabled={!chapter.segments.some(s => s.status === 'success' && s.audioUrl && s.audioUrl !== 'webspeech:live')}
+                                onClick={() => exportVideo(chapter.segments, `hangoskonyv_${index + 1}_fejezet.mp4`)}
+                                onDoubleClick={() => exportAudio(chapter.segments, `hangoskonyv_${index + 1}_fejezet.mp3`)}
+                                title={chapter.title}
+                                className="flex items-center gap-2 bg-zinc-900 hover:bg-zinc-800 border border-white/5 px-3 py-1.5 rounded-full text-[10px] font-bold text-zinc-300 transition-all disabled:opacity-40"
+                            ><Download className="w-3 h-3" />{chapter.title} MP4</button>
+                            <button
                                 type="button"
                                 disabled={!chapter.segments.some(s => s.status === 'success' && s.audioUrl && s.audioUrl !== 'webspeech:live')}
                                 onClick={() => exportAudio(chapter.segments, `hangoskonyv_${index + 1}_fejezet.mp3`)}
-                                title={chapter.title}
                                 className="flex items-center gap-2 bg-zinc-900 hover:bg-zinc-800 border border-white/5 px-3 py-1.5 rounded-full text-[10px] font-bold text-zinc-300 transition-all disabled:opacity-40"
                             ><Download className="w-3 h-3" />{chapter.title} MP3</button>
+                            </React.Fragment>
                         ))}
                     </div>
                 )}
