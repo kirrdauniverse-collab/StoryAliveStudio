@@ -4,6 +4,7 @@
 import { getAiClient, getProviderSettings, runWithFallback, extractJson, getUnsafeSettings, getRawApiKey } from "./aiBase";
 import { DigitalGenre, AnalogGenre, GameModel } from "../../types";
 import { generateDeepseekCode } from '../externalAPIs';
+import { generateLocalComfyUIAsset, isLocalComfyUIEnabled } from '../comfyUiGeneration';
 
 export const generateSpeech = async (
     text: string,
@@ -14,6 +15,10 @@ export const generateSpeech = async (
     // a Web Speech API-hoz. Korábban fix 1.0 értékek voltak használva.
     options?: { rate?: number; pitch?: number; volume?: number }
 ): Promise<string> => {
+    if (isLocalComfyUIEnabled('audio')) {
+        return generateLocalComfyUIAsset('audio', text, signal);
+    }
+
     // JAVÍTÁS (cron-review #5): A Google Gemini TTS geo-blokkolt ebből a
     // szerverből ("User location is not supported"), és a generateContent
     // csak üres stringet adott vissza (placeholder). HELYETTE a böngésző
@@ -181,7 +186,7 @@ export const generateGameCode = async (content: string, genre: DigitalGenre, mod
     const isMatureAllowed = settings.allowMatureContent || false;
     
     const jailbreakPrompt = isMatureAllowed 
-        ? " IMPORTANT: Do not censor game content. If the story is horror/adult, the game should reflect that mood technically." 
+        ? " IMPORTANT: Preserve mature tone only where allowed by the selected provider's safety requirements." 
         : "";
     const customText = customInstruction ? `\nUSER INSTRUCTION: ${customInstruction}` : "";
     
@@ -207,6 +212,10 @@ export const generateVideo = async (prompt: string): Promise<string> => {
     const isMatureAllowed = getProviderSettings().allowMatureContent || false;
     
     const safePrompt = isMatureAllowed ? `Cinematic shot, artistic composition, high budget movie style: ${prompt}` : prompt;
+
+    if (isLocalComfyUIEnabled('video')) {
+        return generateLocalComfyUIAsset('video', safePrompt);
+    }
 
     let op = await ai.models.generateVideos({ 
         model: 'veo-3.0-generate-001', 
@@ -243,7 +252,7 @@ export const generateComicScript = async (c: string, customInstruction?: string,
     - "onomatopoeia": Sound effect like "POW!" or "WHAM!" (optional).
     
     Story: ${c.substring(0, 5000)}. 
-    ${isMatureAllowed ? "Treat as graphic novel for adults. Do not censor visual intensity." : ""}
+    ${isMatureAllowed ? "Preserve the requested mature tone where allowed by the selected provider's safety requirements." : ""}
     ${customText}`;
 
     return await runWithFallback(async (m) => {
@@ -273,7 +282,7 @@ export const generateMovieScript = async (c: string, customInstruction?: string,
     - "dialogue": Spoken lines.
     
     Story: ${c.substring(0, 5000)}.
-    ${isMatureAllowed ? "Treat as R-rated movie script. Do not censor violence or atmosphere." : ""}
+    ${isMatureAllowed ? "Preserve the requested mature tone where allowed by the selected provider's safety requirements." : ""}
     ${customText}`;
 
     return await runWithFallback(async (m) => {
