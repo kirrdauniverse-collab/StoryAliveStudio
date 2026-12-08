@@ -1122,7 +1122,7 @@ const App = () => {
     // Csak akkor fusson, ha már be vannak töltve a settings-ek. A providerSettings
     // egy state, ami alapból létezik, így az első render-nél már megvan az értéke.
     if (!providerSettings.localLLMEnabled) return;
-    if (!providerSettings.localLLMAutoConnect) return;
+    if (!providerSettings.localLLMAutoConnect && !providerSettings.localLLMAutoStart) return;
 
     // Globális flag, hogy ez csak egyszer fusson egy session-ben.
     if ((window as any).__localLLMAutoConnected) return;
@@ -1130,6 +1130,21 @@ const App = () => {
 
     const autoConnectLocal = async () => {
         try {
+            if (providerSettings.localLLMAutoStart) {
+                try {
+                    const startResponse = await fetch('/api/local-llm/start', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ type: providerSettings.localLLMType, url: providerSettings.localLLMUrl })
+                    });
+                    const startResult = await startResponse.json();
+                    if (!startResponse.ok || !startResult.success) throw new Error(startResult.message || 'Szerverindítási hiba');
+                    logger.info(`[LocalLLM] ${startResult.message}`, 'App');
+                    await new Promise(resolve => setTimeout(resolve, 1500));
+                } catch (startError: any) {
+                    logger.warn(`[LocalLLM] Automatikus indítás nem sikerült: ${startError?.message || startError}`, 'App');
+                }
+            }
             const m = await import('./services/ai/aiBase');
 
             // HIBA JAVÍTÁS: Korábban csak egyetlen típust (a beállított
@@ -1156,7 +1171,9 @@ const App = () => {
             // ne akadályozza a többi típust.
             const results = await Promise.allSettled(
                 orderedTypes.map(async (type) => {
-                    const url = m.getLocalLLMDefaultUrl(type);
+                    const url = type === userPreferred && providerSettings.localLLMUrl
+                        ? providerSettings.localLLMUrl
+                        : m.getLocalLLMDefaultUrl(type);
                     const found = await m.refreshLocalLLMModels({ type, url });
                     return { type, url, models: found };
                 })
@@ -1223,7 +1240,7 @@ const App = () => {
     // Kis késleltetés, hogy a normál refreshAvailableModels is fusson először
     // és ne blokkoljuk a felhős modellek betöltését.
     setTimeout(autoConnectLocal, 1500);
-  }, [providerSettings.localLLMEnabled, providerSettings.localLLMAutoConnect]);
+  }, [providerSettings.localLLMEnabled, providerSettings.localLLMAutoConnect, providerSettings.localLLMAutoStart, providerSettings.localLLMType, providerSettings.localLLMUrl]);
 
   useEffect(() => {
     const saveTimer = setTimeout(async () => {
