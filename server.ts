@@ -595,7 +595,7 @@ async function startServer() {
   // Origin-t is megkövetel. A parancsok fix allowlistből jönnek; a kliens
   // nem küldhet tetszőleges futtatható fájlt vagy argumentumot.
   const isLoopbackHost = (host: string) => {
-    const normalized = host.toLowerCase().replace(/^\\[|\\]$/g, '');
+    const normalized = host.toLowerCase().replace(/^\[|\]$/g, '');
     return normalized === 'localhost' || normalized === '127.0.0.1' || normalized === '::1';
   };
   const isLocalBrowserRequest = (req: any) => {
@@ -635,7 +635,7 @@ async function startServer() {
       return res.status(400).json({ success: false, message: 'Az Ollama automatikus indítása az alapértelmezett 11434-es portot támogatja. A megadott URL portja ettől eltér.' });
     }
 
-    const basePath = target.pathname.replace(/\\/+$/, '').replace(/\\/v1$/i, '');
+    const basePath = target.pathname.replace(/\/+$/, '').replace(/\/v1$/i, '');
     const probeUrl = type === 'ollama'
       ? `${target.origin}${basePath}/api/tags`
       : `${target.origin}${basePath}/v1/models`;
