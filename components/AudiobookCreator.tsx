@@ -319,6 +319,7 @@ const AudiobookCreator: React.FC<AudiobookCreatorProps> = ({ project, updateProj
         tempDiv.innerHTML = contentToProcess;
 
         let processedSegments: AudioSegment[] = [];
+        let processedTextOffset = 0;
 
         // Helper to process text nodes/elements
         const extractTextWithVoices = (node: Node, currentVoice?: string, currentSpeed?: number) => {
@@ -330,14 +331,18 @@ const AudiobookCreator: React.FC<AudiobookCreatorProps> = ({ project, updateProj
                     if (cleanText) {
                         const chunks = chunkText(cleanText, 700);
                         chunks.forEach((chunk) => {
+                            const chapter = chapters.find(ch => ch.startIndex >= 0 && processedTextOffset >= ch.startIndex && processedTextOffset < ch.endIndex);
                             processedSegments.push({
                                 id: `seg-${Date.now()}-${processedSegments.length}`,
                                 text: chunk,
                                 audioUrl: null,
                                 status: 'pending',
                                 voiceOverride: currentVoice,
-                                speedOverride: currentSpeed
+                                speedOverride: currentSpeed,
+                                chapterId: chapter?.id,
+                                chapterTitle: chapter?.title
                             });
+                            processedTextOffset += chunk.length;
                         });
                     }
                 }
@@ -362,7 +367,7 @@ const AudiobookCreator: React.FC<AudiobookCreatorProps> = ({ project, updateProj
 
         setSegments(processedSegments);
         setStep('PLAYER');
-    }, [effectiveContent, anomalies]);
+    }, [effectiveContent, anomalies, chapters]);
 
     const updateSegment = useCallback((id: string, updates: Partial<AudioSegment>) => {
         setSegments(prev => prev.map(s => s.id === id ? { ...s, ...updates } : s));
