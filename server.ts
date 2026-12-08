@@ -1300,6 +1300,136 @@ async function startServer() {
   // A "0.0.0.0" helyett "::" — IPv6 dual-stack, így a Caddy (amely IPv6-on
   // (localhost → ::1) próbál csatlakozni) is eléri a szervert. A Node.js
   // dual-stack támogatása miatt IPv4 (127.0.0.1) is elérhető marad.
+  // ─── COMFYUI LOCAL / REMOTE GPU GATEWAY ───────────────────────────────
+  // A ComfyUI host kizárólag szerveroldali környezeti változóból érkezik.
+  // A böngésző nem adhat meg cél URL-t, így az API nem használható tetszőleges
+  // belső/külső címek lekérdezésére (SSRF-védelem).
+  const getComfyUIConfig = () => {
+    const raw = (process.env.COMFYUI_BASE_URL || '').trim();
+    if (!raw) return null;
+    let base: URL;
+    try { base = new URL(raw); } catch { return null; }
+    if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password) return null;
+    base.search = '';
+    base.hash = '';
+    const normalizedBase = base.toString();
+    return { base: normalizedBase.endsWith('/') ? normalizedBase.slice(0, -1) : normalizedBase, apiKey: (process.env.COMFYUI_API_KEY || '').trim() };
+  };
+  const comfyHeaders = (apiKey: string) => {
+    const headers: Record<string, string> = { 'Accept': 'application/json' };
+    if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+    return headers;
+  };
+  const comfyError = async (response: Response) => {
+    const body = await response.text().catch(() => '');
+    return body.slice(0, 1200) || `ComfyUI HTTP ${response.status}`;
+  };
+
+  app.get('/api/comfyui/status', async (_req, res) => {
+    const config = getComfyUIConfig();
+    if (!config) return res.json({ configured: false, reachable: false, message: 'Nincs érvényes COMFYUI_BASE_URL beállítva.' });
+    try {
+      const headers = comfyHeaders(config.apiKey);
+      const [systemRes, queueRes] = await Promise.all([
+        fetch(`${config.base}/system_stats`, { headers, signal: AbortSignal.timeout(10000) }),
+        fetch(`${config.base}/queue`, { headers, signal: AbortSignal.timeout(10000) })
+      ]);
+      if (!systemRes.ok || !queueRes.ok) {
+        const failed = !systemRes.ok ? systemRes : queueRes;
+        return res.status(502).json({ configured: true, reachable: false, message: await comfyError(failed) });
+      }
+      const [system, queue] = await Promise.all([systemRes.json(), queueRes.json()]);
+      return res.json({ configured: true, reachable: true, message: 'A ComfyUI API elérhető.', system, queue });
+    } catch (error: any) {
+      return res.status(502).json({ configured: true, reachable: false, message: error?.name === 'TimeoutError' ? 'A ComfyUI kapcsolat időtúllépés miatt megszakadt.' : (error?.message || 'A ComfyUI nem érhető el.') });
+    }
+  });
+
+  app.post('/api/comfyui/prompt', async (req, res) => {
+    const config = getComfyUIConfig();
+    if (!config) return res.status(503).json({ error: 'A ComfyUI nincs beállítva. Add meg a COMFYUI_BASE_URL környezeti változót.' });
+    const workflow = req.body?.prompt;
+    if (!workflow || typeof workflow !== 'object' || Array.isArray(workflow) || Object.keys(workflow).length === 0) {
+      return res.status(400).json({ error: 'Érvénytelen vagy üres ComfyUI workflow.' });
+    }
+    let serialized = '';
+    try { serialized = JSON.stringify(workflow); } catch { return res.status(400).json({ error: 'A workflow nem alakítható JSON formátumba.' }); }
+    if (serialized.length > 20 * 1024 * 1024) return res.status(413).json({ error: 'A ComfyUI workflow legfeljebb 20 MB lehet.' });
+    try {
+      const response = await fetch(`${config.base}/prompt`, {
+        method: 'POST',
+        headers: { ...comfyHeaders(config.apiKey), 'Content-Type': 'application/json' },
+        body: serialized,
+        signal: AbortSignal.timeout(30000)
+      });
+      if (!response.ok) return res.status(502).json({ error: await comfyError(response) });
+      const data = await response.json();
+      if (typeof data?.prompt_id !== 'string') return res.status(502).json({ error: 'A ComfyUI nem adott vissza prompt_id azonosítót.', details: data });
+      return res.json(data);
+    } catch (error: any) {
+      return res.status(502).json({ error: error?.message || 'A ComfyUI feladatküldése sikertelen.' });
+    }
+  });
+
+  app.get('/api/comfyui/history/:promptId', async (req, res) => {
+    const config = getComfyUIConfig();
+    if (!config) return res.status(503).json({ error: 'A ComfyUI nincs beállítva.' });
+    const id = String(req.params.promptId || '');
+    if (!/^[a-zA-Z0-9-]{8,80}$/.test(id)) return res.status(400).json({ error: 'Érvénytelen feladatazonosító.' });
+    try {
+      const response = await fetch(`${config.base}/history/${encodeURIComponent(id)}`, { headers: comfyHeaders(config.apiKey), signal: AbortSignal.timeout(15000) });
+      if (!response.ok) return res.status(502).json({ error: await comfyError(response) });
+      return res.json(await response.json());
+    } catch (error: any) {
+      return res.status(502).json({ error: error?.message || 'A ComfyUI előzmény nem kérhető le.' });
+    }
+  });
+
+  app.delete('/api/comfyui/queue/:promptId', async (req, res) => {
+    const config = getComfyUIConfig();
+    if (!config) return res.status(503).json({ error: 'A ComfyUI nincs beállítva.' });
+    const id = String(req.params.promptId || '');
+    if (!/^[a-zA-Z0-9-]{8,80}$/.test(id)) return res.status(400).json({ error: 'Érvénytelen feladatazonosító.' });
+    try {
+      const response = await fetch(`${config.base}/queue`, {
+        method: 'POST',
+        headers: { ...comfyHeaders(config.apiKey), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ delete: [id] }),
+        signal: AbortSignal.timeout(10000)
+      });
+      if (!response.ok) return res.status(502).json({ error: await comfyError(response) });
+      return res.json({ success: true });
+    } catch (error: any) {
+      return res.status(502).json({ error: error?.message || 'A ComfyUI feladat nem szakítható meg.' });
+    }
+  });
+
+  app.get('/api/comfyui/view', async (req, res) => {
+    const config = getComfyUIConfig();
+    if (!config) return res.status(503).json({ error: 'A ComfyUI nincs beállítva.' });
+    const filename = typeof req.query.filename === 'string' ? req.query.filename : '';
+    const subfolder = typeof req.query.subfolder === 'string' ? req.query.subfolder : '';
+    const type = typeof req.query.type === 'string' ? req.query.type : 'output';
+    if (!filename || filename.includes('..') || filename.includes('/') || filename.includes(String.fromCharCode(92)) || subfolder.split('/').some(part => part === '..') || !['output', 'input', 'temp'].includes(type)) {
+      return res.status(400).json({ error: 'Érvénytelen ComfyUI fájlparaméter.' });
+    }
+    try {
+      const params = new URLSearchParams({ filename, subfolder, type });
+      const response = await fetch(`${config.base}/view?${params.toString()}`, { headers: comfyHeaders(config.apiKey), signal: AbortSignal.timeout(90000) });
+      if (!response.ok) return res.status(502).json({ error: await comfyError(response) });
+      const mime = response.headers.get('content-type') || '';
+      if (!(mime.toLowerCase().startsWith('image/') || mime.toLowerCase().startsWith('video/') || mime.toLowerCase().startsWith('audio/'))) return res.status(415).json({ error: 'A ComfyUI kimenete nem támogatott médiafájl.' });
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (bytes.length > 100 * 1024 * 1024) return res.status(413).json({ error: 'A kimeneti fájl nagyobb a 100 MB-os korlátnál.' });
+      res.setHeader('Content-Type', mime);
+      res.setHeader('Content-Length', String(bytes.length));
+      res.setHeader('Cache-Control', 'private, max-age=60');
+      return res.send(bytes);
+    } catch (error: any) {
+      return res.status(502).json({ error: error?.message || 'A ComfyUI kimenet nem tölthető le.' });
+    }
+  });
+
   const server = app.listen(PORT, "::", () => {
     console.log(`Server running on http://localhost:${PORT}`);
   });
