@@ -2141,7 +2141,7 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
             } else if (/ECONNREFUSED|fetch failed|Failed to fetch|NetworkError/i.test(raw)) {
                 hint = `Nem sikerült csatlakozni a helyi szerverhez (${baseUrl}). Ellenőrizd, hogy fut-e (pl. „ollama serve”), és a Beállításokban a localLLM URL helyes-e. Ha HTTPS-preview-ről használod, a Chrome-ban engedélyezd az „Insecure content”-et a localhost-hoz, vagy használd az appot saját gépen.`;
             } else if (/model .*not found|404/i.test(raw)) {
-                hint = `A kért modell nincs letöltve a helyi szerveren. Töltsd le (pl. „ollama pull <modell-név>”), vagy válassz másikat a modelllistából (Frissítés gomb).`;
+                hint = `A helyi szerver elérhető és válaszolt, de a /chat/completions végponton nem tudja kiszolgálni a kért szöveges modellt („${targetModel}”). Ez nem Chrome- vagy tűzfaltiltás. Ellenőrizd az LM Studio-ban, hogy egy szöveges chat/LLM modell be van-e töltve, majd a Helyi modellek panelen frissítsd a listát. A „sd-cpp-local” azonosító önmagában nem bizonyítja, hogy chatmodellként használható.`;
             } else if (/timeout|aborted/i.test(raw)) {
                 hint = `A válaszadás túllépte a időkorlátot. A lassabb gépeken növeld a „Válaszvárakozás” értéket a Beállítások → Helyi modellek szekcióban (alap 300 mp).`;
             }
