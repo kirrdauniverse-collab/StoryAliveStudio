@@ -186,6 +186,6 @@ export async function generateLocalComfyUIAsset(
   const blob = await fetchComfyUIOutput(outputFile, signal);
   const mimeType = outputMimeType(blob, kind, outputFile.filename);
   const typedBlob = new Blob([blob], { type: mimeType });
-  if (kind === 'video') return URL.createObjectURL(typedBlob);
+  if (kind === 'video' && mimeType !== 'image/gif') return URL.createObjectURL(typedBlob);
   return blobAsDataUrl(typedBlob, mimeType);
 }
