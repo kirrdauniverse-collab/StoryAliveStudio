@@ -1371,6 +1371,85 @@ async function startServer() {
     return body.slice(0, 1200) || `ComfyUI HTTP ${response.status}`;
   };
 
+  app.post('/api/comfyui/start', async (req, res) => {
+    if (!isLocalBrowserRequest(req)) {
+      return res.status(403).json({ success: false, message: 'A ComfyUI indítása csak a gépen megnyitott StoryAlive-ból engedélyezett.' });
+    }
+    if (process.platform !== 'win32') {
+      return res.status(400).json({ success: false, message: 'Az automatikus indítás jelenleg a Windowsos ComfyUI Portable telepítést támogatja.' });
+    }
+
+    const rawBase = (process.env.COMFYUI_BASE_URL || 'http://127.0.0.1:8188').trim();
+    let target: URL;
+    try { target = new URL(rawBase); } catch {
+      return res.status(400).json({ success: false, message: 'A ComfyUI címe érvénytelen.' });
+    }
+    if (target.protocol !== 'http:' || !isLoopbackHost(target.hostname) || (target.port && target.port !== '8188')) {
+      return res.status(400).json({ success: false, message: 'A ComfyUI automatikus indításához ezen a gépen futó, 8188-as portot használó localhost cím szükséges.' });
+    }
+    const base = 'http://127.0.0.1:8188';
+    try {
+      const probe = await fetch(`${base}/system_stats`, { signal: AbortSignal.timeout(1200) });
+      if (probe.ok) {
+        process.env.COMFYUI_BASE_URL = base;
+        return res.json({ success: true, alreadyRunning: true, message: 'A ComfyUI már fut a 8188-as porton.' });
+      }
+    } catch { /* nem fut — indítási mappa keresése */ }
+
+    const requestedDir = String(req.body?.directory || '').trim();
+    const profile = process.env.USERPROFILE || process.env.HOME || '';
+    const candidateDirs = requestedDir
+      ? [path.resolve(requestedDir)]
+      : [
+          process.env.COMFYUI_DIR,
+          path.join(profile, 'ComfyUI_windows_portable'),
+          path.join(profile, 'Documents', 'ComfyUI_windows_portable'),
+          path.join(profile, 'Downloads', 'ComfyUI_windows_portable'),
+          path.join(profile, 'Desktop', 'ComfyUI_windows_portable'),
+          'C:\\ComfyUI_windows_portable',
+          'C:\\AI\\ComfyUI_windows_portable'
+        ].filter((value): value is string => Boolean(value)).map(value => path.resolve(value));
+
+    let installDir = '';
+    let launchScript = '';
+    for (const candidate of candidateDirs) {
+      const script = ['run_amd_gpu.bat', 'run_nvidia_gpu.bat', 'run_cpu.bat']
+        .find(name => fs.existsSync(path.join(candidate, name)));
+      if (script) { installDir = candidate; launchScript = script; break; }
+    }
+    if (!installDir) {
+      return res.status(404).json({
+        success: false,
+        message: requestedDir
+          ? 'Ebben a mappában nem található ComfyUI Portable indítófájl (run_amd_gpu.bat, run_nvidia_gpu.bat vagy run_cpu.bat).'
+          : 'Nem találtam ComfyUI Portable telepítést a szokásos mappákban. Add meg a ComfyUI_windows_portable mappáját az alábbi mezőben.'
+      });
+    }
+
+    try {
+      const child = spawn('cmd.exe', ['/d', '/c', 'start', 'StoryAlive ComfyUI', launchScript], {
+        cwd: installDir,
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: false,
+        shell: false
+      });
+      await new Promise<void>((resolve, reject) => {
+        child.once('spawn', () => resolve());
+        child.once('error', reject);
+      });
+      child.unref();
+      process.env.COMFYUI_BASE_URL = base;
+      return res.json({
+        success: true,
+        alreadyRunning: false,
+        message: `Megnyitottam a ComfyUI ${launchScript} indítóablakát. A ComfyUI a 8188-as porton indul; a modellek betöltése eltarthat.`
+      });
+    } catch (error: any) {
+      return res.status(500).json({ success: false, message: `A ComfyUI indítása nem sikerült: ${error?.message || String(error)}` });
+    }
+  });
+
   app.get('/api/comfyui/status', async (_req, res) => {
     const config = getComfyUIConfig();
     if (!config) return res.json({ configured: false, reachable: false, message: 'Nincs érvényes COMFYUI_BASE_URL beállítva.' });
