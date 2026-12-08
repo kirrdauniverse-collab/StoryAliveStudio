@@ -1,10 +1,13 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { getComfyUIStatus } from '../services/comfyUiClient';
 import {
   getLocalComfyUIConfig,
   saveLocalComfyUIConfig
 } from '../services/comfyUiGeneration';
 import type { LocalComfyUIMediaKind } from '../services/comfyUiGeneration';
+
+const COMFY_AUTOSTART_KEY = 'storyalive.comfyui.autostart.v1';
+const COMFY_DIRECTORY_KEY = 'storyalive.comfyui.directory.v1';
 
 const MEDIA_OPTIONS: Array<{ kind: LocalComfyUIMediaKind; label: string }> = [
   { kind: 'image', label: 'Kép' },
@@ -16,6 +19,12 @@ const ComfyUIWorkflowSettings: React.FC = () => {
   const [revision, setRevision] = useState(0);
   const [connectionMessage, setConnectionMessage] = useState('');
   const [checking, setChecking] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [autoStart, setAutoStart] = useState(() => localStorage.getItem(COMFY_AUTOSTART_KEY) === 'true');
+  const [directory, setDirectory] = useState(() => localStorage.getItem(COMFY_DIRECTORY_KEY) || '');
+
+  useEffect(() => { localStorage.setItem(COMFY_AUTOSTART_KEY, String(autoStart)); }, [autoStart]);
+  useEffect(() => { localStorage.setItem(COMFY_DIRECTORY_KEY, directory); }, [directory]);
 
   const handleImport = async (kind: LocalComfyUIMediaKind, file?: File) => {
     if (!file) return;
@@ -46,6 +55,27 @@ const ComfyUIWorkflowSettings: React.FC = () => {
     setRevision(value => value + 1);
   };
 
+  const handleStart = async () => {
+    setStarting(true);
+    setConnectionMessage('');
+    try {
+      const response = await fetch('/api/comfyui/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ directory })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.message || 'A ComfyUI indítása nem sikerült.');
+      setConnectionMessage(result.message || 'A ComfyUI indítása elindult.');
+      await new Promise(resolve => setTimeout(resolve, 1800));
+      await checkConnection();
+    } catch (error) {
+      setConnectionMessage(error instanceof Error ? error.message : 'A ComfyUI indítása nem sikerült.');
+    } finally {
+      setStarting(false);
+    }
+  };
+
   const checkConnection = async () => {
     setChecking(true);
     try {
@@ -68,10 +98,28 @@ const ComfyUIWorkflowSettings: React.FC = () => {
             A workflow ezen az eszközön, a böngésző helyi tárhelyén marad.
           </p>
         </div>
-        <button type="button" onClick={checkConnection} disabled={checking}
-          className="px-4 py-2 rounded-lg bg-indigo-600 text-white font-semibold disabled:opacity-50">
-          {checking ? 'Ellenőrzés…' : 'Kapcsolat ellenőrzése'}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={handleStart} disabled={starting}
+            className="px-4 py-2 rounded-lg bg-violet-600 text-white font-semibold disabled:opacity-50">
+            {starting ? 'Indítás…' : 'ComfyUI indítása'}
+          </button>
+          <button type="button" onClick={checkConnection} disabled={checking}
+            className="px-4 py-2 rounded-lg bg-indigo-600 text-white font-semibold disabled:opacity-50">
+            {checking ? 'Ellenőrzés…' : 'Kapcsolat ellenőrzése'}
+          </button>
+        </div>
+      </div>
+      <div className="mb-5 rounded-xl border border-violet-200 dark:border-violet-900/50 bg-violet-50 dark:bg-violet-950/20 p-4 space-y-3">
+        <label className="flex items-start gap-3 text-sm text-slate-700 dark:text-slate-200">
+          <input type="checkbox" checked={autoStart} onChange={event => setAutoStart(event.target.checked)} className="mt-1 accent-violet-600" />
+          <span><strong>ComfyUI indítása a StoryAlive megnyitásakor</strong><br />Csak akkor indul el, ha legalább egy helyi kép-, videó- vagy hangworkflow be van kapcsolva. Alapból kikapcsolva.</span>
+        </label>
+        <label className="block text-xs text-slate-600 dark:text-slate-300">
+          ComfyUI_windows_portable mappa (opcionális; üresen hagyva automatikusan keresem)
+          <input value={directory} onChange={event => setDirectory(event.target.value)} placeholder="Például: C:\\AI\\ComfyUI_windows_portable"
+            className="mt-1 block w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm" />
+        </label>
+        <p className="text-[11px] text-slate-500 dark:text-slate-400">Az indítás külön ComfyUI parancsablakot nyit. A ComfyUI Portable Windows-kiadása támogatott; a modellek letöltését és betöltését nem végzi el.</p>
       </div>
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {MEDIA_OPTIONS.map(({ kind, label }) => {
@@ -97,7 +145,7 @@ const ComfyUIWorkflowSettings: React.FC = () => {
         })}
       </div>
       <p className="text-xs text-slate-500 dark:text-slate-400 mt-4">
-        A ComfyUI címe a StoryAlive szerver COMFYUI_BASE_URL beállítása. Hitelesítési kulcsot csak szerveroldali környezeti változóban tárolj.
+        Automatikus indításkor a ComfyUI helyi címe http://127.0.0.1:8188. Távoli ComfyUI-kiszolgálóhoz továbbra is a szerver COMFYUI_BASE_URL beállítása szükséges.
         A helyi kódoló modell a „Kódolás (Játékgenerátor)” modellválasztójában állítható be.
       </p>
       {connectionMessage && <p role="status" className="text-sm text-indigo-600 dark:text-indigo-300 mt-3">{connectionMessage}</p>}
