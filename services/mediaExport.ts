@@ -1082,35 +1082,49 @@ export const mergeAndExportAudio = async (
 ): Promise<Blob> => {
     logger.info(`Audio exportálás indítása: ${format}`, 'MediaExport');
     const successfulSegments = segments.filter(s => s.status === 'success' && s.audioUrl);
+    const downloadable = successfulSegments.filter(s => s.audioUrl !== 'webspeech:live');
 
-    if (successfulSegments.length === 0) {
-        logger.error("Nincs exportálható hanganyag.", 'MediaExport');
-        throw new Error("Nincs exportálható hanganyag.");
+    if (downloadable.length === 0) {
+        throw new Error(successfulSegments.length
+            ? 'A Web Speech élő beszédét a böngésző nem tárolja hangfájlként. Válassz menthető helyi vagy API hangmodellt.'
+            : 'Nincs exportálható hanganyag. Előbb generáld le a hangot.');
     }
 
-    const buffers: Uint8Array[] = [];
-    let totalLength = 0;
-
-    for (const seg of successfulSegments) {
-        if (!seg.audioUrl) continue;
-        const fullBuffer = await fetchBlob(seg.audioUrl);
-        if (fullBuffer.byteLength <= 44) continue;
-        const pcmData = new Uint8Array(fullBuffer).subarray(44);
-        buffers.push(pcmData);
-        totalLength += pcmData.byteLength;
-    }
-
-    const mergedBuffer = new Uint8Array(totalLength);
-    let offset = 0;
-    for (const buf of buffers) {
-        mergedBuffer.set(buf, offset);
-        offset += buf.byteLength;
-    }
-
-    if (format === 'mp3') {
-        return encodeToMp3(mergedBuffer, SAMPLE_RATE);
-    } else {
-        return createWavBlob(mergedBuffer, SAMPLE_RATE);
+    const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioContextCtor) throw new Error('A böngésző hangdekódolása nem érhető el.');
+    const context: AudioContext = new AudioContextCtor();
+    try {
+        const decoded: AudioBuffer[] = [];
+        for (const segment of downloadable) {
+            const response = await fetch(segment.audioUrl!);
+            if (!response.ok) throw new Error(`A hang letöltése sikertelen (HTTP ${response.status}).`);
+            const bytes = await response.arrayBuffer();
+            decoded.push(await context.decodeAudioData(bytes.slice(0)));
+        }
+        const totalSamples = decoded.reduce((sum, buffer) => sum + Math.ceil(buffer.duration * SAMPLE_RATE), 0);
+        if (!totalSamples) throw new Error('A kiválasztott részekben nincs dekódolható hang.');
+        const pcm = new Uint8Array(totalSamples * 2);
+        const view = new DataView(pcm.buffer);
+        let writeOffset = 0;
+        for (const buffer of decoded) {
+            const channels = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i));
+            const outputLength = Math.ceil(buffer.duration * SAMPLE_RATE);
+            for (let i = 0; i < outputLength; i++) {
+                const sourcePos = i * buffer.sampleRate / SAMPLE_RATE;
+                const left = Math.floor(sourcePos);
+                const mix = channels.reduce((sum, channel) => {
+                    const a = channel[Math.min(left, channel.length - 1)] || 0;
+                    const b = channel[Math.min(left + 1, channel.length - 1)] || 0;
+                    return sum + a + (b - a) * (sourcePos - left);
+                }, 0) / channels.length;
+                const sample = Math.max(-1, Math.min(1, mix));
+                view.setInt16(writeOffset * 2, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+                writeOffset++;
+            }
+        }
+        return format === 'mp3' ? encodeToMp3(pcm, SAMPLE_RATE) : createWavBlob(pcm, SAMPLE_RATE);
+    } finally {
+        await context.close();
     }
 };
 
