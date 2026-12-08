@@ -46,6 +46,7 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
     // a perzisztens ProviderSettings-re, kivéve ha a felhasználó explicit
     // módosít valamelyik mezőn (az handleChange-en keresztül).
     const [localLLMTesting, setLocalLLMTesting] = useState(false);
+    const [localLLMStarting, setLocalLLMStarting] = useState(false);
     const [localLLMTestMsg, setLocalLLMTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
     const [localLLMRefreshing, setLocalLLMRefreshing] = useState(false);
     const [localLLMModels, setLocalLLMModels] = useState<LocalLLMModel[]>([]);
@@ -500,6 +501,43 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
     /** "Modellek frissítése" gomb handler-e. Lekérdezi a modelleket és
      *  beregisztrálja őket a globális dynamicModels listába, hogy a
      *  ModelManager / getAvailableModels / runWithFallback megtalálja őket. */
+    const handleLocalLLMStart = async () => {
+        const type = providerSettings.localLLMType;
+        if (type !== 'lmstudio' && type !== 'ollama') {
+            setLocalLLMTestMsg({ ok: false, text: 'Automatikus indítás jelenleg csak LM Studio és Ollama esetén érhető el.' });
+            return;
+        }
+        setLocalLLMStarting(true);
+        setLocalLLMTestMsg(null);
+        try {
+            const response = await fetch('/api/local-llm/start', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ type, url: providerSettings.localLLMUrl })
+            });
+            const result = await response.json();
+            if (!response.ok || !result.success) throw new Error(result.message || 'A kiszolgáló indítása nem sikerült.');
+            await new Promise(resolve => setTimeout(resolve, 1200));
+            const models = await refreshLocalLLMModels({ type, url: providerSettings.localLLMUrl });
+            setLocalLLMModels(models);
+            setProviderSettings(prev => ({
+                ...prev,
+                localLLMStatus: models.length ? 'online' : 'unknown',
+                localLLMCachedModels: models.length ? models.map(model => model.id) : prev.localLLMCachedModels
+            }));
+            setLocalLLMTestMsg({
+                ok: true,
+                text: models.length
+                    ? `${result.message} ${models.length} modell elérhető.`
+                    : `${result.message} A kiszolgáló elindult, de még nem ad vissza betöltött modellt.`
+            });
+        } catch (error: any) {
+            setLocalLLMTestMsg({ ok: false, text: error?.message || String(error) });
+        } finally {
+            setLocalLLMStarting(false);
+        }
+    };
+
     const handleLocalLLMRefresh = async () => {
         setLocalLLMRefreshing(true);
         setLocalLLMTestMsg(null);
@@ -885,6 +923,40 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                             </div>
                                         </div>
                                     )}
+
+                                    <div className="border-t border-slate-100 dark:border-slate-700 pt-5 space-y-4">
+                                        <div className="flex flex-wrap items-center justify-between gap-3">
+                                            <div>
+                                                <h3 className="text-sm font-bold dark:text-slate-200">Helyi kiszolgáló indítása</h3>
+                                                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md">
+                                                    Csak a gépen futó StoryAlive tudja elindítani. LM Studio és Ollama támogatott; a szolgáltatás a saját alkalmazásában betöltött modell nélkül nem generál.
+                                                </p>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={handleLocalLLMStart}
+                                                disabled={localLLMStarting || (providerSettings.localLLMType !== 'lmstudio' && providerSettings.localLLMType !== 'ollama')}
+                                                className="px-4 py-2 bg-violet-600 hover:bg-violet-700 disabled:bg-slate-400 disabled:cursor-not-allowed text-white font-bold rounded-xl transition-all text-xs"
+                                            >
+                                                {localLLMStarting ? 'Indítás…' : 'Kiszolgáló indítása'}
+                                            </button>
+                                        </div>
+                                        <label className="flex items-start gap-3 cursor-pointer">
+                                            <input
+                                                type="checkbox"
+                                                checked={providerSettings.localLLMAutoStart ?? false}
+                                                disabled={providerSettings.localLLMType !== 'lmstudio' && providerSettings.localLLMType !== 'ollama'}
+                                                onChange={(e) => handleChange('localLLMAutoStart', e.target.checked)}
+                                                className="w-5 h-5 mt-0.5 accent-violet-500 rounded"
+                                            />
+                                            <span className="text-xs text-slate-600 dark:text-slate-300">
+                                                Indítsa el automatikusan a kiválasztott helyi kiszolgálót az app indulásakor. Alapból kikapcsolva.
+                                            </span>
+                                        </label>
+                                        <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                                            Az indítás a helyi gép engedélyezett LM Studio/Ollama parancsát használja. A kiszolgáló indítása nem tölti le és nem tölti be automatikusan a modelleket.
+                                        </p>
+                                    </div>
 
                                     {/* Automatikus kapcsolat kapcsoló */}
                                     <div className="border-t border-slate-100 dark:border-slate-700 pt-5 flex items-center justify-between">
