@@ -904,7 +904,7 @@ ${plainText.substring(0, 12000)}`;
             }
 
             // Hagyományos base64 audió lejátszása (ha a Web Speech API nem elérhető)
-            const url = `data:audio/mp3;base64,${base64Audio}`;
+            const url = base64Audio.startsWith('data:audio/') ? base64Audio : `data:audio/mp3;base64,${base64Audio}`;
 
             if (audioPreviewRef.current) {
                 audioPreviewRef.current.pause();
