@@ -532,6 +532,8 @@ export interface AudioSegment {
   voiceOverride?: string;
   speedOverride?: number;
   imageStyleOverride?: ImageStyle;
+  chapterId?: string;
+  chapterTitle?: string;
 }
 
 // ════════════════════════════════════════════════════════════════════════
