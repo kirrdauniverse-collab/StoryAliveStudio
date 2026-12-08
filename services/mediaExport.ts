@@ -1033,8 +1033,7 @@ export const generateFullVideo = async (
         const seg = successfulSegments[i];
         const segDuration = await getPlayableAudioDuration(seg.audioUrl!);
         const frameSource = seg.imageUrl || createAudiobookTitleCard(seg.chapterTitle || `Fejezet ${i + 1}`, aspectRatio);
-        {
-            if (burnSubtitles) {
+        if (burnSubtitles) {
                 const textChunks = splitTextForSubtitles(seg.text);
                 const totalChars = textChunks.reduce((acc, val) => acc + val.length, 0);
 
