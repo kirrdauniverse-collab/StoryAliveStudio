@@ -1034,29 +1034,28 @@ export const generateFullVideo = async (
         const segDuration = await getPlayableAudioDuration(seg.audioUrl!);
         const frameSource = seg.imageUrl || createAudiobookTitleCard(seg.chapterTitle || `Fejezet ${i + 1}`, aspectRatio);
         if (burnSubtitles) {
-                const textChunks = splitTextForSubtitles(seg.text);
-                const totalChars = textChunks.reduce((acc, val) => acc + val.length, 0);
+            const textChunks = splitTextForSubtitles(seg.text);
+            const chunks = textChunks.length > 0 ? textChunks : [seg.chapterTitle || `Fejezet ${i + 1}`];
+            const totalChars = chunks.reduce((acc, val) => acc + val.length, 0);
 
-                for (let k = 0; k < textChunks.length; k++) {
-                    const chunk = textChunks[k];
-                    const imageName = `img_${globalFrameIndex}.png`;
-                    const chunkDuration = (chunk.length / totalChars) * segDuration;
-
-                    const processedBytes = await processFrame(frameSource, chunk, aspectRatio, true);
-                    ffmpeg.FS('writeFile', imageName, processedBytes);
-
-                    concatList += `file '${imageName}'\n`;
-                    concatList += `duration ${chunkDuration}\n`;
-                    globalFrameIndex++;
-                }
-            } else {
+            for (let k = 0; k < chunks.length; k++) {
+                const chunk = chunks[k];
                 const imageName = `img_${globalFrameIndex}.png`;
-                const processedBytes = await processFrame(frameSource, '', aspectRatio, false);
+                const chunkDuration = (chunk.length / totalChars) * segDuration;
+                const processedBytes = await processFrame(frameSource, chunk, aspectRatio, true);
                 ffmpeg.FS('writeFile', imageName, processedBytes);
-                concatList += `file '${imageName}'\n`;
-                concatList += `duration ${segDuration}\n`;
+                concatList += `file '${imageName}'\\n`;
+                concatList += `duration ${chunkDuration}\\n`;
                 globalFrameIndex++;
             }
+        } else {
+            const imageName = `img_${globalFrameIndex}.png`;
+            const processedBytes = await processFrame(frameSource, '', aspectRatio, false);
+            ffmpeg.FS('writeFile', imageName, processedBytes);
+            concatList += `file '${imageName}'\\n`;
+            concatList += `duration ${segDuration}\\n`;
+            globalFrameIndex++;
+        }
     }
 
     if (globalFrameIndex > 0) {
