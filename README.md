@@ -17,7 +17,7 @@ játékok tervezésében segít.
 
 ## Helyi modellek
 
-A kép-, videó- és hanggenerálás helyi ComfyUI workflow-khoz irányítható a **Beállítások → Helyi AI-média (ComfyUI)** részen. A ComfyUI API-formátumú workflow-t feladattípusonként importálni kell, a prompt mezőbe `{{prompt}}` jelöléssel. A ComfyUI címe és opcionális hitelesítési kulcsa kizárólag a szerver környezeti változóiban legyen beállítva. Részletek: [ComfyUI GPU setup](docs/COMFYUI_GPU_SETUP.md).
+A kép-, videó- és hanggenerálás helyi ComfyUI workflow-khoz irányítható a **Beállítások → Helyi AI-média (ComfyUI)** részen. A ComfyUI API-formátumú workflow-t feladattípusonként importálni kell, a prompt mezőbe `{{prompt}}` jelöléssel. Helyi Windowsos ComfyUI Portable esetén a Beállításokból indítható és opcionálisan az app megnyitásakor automatikusan elindítható; a szokásos telepítési mappákat megkeresi, egyedi mappa is megadható. Távoli ComfyUI-cím és opcionális hitelesítési kulcs továbbra is kizárólag szerveroldali környezeti változóban legyen beállítva. Részletek: [ComfyUI GPU setup](docs/COMFYUI_GPU_SETUP.md).
 
 A helyi kódgeneráláshoz engedélyezd a **Helyi LLM** kapcsolatot, majd a **Kódolás (Játékgenerátor)** modellválasztóban válassz helyi modellt.
 
