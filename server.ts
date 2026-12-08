@@ -588,6 +588,97 @@ async function startServer() {
   // fetchet abortálja. Így a Stop gomb proxyn át is azonnal leállítja a
   // helyi modellt (a felhasználó „fogja a gépet" panaszának javítása).
   const localLLMGenerations = new Map<string, AbortController>();
+  const localLLMServerProcesses = new Map<string, any>();
+
+  // Kiszolgálóindítás kizárólag helyi StoryAlive-példányból kérhető. A szerver
+  // hálózati interfészen is figyel, ezért ez a kapu loopback címet és helyi
+  // Origin-t is megkövetel. A parancsok fix allowlistből jönnek; a kliens
+  // nem küldhet tetszőleges futtatható fájlt vagy argumentumot.
+  const isLoopbackHost = (host: string) => {
+    const normalized = host.toLowerCase().replace(/^\\[|\\]$/g, '');
+    return normalized === 'localhost' || normalized === '127.0.0.1' || normalized === '::1';
+  };
+  const isLocalBrowserRequest = (req: any) => {
+    const remote = String(req.socket?.remoteAddress || '').toLowerCase().replace(/^::ffff:/, '');
+    if (remote !== '::1' && remote !== '127.0.0.1') return false;
+    try {
+      const origin = new URL(String(req.headers.origin || ''));
+      return isLoopbackHost(origin.hostname);
+    } catch { return false; }
+  };
+
+  app.post("/api/local-llm/start", async (req, res) => {
+    if (!isLocalBrowserRequest(req)) {
+      return res.status(403).json({ success: false, message: 'A helyi kiszolgáló indítása csak a gépen megnyitott StoryAlive-ból engedélyezett.' });
+    }
+
+    const type = String(req.body?.type || '');
+    const rawUrl = String(req.body?.url || '');
+    if (type !== 'lmstudio' && type !== 'ollama') {
+      return res.status(400).json({ success: false, message: 'Automatikus indítás jelenleg csak LM Studio és Ollama esetén érhető el. A többi szolgáltatást a saját alkalmazásából kell elindítani.' });
+    }
+
+    let target: URL;
+    try { target = new URL(rawUrl); } catch {
+      return res.status(400).json({ success: false, message: 'A helyi kiszolgáló címe érvénytelen.' });
+    }
+    if (target.protocol !== 'http:' || !isLoopbackHost(target.hostname) || target.username || target.password) {
+      return res.status(400).json({ success: false, message: 'Automatikus indításhoz a kiszolgáló címe ezen a gépen futó localhost cím legyen.' });
+    }
+
+    const defaultPort = type === 'lmstudio' ? 1234 : 11434;
+    const port = target.port ? Number(target.port) : defaultPort;
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      return res.status(400).json({ success: false, message: 'A kiszolgáló portja érvénytelen.' });
+    }
+    if (type === 'ollama' && port !== 11434) {
+      return res.status(400).json({ success: false, message: 'Az Ollama automatikus indítása az alapértelmezett 11434-es portot támogatja. A megadott URL portja ettől eltér.' });
+    }
+
+    const basePath = target.pathname.replace(/\\/+$/, '').replace(/\\/v1$/i, '');
+    const probeUrl = type === 'ollama'
+      ? `${target.origin}${basePath}/api/tags`
+      : `${target.origin}${basePath}/v1/models`;
+    try {
+      const response = await fetch(probeUrl, { signal: AbortSignal.timeout(1200) });
+      if (response.ok) {
+        return res.json({ success: true, alreadyRunning: true, message: `${type === 'lmstudio' ? 'LM Studio' : 'Ollama'} kiszolgáló már fut a ${port}-es porton.` });
+      }
+    } catch { /* nem fut — próbáljuk elindítani */ }
+
+    const processKey = `${type}:${port}`;
+    const existing = localLLMServerProcesses.get(processKey);
+    if (existing && existing.exitCode === null) {
+      return res.json({ success: true, alreadyRunning: false, message: 'A kiszolgáló indítása már folyamatban van.' });
+    }
+
+    const command = type === 'lmstudio' ? 'lms' : 'ollama';
+    const args = type === 'lmstudio'
+      ? ['server', 'start', '--port', String(port), '--bind', '127.0.0.1']
+      : ['serve'];
+    try {
+      const child = spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true, shell: false });
+      await new Promise<void>((resolve, reject) => {
+        child.once('spawn', () => resolve());
+        child.once('error', reject);
+      });
+      localLLMServerProcesses.set(processKey, child);
+      child.once('exit', () => {
+        if (localLLMServerProcesses.get(processKey) === child) localLLMServerProcesses.delete(processKey);
+      });
+      child.unref();
+      return res.json({
+        success: true,
+        alreadyRunning: false,
+        message: `${type === 'lmstudio' ? 'LM Studio' : 'Ollama'} indítási kérése elküldve a ${port}-es helyi portra. Ha a modell nem jelenik meg, töltsd be a modellt a kiszolgáló alkalmazásában, majd frissítsd a listát.`
+      });
+    } catch (error: any) {
+      const detail = error?.code === 'ENOENT'
+        ? `A(z) ${command} indítóprogram nem található a gépen. Nyisd meg a ${type === 'lmstudio' ? 'LM Studio Developer' : 'Ollama'} alkalmazást, vagy telepítsd/állítsd be annak parancssori indítóját.`
+        : `A kiszolgáló indítása nem sikerült: ${error?.message || String(error)}`;
+      return res.status(500).json({ success: false, message: detail });
+    }
+  });
 
   app.all("/api/local-llm/stop", (req, res) => {
     const genId = String(req.query.genId || req.body?.genId || '');
