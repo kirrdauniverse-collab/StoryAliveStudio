@@ -1427,7 +1427,7 @@ async function startServer() {
     }
 
     try {
-      const child = spawn('cmd.exe', ['/d', '/c', 'start', 'StoryAlive ComfyUI', launchScript], {
+      const child = spawn('cmd.exe', ['/d', '/s', '/c', `start "StoryAlive ComfyUI" ${launchScript}`], {
         cwd: installDir,
         detached: true,
         stdio: 'ignore',
