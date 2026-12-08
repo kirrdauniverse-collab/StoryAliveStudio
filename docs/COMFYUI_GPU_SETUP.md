@@ -27,7 +27,7 @@ A Colab/Kaggle notebook önmagában nem állandó ComfyUI API-szerver. Kísérle
 
 ## StoryAlive-beállítás és feladatok
 
-1. Indítsd el a ComfyUI-t, majd a szervert futtató környezetben add meg a `COMFYUI_BASE_URL` értékét (helyi telepítésnél például `http://127.0.0.1:8188`). Ha a ComfyUI előtt hitelesített gateway van, az opcionális `COMFYUI_API_KEY` is szerveroldali környezeti változó legyen.
+1. Helyi Windowsos ComfyUI Portable esetén nyisd meg a StoryAlive **Beállítások → Helyi AI-média (ComfyUI)** részét, és használd a **ComfyUI indítása** gombot. Az app külön parancsablakban indítja el a megtalált `run_amd_gpu.bat`, `run_nvidia_gpu.bat` vagy `run_cpu.bat` fájlt. Az automatikus indítás bekapcsolható; csak aktív helyi workflow mellett indul. A telepítés alapértelmezett mappáit keresi, de egyedi hely is megadható. Ha a ComfyUI már fut, nem indít belőle új példányt.\n\n   Távoli ComfyUI vagy egyéb helyi telepítés esetén add meg a szerver futtatási környezetében a `COMFYUI_BASE_URL` értékét (helyi ComfyUI Portable alapcíme: `http://127.0.0.1:8188`). Ha a ComfyUI előtt hitelesített gateway van, az opcionális `COMFYUI_API_KEY` is szerveroldali környezeti változó legyen.
 2. Nyisd meg a StoryAlive **Beállítások** oldalát, majd a **Helyi AI-média (ComfyUI)** kártyát.
 3. A ComfyUI-ban exportáld a workflow-t **Save (API Format)** formátumban. Az API workflow prompt mezőjébe illeszd be a `{{prompt}}` jelölőt, majd importáld a megfelelő Kép, Videó vagy Hangoskönyv / hang mezőbe.
 4. Kapcsold be a **Helyi használat** kapcsolót az adott feladattípushoz. A **Kapcsolat ellenőrzése** gomb a StoryAlive szerver ComfyUI-proxyját kérdezi le.
