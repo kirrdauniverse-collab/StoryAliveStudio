@@ -12,7 +12,14 @@ játékok tervezésében segít.
 - **AudiobookCreator** — hangoskönyv gyártás (TTS, karakterhangok, fejezetek)
 - **MovieMaker** — filmjelenet vizualizáció
 - **GameCreator** — HTML5 játék generálás AI-val
+- **Helyi AI** — ComfyUI workflow-k képekhez, videókhoz és hangoskönyvhöz; helyi LLM kódgeneráláshoz
 - **AIGenerator** — AI író asszisztens (történet, fordítás, elemzés)
+
+## Helyi modellek
+
+A kép-, videó- és hanggenerálás helyi ComfyUI workflow-khoz irányítható a **Beállítások → Helyi AI-média (ComfyUI)** részen. A ComfyUI API-formátumú workflow-t feladattípusonként importálni kell, a prompt mezőbe `{{prompt}}` jelöléssel. A ComfyUI címe és opcionális hitelesítési kulcsa kizárólag a szerver környezeti változóiban legyen beállítva. Részletek: [ComfyUI GPU setup](docs/COMFYUI_GPU_SETUP.md).
+
+A helyi kódgeneráláshoz engedélyezd a **Helyi LLM** kapcsolatot, majd a **Kódolás (Játékgenerátor)** modellválasztóban válassz helyi modellt.
 
 ## Rendszerkövetelmények
 
