@@ -755,6 +755,42 @@ const splitTextForSubtitles = (text: string): string[] => {
     return chunks.filter(c => c.length > 0);
 }
 
+const createAudiobookTitleCard = (title: string, aspectRatio: VideoAspectRatio): string => {
+    const dimensions = aspectRatio === '9:16' ? [720, 1280] : aspectRatio === '1:1' ? [1080, 1080] : [1280, 720];
+    const canvas = document.createElement('canvas');
+    canvas.width = dimensions[0];
+    canvas.height = dimensions[1];
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Nem sikerült elkészíteni a hangoskönyv MP4 címkártyáját.');
+    const gradient = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+    gradient.addColorStop(0, '#111827');
+    gradient.addColorStop(1, '#312e81');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#a5b4fc';
+    ctx.font = 'bold 28px sans-serif';
+    ctx.fillText('STORY ALIVE · HANGOSKÖNYV', canvas.width / 2, canvas.height * 0.38, canvas.width * 0.82);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 42px sans-serif';
+    ctx.fillText(title || 'Hangoskönyv', canvas.width / 2, canvas.height * 0.52, canvas.width * 0.82);
+    return canvas.toDataURL('image/png');
+};
+
+const getPlayableAudioDuration = async (audioUrl: string): Promise<number> => {
+    const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioContextCtor) throw new Error('A böngésző hangdekódolása nem érhető el.');
+    const response = await fetch(audioUrl);
+    if (!response.ok) throw new Error(`Nem olvasható a hangfájl (HTTP ${response.status}).`);
+    const bytes = await response.arrayBuffer();
+    const context: AudioContext = new AudioContextCtor();
+    try {
+        return (await context.decodeAudioData(bytes.slice(0))).duration;
+    } finally {
+        await context.close();
+    }
+};
+
 const processFrame = async (
     imageUrl: string,
     text: string,
@@ -983,8 +1019,8 @@ export const generateFullVideo = async (
     const ffmpeg = await loadFFmpeg();
     const { fetchFile } = FFmpeg;
 
-    const successfulSegments = segments.filter(s => s.status === 'success' && s.audioUrl);
-    if (successfulSegments.length === 0) throw new Error("Nincs feldolgozott fejezet.");
+    const successfulSegments = segments.filter(s => s.status === 'success' && s.audioUrl && s.audioUrl !== 'webspeech:live');
+    if (successfulSegments.length === 0) throw new Error("Nincs exportálható, elmentett hang a videóhoz.");
 
     const masterAudioName = 'full_audio.wav';
     const audioBuffer = await masterAudioBlob.arrayBuffer();
@@ -995,10 +1031,9 @@ export const generateFullVideo = async (
 
     for (let i = 0; i < successfulSegments.length; i++) {
         const seg = successfulSegments[i];
-        const segAudioBlob = await (await fetch(seg.audioUrl!)).arrayBuffer();
-        const segDuration = getWavDuration(segAudioBlob);
-
-        if (seg.imageUrl) {
+        const segDuration = await getPlayableAudioDuration(seg.audioUrl!);
+        const frameSource = seg.imageUrl || createAudiobookTitleCard(seg.chapterTitle || `Fejezet ${i + 1}`, aspectRatio);
+        {
             if (burnSubtitles) {
                 const textChunks = splitTextForSubtitles(seg.text);
                 const totalChars = textChunks.reduce((acc, val) => acc + val.length, 0);
@@ -1008,7 +1043,7 @@ export const generateFullVideo = async (
                     const imageName = `img_${globalFrameIndex}.png`;
                     const chunkDuration = (chunk.length / totalChars) * segDuration;
 
-                    const processedBytes = await processFrame(seg.imageUrl, chunk, aspectRatio, true);
+                    const processedBytes = await processFrame(frameSource, chunk, aspectRatio, true);
                     ffmpeg.FS('writeFile', imageName, processedBytes);
 
                     concatList += `file '${imageName}'\n`;
@@ -1017,13 +1052,12 @@ export const generateFullVideo = async (
                 }
             } else {
                 const imageName = `img_${globalFrameIndex}.png`;
-                const processedBytes = await processFrame(seg.imageUrl, '', aspectRatio, false);
+                const processedBytes = await processFrame(frameSource, '', aspectRatio, false);
                 ffmpeg.FS('writeFile', imageName, processedBytes);
                 concatList += `file '${imageName}'\n`;
                 concatList += `duration ${segDuration}\n`;
                 globalFrameIndex++;
             }
-        }
     }
 
     if (globalFrameIndex > 0) {
