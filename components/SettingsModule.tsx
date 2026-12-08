@@ -13,6 +13,7 @@ import {
     getRawApiKey
 } from '../services/ai/aiBase';
 import { PROVIDER_BASE_URLS } from '../services/ai/aiConstants';
+import ComfyUIWorkflowSettings from './ComfyUIWorkflowSettings';
 // D1 (2026-11-08): provider-metaadatok (ingyenes limit, kulcsigénylő URL,
 // erősségek/gyengeségek) a provider-státusz kártyákhoz.
 import { getProviderMeta } from '../services/ai/providerMeta';
@@ -1275,10 +1276,12 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                         setProviderSettings={setProviderSettings}
                                         taskType="code"
                                     />
-                                    <p className="text-[10px] text-slate-400">Játék kódok és komplex struktúrák építéséhez.</p>
+                                    <p className="text-[10px] text-slate-400">Játékok kódjának generálása. Helyi modellhez engedélyezd a Helyi LLM-et, majd válassz local: modellt.</p>
                                 </div>
                             </div>
                         </div>
+
+                        <ComfyUIWorkflowSettings />
 
                         {/* Provider Health Check — cron-review #2 új funkció */}
                         <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-6">
