@@ -1119,6 +1119,33 @@ const App = () => {
   // betöltése véget ér a loadFromBackend useEffect-ben, ami szintén egyszer
   // fut csak le induláskor).
   useEffect(() => {
+    try {
+      if (localStorage.getItem('storyalive.comfyui.autostart.v1') !== 'true') return;
+      if ((window as any).__comfyUIAutoStartRequested) return;
+      const workflowStore = JSON.parse(localStorage.getItem('storyalive.comfyui.workflows.v1') || '{}');
+      if (!['image', 'video', 'audio'].some(kind => workflowStore?.[kind]?.enabled)) return;
+      (window as any).__comfyUIAutoStartRequested = true;
+      const directory = localStorage.getItem('storyalive.comfyui.directory.v1') || '';
+      setTimeout(async () => {
+        try {
+          const response = await fetch('/api/comfyui/start', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ directory })
+          });
+          const result = await response.json();
+          if (!response.ok || !result.success) throw new Error(result.message || 'ComfyUI indítási hiba');
+          logger.info(`[ComfyUI] ${result.message}`, 'App');
+        } catch (error: any) {
+          logger.warn(`[ComfyUI] Automatikus indítás nem sikerült: ${error?.message || error}`, 'App');
+        }
+      }, 1200);
+    } catch (error) {
+      logger.warn(`[ComfyUI] Automatikus indítás beállításai nem olvashatók: ${error}`, 'App');
+    }
+  }, []);
+
+  useEffect(() => {
     // Csak akkor fusson, ha már be vannak töltve a settings-ek. A providerSettings
     // egy state, ami alapból létezik, így az első render-nél már megvan az értéke.
     if (!providerSettings.localLLMEnabled) return;
