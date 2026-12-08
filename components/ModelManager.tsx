@@ -1,5 +1,6 @@
 import { TOOLTIPS } from './tooltips';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { Bot, Check, Play, ChevronDown, ChevronUp, X, Loader2, Search, Settings, Star, LogIn } from './Icons.tsx';
 import { getAvailableModels, testConnection, saveApiKey, fetchProviderModels, refreshAvailableModels, exportAIConfigToFile, importAIConfigFromFile, generateVisionTestImage, generateOCRTestImage, getTestPromptForTask, refreshLocalLLMModels, getProviderSettings, registerModelProvider, CODE_TEST_TASKS, TEXT_TEST_PROMPTS, IMAGE_TEST_PROMPTS, VIDEO_TEST_PROMPTS, AUDIO_TEST_PROMPTS } from '../services/ai/aiBase.ts';
 import { puter } from '@heyputer/puter.js';
@@ -172,6 +173,15 @@ export const ModelManager: React.FC<ModelManagerProps> = ({ selectedModelId, onS
     const [isOpen, setIsOpen] = useState(false);
     const [googleModels, setGoogleModels] = useState<ModelCapability[]>([]);
     const [activeProvider, setActiveProvider] = useState(() => localStorage.getItem('ai_last_provider') || 'google');
+
+    useEffect(() => {
+        if (!isOpen) return;
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') setIsOpen(false);
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isOpen]);
 
     useEffect(() => {
         localStorage.setItem('ai_last_provider', activeProvider);
@@ -696,9 +706,9 @@ useEffect(() => {
                 <span className="text-xs">{selectedModel?.type} {selectedModel?.cost}</span>
             </button>
 
-            {isOpen && (
-                <div className="fixed inset-0 z-[999999] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-                    <div className="bg-[var(--ui-bg)] rounded-2xl shadow-2xl w-full max-w-3xl max-h-[85vh] flex flex-col overflow-hidden border border-[var(--ui-border)] animate-fade-in">
+            {isOpen && createPortal((
+                <div className="fixed inset-0 z-[999999] flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget) setIsOpen(false); }}>
+                    <div className="bg-[var(--ui-bg)] rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90dvh] min-h-0 flex flex-col overflow-hidden border border-[var(--ui-border)] animate-fade-in">
                         <div className="flex items-center justify-between p-4 border-b border-[var(--ui-border)] bg-slate-50 dark:bg-slate-950">
                             <div className="flex items-center gap-3">
                                 <div className="w-10 h-10 bg-indigo-600 rounded-xl flex items-center justify-center text-white shadow-lg shadow-indigo-600/20">
@@ -723,9 +733,9 @@ useEffect(() => {
                             </button>
                         </div>
 
-                        <div className="flex-1 flex overflow-hidden">
+                        <div className="flex-1 min-h-0 flex overflow-hidden">
                             {/* Left Column: Provider List */}
-                            <div className="w-1/3 border-r border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 overflow-y-auto p-2">
+                            <div className="w-1/3 min-h-0 border-r border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 overflow-y-auto overscroll-contain p-2">
 
                                 {activeProvider === 'puter' && (
                                     <>
@@ -2047,7 +2057,7 @@ useEffect(() => {
                         </div>
                     </div>
                 </div>
-            )}
+            ), document.body)}
 
             {configuringProvider && (
                 <div className="fixed inset-0 z-[1000000000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
