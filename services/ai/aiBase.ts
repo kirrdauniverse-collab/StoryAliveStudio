@@ -720,6 +720,7 @@ export const getProviderSettings = (): ProviderSettings => {
         localLLMType: 'ollama' as LocalLLMType,
         localLLMUrl: 'http://localhost:11434/v1',
         localLLMAutoConnect: false,
+        localLLMAutoStart: false,
         localLLMStatus: 'unknown' as 'online' | 'offline' | 'unknown',
         // Task L1 (2026-11-06): helyi modell válaszvárakozás (30–3600 mp = max 1 óra)
         // és sikeres válasz utáni azonnali folytatás (nincs szünet a feladatok között).
