@@ -91,3 +91,11 @@ export async function fetchComfyUIOutput(
   }
   return response.blob();
 }
+
+/** Opens the native Windows folder picker through the local StoryAlive server. */
+export async function browseComfyUIDirectory(): Promise<string | null> {
+  const response = await fetch('/api/comfyui/browse', { method: 'POST' });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || !payload?.success) throw new Error(payload?.message || 'A ComfyUI mappájának kiválasztása nem sikerült.');
+  return typeof payload.directory === 'string' && payload.directory ? payload.directory : null;
+}
