@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { getComfyUIStatus } from '../services/comfyUiClient';
+import { browseComfyUIDirectory, getComfyUIStatus } from '../services/comfyUiClient';
 import {
   getLocalComfyUIConfig,
   saveLocalComfyUIConfig
@@ -76,6 +76,15 @@ const ComfyUIWorkflowSettings: React.FC = () => {
     }
   };
 
+  const handleBrowse = async () => {
+    try {
+      const selected = await browseComfyUIDirectory();
+      if (selected) { setDirectory(selected); setConnectionMessage('ComfyUI mappa kiválasztva.'); }
+    } catch (error) {
+      setConnectionMessage(error instanceof Error ? error.message : 'A mappa kiválasztása nem sikerült.');
+    }
+  };
+
   const checkConnection = async () => {
     setChecking(true);
     try {
@@ -116,8 +125,11 @@ const ComfyUIWorkflowSettings: React.FC = () => {
         </label>
         <label className="block text-xs text-slate-600 dark:text-slate-300">
           ComfyUI_windows_portable mappa (opcionális; üresen hagyva automatikusan keresem)
-          <input value={directory} onChange={event => setDirectory(event.target.value)} placeholder="Például: C:\\AI\\ComfyUI_windows_portable"
-            className="mt-1 block w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm" />
+          <div className="mt-1 flex gap-2">
+            <input value={directory} onChange={event => setDirectory(event.target.value)} placeholder="Például: C:\\AI\\ComfyUI_windows_portable"
+              className="min-w-0 flex-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm" />
+            <button type="button" onClick={handleBrowse} className="rounded-lg border border-slate-300 dark:border-slate-600 px-3 py-2 text-xs font-bold">Tallózás</button>
+          </div>
         </label>
         <p className="text-[11px] text-slate-500 dark:text-slate-400">Az indítás külön ComfyUI parancsablakot nyit. A ComfyUI Portable Windows-kiadása támogatott; a modellek letöltését és betöltését nem végzi el.</p>
       </div>
