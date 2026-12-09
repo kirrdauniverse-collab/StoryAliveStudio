@@ -46,3 +46,11 @@ A StoryAlive a ComfyUI-feladatokat sorban ellenőrzi, és 15 perc után hibát j
 ## Költségvédelem
 
 A StoryAlive nem indít felhő-GPU-bérlést. Csak a már beállított ComfyUI végpontot hívja. Ha külső GPU-szolgáltató később fizetős infrastruktúrát biztosít, annak elindítása és költségvállalása külön, kifejezett felhasználói művelet marad.
+
+
+## Helyi modellek használata
+
+- **Szöveg és kód:** válaszd ki a helyi modellt a modellválasztóban. LM Studio esetén a StoryAlive a 1234-es portot, Ollama esetén a 11434-es portot használja. A Beállításokban lévő helyi kiszolgáló-indítás csak a támogatott helyi szolgáltatásokat indítja.
+- **Kép, videó és hang:** telepített ComfyUI Portable szükséges. A Beállítások → Külső eszközök panelen az adott médiatípus API-formátumú workflow-ját importáld; a prompt mezőjében legyen `{{prompt}}`. Bekapcsoláskor a StoryAlive megpróbálja elindítani a ComfyUI-t, amely alapértelmezésben a 8188-as portot használja.
+- **Mappaválasztás:** a Tallózás gombbal válaszd ki a `ComfyUI_windows_portable` mappát. A ComfyUI Portable indítófájljának `run_amd_gpu.bat`, `run_nvidia_gpu.bat` vagy `run_cpu.bat` néven kell jelen lennie a kiválasztott mappában.
+- A StoryAlive nem tölti le és nem állítja be automatikusan a ComfyUI-t, a workflow-kat vagy a modelleket. Ezek telepítése és modellfüggetlen workflow beállítása szükséges az adott hardverhez.
