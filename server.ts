@@ -1371,6 +1371,18 @@ async function startServer() {
     return body.slice(0, 1200) || `ComfyUI HTTP ${response.status}`;
   };
 
+  app.post('/api/comfyui/browse', async (req, res) => {
+    if (!isLocalBrowserRequest(req)) return res.status(403).json({ success: false, message: 'A mappaválasztás csak a helyi StoryAlive-ból engedélyezett.' });
+    if (process.platform !== 'win32') return res.status(400).json({ success: false, message: 'A mappaválasztó jelenleg Windows alatt érhető el.' });
+    const picker = "Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='Válaszd ki a ComfyUI_windows_portable mappát'; if($d.ShowDialog() -eq 'OK'){[Console]::Write($d.SelectedPath)}";
+    const child = spawn('powershell.exe', ['-NoProfile', '-STA', '-Command', picker], { windowsHide: false, stdio: ['ignore', 'pipe', 'ignore'], shell: false });
+    let directory = '';
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', chunk => { directory += chunk; });
+    child.once('error', error => res.status(500).json({ success: false, message: error.message }));
+    child.once('close', code => res.json({ success: code === 0, directory: directory.trim() || null }));
+  });
+
   app.post('/api/comfyui/start', async (req, res) => {
     if (!isLocalBrowserRequest(req)) {
       return res.status(403).json({ success: false, message: 'A ComfyUI indítása csak a gépen megnyitott StoryAlive-ból engedélyezett.' });
