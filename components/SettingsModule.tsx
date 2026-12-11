@@ -413,13 +413,14 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
     // egy hívás aszinkron, mert a helyi szervertől fetch-el kérdeznek le.
 
     /** Típus váltásakor automatikusan frissítjük az URL mezőt az alapértelmezett
-     *  porttal (11434 / 1234 / 4891 / egyéni) — de CSAK ha a felhasználó még
+     *  porttal (11434 / 1234 / 1235 / 4891 / egyéni) — de CSAK ha a felhasználó még
      *  nem módosította az URL-t, vagy ha a jelenlegi URL egy korábbi típushoz
      *  tartozó alapértelmezett (tehát nem egyéni). */
     const handleLocalLLMTypeChange = (type: LocalLLMType) => {
         const defaults: Record<LocalLLMType, string> = {
             ollama: 'http://localhost:11434/v1',
             lmstudio: 'http://localhost:1234/v1',
+            bionic: 'http://localhost:1235/v1',
             gpt4all: 'http://localhost:4891/v1',
             // M22: LM Playground (Android) — a telefon WiFi IP-je + alap port 8080.
             // Ez csak sablon: a felhasználó a saját telefonja IP-jét írja be.
@@ -747,6 +748,7 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                             >
                                                 <option value="ollama">Ollama (port 11434)</option>
                                                 <option value="lmstudio">LM Studio (port 1234)</option>
+                                                <option value="bionic">Bionic (port 1235)</option>
                                                 <option value="gpt4all">GPT4All (port 4891)</option>
                                                 <option value="lmplayground">LM Playground — Android telefon (port 8080)</option>
                                                 <option value="pocketpal">PocketPal AI — Android telefon (port 8080)</option>
@@ -766,24 +768,29 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                             />
                                         </div>
                                     </div>
+                                    {providerSettings.localLLMType === 'bionic' && (
+                                        <p className="text-xs text-amber-700 dark:text-amber-300">
+                                            A Bionicot külön indítsd el, engedélyezd benne az OpenAI-kompatibilis helyi API-t, és tölts be egy modellt. A StoryAlive ellenőrzi az elérhetőséget, de nem tudja a Bionic alkalmazást telepíteni vagy elindítani.
+                                        </p>
+                                    )}
 
                                     {/* M22 (2026-11-16, LM Playground Android): API kulcs mező —
                                         az LM Playground szervere MINDEN kérésnél kötelezően
                                         elvárja a Bearer kulcsot. LM Studio-nál opcionális. */}
                                     <div>
                                         <label className="block text-xs font-black text-slate-500 uppercase tracking-widest mb-2">
-                                            API kulcs (Bearer) — LM Playground / PocketPal / védett LM Studio
+                                            API kulcs (Bearer) — LM Playground / PocketPal / védett LM Studio vagy Bionic
                                         </label>
                                         <input
                                             type="password"
                                             value={providerSettings.localLLMApiKey || ''}
                                             onChange={(e) => handleChange('localLLMApiKey', e.target.value)}
-                                            placeholder={providerSettings.localLLMType === 'lmplayground' ? 'KÖTELEZŐ — az LM Playground által generált kulcs' : providerSettings.localLLMType === 'pocketpal' ? 'Opcionális — csak ha a PocketPal-ban is beállítottál kulcsot' : 'Opcionális (LM Studio szerver kulcs)'}
+                                            placeholder={providerSettings.localLLMType === 'lmplayground' ? 'KÖTELEZŐ — az LM Playground által generált kulcs' : providerSettings.localLLMType === 'pocketpal' ? 'Opcionális — csak ha a PocketPal-ban is beállítottál kulcsot' : 'Opcionális (LM Studio/Bionic szerverkulcs)'}
                                             autoComplete="off"
                                             className="w-full p-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-white text-sm font-mono focus:ring-2 focus:ring-emerald-500 outline-none"
                                         />
                                         <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                                            Az LM Playground-ban: Settings → Local API server → a megjelenített kulcs (kötelező). A PocketPal-ban: csak akkor kell, ha ott is beállítottál kulcsot. Kulcs nélkül az LM Playground 401-lel, a rossz kulcsú PocketPal szintén 401-lel utasít el.
+                                            Az LM Playground-ban: Settings → Local API server → a megjelenített kulcs (kötelező). A PocketPalban, LM Studio-ban vagy Bionicban csak akkor kell, ha a szerveren is beállítottál kulcsot.
                                         </p>
                                     </div>
 
@@ -929,7 +936,7 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                             <div>
                                                 <h3 className="text-sm font-bold dark:text-slate-200">Helyi kiszolgáló indítása</h3>
                                                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md">
-                                                    Csak a gépen futó StoryAlive tudja elindítani. LM Studio és Ollama támogatott; a szolgáltatás a saját alkalmazásában betöltött modell nélkül nem generál.
+                                                    Csak a gépen futó StoryAlive tudja elindítani. LM Studio és Ollama támogatott; a Bionicot és más szolgáltatást a saját alkalmazásából kell indítani. Betöltött modell nélkül egyik sem generál.
                                                 </p>
                                             </div>
                                             <button
@@ -950,11 +957,11 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                                 className="w-5 h-5 mt-0.5 accent-violet-500 rounded"
                                             />
                                             <span className="text-xs text-slate-600 dark:text-slate-300">
-                                                Indítsa el automatikusan a kiválasztott helyi kiszolgálót az app indulásakor. Alapból kikapcsolva.
+                                                Indítsa el automatikusan a kiválasztott, támogatott helyi kiszolgálót az app indulásakor. A Bionicot kézzel kell elindítani.
                                             </span>
                                         </label>
                                         <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                                            Az indítás a helyi gép engedélyezett LM Studio/Ollama parancsát használja. A kiszolgáló indítása nem tölti le és nem tölti be automatikusan a modelleket.
+                                            LM Studio és Ollama indítása hiba esetén, illetve bekapcsolva appindításkor is megpróbálható. A Bionicot a saját alkalmazásából kell elindítani; egyik indítási mód sem tölt le vagy tölt be modellt.
                                         </p>
                                     </div>
 

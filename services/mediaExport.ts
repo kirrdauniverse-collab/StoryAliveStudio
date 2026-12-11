@@ -1,4 +1,4 @@
-import { AudioSegment, VideoAspectRatio, Project, BookConfiguration, TextOnCoverConfig, formatPageNumber } from '../types';
+import { AudioSegment, MovieScene, VideoAspectRatio, VideoTransition, Project, BookConfiguration, TextOnCoverConfig, formatPageNumber } from '../types';
 import { SAMPLE_RATE, stripHtml } from './geminiService';
 import { logger } from './loggerService';
 import { buildPageNode, captureNode, collectHeadingPages, buildTocPageNode, collectHyphenationPoints } from './captureService';
@@ -791,6 +791,73 @@ const getPlayableAudioDuration = async (audioUrl: string): Promise<number> => {
     }
 };
 
+const canvasToPngBytes = (canvas: HTMLCanvasElement): Promise<Uint8Array> => new Promise((resolve, reject) => {
+    canvas.toBlob(blob => {
+        if (!blob) {
+            reject(new Error('A videóképkocka összeállítása nem sikerült.'));
+            return;
+        }
+        blob.arrayBuffer().then(buffer => resolve(new Uint8Array(buffer)), reject);
+    }, 'image/png');
+});
+
+const loadFrameImage = (bytes: Uint8Array): Promise<HTMLImageElement> => new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
+    const image = new Image();
+    image.onload = () => { URL.revokeObjectURL(url); resolve(image); };
+    image.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Egy átmeneti képkocka nem olvasható.')); };
+    image.src = url;
+});
+
+const createBlendedFrame = async (fromBytes: Uint8Array, toBytes: Uint8Array, amount: number): Promise<Uint8Array> => {
+    const [fromImage, toImage] = await Promise.all([loadFrameImage(fromBytes), loadFrameImage(toBytes)]);
+    const canvas = document.createElement('canvas');
+    canvas.width = fromImage.width;
+    canvas.height = fromImage.height;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('A fejezetátmenet képkockája nem állítható elő.');
+    context.drawImage(fromImage, 0, 0);
+    context.globalAlpha = amount;
+    context.drawImage(toImage, 0, 0, canvas.width, canvas.height);
+    context.globalAlpha = 1;
+    return canvasToPngBytes(canvas);
+};
+
+const createBlackFrame = async (source: Uint8Array): Promise<Uint8Array> => {
+    const image = await loadFrameImage(source);
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('A fekete átmeneti képkocka nem állítható elő.');
+    context.fillStyle = '#000';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    return canvasToPngBytes(canvas);
+};
+
+const createTransitionFrames = async (
+    fromFrame: Uint8Array,
+    toFrame: Uint8Array,
+    transition: VideoTransition
+): Promise<Uint8Array[]> => {
+    const frames: Uint8Array[] = [];
+    const count = 8;
+    if (transition === 'fade') {
+        const blackFrame = await createBlackFrame(fromFrame);
+        for (let index = 1; index <= count / 2; index++) {
+            frames.push(await createBlendedFrame(fromFrame, blackFrame, index / (count / 2)));
+        }
+        for (let index = 1; index <= count / 2; index++) {
+            frames.push(await createBlendedFrame(blackFrame, toFrame, index / (count / 2)));
+        }
+        return frames;
+    }
+    for (let index = 1; index <= count; index++) {
+        frames.push(await createBlendedFrame(fromFrame, toFrame, index / count));
+    }
+    return frames;
+};
+
 const processFrame = async (
     imageUrl: string,
     text: string,
@@ -800,9 +867,9 @@ const processFrame = async (
     return new Promise((resolve, reject) => {
         const img = new Image();
         img.crossOrigin = 'Anonymous';
-        img.onload = () => {
+        img.onload = async () => {
             let targetWidth = 1280;
-            let targetHeight = 720; // 16:9
+            let targetHeight = 720;
             if (aspectRatio === '9:16') { targetWidth = 720; targetHeight = 1280; }
             if (aspectRatio === '1:1') { targetWidth = 1080; targetHeight = 1080; }
 
@@ -810,7 +877,7 @@ const processFrame = async (
             canvas.width = targetWidth;
             canvas.height = targetHeight;
             const ctx = canvas.getContext('2d');
-            if (!ctx) return reject(new Error("Canvas error"));
+            if (!ctx) return reject(new Error('Canvas nem érhető el.'));
 
             ctx.fillStyle = '#000000';
             ctx.fillRect(0, 0, targetWidth, targetHeight);
@@ -818,7 +885,6 @@ const processFrame = async (
             const scale = Math.min(targetWidth / img.width, targetHeight / img.height);
             const x = (targetWidth / 2) - (img.width / 2) * scale;
             const y = (targetHeight / 2) - (img.height / 2) * scale;
-
             ctx.drawImage(img, x, y, img.width * scale, img.height * scale);
 
             if (burnSubtitles && text) {
@@ -826,16 +892,13 @@ const processFrame = async (
                 ctx.font = `bold ${fontSize}px sans-serif`;
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'bottom';
-
                 const words = text.split(' ');
                 let line = '';
-                const lines = [];
+                const lines: string[] = [];
                 const maxWidth = targetWidth * 0.8;
-
                 for (let n = 0; n < words.length; n++) {
                     const testLine = line + words[n] + ' ';
-                    const metrics = ctx.measureText(testLine);
-                    if (metrics.width > maxWidth && n > 0) {
+                    if (ctx.measureText(testLine).width > maxWidth && n > 0) {
                         lines.push(line);
                         line = words[n] + ' ';
                     } else {
@@ -843,36 +906,28 @@ const processFrame = async (
                     }
                 }
                 lines.push(line);
-
                 const lineHeight = fontSize * 1.3;
                 const totalTextHeight = lines.length * lineHeight;
                 const bottomPadding = targetHeight * 0.05;
-                let startY = targetHeight - bottomPadding - totalTextHeight;
-
+                const startY = targetHeight - bottomPadding - totalTextHeight;
                 ctx.fillStyle = 'rgba(0,0,0,0.75)';
                 const boxPad = fontSize * 0.6;
                 const boxWidth = Math.min(targetWidth * 0.9, maxWidth + boxPad * 4);
-
                 ctx.fillRect((targetWidth - boxWidth) / 2, startY - boxPad, boxWidth, totalTextHeight + boxPad * 2);
-
                 ctx.fillStyle = '#ffffff';
-                ctx.shadowColor = "rgba(0,0,0,0.8)";
+                ctx.shadowColor = 'rgba(0,0,0,0.8)';
                 ctx.shadowBlur = 4;
                 ctx.shadowOffsetX = 2;
                 ctx.shadowOffsetY = 2;
-
-                lines.forEach((l, i) => {
-                    ctx.fillText(l, targetWidth / 2, startY + (i + 1) * lineHeight - (lineHeight * 0.2));
-                });
+                lines.forEach((captionLine, index) => ctx.fillText(captionLine, targetWidth / 2, startY + (index + 1) * lineHeight - (lineHeight * 0.2)));
             }
-
-            canvas.toBlob((blob) => {
-                if (blob) {
-                    blob.arrayBuffer().then(buf => resolve(new Uint8Array(buf)));
-                } else reject(new Error("Frame processing failed"));
-            }, 'image/png');
+            try {
+                resolve(await canvasToPngBytes(canvas));
+            } catch (error) {
+                reject(error);
+            }
         };
-        img.onerror = (e) => reject(new Error("Image load failed"));
+        img.onerror = () => reject(new Error('A jelenet illusztrációja nem tölthető be.'));
         img.src = imageUrl;
     });
 };
@@ -916,6 +971,80 @@ const loadFFmpeg = async () => {
         console.error("Failed to load FFmpeg", e);
         throw new Error("A videógenerálás nem elérhető ebben a környezetben. (FFmpeg Load Error)");
     }
+};
+
+export const generateMovieMP4 = async (
+    scenes: MovieScene[],
+    aspectRatio: VideoAspectRatio,
+    onProgress?: (current: number, total: number, title: string) => void
+): Promise<Blob> => {
+    const readyScenes = scenes.filter(scene => scene.status === 'success' && (scene.videoUrl || scene.imageUrl));
+    if (readyScenes.length === 0) throw new Error('Nincs exportálható filmjelenet. Készíts legalább egy jelenet képét vagy videóját.');
+
+    const ffmpeg = await loadFFmpeg();
+    const prefix = `movie_${Date.now()}`;
+    const dimensions = aspectRatio === '9:16' ? [720, 1280]
+        : aspectRatio === '1:1' ? [1080, 1080]
+            : aspectRatio === '21:9' ? [1680, 720]
+                : [1280, 720];
+    const filter = `scale=${dimensions[0]}:${dimensions[1]}:force_original_aspect_ratio=decrease,pad=${dimensions[0]}:${dimensions[1]}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30`;
+    const clipNames: string[] = [];
+
+    for (let index = 0; index < readyScenes.length; index++) {
+        const scene = readyScenes[index];
+        const duration = Math.max(1, Math.min(Number(scene.duration) || 5, 120));
+        const clipName = `${prefix}_clip_${index}.mp4`;
+        const isGif = scene.videoUrl?.startsWith('data:image/gif');
+
+        if (scene.videoUrl && !isGif) {
+            const response = await fetch(scene.videoUrl);
+            if (!response.ok) throw new Error(`A(z) ${scene.title || `jelenet ${index + 1}`} videója nem tölthető le (HTTP ${response.status}).`);
+            const sourceBlob = await response.blob();
+            if (!sourceBlob.size) throw new Error(`A(z) ${scene.title || `jelenet ${index + 1}`} videója üres.`);
+            const extension = sourceBlob.type.includes('webm') ? 'webm' : sourceBlob.type.includes('quicktime') ? 'mov' : 'mp4';
+            const sourceName = `${prefix}_source_${index}.${extension}`;
+            ffmpeg.FS('writeFile', sourceName, await FFmpeg.fetchFile(sourceBlob));
+            await ffmpeg.run(
+                '-stream_loop', '-1', '-i', sourceName,
+                '-t', String(duration), '-vf', filter, '-an', '-r', '30',
+                '-c:v', 'mpeg4', '-q:v', '3', '-pix_fmt', 'yuv420p', clipName
+            );
+            try { ffmpeg.FS('unlink', sourceName); } catch { /* temporary input may already be removed */ }
+        } else {
+            const frameSource = scene.videoUrl || scene.imageUrl;
+            if (!frameSource) continue;
+            const imageName = `${prefix}_frame_${index}.png`;
+            const frame = await processFrame(frameSource, scene.description || scene.title || '', aspectRatio, true);
+            ffmpeg.FS('writeFile', imageName, frame);
+            await ffmpeg.run(
+                '-loop', '1', '-framerate', '30', '-i', imageName,
+                '-t', String(duration), '-vf', filter, '-an', '-r', '30',
+                '-c:v', 'mpeg4', '-q:v', '3', '-pix_fmt', 'yuv420p', clipName
+            );
+            try { ffmpeg.FS('unlink', imageName); } catch { /* temporary frame may already be removed */ }
+        }
+
+        clipNames.push(clipName);
+        onProgress?.(index + 1, readyScenes.length, scene.title || scene.chapterTitle || `Jelenet ${index + 1}`);
+    }
+
+    if (clipNames.length === 0) throw new Error('A filmjelenetekből nem sikerült MP4-klipeket készíteni.');
+    const listName = `${prefix}_clips.txt`;
+    const outputName = `${prefix}.mp4`;
+    ffmpeg.FS('writeFile', listName, clipNames.map(name => `file '${name}'`).join('\n'));
+    try {
+        await ffmpeg.run('-f', 'concat', '-safe', '0', '-i', listName, '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '22', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', outputName);
+    } catch (error) {
+        logger.warn('Az x264 MP4 kódoló nem érhető el; MPEG-4 fallback következik.', 'MediaExport');
+        try { ffmpeg.FS('unlink', outputName); } catch { /* no partial output */ }
+        await ffmpeg.run('-f', 'concat', '-safe', '0', '-i', listName, '-c:v', 'mpeg4', '-q:v', '3', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', outputName);
+    }
+
+    const data = ffmpeg.FS('readFile', outputName) as Uint8Array;
+    for (const name of [...clipNames, listName, outputName]) {
+        try { ffmpeg.FS('unlink', name); } catch { /* cleanup best-effort */ }
+    }
+    return new Blob([data.slice()], { type: 'video/mp4' });
 };
 
 export const generateSingleVideo = async (
@@ -1013,97 +1142,119 @@ export const generateFullVideo = async (
     masterAudioBlob: Blob,
     aspectRatio: VideoAspectRatio,
     burnSubtitles: boolean,
-    format: 'webm' | 'mp4' = 'webm'
+    format: 'webm' | 'mp4' = 'webm',
+    transition: VideoTransition = 'cut'
 ): Promise<Blob> => {
     logger.info("Teljes videó összeállítása...", "MediaExport");
     const ffmpeg = await loadFFmpeg();
-    const { fetchFile } = FFmpeg;
 
     const successfulSegments = segments.filter(s => s.status === 'success' && s.audioUrl && s.audioUrl !== 'webspeech:live');
     if (successfulSegments.length === 0) throw new Error("Nincs exportálható, elmentett hang a videóhoz.");
 
-    const masterAudioName = 'full_audio.wav';
-    const audioBuffer = await masterAudioBlob.arrayBuffer();
-    ffmpeg.FS('writeFile', masterAudioName, new Uint8Array(audioBuffer));
-
-    let concatList = '';
-    let globalFrameIndex = 0;
-
-    for (let i = 0; i < successfulSegments.length; i++) {
-        const seg = successfulSegments[i];
-        const segDuration = await getPlayableAudioDuration(seg.audioUrl!);
-        const frameSource = seg.imageUrl || createAudiobookTitleCard(seg.chapterTitle || `Fejezet ${i + 1}`, aspectRatio);
-        if (burnSubtitles) {
-            const textChunks = splitTextForSubtitles(seg.text);
-            const chunks = textChunks.length > 0 ? textChunks : [seg.chapterTitle || `Fejezet ${i + 1}`];
-            const totalChars = chunks.reduce((acc, val) => acc + val.length, 0);
-
-            for (let k = 0; k < chunks.length; k++) {
-                const chunk = chunks[k];
-                const imageName = `img_${globalFrameIndex}.png`;
-                const chunkDuration = (chunk.length / totalChars) * segDuration;
-                const processedBytes = await processFrame(frameSource, chunk, aspectRatio, true);
-                ffmpeg.FS('writeFile', imageName, processedBytes);
-                concatList += `file '${imageName}'\\n`;
-                concatList += `duration ${chunkDuration}\\n`;
-                globalFrameIndex++;
-            }
-        } else {
-            const imageName = `img_${globalFrameIndex}.png`;
-            const processedBytes = await processFrame(frameSource, '', aspectRatio, false);
-            ffmpeg.FS('writeFile', imageName, processedBytes);
-            concatList += `file '${imageName}'\\n`;
-            concatList += `duration ${segDuration}\\n`;
-            globalFrameIndex++;
-        }
-    }
-
-    if (globalFrameIndex > 0) {
-        concatList += `file 'img_${globalFrameIndex - 1}.png'\n`;
-    }
-
-    const listName = 'images.txt';
-    ffmpeg.FS('writeFile', listName, concatList);
-
-    const outputName = `full_movie.${format}`;
-
-    const args = [
-        '-f', 'concat',
-        '-safe', '0',
-        '-i', listName,
-        '-i', masterAudioName,
-        '-pix_fmt', 'yuv420p',
-        '-shortest'
-    ];
-
-    if (format === 'mp4') {
-        args.push('-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '20', '-c:a', 'aac', '-b:v', '8M');
-    } else {
-        args.push('-c:v', 'libvpx', '-b:v', '8M', '-c:a', 'libvorbis', '-deadline', 'realtime', '-cpu-used', '4');
-    }
-
-    args.push(outputName);
+    const prefix = `audiobook_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const masterAudioName = `${prefix}_audio.wav`;
+    const listName = `${prefix}_images.txt`;
+    const outputName = `${prefix}.${format}`;
+    const temporaryFiles = [masterAudioName, listName, outputName];
 
     try {
-        await ffmpeg.run(...args);
-    } catch (e) {
+        const audioBuffer = await masterAudioBlob.arrayBuffer();
+        ffmpeg.FS('writeFile', masterAudioName, new Uint8Array(audioBuffer));
+
+        const groups: Array<{ chapterKey?: string; frames: Array<{ bytes: Uint8Array; duration: number }> }> = [];
+        for (let segmentIndex = 0; segmentIndex < successfulSegments.length; segmentIndex++) {
+            const segment = successfulSegments[segmentIndex];
+            const duration = await getPlayableAudioDuration(segment.audioUrl!);
+            const frameSource = segment.imageUrl || createAudiobookTitleCard(segment.chapterTitle || `Fejezet ${segmentIndex + 1}`, aspectRatio);
+            const frames: Array<{ bytes: Uint8Array; duration: number }> = [];
+            if (burnSubtitles) {
+                const captions = splitTextForSubtitles(segment.text);
+                const chunks = captions.length > 0 ? captions : [segment.chapterTitle || `Fejezet ${segmentIndex + 1}`];
+                const totalCharacters = chunks.reduce((sum, chunk) => sum + chunk.length, 0) || 1;
+                for (const chunk of chunks) {
+                    frames.push({
+                        bytes: await processFrame(frameSource, chunk, aspectRatio, true),
+                        duration: (chunk.length / totalCharacters) * duration
+                    });
+                }
+            } else {
+                frames.push({ bytes: await processFrame(frameSource, '', aspectRatio, false), duration });
+            }
+            groups.push({ chapterKey: segment.chapterId || segment.chapterTitle || undefined, frames });
+        }
+
+        const outputFrames: Array<{ bytes: Uint8Array; duration: number }> = [];
+        for (let groupIndex = 0; groupIndex < groups.length; groupIndex++) {
+            const group = groups[groupIndex];
+            const previousGroup = groups[groupIndex - 1];
+            if (transition !== 'cut' && previousGroup?.chapterKey && group.chapterKey && previousGroup.chapterKey !== group.chapterKey) {
+                const previousFrame = outputFrames[outputFrames.length - 1];
+                const nextFrame = group.frames[0];
+                const halfTransition = Math.min(0.3, (previousFrame?.duration || 0) * 0.4, (nextFrame?.duration || 0) * 0.4);
+                if (previousFrame && nextFrame && halfTransition >= 0.04) {
+                    previousFrame.duration -= halfTransition;
+                    nextFrame.duration -= halfTransition;
+                    const transitionFrames = await createTransitionFrames(previousFrame.bytes, nextFrame.bytes, transition);
+                    const frameDuration = (halfTransition * 2) / transitionFrames.length;
+                    outputFrames.push(...transitionFrames.map(bytes => ({ bytes, duration: frameDuration })));
+                }
+            }
+            outputFrames.push(...group.frames);
+        }
+
+        let concatList = '';
+        outputFrames.forEach((frame, index) => {
+            const imageName = `${prefix}_img_${index}.png`;
+            temporaryFiles.push(imageName);
+            ffmpeg.FS('writeFile', imageName, frame.bytes);
+            concatList += `file '${imageName}'\nduration ${Math.max(0.01, frame.duration)}\n`;
+        });
+        if (outputFrames.length > 0) concatList += `file '${prefix}_img_${outputFrames.length - 1}.png'\n`;
+        ffmpeg.FS('writeFile', listName, concatList);
+
+        const args = [
+            '-f', 'concat',
+            '-safe', '0',
+            '-i', listName,
+            '-i', masterAudioName,
+            '-pix_fmt', 'yuv420p',
+            '-shortest'
+        ];
+
         if (format === 'mp4') {
+            args.push('-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '20', '-c:a', 'aac', '-b:v', '8M');
+        } else {
+            args.push('-c:v', 'libvpx', '-b:v', '8M', '-c:a', 'libvorbis', '-deadline', 'realtime', '-cpu-used', '4');
+        }
+
+        args.push(outputName);
+
+        try {
+            await ffmpeg.run(...args);
+        } catch (error) {
+            if (format !== 'mp4') {
+                logger.error("FFmpeg futtatási hiba (Full Video)", "FFmpeg");
+                throw error;
+            }
             logger.warn("libx264 sikertelen, fallback mpeg4...", "FFmpeg");
+            try { ffmpeg.FS('unlink', outputName); } catch { /* a sikertelen kódolás nem feltétlenül hozott létre fájlt */ }
             await ffmpeg.run(
                 '-f', 'concat', '-safe', '0', '-i', listName, '-i', masterAudioName,
                 '-pix_fmt', 'yuv420p', '-shortest',
                 '-c:v', 'mpeg4', '-q:v', '2', '-c:a', 'aac',
                 outputName
             );
-        } else {
-            logger.error("FFmpeg futtatási hiba (Full Video)", "FFmpeg");
-            throw e;
+        }
+
+        const data = ffmpeg.FS('readFile', outputName) as Uint8Array;
+        if (data.length === 0) throw new Error('Az FFmpeg üres videófájlt készített.');
+        logger.info("Teljes videó kész.", "MediaExport");
+        return new Blob([data.slice()], { type: format === 'mp4' ? 'video/mp4' : 'video/webm' });
+    } finally {
+        for (const name of temporaryFiles) {
+            try { ffmpeg.FS('unlink', name); } catch { /* a részleges exportnál még nem minden fájl jön létre */ }
         }
     }
-
-    const data = ffmpeg.FS('readFile', outputName);
-    logger.info("Teljes videó kész.", "MediaExport");
-    return new Blob([data.buffer], { type: format === 'mp4' ? 'video/mp4' : 'video/webm' });
 };
 
 // --- AUDIO EXPORT (LameJS) ---

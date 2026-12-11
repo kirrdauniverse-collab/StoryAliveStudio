@@ -212,6 +212,7 @@ const AudiobookCreator: React.FC<AudiobookCreatorProps> = ({ project, updateProj
         style: 'realistic',
         aspectRatio: '16:9',
         burnSubtitles: false,
+        transition: 'dissolve',
         visualContext: '',
         settingDetails: '',
         mainCharacter: ''

@@ -12,6 +12,8 @@ import {
 import { ModelManager } from './ModelManager';
 import { t as translate } from '../services/i18n';
 import { isLocalComfyUIEnabled } from '../services/comfyUiGeneration';
+import { generateMovieMP4 } from '../services/mediaExport';
+import { saveFile } from '../services/fileService';
 
 interface MovieMakerProps {
   project: Project;
@@ -362,6 +364,17 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
   const characterList = useMemo(() => computeCharacterList(scenes), [scenes]);
   const maxDuration = useMemo(() => scenes.length > 0 ? Math.max(...scenes.map(s => s.duration || 5), 1) : 1, [scenes]);
   const selectedScene = useMemo(() => scenes.find(s => s.id === selectedSceneId) || null, [scenes, selectedSceneId]);
+  const movieChapterGroups = useMemo(() => {
+      const groups = new Map<string, { title: string; scenes: MovieScene[] }>();
+      scenes.forEach(scene => {
+          const key = scene.chapterId || scene.chapterTitle;
+          if (!key) return;
+          const group = groups.get(key) || { title: scene.chapterTitle || key, scenes: [] };
+          group.scenes.push(scene);
+          groups.set(key, group);
+      });
+      return Array.from(groups.entries()).map(([id, group]) => ({ id, ...group }));
+  }, [scenes]);
 
   // === NEW: update scene meta helper ===
   const updateSceneMeta = (sceneId: string, updates: Partial<{ cameraMovement: string; musicMood: string; }>) => {
@@ -453,11 +466,13 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
           const imageUri = await generateImage(fullPrompt);
           const localVideoEnabled = isLocalComfyUIEnabled('video');
           let videoUri: string | null = null;
+          let videoErrorMessage = '';
           if (localVideoEnabled) {
               try {
                   videoUri = await generateVideo(fullPrompt);
               } catch (videoError: any) {
-                  logger.error(`Helyi videógenerálási hiba (${sceneId}): ${videoError?.message || videoError}`, "MovieMaker");
+                  videoErrorMessage = videoError?.message || String(videoError);
+                  logger.error(`Helyi videógenerálási hiba (${sceneId}): ${videoErrorMessage}`, "MovieMaker");
               }
           }
 
@@ -469,14 +484,15 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
           const sceneNumber = scenes.findIndex(s => s.id === sceneId) + 1;
           showToast(
               localVideoEnabled && !videoUri
-                  ? `${translate('movie.scene')} #${sceneNumber} képe kész, a videó nem sikerült.`
+                  ? `${translate('movie.scene')} #${sceneNumber} képe kész, a videó nem sikerült: ${videoErrorMessage}`
                   : `${translate('movie.scene')} #${sceneNumber} kész!`,
               localVideoEnabled && !videoUri ? 'info' : 'success'
           );
       } catch (e: any) {
-          logger.error(`Generálási hiba (${sceneId}): ${e}`, "MovieMaker");
+          const message = e?.message || String(e);
+          logger.error(`Generálási hiba (${sceneId}): ${message}`, "MovieMaker");
           updateScene(sceneId, { status: 'error' });
-          showToast("Hiba történt a kép generálása közben.", 'error');
+          showToast(`Hiba történt a kép generálása közben: ${message}`, 'error');
       } finally {
           setIsProcessing(false);
       }
@@ -548,101 +564,28 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
     }
   };
 
-  const exportMovie = async () => {
-      const readyScenes = scenes.filter(s => s.status === 'success' && s.imageUrl);
+  const exportMovie = async (requestedScenes: MovieScene[] = scenes, requestedFilename?: string) => {
+      const readyScenes = requestedScenes.filter(scene => scene.status === 'success' && (scene.imageUrl || scene.videoUrl));
       if (readyScenes.length === 0) {
-          showToast("Még nincsenek kész jelenetek az exporthoz!", 'error');
+          showToast('Nincs exportálható, elkészült jelenet ebben a filmrészben.', 'error');
           return;
       }
-      
-      setIsProcessing(true);
-      showToast("Film renderelése és exportálása (Ken Burns effect) indítva...", 'info');
-      
-      try {
-          const canvas = document.createElement('canvas');
-          canvas.width = aspectRatio === '9:16' ? 1080 : aspectRatio === '21:9' ? 2560 : 1920;
-          canvas.height = aspectRatio === '9:16' ? 1920 : 1080;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) throw new Error("Canvas API not supported");
-          
-          const stream = canvas.captureStream(30);
-          
-          let options = { mimeType: 'video/webm;codecs=vp9' };
-          if (!MediaRecorder.isTypeSupported(options.mimeType)) {
-             options = { mimeType: 'video/webm;codecs=vp8' };
-             if (!MediaRecorder.isTypeSupported(options.mimeType)) {
-                 options = { mimeType: 'video/webm' };
-             }
-          }
 
-          const recorder = new MediaRecorder(stream, options);
-          const chunks: Blob[] = [];
-          
-          recorder.ondataavailable = e => chunks.push(e.data);
-          recorder.onstop = () => {
-              const blob = new Blob(chunks, { type: options.mimeType });
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement('a');
-              a.href = url;
-              a.download = `StoryAlive_Film_${Date.now()}.webm`;
-              a.click();
-              URL.revokeObjectURL(url);
-              setIsProcessing(false);
-              showToast(translate('toast.exported'), 'success');
-          };
-          
-          recorder.start();
-          
-          for (const scene of readyScenes) {
-              const img = new Image();
-              img.crossOrigin = "anonymous";
-              await new Promise((resolve, reject) => {
-                  img.onload = resolve;
-                  img.onerror = () => resolve(null); // Ignore errors, just skip
-                  img.src = scene.imageUrl!;
-              });
-              
-              const frames = scene.duration * 30;
-              for (let i = 0; i < frames; i++) {
-                  ctx.fillStyle = 'black';
-                  ctx.fillRect(0, 0, canvas.width, canvas.height);
-                  
-                  // Ken Burns effect (slow zoom)
-                  const scale = 1 + (i / frames) * 0.1;
-                  // Calculate dimensions to maintain aspect ratio covering the canvas
-                  const imgRatio = img.width / img.height;
-                  const canvasRatio = canvas.width / canvas.height;
-                  
-                  let drawW, drawH;
-                  if (canvasRatio > imgRatio) {
-                      drawW = canvas.width * scale;
-                      drawH = (canvas.width / imgRatio) * scale;
-                  } else {
-                      drawW = (canvas.height * imgRatio) * scale;
-                      drawH = canvas.height * scale;
-                  }
-                  
-                  const x = (canvas.width - drawW) / 2;
-                  const y = (canvas.height - drawH) / 2;
-                  
-                  ctx.drawImage(img, x, y, drawW, drawH);
-                  
-                  // Subtitle overlay
-                  ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
-                  ctx.fillRect(0, canvas.height - 100, canvas.width, 100);
-                  ctx.fillStyle = 'white';
-                  ctx.font = 'bold 24px sans-serif';
-                  ctx.textAlign = 'center';
-                  ctx.fillText(scene.description.substring(0, 100) + (scene.description.length > 100 ? '...' : ''), canvas.width / 2, canvas.height - 40);
-                  
-                  await new Promise(r => setTimeout(r, 1000 / 30));
-              }
-          }
-          
-          recorder.stop();
-      } catch (e: any) {
-          logger.error(`Export hiba: ${e}`, "MovieMaker");
-          showToast("Hiba a film exportálása közben.", 'error');
+      const safeTitle = (requestedFilename || 'StoryAlive_Film.mp4').replace(/[<>:"\/\\|?*]/g, '_');
+      const filename = safeTitle.toLowerCase().endsWith('.mp4') ? safeTitle : `${safeTitle}.mp4`;
+      setIsProcessing(true);
+      showToast('MP4 film renderelése elindult…', 'info');
+      try {
+          const video = await generateMovieMP4(readyScenes, aspectRatio, (current, total, title) => {
+              showToast(`MP4 renderelés: ${current}/${total} — ${title}`, 'info');
+          });
+          await saveFile(video, filename, 'MP4 film');
+          showToast(`${filename} mentése elkészült.`, 'success');
+      } catch (error: any) {
+          const message = error?.message || String(error);
+          logger.error(`MP4 film export hiba: ${message}`, 'MovieMaker');
+          showToast(`A film MP4 exportja sikertelen: ${message}`, 'error');
+      } finally {
           setIsProcessing(false);
       }
   };
@@ -1510,15 +1453,29 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
                             >
                                 {isProcessing ? 'Folyamatban...' : 'Összes Jelenet Forgatása'}
                             </button>
-                            {scenes.some(s => s.status === 'success') && (
-                                <button 
-                                    onClick={exportMovie}
-                                    disabled={isProcessing}
-                                    className="bg-emerald-600 hover:bg-emerald-500 text-white px-6 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest shadow-lg shadow-emerald-500/20 disabled:opacity-50 flex items-center gap-2"
-                                >
-                                    <Download className="w-3 h-3" />
-                                    {translate('movie.export')}
-                                </button>
+                            {scenes.some(s => s.status === 'success' && (s.imageUrl || s.videoUrl)) && (
+                                <>
+                                    <button
+                                        onClick={() => exportMovie(scenes, 'StoryAlive_Film_Teljes.mp4')}
+                                        disabled={isProcessing}
+                                        title="A teljes film mentése MP4 formátumban"
+                                        className="bg-emerald-600 hover:bg-emerald-500 text-white px-6 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest shadow-lg shadow-emerald-500/20 disabled:opacity-50 flex items-center gap-2"
+                                    >
+                                        <Download className="w-3 h-3" />
+                                        Teljes film MP4
+                                    </button>
+                                    {movieChapterGroups.map((chapter, index) => (
+                                        <button
+                                            key={chapter.id}
+                                            onClick={() => exportMovie(chapter.scenes, `StoryAlive_Film_${index + 1}_fejezet_${chapter.title}.mp4`)}
+                                            disabled={isProcessing || !chapter.scenes.some(scene => scene.status === 'success' && (scene.imageUrl || scene.videoUrl))}
+                                            title={`${chapter.title} exportálása MP4 formátumban`}
+                                            className="bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest disabled:opacity-50"
+                                        >
+                                            {chapter.title} MP4
+                                        </button>
+                                    ))}
+                                </>
                             )}
                         </div>
                     </div>

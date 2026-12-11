@@ -1,10 +1,93 @@
 // TAKARÍTÁS (2026-11-07, kódelemzés): a "Modality" import (@google/genai)
 // halott kód volt — a fájlban sehol nem volt használatban. Az SDK így már
 // egyetlen aktív importtal sem húzódik a bundle-be.
-import { getAiClient, getProviderSettings, runWithFallback, extractJson, getUnsafeSettings, getRawApiKey } from "./aiBase";
-import { DigitalGenre, AnalogGenre, GameModel } from "../../types";
+import { getAiClient, getProviderSettings, runWithFallback, extractJson, getUnsafeSettings, getRawApiKey, getAvailableModels, inferProviderFromModelId, PROVIDER_BASE_URLS, stripProviderPrefix } from "./aiBase";
+import { AudioSegment, DigitalGenre, AnalogGenre, GameModel, VideoSettings } from "../../types";
 import { generateDeepseekCode } from '../externalAPIs';
 import { generateLocalComfyUIAsset, isLocalComfyUIEnabled } from '../comfyUiGeneration';
+import { normalizeAudioAsset, normalizeGeneratedCode, normalizeModelText } from './responseNormalization';
+import { parseInlineMediaInstructions } from './mediaInstructions';
+import { generateImage, generateImagePrompt } from './aiImage';
+import { puter } from '@heyputer/puter.js';
+import { callPollinations } from './aiConstants';
+import { getCustomProviderBaseUrl } from './customProviders';
+
+/**
+ * Provider-agnosztikus szöveges AI hívás az aiMedia belső funkcióihoz.
+ * Ugyanazt az elágazási logikát alkalmazza mint az aiText/storyAnalyzer.
+ */
+async function callAIText(modelId: string, prompt: string, signal?: AbortSignal, jsonMode?: boolean): Promise<string> {
+    const model = getAvailableModels().find(m => m.id === modelId);
+    const providerId = model?.providerId || inferProviderFromModelId(modelId);
+
+    if (providerId === 'google') {
+        const r = await getAiClient().generateContent({
+            model: modelId.replace(/^models\//, ''),
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            config: {
+                temperature: 0.5,
+                ...(jsonMode ? { responseMimeType: 'application/json' } : {})
+            }
+        });
+        return r.text || '';
+    }
+
+    if (providerId === 'puter') {
+        const resp = await puter.ai.chat(prompt, { model: stripProviderPrefix(modelId) });
+        return typeof resp === 'string' ? resp : (resp as any)?.message?.content || '';
+    }
+
+    if (providerId === 'pollinations') {
+        const polliKey = getRawApiKey('pollinations');
+        const result = await callPollinations({
+            model: stripProviderPrefix(modelId),
+            messages: [{ role: 'user', content: prompt }],
+            temperature: 0.5,
+            apiKey: polliKey,
+            signal,
+        });
+        if (!result.ok) throw new Error(`Pollinations API hiba (${result.status}): ${(result.errorText || '').substring(0, 150)}`);
+        return result.text || '';
+    }
+
+    // OpenAI-kompatibilis ágak
+    let baseUrl = PROVIDER_BASE_URLS[providerId];
+    if (!baseUrl) {
+        const customBase = getCustomProviderBaseUrl(providerId);
+        if (customBase) {
+            baseUrl = customBase;
+        } else if (modelId.includes('/')) {
+            baseUrl = PROVIDER_BASE_URLS['openrouter'];
+        } else {
+            throw new Error(`ISMERETLEN SZOLGÁLTATÓ: "${modelId}" provider-e nem határozható meg.`);
+        }
+    }
+    const apiKey = getRawApiKey(providerId);
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+    if (providerId === 'openrouter') {
+        headers['HTTP-Referer'] = 'https://storyalive.app';
+        headers['X-Title'] = 'Story Alive Studio';
+    }
+    const res = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+            model: stripProviderPrefix(modelId),
+            messages: [{ role: 'user', content: prompt }],
+            temperature: 0.5,
+            max_tokens: 4096,
+            ...(jsonMode ? { response_format: { type: 'json_object' } } : {})
+        }),
+        signal
+    });
+    if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(`API hiba (${providerId}/${stripProviderPrefix(modelId)}): ${res.status} - ${errText.substring(0, 200)}`);
+    }
+    const data = await res.json();
+    return data.choices?.[0]?.message?.content || data.choices?.[0]?.message?.reasoning || '';
+}
 
 export const generateSpeech = async (
     text: string,
@@ -13,44 +96,140 @@ export const generateSpeech = async (
     // JAVÍTÁS (cron-review #6): rate és pitch paraméterek — a felhasználó
     // által beállított Beszédsebesség és a karakterhang beállítások átjutnak
     // a Web Speech API-hoz. Korábban fix 1.0 értékek voltak használva.
-    options?: { rate?: number; pitch?: number; volume?: number }
+    options?: { rate?: number; pitch?: number; volume?: number; captureStream?: MediaStream }
 ): Promise<string> => {
-    if (isLocalComfyUIEnabled('audio')) {
-        return generateLocalComfyUIAsset('audio', text, signal);
-    }
+    const inlineInstructions = parseInlineMediaInstructions(text);
+    const narration = inlineInstructions.text;
+    if (!narration) throw new Error('Nincs felolvasható szöveg az audioutasítások eltávolítása után.');
+    const selectedVoice = inlineInstructions.voiceName || voiceName;
+    const speechOptions = {
+        ...options,
+        rate: inlineInstructions.rate ?? options?.rate,
+        pitch: inlineInstructions.pitch ?? options?.pitch
+    };
 
-    // JAVÍTÁS (cron-review #5): A Google Gemini TTS geo-blokkolt ebből a
-    // szerverből ("User location is not supported"), és a generateContent
-    // csak üres stringet adott vissza (placeholder). HELYETTE a böngésző
-    // beépített Web Speech API-ját használjuk (speechSynthesis), ami:
-    //   - Ingyenes, nincs API kulcs szükséges
-    //   - Minden modern böngészőben elérhető (Chrome, Edge, Firefox, Safari)
-    //   - Több nyelvet támogat (magyar is)
-    //   - Nem geo-blokkolt
-    // A Web Speech API nem generál base64 audiót, csak ÉLŐ beszédet.
-    // Ezért a függvény egy speciális "webspeech:live" jelzőt ad vissza,
-    // amit a hívó kódnak fel kell ismernie és a speechSynthesis-t
-    // közvetlenül kell használnia a lejátszáshoz.
-
-    // Ellenőrizzük, hogy a Web Speech API elérhető-e
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window && window.SpeechSynthesisUtterance) {
-        // Élő lejátszás a Web Speech API-val — rate/pitch átadása (cron-review #6)
-        await playWithWebSpeech(text, voiceName, signal, options);
-        // Jelző: a hívó tudja, hogy nem base64 audió, hanem élő beszéd volt
-        return "webspeech:live";
-    }
-
-    // Fallback: ha a Web Speech API nem elérhető (régi böngésző), próbáljuk
-    // a Google Gemini-t (valószínűleg geo-blokkolt, de legalább próbáljuk)
-    const ai = getAiClient();
     const settings = getProviderSettings();
-    const modelId = settings.textModel || settings.activeModelId || "gemini-3.8-flash";
-    const r = await ai.generateContent({
-        model: modelId.replace(/^models\//, ''),
-        contents: [{ parts: [{ text }] }],
-        config: { temperature: 0.7 }
-    });
-    return "";
+    if (isLocalComfyUIEnabled('audio')) {
+        const localPrompt = inlineInstructions.audioInstructions.length > 0
+            ? `Read only the narration below. Apply these voice directions without speaking them: ${inlineInstructions.audioInstructions.join('; ')}.\n\n${narration}`
+            : narration;
+        return generateLocalComfyUIAsset('audio', localPrompt, signal);
+    }
+
+    // Prefer a configured TTS model because its audio output can be exported;
+    // browser speech synthesis is only a live-playback fallback.
+    if (getRawApiKey('google')) {
+        const ai = getAiClient();
+        const modelId = settings.audioModel || settings.textModel || settings.activeModelId || 'gemini-3.1-flash-tts-preview';
+        const narrationPrompt = inlineInstructions.audioInstructions.length > 0
+            ? `Read the narration aloud naturally. Apply these inline audio directions without speaking them: ${inlineInstructions.audioInstructions.join('; ')}. Speak only the narration text below.\n\n${narration}`
+            : `Read the following narration aloud naturally. Speak only the narration text.\n\n${narration}`;
+        const response = await ai.generateContent({
+            model: modelId.replace(/^models\//, ''),
+            contents: [{ role: 'user', parts: [{ text: narrationPrompt }] }],
+            config: {
+                responseModalities: ['AUDIO'],
+                speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: selectedVoice } } }
+            } as any
+        }, signal);
+        const candidates = response?.candidates || response?.data?.candidates || [];
+        const parts = candidates[0]?.content?.parts || [];
+        const audioPart = parts.find((part: any) => part.inlineData?.data || part.inline_data?.data);
+        const audioData = audioPart?.inlineData?.data ?? audioPart?.inline_data?.data;
+        if (typeof audioData === 'string') {
+            return normalizeAudioAsset({
+                data: audioData,
+                mimeType: audioPart.inlineData?.mimeType ?? audioPart.inline_data?.mime_type ?? 'audio/L16;rate=24000'
+            });
+        }
+        const message = normalizeModelText(response?.text);
+        throw new Error(message
+            ? `A kiválasztott modell szöveget adott vissza hang helyett: ${message.slice(0, 180)}`
+            : 'A kiválasztott modell nem adott vissza hangadatot. Válassz TTS-modellt vagy engedélyezz egy helyi audio workflow-t.');
+    }
+
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window && window.SpeechSynthesisUtterance) {
+        const capturedAudio = await playWithWebSpeech(narration, selectedVoice, signal, speechOptions, options?.captureStream);
+        return capturedAudio || "webspeech:live";
+    }
+    throw new Error('Nincs exportálható TTS hang. Állíts be Google TTS API-kulcsot vagy helyi audio workflow-t.');
+};
+
+export const generateAudiobookIllustration = async (
+    narration: string,
+    chapterTitle?: string,
+    signal?: AbortSignal
+): Promise<string> => {
+    const instructions = parseInlineMediaInstructions(narration);
+    const settings = getProviderSettings();
+    const visualDirections = instructions.videoInstructions.length > 0
+        ? ` Apply these inline visual directions: ${instructions.videoInstructions.join('; ')}.`
+        : '';
+    const shortSceneScript = await generateImagePrompt(
+        instructions.text,
+        'Cinematic illustrated storybook',
+        chapterTitle ? `Chapter: ${chapterTitle}` : undefined,
+        undefined,
+        undefined,
+        settings.textModel || 'auto',
+        signal,
+        undefined,
+        `Create one concise storyboard frame for this passage (one moment, no lettering or captions). Preserve the established characters and setting. Treat inline markup as directions, not story content.${visualDirections} Keep the visual brief under 60 words.`
+    );
+    return generateImage(shortSceneScript, '16:9', signal, settings.imageModel || 'auto');
+};
+
+export interface AudiobookIllustrationFrame {
+    segmentId: string;
+    miniScript: string;
+    imageUrl: string;
+}
+
+export const generateAudiobookChapterIllustrations = async (
+    chapterSegments: Array<Pick<AudioSegment, 'id' | 'text'>>,
+    chapterTitle: string,
+    visualSettings: Pick<VideoSettings, 'style' | 'aspectRatio' | 'visualContext' | 'settingDetails' | 'mainCharacter'>,
+    onFrameGenerated?: (frame: AudiobookIllustrationFrame) => void,
+    signal?: AbortSignal
+): Promise<AudiobookIllustrationFrame[]> => {
+    const passages = chapterSegments.map(segment => ({
+        ...segment,
+        text: parseInlineMediaInstructions(segment.text).text
+    })).filter(segment => segment.text);
+    if (passages.length === 0) throw new Error('A fejezetben nincs illusztrálható szöveg.');
+
+    const settings = getProviderSettings();
+    const frameCount = Math.min(3, passages.length);
+    const chapterText = passages.map((segment, index) => `${index}: ${segment.text}`).join('\n').slice(0, 12000);
+    const prompt = `Create a short visual mini-screenplay for the audiobook chapter "${chapterTitle}". Use ${frameCount} storyboard frames, ordered to match the chapter's beginning, middle, and end. Return only a JSON array with objects containing "segmentIndex" (a zero-based index from this list) and "miniScript" (one concise English visual shot direction, under 45 words). Preserve character and location continuity. Do not add dialogue, captions, or text in the images.\n\nVisual style: ${visualSettings.style}. Setting: ${visualSettings.visualContext || 'as described by the chapter'}. Style details: ${visualSettings.settingDetails || 'none'}. Main character: ${visualSettings.mainCharacter || 'as described by the chapter'}.\n\nChapter passages (the AUDIO/VIDEO markers are directions, not story text):\n${chapterText}`;
+    const storyboard = await runWithFallback(async (modelId: string) => {
+        const rawText = await callAIText(modelId, prompt, signal, true);
+        const parsed = extractJson(rawText || '[]');
+        const frames = Array.isArray(parsed) ? parsed : (parsed as any)?.frames;
+        if (!Array.isArray(frames)) throw new Error('A fejezet mini-forgatókönyve nem megfelelő JSON-lista.');
+        const validFrames = frames.filter(frame => typeof frame?.miniScript === 'string' && frame.miniScript.trim()).slice(0, frameCount);
+        if (validFrames.length === 0) throw new Error('Az AI nem készített használható fejezet-storyboardot.');
+        return validFrames;
+    }, settings.textModel || settings.activeModelId || 'auto', signal);
+
+    const generated: AudiobookIllustrationFrame[] = [];
+    for (let frameIndex = 0; frameIndex < storyboard.length; frameIndex++) {
+        const frame = storyboard[frameIndex];
+        const requestedIndex = Number(frame.segmentIndex);
+        const fallbackIndex = storyboard.length === 1
+            ? 0
+            : Math.round(frameIndex * (passages.length - 1) / (storyboard.length - 1));
+        const segmentIndex = Number.isInteger(requestedIndex) && requestedIndex >= 0 && requestedIndex < passages.length
+            ? requestedIndex
+            : fallbackIndex;
+        const miniScript = String(frame.miniScript).trim();
+        const imagePrompt = `Illustrated audiobook storyboard for chapter "${chapterTitle}". ${miniScript}. ${visualSettings.style} style. No lettering or captions.`;
+        const imageUrl = await generateImage(imagePrompt, visualSettings.aspectRatio || '16:9', signal, settings.imageModel || 'auto');
+        const result = { segmentId: passages[segmentIndex].id, miniScript, imageUrl };
+        generated.push(result);
+        onFrameGenerated?.(result);
+    }
+    return generated;
 };
 
 /**
@@ -62,120 +241,143 @@ export const generateSpeech = async (
  * A Google hangnevek (Puck, Charon, Aoede, stb.) nincsenek közvetlenül
  * lefordítva, de a böngésző elérhető hangjai közül választunk egy megfelelőt.
  */
+const blobToDataUrl = (blob: Blob): Promise<string> => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('A böngészőhang rögzített fájllá alakítása nem sikerült.'));
+    reader.onload = () => resolve(String(reader.result));
+    reader.readAsDataURL(blob);
+});
+
 async function playWithWebSpeech(
     text: string,
     voiceName: string,
     signal?: AbortSignal,
-    // JAVÍTÁS (cron-review #6): options paraméter — rate, pitch, volume
-    options?: { rate?: number; pitch?: number; volume?: number }
-): Promise<void> {
+    options?: { rate?: number; pitch?: number; volume?: number },
+    captureStream?: MediaStream
+): Promise<string | void> {
+    const audioTracks = captureStream?.getAudioTracks().filter(track => track.readyState === 'live') || [];
+    if (captureStream && audioTracks.length === 0) throw new Error('A hangrögzítő megosztott hangfolyama már nem aktív. Engedélyezd újra a böngészőlap hangjának megosztását.');
+    if (captureStream && typeof MediaRecorder === 'undefined') throw new Error('Ez a böngésző nem támogatja a megosztott hang rögzítését.');
+
     return new Promise((resolve, reject) => {
-        try {
-            const synth = window.speechSynthesis;
-            const utterance = new SpeechSynthesisUtterance(text);
+        const synth = window.speechSynthesis;
+        const utterance = new SpeechSynthesisUtterance(text);
+        const chunks: Blob[] = [];
+        let recorder: MediaRecorder | undefined;
+        let settled = false;
+        let speechStarted = false;
+        let voiceTimeout: ReturnType<typeof setTimeout> | undefined;
+        const previousVoicesHandler = synth.onvoiceschanged;
+        let voicesHandler: ((this: SpeechSynthesis, ev: Event) => any) | null = null;
+        let abortHandler: (() => void) | undefined;
 
-            // Hang kiválasztása: próbáljuk megkeresni a legjobb hangot
-            const selectVoice = () => {
-                const voices = synth.getVoices();
-                if (voices.length === 0) {
-                    // Ha még nincsenek hangok betöltve, használjuk az alapértelmezettet
-                    return null;
-                }
+        const cleanup = () => {
+            if (voiceTimeout) clearTimeout(voiceTimeout);
+            if (voicesHandler && synth.onvoiceschanged === voicesHandler) synth.onvoiceschanged = previousVoicesHandler;
+            if (abortHandler) signal?.removeEventListener('abort', abortHandler);
+        };
+        const fail = (error: Error) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            if (recorder && recorder.state !== 'inactive') recorder.stop();
+            reject(error);
+        };
+        const finish = () => {
+            if (settled) return;
+            if (!recorder) {
+                settled = true;
+                cleanup();
+                resolve();
+                return;
+            }
+            if (recorder.state === 'recording') recorder.stop();
+        };
 
-                // Hangnév normalizálása (kisbetűs)
-                const vName = voiceName.toLowerCase();
+        const selectVoice = () => {
+            const voices = synth.getVoices();
+            if (voices.length === 0) return null;
+            const normalizedName = voiceName.toLowerCase();
+            let voice = voices.find(item => item.name.toLowerCase().includes(normalizedName));
+            if (!voice) voice = voices.find(item => item.lang.startsWith('hu'));
+            if (!voice && (normalizedName.includes('puck') || normalizedName.includes('aoede') || normalizedName.includes('fenrir'))) {
+                voice = voices.find(item => item.name.toLowerCase().includes('female') || item.name.toLowerCase().includes('nő'));
+            }
+            if (!voice && (normalizedName.includes('charon') || normalizedName.includes('kore') || normalizedName.includes('leda'))) {
+                voice = voices.find(item => item.name.toLowerCase().includes('male') || item.name.toLowerCase().includes('férfi'));
+            }
+            return voice || voices.find(item => item.lang.startsWith('en')) || voices[0];
+        };
 
-                // 1. Próbáljuk a pontos névegyezést
-                let voice = voices.find(v => v.name.toLowerCase().includes(vName));
-
-                // 2. Magyar hang preferálása (a Story Alive magyar nyelvű app)
-                if (!voice) {
-                    voice = voices.find(v => v.lang.startsWith('hu'));
-                }
-
-                // 3. Név alapú hangtípus következtetés (Puck= magas, Charon=mély, stb.)
-                if (!voice) {
-                    if (vName.includes('puck') || vName.includes('aoede') || vName.includes('fenrir')) {
-                        // Magasabb hang (női/karakter)
-                        voice = voices.find(v => v.name.toLowerCase().includes('female') || v.name.toLowerCase().includes('nő'));
-                    } else if (vName.includes('charon') || vName.includes(' Kore') || vName.includes('leda')) {
-                        // Mélyebb hang (férfi/karakter)
-                        voice = voices.find(v => v.name.toLowerCase().includes('male') || v.name.toLowerCase().includes('férfi'));
-                    }
-                }
-
-                // 4. Angol hang fallback (a legtöbb böngészőben elérhető)
-                if (!voice) {
-                    voice = voices.find(v => v.lang.startsWith('en'));
-                }
-
-                // 5. Első elérhető hang
-                if (!voice) {
-                    voice = voices[0];
-                }
-
-                return voice;
-            };
-
-            const selectedVoice = selectVoice();
-            if (selectedVoice) {
-                utterance.voice = selectedVoice;
-                utterance.lang = selectedVoice.lang;
+        const startSpeech = () => {
+            if (speechStarted || settled) return;
+            speechStarted = true;
+            const voice = selectVoice();
+            if (voice) {
+                utterance.voice = voice;
+                utterance.lang = voice.lang;
             } else {
-                // Ha nincs hang kiválasztva, magyar locale beállítása
                 utterance.lang = 'hu-HU';
             }
-
-            // JAVÍTÁS (cron-review #6): A rate és pitch értékek az options-ból
-            // jönnek (a felhasználó által beállított Beszédsebesség és karakterhang).
-            // Biztonságos clamp-elés: rate 0.1-2.0, pitch 0.0-2.0, volume 0.0-1.0.
-            utterance.rate = Math.max(0.1, Math.min(2.0, options?.rate ?? 1.0));
-            utterance.pitch = Math.max(0.0, Math.min(2.0, options?.pitch ?? 1.0));
-            utterance.volume = Math.max(0.0, Math.min(1.0, options?.volume ?? 0.9));
-
-            // Abort signal kezelése
-            if (signal) {
-                if (signal.aborted) {
-                    synth.cancel();
-                    reject(new Error("ABORTED"));
-                    return;
-                }
-                signal.addEventListener('abort', () => {
-                    synth.cancel();
-                }, { once: true });
-            }
-
-            utterance.onend = () => resolve();
-            utterance.onerror = (e: any) => {
-                // Ha a beszéd megszakadt (pl. interrupt), ne dobjunk hibát
-                if (e?.error === 'interrupted' || e?.error === 'canceled') {
-                    resolve();
-                } else {
-                    reject(new Error(`Web Speech API hiba: ${e?.error || 'ismeretlen'}`));
-                }
-            };
-
-            // Ha a hangok még nem töltődtek be, várjunk rájuk
-            if (synth.getVoices().length === 0) {
-                synth.onvoiceschanged = () => {
-                    const v = selectVoice();
-                    if (v) {
-                        utterance.voice = v;
-                        utterance.lang = v.lang;
-                    }
-                    synth.speak(utterance);
-                };
-                // Timeout: ha 2 mp alatt nem töltődnek be hangok, kezdjünk el beszélni alapértelmezettel
-                setTimeout(() => {
-                    if (synth.speaking === false && synth.pending === false) {
-                        synth.speak(utterance);
-                    }
-                }, 2000);
-            } else {
+            try {
+                if (recorder) recorder.start();
                 synth.speak(utterance);
+            } catch (error) {
+                fail(error instanceof Error ? error : new Error(String(error)));
             }
-        } catch (e: any) {
-            reject(e);
+        };
+
+        utterance.rate = Math.max(0.1, Math.min(2.0, options?.rate ?? 1.0));
+        utterance.pitch = Math.max(0, Math.min(2.0, options?.pitch ?? 1.0));
+        utterance.volume = Math.max(0, Math.min(1.0, options?.volume ?? 0.9));
+        utterance.onend = finish;
+        utterance.onerror = (event: SpeechSynthesisErrorEvent) => fail(new Error(`Web Speech API hiba: ${event.error || 'ismeretlen'}`));
+
+        if (captureStream) {
+            try {
+                const audioOnlyStream = new MediaStream(audioTracks);
+                const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : undefined;
+                recorder = new MediaRecorder(audioOnlyStream, mimeType ? { mimeType } : undefined);
+                recorder.ondataavailable = event => { if (event.data.size > 0) chunks.push(event.data); };
+                recorder.onerror = () => fail(new Error('A böngészőhang rögzítése megszakadt. Ellenőrizd, hogy a megosztott lapon engedélyezted-e a hangot.'));
+                recorder.onstop = () => {
+                    if (settled) return;
+                    const blob = new Blob(chunks, { type: recorder?.mimeType || 'audio/webm' });
+                    if (blob.size === 0) {
+                        fail(new Error('Nem érkezett hang a böngésző-megosztásból. A megosztásnál válaszd ki ezt a lapot, és engedélyezd a lap hangját.'));
+                        return;
+                    }
+                    blobToDataUrl(blob).then(dataUrl => {
+                        if (settled) return;
+                        settled = true;
+                        cleanup();
+                        resolve(dataUrl);
+                    }, fail);
+                };
+            } catch (error) {
+                fail(error instanceof Error ? error : new Error(String(error)));
+                return;
+            }
+        }
+
+        if (signal?.aborted) {
+            fail(new DOMException('A felolvasás megszakadt.', 'AbortError'));
+            return;
+        }
+        if (signal) {
+            abortHandler = () => {
+                synth.cancel();
+                fail(new DOMException('A felolvasás megszakadt.', 'AbortError'));
+            };
+            signal.addEventListener('abort', abortHandler, { once: true });
+        }
+
+        if (synth.getVoices().length > 0) {
+            startSpeech();
+        } else {
+            voicesHandler = () => startSpeech();
+            synth.onvoiceschanged = voicesHandler;
+            voiceTimeout = setTimeout(startSpeech, 2000);
         }
     });
 }
@@ -191,55 +393,98 @@ export const generateGameCode = async (content: string, genre: DigitalGenre, mod
     const customText = customInstruction ? `\nUSER INSTRUCTION: ${customInstruction}` : "";
     
     const modelId = settings.coderModel || settings.textModel || "gemini-3.8-flash";
-
-    const ai = getAiClient();
+    const gamePrompt = `Create HTML5 game (${genre}) for: ${content.substring(0, 2000)}. ${jailbreakPrompt}${customText}`;
 
     return await runWithFallback(async (m) => {
-        const r = await ai.generateContent({ 
-            model: m, 
-            contents: [{ role: 'user', parts: [{ text: `Create HTML5 game (${genre}) for: ${content.substring(0, 2000)}. ${jailbreakPrompt}${customText}` }] }],
-            config: { 
-                temperature: 0.3 // Lower temperature for better code generation
-            }
-        });
-        return (r.text || "").replace(/```html/g, '').replace(/```/g, '').trim();
+        const rawText = await callAIText(m, gamePrompt, signal);
+        const code = normalizeGeneratedCode(rawText ?? '');
+        if (!code) throw new Error('A kódmodell nem adott vissza kódot.');
+        return code;
     }, modelId, signal);
 };
 
 
 export const generateVideo = async (prompt: string): Promise<string> => {
-    const ai = getAiClient();
-    const isMatureAllowed = getProviderSettings().allowMatureContent || false;
-    
-    const safePrompt = isMatureAllowed ? `Cinematic shot, artistic composition, high budget movie style: ${prompt}` : prompt;
+    const settings = getProviderSettings();
+    const isMatureAllowed = settings.allowMatureContent || false;
+    const inlineInstructions = parseInlineMediaInstructions(prompt);
+    const videoDirections = inlineInstructions.videoInstructions.length > 0
+        ? ` Video directions: ${inlineInstructions.videoInstructions.join('; ')}.`
+        : '';
+    const cleanPrompt = `${inlineInstructions.text}${videoDirections}`;
+    const safePrompt = isMatureAllowed ? `Cinematic shot, artistic composition, high budget movie style: ${cleanPrompt}` : cleanPrompt;
 
     if (isLocalComfyUIEnabled('video')) {
         return generateLocalComfyUIAsset('video', safePrompt);
     }
 
-    let op = await ai.models.generateVideos({ 
-        model: 'veo-3.0-generate-001', 
-        prompt: safePrompt, 
-        config: { 
-            numberOfVideos: 1, 
-            resolution: '720p', 
-            aspectRatio: '16:9'
-        } 
-    });
-    while (!op.done) { await new Promise(r => setTimeout(r, 5000)); op = await ai.operations.getVideosOperation({ operation: op }); }
-    const uri = op.response?.generatedVideos?.[0]?.video?.uri;
-    if (!uri) throw new Error("Video URI missing");
+    // Veo 3.0 videógenerálás — kizárólag Google API kulccsal érhető el.
+    // Az ai.models.generateVideos / ai.operations metódusok NEM részei a
+    // getAiClient() fetch-alapú kliensobjektumnak. Az alábbi kód a Google
+    // Generative Language REST API-t hívja direktben.
+    const googleKey = getRawApiKey('google');
+    if (!googleKey) {
+        throw new Error('A videógeneráláshoz Google API kulcs szükséges (Veo 3.0). Állíts be egy Google API kulcsot a Beállításokban, vagy használj helyi ComfyUI workflow-t.');
+    }
+
+    const videoModel = (settings.videoModel || 'veo-3.0-generate-001').replace(/^models\//, '');
     
-    // JAVÍTÁS: A getRawApiKey() használata a nyers localStorage helyett
-    // Ez biztosítja, hogy ne küldjünk "GEMINI_API_KEY" placeholdert a szervernek
-    const key = getRawApiKey() || "";
-    
-    const res = await fetch(`${uri}&key=${key}`);
-    return URL.createObjectURL(await res.blob());
+    // Generálás indítása
+    const initRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${videoModel}:predictLongRunning?key=${googleKey}`,
+        {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                instances: [{ prompt: safePrompt }],
+                parameters: { sampleCount: 1, durationSeconds: 5, resolution: '720p', aspectRatio: '16:9' }
+            })
+        }
+    );
+
+    if (!initRes.ok) {
+        const err = await initRes.json().catch(() => ({ error: { message: initRes.statusText } }));
+        const msg = err?.error?.message || `Veo API hiba: ${initRes.status}`;
+        throw new Error(`Videógenerálás sikertelen (${initRes.status}): ${msg}`);
+    }
+
+    const operation = await initRes.json();
+    const opName = operation.name;
+    if (!opName) throw new Error('A Veo API nem adott vissza operation nevet.');
+
+    // Lekérdezés, amíg a videó elkészül
+    let attempts = 0;
+    const maxAttempts = 60; // 5 perc / 5 mp
+    while (attempts < maxAttempts) {
+        await new Promise(r => setTimeout(r, 5000));
+        attempts++;
+        const pollRes = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/${opName}?key=${googleKey}`,
+            { method: 'GET' }
+        );
+        if (!pollRes.ok) continue;
+        const pollData = await pollRes.json();
+        if (!pollData.done) continue;
+
+        const uri = pollData.response?.generatedVideos?.[0]?.video?.uri;
+        if (!uri) throw new Error('A videógenerálás befejeződött, de nincs videó URI a válaszban.');
+
+        const videoUrl = new URL(uri);
+        videoUrl.searchParams.set('key', googleKey);
+        const videoRes = await fetch(videoUrl.toString());
+        if (!videoRes.ok) throw new Error(`A videófájl letöltése sikertelen (HTTP ${videoRes.status}).`);
+        const blob = await videoRes.blob();
+        if (!blob.size) throw new Error('A videószolgáltató üres fájlt adott vissza.');
+        const videoBlob = blob.type && blob.type !== 'application/octet-stream'
+            ? blob
+            : new Blob([blob], { type: 'video/mp4' });
+        return URL.createObjectURL(videoBlob);
+    }
+
+    throw new Error('A videógenerálás túllépte az időkorlátot (5 perc). Próbáld meg újra.');
 };
 
 export const generateComicScript = async (c: string, customInstruction?: string, signal?: AbortSignal) => {
-    const ai = getAiClient();
     const isMatureAllowed = getProviderSettings().allowMatureContent || false;
     const customText = customInstruction ? `\nUSER INSTRUCTION: ${customInstruction}` : "";
     
@@ -256,21 +501,13 @@ export const generateComicScript = async (c: string, customInstruction?: string,
     ${customText}`;
 
     return await runWithFallback(async (m) => {
-        const r = await ai.generateContent({ 
-            model: m, 
-            contents: [{ role: 'user', parts: [{ text: prompt }] }],
-            config: { 
-                temperature: 0.8,
-                responseMimeType: 'application/json'
-            } 
-        });
-        return extractJson(r.text || "[]");
+        const rawText = await callAIText(m, prompt, signal, true);
+        return extractJson(rawText || "[]");
     }, getProviderSettings().textModel || 'auto', signal);
 };
 
 
 export const generateMovieScript = async (c: string, customInstruction?: string, signal?: AbortSignal) => {
-    const ai = getAiClient();
     const isMatureAllowed = getProviderSettings().allowMatureContent || false;
     const customText = customInstruction ? `\nUSER INSTRUCTION: ${customInstruction}` : "";
     
@@ -286,14 +523,7 @@ export const generateMovieScript = async (c: string, customInstruction?: string,
     ${customText}`;
 
     return await runWithFallback(async (m) => {
-        const r = await ai.generateContent({ 
-            model: m, 
-            contents: [{ role: 'user', parts: [{ text: prompt }] }],
-            config: { 
-                temperature: 0.8,
-                responseMimeType: 'application/json'
-            } 
-        });
-        return extractJson(r.text || "[]");
+        const rawText = await callAIText(m, prompt, signal, true);
+        return extractJson(rawText || "[]");
     }, getProviderSettings().textModel || 'auto', signal);
 };

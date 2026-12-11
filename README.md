@@ -10,6 +10,7 @@ játékok tervezésében segít.
 - **BookBinder** — könyvkötés és exportálás (borító, belső oldalak, ISBN vonalkód)
 - **ComicCreator** — képregény készítés AI illusztrációkkal
 - **AudiobookCreator** — hangoskönyv gyártás (TTS, karakterhangok, fejezetek)
+  - Hangfelvétel, fejezet-storyboard, külső illusztráció és MP3/MP4 export: [Hangoskönyv útmutató](docs/AUDIOBOOK_EXPORT.md)
 - **MovieMaker** — filmjelenet vizualizáció
 - **GameCreator** — HTML5 játék generálás AI-val
 - **Helyi AI** — ComfyUI workflow-k képekhez, videókhoz és hangoskönyvhöz; helyi LLM kódgeneráláshoz

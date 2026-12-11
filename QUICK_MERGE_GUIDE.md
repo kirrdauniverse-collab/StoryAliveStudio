@@ -1,4 +1,6 @@
-# ⚡ GYORS MERGE ÚTMUTATÓ — 2-3 ÓRÁS FELADAT
+# ⚡ GYORS MERGE ÚTMUTATÓ — TÖRTÉNETI DOKUMENTUM
+
+> **NE futtasd az alábbi merge/push parancsokat ellenőrzés nélkül.** A branchenkénti readiness-állítások nem igazoltak, a branch-ek jelentősen divergálnak. Előbb olvasd el az [AGENTS.md](AGENTS.md) aktuális szabályait, hasonlítsd össze a teljes branch-diffet, és tesztelj. Ez a fájl nem jóváhagyás merge-re vagy push-ra.
 
 **Célja:** A 5 branch 2-3 óra alatt a main-be integrálása. Ez az útmutató a konkrét parancsokat tartalmazza.
 

@@ -106,7 +106,7 @@ export const AudiobookStepSettings: React.FC<AudiobookStepSettingsProps> = ({ on
 
                 {videoSettings.enabled && (
                     <div className="space-y-6 animate-fade-in">
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                        <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
                             <div>
                                 <label className="block text-sm font-bold text-zinc-400 mb-2">Képarány</label>
                                 <select value={videoSettings.aspectRatio} onChange={(e) => handleVideoChange('aspectRatio', e.target.value as any)} className="w-full p-3 bg-zinc-950 border border-zinc-700 rounded-xl text-white outline-none focus:border-pink-500">
@@ -122,6 +122,14 @@ export const AudiobookStepSettings: React.FC<AudiobookStepSettingsProps> = ({ on
                                     <option value="cinematic">Filmszerű</option>
                                     <option value="comic">Képregény</option>
                                     <option value="cartoon">Rajzfilm</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label className="block text-sm font-bold text-zinc-400 mb-2">Fejezetátmenet</label>
+                                <select value={videoSettings.transition || 'dissolve'} onChange={(e) => handleVideoChange('transition', e.target.value)} className="w-full p-3 bg-zinc-950 border border-zinc-700 rounded-xl text-white outline-none focus:border-pink-500">
+                                    <option value="cut">Vágás</option>
+                                    <option value="fade">Fekete áttűnés</option>
+                                    <option value="dissolve">Keresztoldás</option>
                                 </select>
                             </div>
                             <div className="flex flex-col gap-2 pt-1">

@@ -1,10 +1,90 @@
-import { getAiClient, runWithFallback, extractJson } from './aiBase';
+import { getAiClient, runWithFallback, extractJson, getProviderSettings, getRawApiKey, getAvailableModels, inferProviderFromModelId, PROVIDER_BASE_URLS, stripProviderPrefix } from './aiBase';
 import { StoryBible, MovieScene } from '../../types';
 import { logger } from '../loggerService';
+import { puter } from '@heyputer/puter.js';
+import { callPollinations } from './aiConstants';
+import { getCustomProviderBaseUrl } from './customProviders';
 // Task C1 (2026-11-06): ha már van gyorsítótárazott történet-vázlat a tartalomhoz
 // (a nagy munkák "Vázlat-kontextus" funkciója), a teljes elemzés is ezt kapja
 // kontextusként — a kismodellek így konzisztensebb Story Bible-t készítenek.
 import { getCachedOutline, hashContent } from './aiOutline';
+
+/**
+ * Provider-agnosztikus szöveges AI hívás — ugyanolyan logika mint a generateComplexContent
+ * többi ágánál. JSON kimenethez is használható (parseJson=true esetén extractJson fut rajta).
+ */
+async function callAIWithModel(modelId: string, prompt: string, signal?: AbortSignal, jsonMode?: boolean): Promise<string> {
+    const model = getAvailableModels().find(m => m.id === modelId);
+    const providerId = model?.providerId || inferProviderFromModelId(modelId);
+
+    if (providerId === 'google') {
+        const r = await getAiClient().generateContent({
+            model: modelId.replace(/^models\//, ''),
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            config: {
+                temperature: 0.3,
+                ...(jsonMode ? { responseMimeType: 'application/json' } : {})
+            }
+        });
+        return r.text || '';
+    }
+
+    if (providerId === 'puter') {
+        const resp = await puter.ai.chat(prompt, { model: stripProviderPrefix(modelId) });
+        return typeof resp === 'string' ? resp : (resp as any)?.message?.content || '';
+    }
+
+    if (providerId === 'pollinations') {
+        const polliKey = getRawApiKey('pollinations');
+        const result = await callPollinations({
+            model: stripProviderPrefix(modelId),
+            messages: [{ role: 'user', content: prompt }],
+            temperature: 0.3,
+            apiKey: polliKey,
+            signal,
+        });
+        if (!result.ok) throw new Error(`Pollinations API hiba (${result.status}): ${(result.errorText || '').substring(0, 150)}`);
+        return result.text || '';
+    }
+
+    // OpenAI-kompatibilis ágak (openrouter, openai, mistral, deepseek, grok, together, custom-*)
+    let baseUrl = PROVIDER_BASE_URLS[providerId];
+    if (!baseUrl) {
+        const customBase = getCustomProviderBaseUrl(providerId);
+        if (customBase) {
+            baseUrl = customBase;
+        } else if (modelId.includes('/')) {
+            baseUrl = PROVIDER_BASE_URLS['openrouter'];
+        } else {
+            throw new Error(`ISMERETLEN SZOLGÁLTATÓ: "${modelId}" provider-e nem határozható meg.`);
+        }
+    }
+    const apiKey = getRawApiKey(providerId);
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+    if (providerId === 'openrouter') {
+        headers['HTTP-Referer'] = 'https://storyalive.app';
+        headers['X-Title'] = 'Story Alive Studio';
+    }
+    const res = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+            model: stripProviderPrefix(modelId),
+            messages: [{ role: 'user', content: prompt }],
+            temperature: 0.3,
+            max_tokens: 4096,
+            ...(jsonMode ? { response_format: { type: 'json_object' } } : {})
+        }),
+        signal
+    });
+    if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(`API hiba (${providerId}/${stripProviderPrefix(modelId)}): ${res.status} - ${errText.substring(0, 200)}`);
+    }
+    const data = await res.json();
+    return data.choices?.[0]?.message?.content || data.choices?.[0]?.message?.reasoning || '';
+}
 
 /**
  * Analyzes the text and extracts characters, locations, and plot points to build a StoryBible.
@@ -40,15 +120,12 @@ TÖRTÉNET:
 ${text.substring(0, 15000)} // Limitáljuk a hosszt a biztonság kedvéért
 `;
 
+    const settings = getProviderSettings();
     return await runWithFallback(async (modelId: string) => {
         logger.info(`StoryBible generálása indul (${modelId})...`, "StoryAnalyzer");
-        const response = await ai.generateContent({
-            model: modelId,
-            contents: [{ role: 'user', parts: [{ text: prompt }] }],
-            config: { temperature: 0.2, responseMimeType: 'application/json' }
-        });
+        const rawText = await callAIWithModel(modelId, prompt, undefined, true);
         
-        const extractedArr = extractJson(response.text || "{}");
+        const extractedArr = extractJson(rawText || "{}");
         // Az extractJson mindig tömböt ad vissza. Ha egy objektumot kaptunk,
         // az első elem a maga az objektum. Ha üres, üres objektummal dolgozunk.
         const extracted: any = Array.isArray(extractedArr) && extractedArr.length > 0
@@ -64,14 +141,14 @@ ${text.substring(0, 15000)} // Limitáljuk a hosszt a biztonság kedvéért
         };
         
         return bible;
-    });
+    }, settings.textModel || settings.activeModelId || 'auto');
 };
 
 /**
  * Generates a detailed screenplay based on the text and the extracted StoryBible.
  */
 export const generateMovieScriptFromBible = async (text: string, bible: StoryBible, mood: string, style: string): Promise<MovieScene[]> => {
-    const ai = getAiClient();
+    const settings = getProviderSettings();
     
     const bibleContext = `
 KARAKTEREK:
@@ -82,7 +159,8 @@ ${bible.locations.map(l => `- ${l.name}: ${l.visualDescription || l.description}
 `;
 
     const prompt = `Készíts egy profi film forgatókönyvet (jelenetlistát) a következő történetből.
-Használd a megadott karaktereket és helyszíneket!
+Használd a megadott karaktereket és helyszíneket; tartsd meg a fejezetcímeket és a jelenetek fejezethez tartozását.
+A szövegben lévő [[VIDEO: ...]] jelölések vizuális/kamera instrukciók: a megfelelő jelenetben értelmezd és alkalmazd őket, de ne kezeld őket történetbeli párbeszédként. A [[AUDIO: ...]] jelölés felolvasási instrukció, ne kerüljön a jelenet párbeszédébe.
 
 Hangulat: ${mood}
 Stílus: ${style}
@@ -92,7 +170,10 @@ JSON formátumban válaszolj:
   {
     "sceneNumber": 1,
     "title": "Jelenet címe",
+    "chapterId": "chapter-1",
+    "chapterTitle": "Forrásfejezet címe",
     "description": "A jelenet részletes leírása (mi történik)",
+    "visualPrompt": "Rövid, konkrét angol nyelvű képkocka-forgatókönyv és vizuális instrukciók",
     "characters": ["Karakter 1", "Karakter 2"],
     "location": "Helyszín neve",
     "mood": "Jelenet hangulata (pl. Feszült, Romantikus, Akció)",
@@ -111,20 +192,26 @@ ${text.substring(0, 10000)}
 
     return await runWithFallback(async (modelId: string) => {
         logger.info(`Forgatókönyv generálása Bible alapján (${modelId})...`, "StoryAnalyzer");
-        const response = await ai.generateContent({
-            model: modelId,
-            contents: [{ role: 'user', parts: [{ text: prompt }] }],
-            config: { temperature: 0.7, responseMimeType: 'application/json' }
-        });
+        const rawText = await callAIWithModel(modelId, prompt, undefined, true);
         
-        const extracted = extractJson(response.text || "[]");
+        const extracted = extractJson(rawText || "[]");
         if (!Array.isArray(extracted)) throw new Error("Nem megfelelő JSON formátum (tömböt vártam).");
         
-        return extracted.map((scene: any, idx: number) => ({
+        return extracted.map((scene: any, idx: number) => {
+            const chapterTitle = typeof scene.chapterTitle === 'string' ? scene.chapterTitle.trim() : '';
+            const chapterId = typeof scene.chapterId === 'string' && scene.chapterId.trim()
+                ? scene.chapterId.trim()
+                : chapterTitle
+                    ? `chapter-${chapterTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
+                    : undefined;
+            return {
             id: `scene-${Date.now()}-${idx}`,
             sceneNumber: scene.sceneNumber || idx + 1,
             title: scene.title || `Jelenet ${idx + 1}`,
+            chapterId,
+            chapterTitle: chapterTitle || undefined,
             description: scene.description || '',
+            visualPrompt: typeof scene.visualPrompt === 'string' ? scene.visualPrompt : undefined,
             characters: Array.isArray(scene.characters) ? scene.characters : [],
             location: scene.location || '',
             mood: scene.mood || mood,
@@ -132,8 +219,9 @@ ${text.substring(0, 10000)}
             audio: scene.audio || 'Ambient sounds',
             duration: scene.duration || 5,
             status: 'pending'
-        }));
-    });
+            };
+        });
+    }, settings.textModel || settings.activeModelId || 'auto');
 };
 
 /**
@@ -161,6 +249,7 @@ export const generateVisualPrompt = (scene: MovieScene, bible: StoryBible, globa
         `Cinematic film still`,
         globalStyle,
         `Scene description: ${scene.description}`,
+        scene.visualPrompt ? `Visual direction: ${scene.visualPrompt}` : '',
         locationPrompt ? `Location: ${locationPrompt}` : '',
         characterPrompts ? `Characters: ${characterPrompts}` : '',
         `Mood: ${scene.mood || ''}`,

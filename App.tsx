@@ -1180,18 +1180,18 @@ const App = () => {
             // a kapcsolat csendben elbukott — a felhasználó úgy érezte,
             // a lokális modell detektálás nem működik.
             //
-            // MOST: mindhárom fő típust (ollama, lmstudio, gpt4all) párhuzamosan
-            // próbáljuk, és az elsőt használjuk, amelyik modelleket visszaad.
-            // Ez "out of the box" működik, függetlenül attól, melyik lokális
-            // LLM backend fut épp a gépen.
-            const types: Array<'ollama' | 'lmstudio' | 'gpt4all'> = ['ollama', 'lmstudio', 'gpt4all'];
-            // A felhasználó által beállított típust előre tesszük, hogy ha
-            // több backend is fut, az ő preferenciája élvezzen prioritást.
-            const userPreferred = providerSettings.localLLMType || 'ollama';
-            const orderedTypes = [userPreferred, ...types.filter(t => t !== userPreferred)] as typeof types;
+            // A támogatott OpenAI-kompatibilis helyi backendeket is vizsgáljuk,
+            // a kiválasztott profilt előnyben részesítve.
+            const types = ['ollama', 'lmstudio', 'bionic', 'gpt4all'] as const;
+            type AutoDetectType = typeof types[number];
+            const savedType = providerSettings.localLLMType;
+            const userPreferred: AutoDetectType = types.includes(savedType as AutoDetectType)
+                ? savedType as AutoDetectType
+                : 'ollama';
+            const orderedTypes: AutoDetectType[] = [userPreferred, ...types.filter(t => t !== userPreferred)];
 
             let models: any[] = [];
-            let detectedType: 'ollama' | 'lmstudio' | 'gpt4all' | null = null;
+            let detectedType: AutoDetectType | null = null;
             let detectedUrl: string = '';
 
             // Párhuzamos próbálkozás — Promise.allSettled, hogy egy hiba
@@ -1219,7 +1219,7 @@ const App = () => {
 
             if (models.length === 0) {
                 // Csendes hiba — valószínűleg nem fut egyetlen helyi szerver sem
-                logger.info('[LocalLLM] Automatikus kapcsolat: egyetlen helyi szerver (Ollama / LM Studio / GPT4All) sem érhető el. Csendben tovább.', 'App');
+                logger.info('[LocalLLM] Automatikus kapcsolat: egyik helyi backend (Ollama / LM Studio / Bionic / GPT4All) sem érhető el. A Beállítások → Helyi modellek → Kapcsolat tesztelése részletes útmutatást ad.', 'App');
                 // Frissítjük a státuszt offline-ra, hogy a UI mutassa
                 if (providerSettings.localLLMStatus !== 'offline') {
                     setProviderSettings(prev => ({ ...prev, localLLMStatus: 'offline' }));

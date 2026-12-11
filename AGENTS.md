@@ -1,4 +1,14 @@
-# SESSION SUMMARY (2026-08-09)
+# Current Agent Handoff (2026-12-10)
+
+> Read this section first. This workspace has uncommitted user changes; preserve them. Historical branch/merge reports below and in other documents contain unverified readiness claims and must not be used as merge instructions.
+
+## Safe repository workflow
+- Inspect `git status` and the exact diff before editing. Do not discard, overwrite, commit, or push user changes unless explicitly asked.
+- Never ask for or accept GitHub tokens in chat. Authenticate locally with Visual Studio/Git Credential Manager or `gh auth login`; verify that the signed-in account has repository write access before retrying a push.
+- Never add active API keys or tokens to source-controlled configuration. If a real credential is found in a tracked file or repository history, revoke/rotate it and remove it safely before sharing or pushing.
+- Do not merge feature branches based on old reports. Branches are substantially divergent; compare each branch to current `main`, inspect its diff, then run targeted build/tests before considering any merge.
+- Current local-model defaults: Ollama `11434`, LM Studio `1234`, Bionic `1235`, GPT4All `4891`. Only Ollama and LM Studio have the server-side launcher; Bionic must be started/configured in its own app.
+- Validate model output at integration boundaries: text/code is normalized, audio must be playable media, and image/video workflow outputs must have matching MIME types. Do not convert errors into empty successful output.
 
 ## Goal
 StoryAliveAI: 8 kijelölt feladat elvégzése — biztonsági mentés, kijelölés-megőrzés, kurzor kontraszt beállításokkal, projektnév dátumbélyege, alapértelmezett szerkesztő beállítások, egyszerűsített Belív készítő Fotó/Renderelt módokkal, nyomdai PDF mentés opciókkal, és a Belív teljesítményjavítása.

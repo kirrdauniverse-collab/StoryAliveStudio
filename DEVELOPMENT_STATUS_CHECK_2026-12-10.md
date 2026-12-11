@@ -1,5 +1,7 @@
 # StoryAlive 🚀 — FEJLESZTÉSI STATUS ELLENŐRZÉS (2026-12-10)
 
+> **Történeti, nem hitelesített jelentés.** Az alábbi „kész” és merge-ready állításokat ne tekintsd ellenőrzöttnek. A későbbi branch-összehasonlítás jelentős eltérést mutatott (pl. template: 63 main-only / 21 branch-only; English prompts: 50 / 95; local media: 50 / 114). Semmit ne merge-ölj ebből a dokumentumból; előbb friss diff, build és célzott teszt kell. Az aktuális útmutató az [AGENTS.md](AGENTS.md).
+
 **Célja:** A `c:\StoryAlive_Github` munkakönyvtár kódbázisának átfogó ellenőrzése — mely fejlesztések KÉSZEK, mely branch-ek milyen funkciót implementálnak, és a fő munkafolyamat dokumentálása.
 
 ---

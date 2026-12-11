@@ -9,6 +9,7 @@ import { logger } from '../loggerService';
 import { PROVIDER_BASE_URLS, formatModelName, isPollinationsRateLimitText, isPollinationsRateLimitStrict, callPollinations, fetchPollinationsModels } from './aiConstants.ts';
 import { puter } from '@heyputer/puter.js';
 import { runWithFallback, sessionFailedModels } from './aiFallback.ts';
+import { normalizeModelText } from './responseNormalization';
 // TASK-5: Egyéni szolgáltatók (custom OpenAI-kompatibilis végpontok) támogatása.
 // A customProviders.ts modul tartalmazza a localStorage olvasást/írást és a
 // baseUrl / apiKey / models kikeresését egy custom-<id> alapján.
@@ -495,8 +496,8 @@ export const getRawApiKey = (providerId: string = 'google'): string | null => {
     }
 
     if (key) {
-        // USER REQUESTED: Lássuk a teljes kulcsot a naplóban a hibakereséshez
-        logger.info(`[AIBase] Kulcs használatban: ${providerId} (Forrás: ${source}, Kód: ${key})`, "AIBase");
+        const maskedKey = key.length > 4 ? `…${key.slice(-4)}` : '[configured]';
+        logger.info(`[AIBase] Kulcs használatban: ${providerId} (Forrás: ${source}, Kód: ${maskedKey})`, "AIBase");
     }
 
     return key;
@@ -731,7 +732,11 @@ export const getProviderSettings = (): ProviderSettings => {
         const saved = localStorage.getItem('provider_settings');
         if (saved) {
             const parsed = JSON.parse(saved);
-            return { ...defaults, ...parsed };
+            const merged = { ...defaults, ...parsed };
+            if (merged.localLLMType === 'lmstudio' && merged.localLLMUrl === 'http://localhost:1235/v1') {
+                merged.localLLMUrl = 'http://localhost:1234/v1';
+            }
+            return merged;
         }
     } catch (e) { }
     defaults.googleApiKey = getRawApiKey('google') || "";
@@ -3290,15 +3295,13 @@ export const fetchProviderModels = async (providerId: string): Promise<ModelCapa
 };
 
 // ════════════════════════════════════════════════════════════════════════
-// HELYI MODELL API KLIENT (Local LLM — Ollama / LM Studio / GPT4All / Custom)
+// HELYI MODELL API KLIENT (Local LLM — Ollama / LM Studio / Bionic / Custom)
 // ════════════════════════════════════════════════════════════════════════
-// Mind a három fő helyi LLM backend (Ollama, LM Studio, GPT4All) kínál egy
-// OpenAI-kompatibilis REST API-t a /v1/chat/completions végponton, így a
-// meglévő OpenAI provider logika alapján tudjuk őket hívni. A különbség
-// csak a modell-listázó végpontban van:
-//   - Ollama:   GET http://localhost:11434/api/tags        (specifikus formátum)
-//   - LM Studio: GET http://localhost:1234/v1/models        (OpenAI kompatibilis)
-//   - GPT4All:  GET http://localhost:4891/v1/models         (OpenAI kompatibilis)
+// A helyi backendek OpenAI-kompatibilis chat végpontot kínálnak. A különbség
+// a modell-listázó végpontban és az alapértelmezett portban van:
+//   - Ollama: GET http://localhost:11434/api/tags
+//   - LM Studio: GET http://localhost:1234/v1/models
+//   - Bionic: GET http://localhost:1235/v1/models
 //
 // A callLocalLLM() minden esetben ugyanazt a POST /v1/chat/completions
 // végpontot hívja — a felhasználó által megadott (vagy típus alapján
@@ -3311,6 +3314,7 @@ export const fetchProviderModels = async (providerId: string): Promise<ModelCapa
 export const LOCAL_LLM_DEFAULT_URLS: Record<LocalLLMType, string> = {
     ollama: 'http://localhost:11434/v1',
     lmstudio: 'http://localhost:1234/v1',
+    bionic: 'http://localhost:1235/v1',
     gpt4all: 'http://localhost:4891/v1',
     // LM Playground (Android, LMPlayground-API): a szerver a telefon WiFi
     // IPv4 címéhez köt (NEM a 127.0.0.1-hez!), alapértelmezett port 8080.
@@ -3365,6 +3369,19 @@ const getLocalLLMAuthHeaders = (): Record<string, string> => {
     const key = (settings.localLLMApiKey || '').trim();
     if (!key) return {};
     return { Authorization: `Bearer ${key}` };
+};
+
+const getLocalLLMSetupInstructions = (type: LocalLLMType, url: string): string => {
+    if (type === 'bionic') {
+        return `Bionic beállítás: indítsd el a Bionicot, engedélyezd benne a helyi OpenAI-kompatibilis API-t, ellenőrizd a portot (alapértelmezés: 1235), majd tölts be egy modellt. A StoryAlive nem tudja a Bionic alkalmazást telepíteni vagy elindítani. Beállított API-kulcs esetén add meg a Helyi modellek API-kulcs mezőjében.`;
+    }
+    if (type === 'lmstudio') {
+        return `LM Studio: indítsd el az alkalmazást, tölts be egy modellt, majd a Developer → Start Server pontban indítsd el a szervert (${url}).`;
+    }
+    if (type === 'ollama') {
+        return `Ollama: indítsd el az Ollama alkalmazást vagy futtasd az 'ollama serve' parancsot, majd ellenőrizd, hogy a modell telepítve van.`;
+    }
+    return `Ellenőrizd, hogy a kiválasztott helyi szolgáltatás fut-e, a megadott URL helyes-e (${url}), és van-e betöltött modell.`;
 };
 
 /**
@@ -3468,15 +3485,12 @@ export async function getLocalLLMModels(options?: {
         });
     };
 
-    // HIBA #5 javítás: URL alapú auto-detektálás. Ha a port 11434 (Ollama
-    // alapértelmezett portja), akkor is az /api/tags végpontot próbáljuk,
-    // függetlenül attól, hogy a felhasználó milyen típust választott.
-    // Ez azért fontos, mert az Ollama /v1/models végpontja ritkán működik
-    // helyesen (üres választ ad vissza), míg a /api/tags mindig működik.
+    // Ollama requires its native tags endpoint; Bionic and LM Studio both use
+    // the OpenAI-compatible models endpoint, even when the URL is customized.
     const isOllamaUrl = /:11434\b/.test(baseUrl);
     const isOllamaType = type === 'ollama' || isOllamaUrl;
-    // LM Studio default port: 1234
-    const isLMStudioUrl = /:1234\b/.test(baseUrl);
+    const isOpenAICompatibleLocalType = type === 'lmstudio' || type === 'bionic'
+        || /:(1234|1235)\b/.test(baseUrl);
 
     try {
         // ── Ollama: /api/tags ──────────────────────────────────────────
@@ -3539,14 +3553,11 @@ export async function getLocalLLMModels(options?: {
             }
         }
 
-        // ── LM Studio / GPT4All / Custom: OpenAI kompatibilis /v1/models ──
-        // A válasz formátuma: { data: [{ id, object, owned_by }] }
-        // HIBA #5 javítás: ha az URL http://localhost:1234/v1 formátumú (LM Studio),
-        // akkor a /v1/models végpontot használjuk. Ha a felhasználó /v1 nélkül
-        // adta meg az URL-t (pl. http://localhost:1234), automatikusan hozzáadjuk.
+        // ── OpenAI-kompatibilis helyi backendek: /v1/models ──
+        // Bionic and LM Studio commonly expose this endpoint under /v1.
         const modelsUrl = baseUrl.endsWith('/models') ? baseUrl
             : (baseUrl.endsWith('/v1') ? `${baseUrl}/models`
-            : (isLMStudioUrl ? `${baseUrl}/v1/models` : `${baseUrl}/models`));
+            : (isOpenAICompatibleLocalType ? `${baseUrl}/v1/models` : `${baseUrl}/models`));
         logger.debug(`[LocalLLM] ${type} modellek lekérése: ${modelsUrl} (timeout: ${LOCAL_LLM_TIMEOUT_MS}ms, proxy: ${useProxy})`, 'LocalLLM');
         try {
             let res: Response;
@@ -3794,21 +3805,55 @@ export async function callLocalLLM(opts: CallLocalLLMOptions): Promise<string> {
         });
     };
 
-    let res: Response;
-    if (proxyOnly) {
-        res = await fetchOnce(true);
-    } else if (tryDirect) {
-        try {
-            res = await fetchOnce(false);
-        } catch (directErr: any) {
-            // Ha a FELHASZNÁLÓ szakította meg (Stop), ne próbálkozzunk proxyval —
-            // a megszakításnak azonnal le kell állítania mindent.
-            if (opts.signal?.aborted) throw directErr;
-            logger.warn(`[LocalLLM] Direct hívás elbukott (${directErr?.message || directErr}) — proxy-tartalék`, 'LocalLLM');
-            res = await fetchOnce(true);
+    const inspectConnectionResponse = async (response: Response): Promise<Response> => {
+        if (response.status >= 500) {
+            const body = await response.clone().text();
+            if (/ECONNREFUSED|fetch failed|nem sikerült csatlakozni a célponthoz|failed to fetch/i.test(body)) {
+                throw new Error(body || `A helyi kiszolgáló nem érhető el (${response.status}).`);
+            }
         }
-    } else {
-        res = await fetchOnce(true);
+        return response;
+    };
+
+    const requestConfiguredRoute = async (): Promise<Response> => {
+        if (proxyOnly) return inspectConnectionResponse(await fetchOnce(true));
+        if (tryDirect) {
+            try {
+                return await inspectConnectionResponse(await fetchOnce(false));
+            } catch (directErr: any) {
+                if (opts.signal?.aborted) throw directErr;
+                logger.warn(`[LocalLLM] Direct hívás elbukott (${directErr?.message || directErr}) — proxy-tartalék`, 'LocalLLM');
+                return inspectConnectionResponse(await fetchOnce(true));
+            }
+        }
+        return inspectConnectionResponse(await fetchOnce(true));
+    };
+
+    let res: Response;
+    try {
+        res = await requestConfiguredRoute();
+    } catch (requestError: any) {
+        if (opts.signal?.aborted) throw requestError;
+        const localType = settings.localLLMType || 'ollama';
+        if (localType !== 'lmstudio' && localType !== 'ollama') {
+            throw new Error(`${requestError?.message || requestError}. ${getLocalLLMSetupInstructions(localType, baseUrl)}`);
+        }
+        try {
+            const startResponse = await fetch('/api/local-llm/start', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ type: localType, url: baseUrl })
+            });
+            const startResult = await startResponse.json();
+            if (!startResponse.ok || !startResult.success) {
+                throw new Error(startResult.message || 'Az automatikus helyi kiszolgáló-indítás nem sikerült.');
+            }
+            await new Promise(resolve => setTimeout(resolve, 1200));
+            res = await requestConfiguredRoute();
+            logger.info(`[LocalLLM] A helyi kiszolgáló indítási/újracsatlakozási kísérlete sikeres (${localType}).`, 'LocalLLM');
+        } catch (startError: any) {
+            throw new Error(`${requestError?.message || requestError}. ${startError?.message || startError}. ${getLocalLLMSetupInstructions(localType, baseUrl)}`);
+        }
     }
 
     if (!res.ok) {
@@ -3858,10 +3903,10 @@ export async function callLocalLLM(opts: CallLocalLLMOptions): Promise<string> {
         return await readLocalLLMStream(res, streamSignal, stopViaProxy, opts.timeoutMs);
     }
     const data = await res.json();
-    const text = data?.choices?.[0]?.message?.content
+    const text = normalizeModelText(data?.choices?.[0]?.message?.content
         ?? data?.choices?.[0]?.text
-        ?? '';
-    return typeof text === 'string' ? stripThinkBlocks(text) : String(text ?? '');
+        ?? '');
+    return stripThinkBlocks(text);
 }
 
 /**
@@ -3967,11 +4012,11 @@ async function readLocalLLMStream(res: Response, signal?: AbortSignal, stopViaPr
                 try {
                     const json = JSON.parse(payload);
                     const choice = json?.choices?.[0];
-                    const delta = choice?.delta?.content
+                    const delta = normalizeModelText(choice?.delta?.content
                         ?? choice?.message?.content
                         ?? choice?.text
-                        ?? '';
-                    if (typeof delta === 'string' && delta) full += delta;
+                        ?? '');
+                    if (delta) full += delta;
                     // Reasoning-delták gyűjtése (külön — nem keveredik a tartalomba)
                     const reasoningDelta = choice?.delta?.reasoning
                         ?? choice?.delta?.reasoning_content
@@ -4062,12 +4107,14 @@ export async function testLocalLLMConnection(options?: {
         // Ha volt specifikus hiba (lastError), azt mutatjuk; különben a
         // típus-specifikus útmutatót.
         let message: string;
-        if (lastError) {
+        if (lastError && type !== 'bionic') {
             message = lastError;
         } else if (type === 'ollama') {
             message = `Nem sikerült csatlakozni az Ollama szerverhez (${url}). Indítsd el az 'ollama serve' parancsot, és ellenőrizd, hogy a ${url.replace(/\/v1\/?$/, '')}/api/tags végpont elérhető-e.`;
         } else if (type === 'lmstudio') {
-            message = `Nem sikerült csatlakozni az LM Studio szerverhez (${url}). Indítsd el az LM Studio-t, és aktiváld a Local Server-t (Developer → Start Server).`;
+            message = `Nem sikerült csatlakozni az LM Studio szerverhez (${url}). Indítsd el az LM Studio-t, tölts be egy modellt, majd aktiváld a Local Server-t (Developer → Start Server).`;
+        } else if (type === 'bionic') {
+            message = `Nem sikerült csatlakozni a Bionic API-hoz (${url}). Ellenőrizd, hogy a Bionic fut-e, az OpenAI-kompatibilis helyi API engedélyezett-e, és legalább egy modell be van-e töltve. A StoryAlive a Bionicot nem tudja telepíteni vagy elindítani; a Bionic saját alkalmazásából kell elindítani.`;
         } else if (type === 'gpt4all') {
             message = `Nem sikerült csatlakozni a GPT4All szerverhez (${url}). Indítsd el a GPT4All-t, és aktiváld a Local API-t (Settings → Application → Enable Local API).`;
         } else if (type === 'lmplayground') {

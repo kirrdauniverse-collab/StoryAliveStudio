@@ -1,6 +1,8 @@
-# 🎉 StoryAlive ELLENŐRZÉS — TELJES! (2026-12-10)
+# ⚠️ StoryAlive ellenőrzési jegyzet — TÖRTÉNETI / NEM HITELESÍTETT
 
-## ✅ MEGBÍZÁS TELJESÍTVE
+> Az alábbi „teljes/kész” állítások nem tekinthetők jelenlegi ellenőrzésnek vagy merge-jóváhagyásnak. A branchek divergenciája miatt minden diffet frissen kell auditálni. Lásd az [AGENTS.md](AGENTS.md) fájlt.
+
+## Történeti összefoglaló (2026-12-10)
 
 Ellenőriztem az összes kódot a `c:\StoryAlive_Github` mappában. Az összes kritikus funkció **MEGVAN és KÉSZ**:
 

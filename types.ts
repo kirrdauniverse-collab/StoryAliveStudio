@@ -17,20 +17,17 @@ export type GameModel = 'GEMINI_3_PRO' | 'GEMINI_3_FLASH' | 'GEMINI_2_5_FLASH' |
 export type GlobalAIProvider = 'google' | 'openai' | 'deepseek' | 'grok' | 'mistral' | 'openrouter' | 'huggingface' | 'pollinations' | 'puter' | 'qwen' | 'glm' | 'kimi' | 'ernie' | 'together' | 'system' | 'local';
 
 // ════════════════════════════════════════════════════════════════════════
-// HELYI MODELL TÍPUSOK (Local LLM — Ollama, LM Studio, GPT4All, Custom)
+// HELYI MODELL TÍPUSOK (Local LLM — Ollama, LM Studio, Bionic, GPT4All, Custom)
 // ════════════════════════════════════════════════════════════════════════
 /**
  * Helyi LLM szerver típusa.
  *  - 'ollama'   → alapértelmezett port: 11434 (GET /api/tags, POST /v1/chat/completions)
- *  - 'lmstudio' → alapértelmezett port: 1234   (GET /v1/models,  POST /v1/chat/completions)
- *  - 'gpt4all'  → alapértelmezett port: 4891   (GET /v1/models,  POST /v1/chat/completions)
+ *  - 'lmstudio' → alapértelmezett port: 1234   (GET /v1/models, POST /v1/chat/completions)
+ *  - 'bionic'   → alapértelmezett port: 1235   (OpenAI-kompatibilis API)
+ *  - 'gpt4all'  → alapértelmezett port: 4891   (GET /v1/models, POST /v1/chat/completions)
  *  - 'custom'   → a felhasználó által megadott URL-t használja
- *
- * Mind a három fő implementáció OpenAI-kompatibilis API-t kínál a
- * /v1/chat/completions végponton, így a meglévő OpenAI provider
- * logikát tudjuk újrahasznosítani.
  */
-export type LocalLLMType = 'ollama' | 'lmstudio' | 'gpt4all' | 'lmplayground' | 'pocketpal' | 'custom';
+export type LocalLLMType = 'ollama' | 'lmstudio' | 'bionic' | 'gpt4all' | 'lmplayground' | 'pocketpal' | 'custom';
 
 /**
  * Egy regisztrált helyi modell (a getLocalLLMModels() eredménye).
@@ -185,10 +182,10 @@ export interface ProviderSettings {
   /** Helyi szerver Bearer API kulcsa. LM Playground (Android): KÖTELEZŐ —
    *  az LM Playground Settings → Local API server képernyőjén generált kulcs.
    *  PocketPal AI (Android): OPCIÓNÁLIS — csak ha a PocketPal szerveren is
-   *  beállítottál kulcsot; proxyn át kulcs nélkül is működik.
-   *  LM Studio: opcionális (csak ha a szerveren be van állítva kulcs).
-   *  Ollama/GPT4All: nem használt. */
-  localLLMApiKey?: string;
+     *  beállítottál kulcsot; proxyn át kulcs nélkül is működik.
+    *  LM Studio/Bionic: opcionális (csak ha a szerveren be van állítva kulcs).
+    *  Ollama/GPT4All: nem használt. */
+   localLLMApiKey?: string;
   /** Engedélyezi a támogatott helyi LLM szerver indítását a helyi StoryAlive szerveren keresztül. */
   localLLMAutoStart?: boolean;
   /** Automatikus kapcsolatfelvétel a helyi szerverrel induláskor. */
@@ -511,6 +508,7 @@ export interface VoiceSettings {
 
 export type ImageStyle = 'realistic' | 'comic' | 'cinematic' | 'cartoon';
 export type VideoAspectRatio = '16:9' | '9:16' | '1:1' | '21:9';
+export type VideoTransition = 'cut' | 'fade' | 'dissolve';
 
 export interface VideoSettings {
   enabled: boolean;
@@ -518,6 +516,7 @@ export interface VideoSettings {
   style: ImageStyle;
   aspectRatio: VideoAspectRatio;
   burnSubtitles: boolean;
+  transition?: VideoTransition;
   visualContext?: string;
   settingDetails?: string;
   mainCharacter?: string;
@@ -528,7 +527,10 @@ export interface AudioSegment {
   text: string;
   audioUrl: string | null;
   imageUrl?: string | null;
+  illustrationScript?: string;
   status: 'pending' | 'loading' | 'success' | 'error' | 'retrying';
+  errorMessage?: string;
+  illustrationError?: string;
   duration?: number;
   retryCount?: number;
   voiceOverride?: string;
@@ -668,6 +670,8 @@ export interface MovieScene {
   description: string;
   characters?: string[];
   location?: string;
+  chapterId?: string;
+  chapterTitle?: string;
   mood?: string;
   camera?: string;
   audio?: string;

@@ -218,7 +218,7 @@ export const generateImage = async (prompt: string, aspectRatio: VideoAspectRati
                         const response = await fetch(proxyUrl, { signal });
                         if (response.ok) {
                             const data = await response.json();
-                            if (data?.success === true && typeof data.dataUrl === 'string' && data.dataUrl.startsWith('data:')) {
+                            if (data?.success === true && typeof data.dataUrl === 'string' && data.dataUrl.startsWith('data:image/')) {
                                 logger.info(`[Kép 1. szint] Sikeres proxy képgenerálás (modell: ${tryModel}, méret: ${data.size || '?'} bájt).`, "AIImage");
                                 return data.dataUrl;
                             }
@@ -266,9 +266,8 @@ export const generateImage = async (prompt: string, aspectRatio: VideoAspectRati
                     logger.warn(`[Kép 2. szint] Canvas módszer sikertelen: ${e?.message || e}`, "AIImage");
                 }
 
-                // ─── 3. SZINT: PLACEHOLDER KÉP (végső fallback) ───────────────
-                logger.warn("[Kép 3. szint] Placeholder kép generálása (minden másik módszer sikertelen).", "AIImage");
-                return generatePlaceholderImage(safePrompt, imgWidth, imgHeight);
+                // Do not return an error placeholder as if it were a generated image.
+                throw new Error('A Pollinations képgenerálása sikertelen: a proxy és a közvetlen képbetöltés sem működött. Ellenőrizd a szolgáltatás elérhetőségét és próbáld újra.');
             }
             if (providerId === 'google') {
                 const ai = getAiClient();

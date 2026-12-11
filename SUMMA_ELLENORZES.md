@@ -1,4 +1,6 @@
-# ✅ ELLENŐRZÉS TELJES — SUMMA DOKUMENTUM (2026-12-10)
+# ⚠️ ÖSSZEFOGLALÓ — TÖRTÉNETI, NEM HITELESÍTETT (2026-12-10)
+
+> A dokumentum alábbi „kész” és merge-ready kijelentései nem tekinthetők igazoltnak. Ne merge-ölj ezek alapján. Lásd az [AGENTS.md](AGENTS.md) aktuális ellenőrzési és biztonsági szabályait.
 
 **TL;DR — A legfontosabb 60 másodpercben:**
 

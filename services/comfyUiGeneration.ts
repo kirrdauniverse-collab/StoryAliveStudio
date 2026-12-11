@@ -185,6 +185,14 @@ export async function generateLocalComfyUIAsset(
 
   const blob = await fetchComfyUIOutput(outputFile, signal);
   const mimeType = outputMimeType(blob, kind, outputFile.filename);
+  const matchesRequestedKind = kind === 'image'
+    ? mimeType.startsWith('image/')
+    : kind === 'audio'
+      ? mimeType.startsWith('audio/')
+      : mimeType.startsWith('video/') || mimeType === 'image/gif';
+  if (!blob.size || !matchesRequestedKind) {
+    throw new Error(`A ComfyUI ${kind} workflow nem megfelelő kimenetet adott vissza (${mimeType}, ${blob.size} bájt). Ellenőrizd a workflow utolsó mentési/kimeneti node-ját.`);
+  }
   const typedBlob = new Blob([blob], { type: mimeType });
   if (kind === 'video' && mimeType !== 'image/gif') return URL.createObjectURL(typedBlob);
   return blobAsDataUrl(typedBlob, mimeType);

@@ -1,8 +1,9 @@
 {
   "name": "sa-111-ai-3-ai-k-fantasztikusak",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
+  "main": "electron-main.cjs",
   "scripts": {
     "start": "bun server.ts",
     "dev": "SA_DEV=1 tsx watch server.ts",
@@ -12,7 +13,13 @@
     "preview": "vite preview",
     "lint": "tsc --noEmit",
     "test": "bun test",
-    "postinstall": "node scripts/fix-puter-stub.mjs"
+    "postinstall": "node scripts/fix-puter-stub.mjs",
+    "electron": "electron electron-main.cjs",
+    "electron:dev": "cross-env ELECTRON_DEV=1 electron electron-main.cjs",
+    "electron:build:win": "npm run build && electron-builder --win",
+    "electron:build:linux": "npm run build && electron-builder --linux",
+    "electron:build:mac": "npm run build && electron-builder --mac",
+    "electron:build:all": "npm run build && electron-builder --win --linux"
   },
   "dependencies": {
     "@heyputer/puter.js": "2.6.5",
@@ -42,6 +49,9 @@
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.0.0",
+    "cross-env": "^7.0.3",
+    "electron": "^33.3.0",
+    "electron-builder": "^25.1.8",
     "jsdom": "^29.1.1",
     "ts-node": "^10.9.2",
     "typescript": "~5.8.2",

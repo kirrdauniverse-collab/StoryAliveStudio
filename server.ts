@@ -16,6 +16,11 @@ let sofficePath: string | null | undefined = undefined;
 async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT) || 3001;
+  const APP_ROOT = path.resolve(process.env.STORYALIVE_ROOT_DIR || process.cwd());
+  const DATA_ROOT = path.resolve(process.env.STORYALIVE_DATA_DIR || APP_ROOT);
+  const DIST_ROOT = path.resolve(process.env.STORYALIVE_DIST_DIR || path.join(APP_ROOT, 'dist'));
+
+  app.get('/api/desktop-health', (_req, res) => res.json({ app: 'StoryAliveStudio', status: 'ok' }));
 
   // JSON body parser for settings API
   // HIBA JAVÍTÁS (2026-11-13, "A szerver-oldali biztonsági másolat nem
@@ -45,7 +50,7 @@ async function startServer() {
   // These endpoints allow cross-browser persistence of all AI config
   // (API keys, model favorites, notes, blacklists, parameters, etc.)
 
-  const SETTINGS_DIR = path.join(process.cwd(), 'config');
+  const SETTINGS_DIR = path.join(DATA_ROOT, 'config');
   const SETTINGS_FILE = path.join(SETTINGS_DIR, 'ai_config.json');
 
   /** Ensure the config directory exists */
@@ -182,7 +187,7 @@ async function startServer() {
       archive.pipe(res);
 
       // Add project files, excluding node_modules and dist
-      const rootDir = process.cwd();
+      const rootDir = APP_ROOT;
       const files = fs.readdirSync(rootDir);
 
       for (const file of files) {
@@ -201,13 +206,16 @@ async function startServer() {
       // HIBA JAVÍTÁS (2026-10-29): Next.js wrapper fájlok hozzáadása a ZIP-hez.
       // A korábbi export csak a storyalive/ mappát tartalmazta, nem a Next.js
       // wrapper fájlokat (page.tsx, next.config.ts, Caddyfile, stb.).
-      const nextjsBase = '/home/z/my-project';
+      // Windows: a Next.js wrapper egy Linux-specifikus sandbox-setup része.
+      // Ha a szerver Windows, ezek nem léteznek — skipeljük.
+      const nextjsBase = process.platform === 'linux' ? '/home/z/my-project' : null;
       const nextjsFiles = [
         'next.config.ts', 'Caddyfile', 'start-servers.py', 'package.json',
         'src/app/page.tsx', 'src/app/layout.tsx', 'src/app/globals.css',
         'src/app/api/route.ts', 'src/app/api/sa/route.ts',
       ];
       for (const relPath of nextjsFiles) {
+        if (!nextjsBase) break; // Windows — skip
         const fullPath = path.join(nextjsBase, relPath);
         try {
           if (fs.existsSync(fullPath)) {
@@ -282,7 +290,7 @@ async function startServer() {
       parts.push('FÜGGŐSÉGEK (package.json)');
       parts.push(separator);
       try {
-        const pkg = fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf-8');
+        const pkg = fs.readFileSync(path.join(APP_ROOT, 'package.json'), 'utf-8');
         parts.push(pkg);
       } catch { parts.push('[package.json nem olvasható]'); }
       parts.push('');
@@ -292,7 +300,7 @@ async function startServer() {
       parts.push('TYPESCRIPT CONFIG (tsconfig.json)');
       parts.push(separator);
       try {
-        const tsconfig = fs.readFileSync(path.join(process.cwd(), 'tsconfig.json'), 'utf-8');
+        const tsconfig = fs.readFileSync(path.join(APP_ROOT, 'tsconfig.json'), 'utf-8');
         parts.push(tsconfig);
       } catch { parts.push('[tsconfig.json nem olvasható]'); }
       parts.push('');
@@ -302,13 +310,13 @@ async function startServer() {
       parts.push('VITE CONFIG (vite.config.ts)');
       parts.push(separator);
       try {
-        const viteConfig = fs.readFileSync(path.join(process.cwd(), 'vite.config.ts'), 'utf-8');
+        const viteConfig = fs.readFileSync(path.join(APP_ROOT, 'vite.config.ts'), 'utf-8');
         parts.push(viteConfig);
       } catch { parts.push('[vite.config.ts nem olvasható]'); }
       parts.push('');
 
       // Next.js wrapper fájlok
-      const nextjsBase = '/home/z/my-project';
+      const nextjsBase = process.platform === 'linux' ? '/home/z/my-project' : null;
       const nextjsFiles = [
         'next.config.ts',
         'Caddyfile',
@@ -326,6 +334,7 @@ async function startServer() {
       parts.push(separator);
       parts.push('');
       for (const relPath of nextjsFiles) {
+        if (!nextjsBase) break; // Windows — skip
         const fullPath = path.join(nextjsBase, relPath);
         try {
           const content = fs.readFileSync(fullPath, 'utf-8');
@@ -343,7 +352,7 @@ async function startServer() {
       parts.push(separator);
       parts.push('');
 
-      const rootDir = process.cwd();
+      const rootDir = APP_ROOT;
       const excludedDirs = new Set(['node_modules', 'dist', '.git', '.next', 'nextjs-integration', 'config', 'public']);
       const sourceExtensions = new Set(['.ts', '.tsx', '.js', '.jsx', '.cjs', '.json', '.css', '.html', '.md', '.py']);
 
@@ -454,7 +463,7 @@ async function startServer() {
 
   app.get("/api/list-source-files", (req, res) => {
     try {
-      const rootDir = process.cwd();
+      const rootDir = APP_ROOT;
       const files = listSourceFilesRecursive(rootDir);
       files.sort();
       res.json({ success: true, files });
@@ -472,7 +481,7 @@ async function startServer() {
   // A projektek a config/projects/ könyvtárba kerülnek, projekt ID-nként egy fájlba.
   // Atomic write-ot használunk (tmp fájl + átnevezés), hogy sose sérüljön meg a fájl.
 
-  const PROJECTS_DIR = path.join(process.cwd(), 'config', 'projects');
+  const PROJECTS_DIR = path.join(DATA_ROOT, 'config', 'projects');
 
   function ensureProjectsDir() {
     if (!fs.existsSync(PROJECTS_DIR)) {
@@ -1213,7 +1222,8 @@ async function startServer() {
   //   • A munkafájlok egy IDEIGLENES könyvtárban élnek, a válasz után törlődnek
   //   • A szerver SOHA nem omlik össze a végpont hibájától (try/catch)
   app.post("/api/convert-doc", express.raw({ type: 'application/octet-stream', limit: '64mb' }), async (req, res) => {
-    const tmpDir = `/tmp/sa-convert-${process.pid}-${Date.now()}`;
+    const os = await import('os');
+    const tmpDir = path.join(os.tmpdir(), `sa-convert-${process.pid}-${Date.now()}`);
     try {
       const buf = req.body as Buffer;
       if (!buf || !Buffer.isBuffer(buf) || buf.length < 64) {
@@ -1235,12 +1245,26 @@ async function startServer() {
       }
 
       // LibreOffice elérhetőségének ellenőrzése (cache-elt keresés)
+      // Windows: 'where' parancs + ismert telepítési utak; Linux/Mac: 'which'
       if (sofficePath === undefined) {
+        const isWin = process.platform === 'win32';
+        // 1. PATH-ból keresés
         for (const cand of ['soffice', 'libreoffice']) {
           try {
-            const out = execSync(`command -v ${cand}`, { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-            if (out) { sofficePath = out; break; }
+            const findCmd = isWin ? `where "${cand}"` : `which ${cand}`;
+            const out = execSync(findCmd, { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().split('\n')[0].trim();
+            if (out && fs.existsSync(out)) { sofficePath = out; break; }
           } catch { /* nincs ilyen parancs — próbáljuk a következőt */ }
+        }
+        // 2. Windows ismert telepítési utak
+        if (!sofficePath && isWin) {
+          const winCandidates = [
+            'C:\\Program Files\\LibreOffice\\program\\soffice.exe',
+            'C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe',
+          ];
+          for (const p of winCandidates) {
+            if (fs.existsSync(p)) { sofficePath = p; break; }
+          }
         }
         if (sofficePath === undefined) sofficePath = null;
       }
@@ -1589,7 +1613,7 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), 'dist');
+    const distPath = DIST_ROOT;
     // JAVÍTÁS (böngésző gyorsítótár probléma): az express.static alapból
     // cache-elja a fájlokat. Mostantól KIFEJEZETTEN no-cache fejlécet
     // küldünk MINDEN fájllal — a HTML, JS, CSS sosem gyorsítótárazódik.
@@ -1612,7 +1636,8 @@ async function startServer() {
   // A "0.0.0.0" helyett "::" — IPv6 dual-stack, így a Caddy (amely IPv6-on
   // (localhost → ::1) próbál csatlakozni) is eléri a szervert. A Node.js
   // dual-stack támogatása miatt IPv4 (127.0.0.1) is elérhető marad.
-  const server = app.listen(PORT, "::", () => {
+  const host = process.env.HOST || '::';
+  const server = app.listen(PORT, host, () => {
     console.log(`Server running on http://localhost:${PORT}`);
   });
 

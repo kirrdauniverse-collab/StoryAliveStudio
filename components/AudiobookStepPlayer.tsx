@@ -1,13 +1,15 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { t as translate } from '../services/i18n';
 import { AudioSegment, VoiceSettings, VideoSettings } from '../types';
-import { generateSpeech } from '../services/geminiService';
+import { generateAudiobookChapterIllustrations, generateAudiobookIllustration, generateSpeech } from '../services/geminiService';
+import { parseInlineMediaInstructions } from '../services/ai/mediaInstructions';
 import { logger } from '../services/loggerService';
 import { generateFullVideo, mergeAndExportAudio } from '../services/mediaExport';
 import { saveFile } from '../services/fileService';
+import { normalizeAudioAsset } from '../services/ai/responseNormalization';
 import { 
-    Play, Pause, SkipBack, SkipForward, Loader2, Volume2, 
-    Download, RefreshCw, AlertCircle, Headphones, CheckCircle, 
+    Play, Pause, SkipBack, SkipForward, Loader2, Volume2,
+    Download, RefreshCw, AlertCircle, Headphones, CheckCircle, Upload,
     ChevronLeft, Music, Waves, Sparkles, Mic2, User, Image as ImageIcon
 } from './Icons';
 
@@ -26,6 +28,9 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isProcessingAll, setIsProcessingAll] = useState(false);
+  const [illustratingSegmentId, setIllustratingSegmentId] = useState<string | null>(null);
+  const [illustratingChapterId, setIllustratingChapterId] = useState<string | null>(null);
+  const [speechCaptureStream, setSpeechCaptureStream] = useState<MediaStream | null>(null);
   const [volume, setVolume] = useState(0.8);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -37,6 +42,10 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
         audioRef.current.volume = volume;
     }
   }, [volume]);
+
+  useEffect(() => () => {
+      speechCaptureStream?.getTracks().forEach(track => track.stop());
+  }, [speechCaptureStream]);
 
   const handlePlayPause = () => {
     // JAVÍTÁS (cron-review #9): Ha nincs audioUrl, vagy a Web Speech API
@@ -59,7 +68,7 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
     const segment = segments.find(s => s.id === id);
     if (!segment || segment.status === 'loading') return;
 
-    onUpdateSegment(id, { status: 'loading' });
+    onUpdateSegment(id, { status: 'loading', errorMessage: undefined });
     logger.info(`Audio generálás: ${id}`, "AudiobookPlayer");
 
     try {
@@ -72,7 +81,7 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
       };
       const pitch = VOICE_PITCH_MAP[voice] ?? 1.0;
       const rate = settings.speed ?? 1.0;
-      const data = await generateSpeech(segment.text, voice, undefined, { rate, pitch });
+      const data = await generateSpeech(segment.text, voice, undefined, { rate, pitch, captureStream: speechCaptureStream || undefined });
 
       // JAVÍTÁS (cron-review #9): A Web Speech API "webspeech:live" jelzőt ad vissza
       // (élő beszéd, nem base64 audió). Ebben az esetben NEM készítünk base64 URL-t
@@ -88,8 +97,8 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
       }
 
       // Hagyományos base64 audió (ha a Web Speech API nem elérhető)
-      const url = data.startsWith('data:audio/') ? data : `data:audio/mp3;base64,${data}`;
-      onUpdateSegment(id, { audioUrl: url, status: 'success' });
+      const url = normalizeAudioAsset(data);
+      onUpdateSegment(id, { audioUrl: url, status: 'success', errorMessage: undefined });
 
       if (id === currentSegment.id) {
           setTimeout(() => {
@@ -101,9 +110,94 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
           }, 100);
       }
     } catch (e: any) {
-      logger.error(`Audio hiba ${id}: ${e}`, "AudiobookPlayer");
-      onUpdateSegment(id, { status: 'error' });
+      const message = e?.message || String(e);
+      logger.error(`Audio hiba ${id}: ${message}`, "AudiobookPlayer");
+      onUpdateSegment(id, { status: 'error', errorMessage: message });
     }
+  };
+
+  const generateIllustration = async (id: string) => {
+      const segment = segments.find(item => item.id === id);
+      if (!segment || illustratingSegmentId) return;
+      setIllustratingSegmentId(id);
+      onUpdateSegment(id, { illustrationError: undefined });
+      try {
+          const imageUrl = await generateAudiobookIllustration(segment.text, segment.chapterTitle);
+          onUpdateSegment(id, { imageUrl, illustrationError: undefined });
+      } catch (error: any) {
+          const message = error?.message || String(error);
+          logger.error(`Hangoskönyv-illusztráció hiba (${id}): ${message}`, 'AudiobookPlayer');
+          onUpdateSegment(id, { illustrationError: message });
+      } finally {
+          setIllustratingSegmentId(null);
+      }
+  };
+
+  const illustrateChapter = async (chapterId: string) => {
+      const chapter = chapterGroups.find(group => group.id === chapterId);
+      if (!chapter || illustratingChapterId || illustratingSegmentId) return;
+      setIllustratingChapterId(chapterId);
+      try {
+          await generateAudiobookChapterIllustrations(chapter.segments, chapter.title, videoSettings, frame => {
+              onUpdateSegment(frame.segmentId, {
+                  imageUrl: frame.imageUrl,
+                  illustrationScript: frame.miniScript,
+                  illustrationError: undefined
+              });
+          });
+      } catch (error: any) {
+          const message = error?.message || String(error);
+          logger.error(`Fejezet-storyboard hiba (${chapter.title}): ${message}`, 'AudiobookPlayer');
+          window.alert(message);
+      } finally {
+          setIllustratingChapterId(null);
+      }
+  };
+
+  const toggleSpeechCapture = async () => {
+      if (speechCaptureStream) {
+          speechCaptureStream.getTracks().forEach(track => track.stop());
+          setSpeechCaptureStream(null);
+          return;
+      }
+      if (!navigator.mediaDevices?.getDisplayMedia || typeof MediaRecorder === 'undefined') {
+          window.alert('A böngésző nem támogatja a hangrögzítést. Próbáld meg Chrome vagy Edge böngészőben.');
+          return;
+      }
+      try {
+          const stream = await navigator.mediaDevices.getDisplayMedia({ audio: true, video: true });
+          if (stream.getAudioTracks().length === 0) {
+              stream.getTracks().forEach(track => track.stop());
+              window.alert('A megosztás nem tartalmaz hangot. Válaszd ezt a böngészőlapot, és engedélyezd a lap hangjának megosztását.');
+              return;
+          }
+          stream.getAudioTracks().forEach(track => track.addEventListener('ended', () => {
+              setSpeechCaptureStream(current => current === stream ? null : current);
+          }, { once: true }));
+          setSpeechCaptureStream(stream);
+      } catch (error: any) {
+          if (error?.name !== 'NotAllowedError') window.alert(error?.message || 'A böngészőhang megosztása nem sikerült.');
+      }
+  };
+
+  const importExternalIllustration = (segmentId: string, file?: File) => {
+      if (!file) return;
+      if (!file.type.startsWith('image/')) {
+          window.alert('Csak képfájl illeszthető be illusztrációként.');
+          return;
+      }
+      if (file.size > 20 * 1024 * 1024) {
+          window.alert('A kiválasztott kép nagyobb 20 MB-nál. Válassz kisebb fájlt.');
+          return;
+      }
+      const reader = new FileReader();
+      reader.onerror = () => window.alert('A képfájl beolvasása nem sikerült.');
+      reader.onload = () => {
+          if (typeof reader.result === 'string') {
+              onUpdateSegment(segmentId, { imageUrl: reader.result, illustrationScript: undefined, illustrationError: undefined });
+          }
+      };
+      reader.readAsDataURL(file);
   };
 
   const processAll = async () => {
@@ -131,7 +225,7 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
       try {
           const exportable = items.filter(s => s.status === 'success' && s.audioUrl && s.audioUrl !== 'webspeech:live');
           const audio = await mergeAndExportAudio(exportable, 'wav');
-          const video = await generateFullVideo(exportable, audio, videoSettings.aspectRatio || '16:9', videoSettings.burnSubtitles, 'mp4');
+          const video = await generateFullVideo(exportable, audio, videoSettings.aspectRatio || '16:9', videoSettings.burnSubtitles, 'mp4', videoSettings.transition || 'dissolve');
           await saveFile(video, filename, 'MP4 hangoskönyv');
       } catch (error: any) {
           logger.error(`MP4 export hiba: ${error?.message || error}`, 'AudiobookPlayer');
@@ -178,7 +272,16 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
                 <ChevronLeft className="w-5 h-5 group-hover:-translate-x-1 transition-transform" />
                 <span className="text-xs font-black uppercase tracking-widest">Vissza a beállításokhoz</span>
             </button>
-            <div className="flex items-center gap-4">
+            <div className="flex flex-wrap items-center justify-end gap-3">
+                <button
+                    type="button"
+                    onClick={toggleSpeechCapture}
+                    title="A megosztásnál válaszd ezt a böngészőlapot, és engedélyezd a lap hangját. A képtartalom nem kerül a hangfájlba."
+                    className={`flex items-center gap-2 border border-white/5 px-3 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-wide transition-all ${speechCaptureStream ? 'bg-emerald-700 text-white' : 'bg-zinc-900 text-zinc-300 hover:bg-zinc-800'}`}
+                >
+                    <Volume2 className="w-3.5 h-3.5" />
+                    {speechCaptureStream ? 'Hangrögzítés aktív' : 'Böngészőhang mentése'}
+                </button>
                 <div className="px-4 py-1.5 bg-indigo-500/10 border border-indigo-500/20 rounded-full flex items-center gap-2">
                     <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
                     <span className="text-[10px] font-black text-indigo-400 uppercase tracking-widest">Smart Enhance Aktív</span>
@@ -298,7 +401,10 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
                     </div>
                     <div className="p-6 bg-zinc-900/30 border border-white/5 rounded-3xl relative">
                         <p className="text-zinc-300 leading-relaxed italic">
-                            "{currentSegment?.text}"
+                            "{parseInlineMediaInstructions(currentSegment?.text || '').text}"
+                        </p>
+                        <p className="text-[10px] text-zinc-500 mt-3">
+                            Beágyazott utasítások: <code>[[AUDIO: voice=Kore; speed=0.9; pitch=1.1]]</code> · <code>[[VIDEO: camera=close-up; mood=tense]]</code>
                         </p>
                         <div className="absolute -top-3 left-6 px-3 py-1 bg-zinc-900 border border-white/5 rounded-full text-[9px] font-black text-zinc-500 uppercase tracking-widest">
                             Tartalom
@@ -321,6 +427,13 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
                     <div className="flex flex-wrap gap-2">
                         {chapterGroups.map((chapter, index) => (
                             <React.Fragment key={chapter.id}>
+                            <button
+                                type="button"
+                                disabled={illustratingChapterId !== null || illustratingSegmentId !== null}
+                                onClick={() => illustrateChapter(chapter.id)}
+                                title={`AI-mini forgatókönyv és illusztrációk készítése: ${chapter.title}`}
+                                className="flex items-center gap-2 bg-indigo-950 hover:bg-indigo-900 border border-indigo-500/20 px-3 py-1.5 rounded-full text-[10px] font-bold text-indigo-200 transition-all disabled:opacity-40"
+                            >{illustratingChapterId === chapter.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <ImageIcon className="w-3 h-3" />}{chapter.title} storyboard</button>
                             <button
                                 type="button"
                                 disabled={!chapter.segments.some(s => s.status === 'success' && s.audioUrl && s.audioUrl !== 'webspeech:live')}
@@ -352,7 +465,7 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
                             
                             <div className="flex-1 min-w-0">
                                 <p className={`text-xs truncate ${currentIndex === idx ? 'text-white font-bold' : 'text-zinc-400'}`}>
-                                    {s.text}
+                                    {parseInlineMediaInstructions(s.text).text}
                                 </p>
                                 <div className="flex items-center gap-2 mt-1">
                                     <span className="text-[9px] font-black text-zinc-600 uppercase tracking-widest">
@@ -369,10 +482,38 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
                                             ÉLŐ
                                         </span>
                                     )}
+                                    {s.status === 'error' && s.errorMessage && <span className="text-[9px] text-red-400 truncate" title={s.errorMessage}>{s.errorMessage}</span>}
+                                    {s.illustrationError && <span className="text-[9px] text-amber-400 truncate" title={s.illustrationError}>{s.illustrationError}</span>}
                                 </div>
                             </div>
 
                             <div className="flex items-center gap-2">
+                                <button
+                                    type="button"
+                                    onClick={(event) => { event.stopPropagation(); generateIllustration(s.id); }}
+                                    disabled={illustratingSegmentId !== null || illustratingChapterId !== null}
+                                    title={s.illustrationScript || (s.imageUrl ? 'Illusztráció újragenerálása' : 'AI-illusztráció készítése ebből a részletből')}
+                                    aria-label={`${s.chapterTitle || `Rész ${idx + 1}`} illusztrálása`}
+                                    className="p-2 text-indigo-300 hover:text-white disabled:opacity-40"
+                                >
+                                    {illustratingSegmentId === s.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImageIcon className="w-4 h-4" />}
+                                </button>
+                                <label
+                                    onClick={event => event.stopPropagation()}
+                                    title="Külső illusztráció betöltése képfájlból"
+                                    className="p-2 text-zinc-500 hover:text-white transition-colors cursor-pointer"
+                                >
+                                    <Upload className="w-4 h-4" />
+                                    <input
+                                        type="file"
+                                        accept="image/*"
+                                        className="hidden"
+                                        onChange={event => {
+                                            importExternalIllustration(s.id, event.currentTarget.files?.[0]);
+                                            event.currentTarget.value = '';
+                                        }}
+                                    />
+                                </label>
                                 {s.status === 'loading' ? (
                                     <Loader2 className="w-4 h-4 animate-spin text-indigo-500" />
                                 ) : s.status === 'error' ? (

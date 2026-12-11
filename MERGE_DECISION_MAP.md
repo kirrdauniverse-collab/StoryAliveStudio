@@ -1,4 +1,6 @@
-# ✅ MERGE DÖNTÉSI TÉRKÉP — StoryAlive 2026-12-10
+# ⚠️ MERGE DÖNTÉSI TÉRKÉP — TÖRTÉNETI, NEM JÓVÁHAGYÓ DOKUMENTUM
+
+> Az alábbi branch-readiness állítások elavultak/nem ellenőrzöttek. Ne indíts merge-et vagy push-t e fájl alapján. A branch-ek eltérő és jelentős történetet tartalmaznak; friss diff, build és teszt szükséges. Lásd az [AGENTS.md](AGENTS.md) aktuális útmutatóját.
 
 **Cél:** Egyértelmű döntés arról, mely branch-eket kell merge-elni a main-be, mely sorrendben, és milyen tesztelésre van szükség.
 

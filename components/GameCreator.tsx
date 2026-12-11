@@ -752,8 +752,9 @@ ${project.content.substring(0, 10000)}`;
                 showToast("Játékterv elkészült!", "success");
             }
         } catch (e) {
-            addLog('FATAL ERROR DURING GENERATION.');
-            showToast("Hiba a generálás során.", "error");
+            const message = (e as Error)?.message || String(e);
+            addLog(`FATAL ERROR DURING GENERATION: ${message}`);
+            showToast(`Hiba a generálás során: ${message}`, "error");
             setGameState(prev => ({ ...prev, status: 'error' }));
         } finally {
             setIsGenerating(false);

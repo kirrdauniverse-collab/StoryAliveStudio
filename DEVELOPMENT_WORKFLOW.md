@@ -1,5 +1,7 @@
 # 🏗️ StoryAlive — FŐ MUNKAFOLYAMAT & FEJLESZTÉSI SZABVÁNYOK
 
+> **Elsőként az [AGENTS.md](AGENTS.md) aktuális handoffját olvasd el.** Ez a fájl korábbi munkamenetből származik; branch merge/push parancsait friss diff- és tesztellenőrzés nélkül ne használd.
+
 **Cél:** Stabil, szinkronban tartott fejlesztés — minden csapattag (vagy modell) ugyanaz a workflow-t követi.
 
 ---

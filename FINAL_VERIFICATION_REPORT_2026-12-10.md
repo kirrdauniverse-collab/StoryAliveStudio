@@ -1,4 +1,6 @@
-# 📊 VÉGSŐ ELLENŐRZÉSI JELENTÉS — StoryAlive 2026-12-10
+# ⚠️ TÖRTÉNETI ELLENŐRZÉSI JELENTÉS — NEM AKTUÁLIS JÓVÁHAGYÁS
+
+> A jelentés kész/merge-ready állításai később nem lettek branch-szinten validálva. Ne tekintsd jelenlegi build- vagy merge-jóváhagyásnak; az aktuális útmutatót az [AGENTS.md](AGENTS.md) tartalmazza.
 
 **Készült:** 2026-12-10, 18:50 CET  
 **Ellenőrzötte:** Copilot (AI munkatárs)  

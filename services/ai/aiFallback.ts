@@ -575,8 +575,16 @@ export const runWithFallback = async <T>(
                     || errStr.includes("Insufficient credits")
                 ) && !isPollinationsTokenLimit;
                 if (isFatal) {
-                    logger.error(`[AIBase] Fatális hiba (${modelId}): ${errStr}. Leállás.`, "Fallback");
-                    throw error;
+                    // JAVÍTÁS (2026-12-10): 401/403 (érvénytelen API kulcs) NEM dobjuk
+                    // tovább — csak session feketelistára tesszük ezt a modellt és
+                    // továbblépünk a következőre. Ez lehetővé teszi, hogy ha az egyik
+                    // provider kulcsa hibás, a fallback automatikusan egy másik providert
+                    // (pl. Pollinations/Puter) próbáljon ahelyett, hogy leállna.
+                    // 404 (nem létező modell) szintén skip-et érdemel — nem fatális.
+                    logger.warn(`[AIBase] Érvénytelen kulcs / nem elérhető modell (${modelId}): ${errStr.substring(0, 100)}. Session feketelistára, következő modell.`, "Fallback");
+                    sessionFailedModels.add(modelId);
+                    modelFailed = true;
+                    break; // kilép a per-modell retry loop-ból → következő modell
                 }
 
                 // JAVÍTÁS (2026-11-05, helyi TTS modellek 400 hiba): Ha a modell
