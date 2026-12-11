@@ -1,6 +1,7 @@
 // Ez a fájl tartalmazza a Keresés és Csere logikáját, leválasztva a fő komponensről.
 import { logger } from '../../services/loggerService';
 import { AIFixSuggestion } from '../../types';
+import { sanitizeEditorHtml } from './HtmlSanitizer';
 
 export interface SearchResult {
     foundCount: number;
@@ -187,7 +188,8 @@ export const smartReplace = (container: HTMLElement, originalText: string, newHt
         logger.debug("SmartReplace: Hely megtalálva, csere végrehajtása...", "SearchManager");
         range.deleteContents();
         const tempDiv = document.createElement('div');
-        tempDiv.innerHTML = newHtml;
+        // BIZTONSÁG (2026-12-11): az AI-válasz HTML-je tisztítva kerül a DOM-ba.
+        tempDiv.innerHTML = sanitizeEditorHtml(newHtml);
         const fragment = document.createDocumentFragment();
         while (tempDiv.firstChild) fragment.appendChild(tempDiv.firstChild);
         range.insertNode(fragment);
@@ -215,7 +217,8 @@ const htmlReplace = (container: HTMLElement, originalHtml: string, newHtml: stri
     if (range) {
         logger.info("Megtaláltuk a formázandó szöveg helyét (Range). Node-ok cseréje...", "SearchManager");
         range.deleteContents();
-        const newFragment = document.createRange().createContextualFragment(newHtml);
+        // BIZTONSÁG (2026-12-11): a formázás-AI HTML-je is tisztítva kerül a DOM-ba.
+        const newFragment = document.createRange().createContextualFragment(sanitizeEditorHtml(newHtml));
         range.insertNode(newFragment);
         container.normalize();
         return true;
@@ -236,7 +239,8 @@ const htmlReplace = (container: HTMLElement, originalHtml: string, newHtml: stri
     // akkor feltételezhetjük, hogy a teljes dokumentumot akarjuk cserélni.
     if (similarity < 0.05) {
         logger.info("Teljes dokumentum csere (Hasonlóság: " + Math.round((1 - similarity) * 100) + "%).", "SearchManager");
-        container.innerHTML = newHtml;
+        // BIZTONSÁG (2026-12-11): teljes dokumentumcsere is csak tisztított HTML-lel.
+        container.innerHTML = sanitizeEditorHtml(newHtml);
         container.normalize();
         return true;
     }
@@ -679,7 +683,8 @@ export const replaceByMarker = (container: HTMLElement, suggestionId: string, ne
     try {
         const tempDiv = document.createElement('div');
         // Tisztítás: ha a newHtml tartalmaz kósza \n-eket a tagek között, távolítsuk el
-        tempDiv.innerHTML = newHtml.replace(/>\s+</g, '><').trim();
+        // BIZTONSÁG (2026-12-11): az AI suggestedSnippet tisztítva kerül a szerkesztőbe.
+        tempDiv.innerHTML = sanitizeEditorHtml(newHtml.replace(/>\s+</g, '><').trim());
 
         // Ha a marker egy blokk, és a javaslat is az, akkor a markert magát cseréljük
         // Segít elkerülni a <p><p>...</p></p> jellegű beágyazódást

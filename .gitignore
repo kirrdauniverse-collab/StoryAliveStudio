@@ -7,3 +7,11 @@ shims/
 .assets_prev/
 testfiles/
 tool-results/
+
+# ─── Helyi konfiguráció és felhasználói adatok (1. biztonsági kör, 2026-12-11) ───
+# Az API-kulcsok és a felhasználó projektjei NEM kerülhetnek a repóba.
+config/ai_config.json
+config/projects/
+
+# Build kimenet (a `npm run build` állítja elő, nem verziókövetett)
+dist/

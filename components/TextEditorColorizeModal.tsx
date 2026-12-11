@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { X, Code, RefreshCw, Upload, PenTool, Image as ImageIcon, Paintbrush, MousePointerClick } from './Icons';
 import { t as translate } from '../services/i18n';
+import { sanitizeEditorHtml } from './editor/HtmlSanitizer';
 
 // ════════════════════════════════════════════════════════════════════════════
 // Típusok
@@ -976,7 +977,8 @@ const ColorizedTextPreview: React.FC<ColorizedTextPreviewProps> = ({
                 measureDiv.style.lineHeight = editorStyle?.lineHeight || '1.6';
                 measureDiv.style.boxSizing = 'content-box';
                 measureDiv.style.whiteSpace = 'normal';
-                measureDiv.innerHTML = html || text;
+                // BIZTONSÁG (2026-12-11): a mérendő HTML is tisztítva kerül a DOM-ba.
+                measureDiv.innerHTML = sanitizeEditorHtml(html || text);
 
                 // Hozzáadjuk a body-hoz, hogy a mérés pontos legyen
                 document.body.appendChild(measureDiv);
@@ -1206,7 +1208,8 @@ const ColorizedTextPreview: React.FC<ColorizedTextPreviewProps> = ({
                 });
 
                 // ── 6. LÉPÉS: A színezett HTML kinyerése ──
-                const result = measureDiv.innerHTML;
+                // BIZTONSÁG (2026-12-11): a végső, megjelenített HTML is tisztítva.
+                const result = sanitizeEditorHtml(measureDiv.innerHTML);
                 measureDiv.remove();
                 setColorizedHtml(result);
             } catch (e) {

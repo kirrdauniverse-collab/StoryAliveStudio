@@ -1631,7 +1631,9 @@ export const syncConfigToBackend = async (settings: ProviderSettings) => {
  */
 export const loadFromBackend = async (): Promise<boolean> => {
     try {
-        const res = await fetch('/api/load-ai-config');
+        // BIZTONSÁG (2026-12-11): a nyílt kulcsokat alapból maszkolva adja a
+        // szerver; a helyi kulcstár visszaállításához explicit kérés kell.
+        const res = await fetch('/api/load-ai-config?revealKeys=1');
         if (!res.ok) return false;
 
         const result = await res.json();

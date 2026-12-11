@@ -7,6 +7,7 @@ import { executeLayout, roundLayoutDimensions, LayoutDimensions } from './editor
 import { PrintExportDialog } from './PrintExportDialog';
 import { buildPageNode, captureNode, collectHyphenationPoints } from '../services/captureService';
 import { cleanContentForExport } from '../components/editor/ContentSanitizer';
+import { sanitizeEditorHtml } from './editor/HtmlSanitizer';
 
 interface BookBinderPreviewProps {
     project: Project;
@@ -112,7 +113,7 @@ const paperColor = config.paperColor || '#ffffff';
             // - Hangoskönyv (audio) utasítás: szöveg marad, jelölés nélkül
             // - Videó (háttér) utasítás: teljesen kikerül
             const rawContent = (project.content || '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g, "").trim();
-            const sanitized = cleanContentForExport(rawContent);
+            const sanitized = sanitizeEditorHtml(cleanContentForExport(rawContent));
             setSanitizedHtml(sanitized);
 
             // UGYANAZOK az osztályok és inline stílusok, mint a szerkesztő contentEl-je:
@@ -216,7 +217,10 @@ const paperColor = config.paperColor || '#ffffff';
                 }
             }
             
-            setSanitizedHtml(wrapper.outerHTML);
+            // BIZTONSÁG (2026-12-11): a tördelőmotor által dúsított DOM is
+            // tisztítva kerül a dangerouslySetInnerHTML-be (a style/osztály/
+            // data-* megmarad, csak a kódvektorok esnek ki).
+            setSanitizedHtml(sanitizeEditorHtml(wrapper.outerHTML));
             setPageCount(calculatedPageCount);
             setPaginatedImages(images);
             setPreviewDirty(false);

@@ -4,6 +4,7 @@ import { Sparkles, CheckCircle, Trash2, X, Eye, Check } from './Icons';
 import { TOOLTIPS } from './tooltips';
 import { AIFixSuggestion, BookConfiguration } from '../types';
 import { LayoutDimensions } from './editor/EditorLayoutEngine';
+import { sanitizeSnippetHtml } from './editor/HtmlSanitizer';
 import { logger } from '../services/loggerService';
 
 interface TextEditorSidebarProps {
@@ -133,7 +134,7 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                                             backgroundColor: config?.paperColor || '#ffffff',
                                             boxSizing: 'border-box'
                                         }}
-                                        dangerouslySetInnerHTML={{ __html: s.suggestedSnippet }} 
+                                        dangerouslySetInnerHTML={{ __html: sanitizeSnippetHtml(s.suggestedSnippet) }} 
                                     />
                                 </div>
                                 <div className="mt-1 flex justify-center pb-2">
@@ -141,18 +142,18 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                                 </div>
                                 <div className="p-2 bg-zinc-50 dark:bg-zinc-900/30 rounded-b-lg border-t dark:border-zinc-700">
                                     <div className="text-[7px] uppercase font-bold text-zinc-400 mb-1">Eredeti (Formázatlan):</div>
-                                    <div className="text-[9px] text-zinc-400 line-through italic opacity-60 max-h-20 overflow-y-auto custom-scrollbar editor-content pointer-events-none" dangerouslySetInnerHTML={{ __html: s.originalSnippet }}></div>
+                                    <div className="text-[9px] text-zinc-400 line-through italic opacity-60 max-h-20 overflow-y-auto custom-scrollbar editor-content pointer-events-none" dangerouslySetInnerHTML={{ __html: sanitizeSnippetHtml(s.originalSnippet) }}></div>
                                 </div>
                             </div>
                         ) : s.type === 'Kép' ? (
                             <>
-                                <div className="text-[10px] text-zinc-500 line-through mb-1 italic opacity-60 editor-content pointer-events-none" dangerouslySetInnerHTML={{ __html: s.originalSnippet }}></div>
+                                <div className="text-[10px] text-zinc-500 line-through mb-1 italic opacity-60 editor-content pointer-events-none" dangerouslySetInnerHTML={{ __html: sanitizeSnippetHtml(s.originalSnippet) }}></div>
                                 <img src={s.imageUrl} alt="AI Javaslat" className="w-full h-auto rounded-md mb-2" />
                             </>
                         ) : (
                             <>
-                                <div className="text-[10px] text-zinc-500 line-through mb-1 italic opacity-60 editor-content pointer-events-none" dangerouslySetInnerHTML={{ __html: s.originalSnippet }}></div>
-                                <div className="text-xs font-bold text-zinc-900 dark:text-white mb-2 leading-snug editor-content pointer-events-none" dangerouslySetInnerHTML={{ __html: s.suggestedSnippet }}></div>
+                                <div className="text-[10px] text-zinc-500 line-through mb-1 italic opacity-60 editor-content pointer-events-none" dangerouslySetInnerHTML={{ __html: sanitizeSnippetHtml(s.originalSnippet) }}></div>
+                                <div className="text-xs font-bold text-zinc-900 dark:text-white mb-2 leading-snug editor-content pointer-events-none" dangerouslySetInnerHTML={{ __html: sanitizeSnippetHtml(s.suggestedSnippet) }}></div>
                             </>
                         )}
                         <p className="text-[9px] text-zinc-400 border-t dark:border-zinc-700 pt-2">{cleanText(s.explanation)}</p>

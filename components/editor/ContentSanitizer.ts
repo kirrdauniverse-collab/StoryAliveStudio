@@ -1,5 +1,7 @@
 // Ez a fájl felel a szöveg tisztításáért és a "hatalmas rések" eltüntetéséért.
 
+import { sanitizeEditorHtml } from './HtmlSanitizer';
+
 // ─────────────────────────────────────────────────────────────────────────
 // HIBA JAVÍTÁS (2026-10-05, AI utasítás → oldaltörés törik):
 // A `saveInstruction` korábban `Range.surroundContents(span)`-t használt,
@@ -192,8 +194,17 @@ const fixInvalidInstructionSpans = (container: HTMLElement): void => {
 export const sanitizeContent = (html: string): string => {
     if (!html) return '<p><br></p>';
 
+    // 0. BIZTONSÁG (2026-12-11, 1. biztonsági kör): tárolt XSS kiszűrése
+    // MINDEN szerkezeti tisztítás ELŐTT. A DOMPurify eltávolítja a
+    // <script>, on* eseménykezelő, javascript:-URL, <iframe> stb. vektorokat,
+    // de MEGTARTJA a tördelőmotor által használt span/osztály/inline stílus/
+    // data-* szerkezetet. Enélkül az AI-válasz, a beillesztett vagy a
+    // megnyitott .story tartalom kódot futtathatott a rendererben.
+    const safe = sanitizeEditorHtml(html);
+    if (!safe) return '<p><br></p>';
+
     // 1. Basic cleaning: remove duplicated BRs (avoiding regex on tags that might break Base64)
-    let clean = html.replace(/(<br\s*\/?>\s*){3,}/gi, '<br><br>'); // Max 2 BR in a row
+    let clean = safe.replace(/(<br\s*\/?>\s*){3,}/gi, '<br><br>'); // Max 2 BR in a row
 
 
     // 2. DOM alapú mélytisztítás
@@ -319,7 +330,7 @@ export const sanitizeContent = (html: string): string => {
 // Ez a rutin felel azért, hogy a Copy/Paste során ne kerüljön szemét (span style, class) a rendszerbe.
 export const cleanPasteHtml = (html: string): string => {
     const tempDiv = document.createElement('div');
-    tempDiv.innerHTML = html;
+    tempDiv.innerHTML = sanitizeEditorHtml(html) || '';
 
     // Rekurzív tisztító függvény: Kivesz mindent, ami nem p, b, i, img
     const walkAndClean = (node: Node): Node | null => {
@@ -430,7 +441,10 @@ export const cleanPasteHtml = (html: string): string => {
 export const cleanContentForExport = (html: string): string => {
     if (!html) return '';
     const tempDiv = document.createElement('div');
-    tempDiv.innerHTML = html;
+    // BIZTONSÁG (2026-12-11): export előtt is szűrjük a kódvektorokat
+    // (script / on* / javascript:), hogy a kész PDF/EPUB se tartalmazhasson
+    // futtatható tartalmat.
+    tempDiv.innerHTML = sanitizeEditorHtml(html);
     // M12 (2026-11-13): a kényszerített szóelválasztás lágy kötőjelei (U+00AD)
     // a TÖRDELÉS műtermékei — a szövegalapú exportokból (EPUB/FB2/txt/md/docx/
     // html) ki kell szűrni őket. (A belív-előnézet ezt követően ÚJRATÖRDEL az
@@ -487,7 +501,7 @@ export const cleanContentForExport = (html: string): string => {
 export const stripLayoutArtifactsForEbook = (html: string): string => {
     if (!html) return '';
     const tempDiv = document.createElement('div');
-    tempDiv.innerHTML = html;
+    tempDiv.innerHTML = sanitizeEditorHtml(html);
     const all = Array.from(tempDiv.querySelectorAll('*')) as HTMLElement[];
     all.forEach(el => {
         // 1. A tördelőmotor saját attribútumai — sosem a felhasználó tartalma

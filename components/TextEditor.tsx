@@ -34,6 +34,7 @@ import { EditorRuler } from './EditorRuler.tsx';
 import { TextEditorSidebar } from './TextEditorSidebar.tsx';
 import { executeLayout, applyBlockMirrorMargin, roundLayoutDimensions, emergencyAlignToGrid, detectMarginViolation, LayoutDimensions } from './editor/EditorLayoutEngine.ts';
 import { sanitizeContent, cleanPasteHtml, wrapRangeWithInstruction } from './editor/ContentSanitizer.ts';
+import { sanitizeEditorHtml } from './editor/HtmlSanitizer.ts';
 import { executeSearch, executeReplace, clearSearchHighlights, persistSearchHighlightStyles, getSearchMatches, scrollToMatch, smartReplace, markSuggestionsInDom, replaceByMarker, SearchMatchInfo } from './editor/SearchManager.ts';
 import { ProviderSettings, BookConfiguration, Project, AIFixSuggestion } from '../types.ts';
 import { t as translate } from '../services/i18n';
@@ -621,7 +622,8 @@ const TextEditor: React.FC<TextEditorProps> = ({
             const prev = historyRef.current[historyIndexRef.current];
             isHistoryChange.current = true;
             if (contentRef.current) {
-                contentRef.current.innerHTML = prev.content;
+                // BIZTONSÁG (2026-12-11): a history-snapshot is tisztítva kerül a DOM-ba.
+                contentRef.current.innerHTML = sanitizeEditorHtml(prev.content || '<p><br></p>');
                 beginContentSwap();
                 const newProject = { ...project, content: prev.content };
                 if (prev.bookSettings) newProject.bookSettings = prev.bookSettings;
@@ -639,7 +641,8 @@ const TextEditor: React.FC<TextEditorProps> = ({
             const next = historyRef.current[historyIndexRef.current];
             isHistoryChange.current = true;
             if (contentRef.current) {
-                contentRef.current.innerHTML = next.content;
+                // BIZTONSÁG (2026-12-11): a history-snapshot is tisztítva kerül a DOM-ba.
+                contentRef.current.innerHTML = sanitizeEditorHtml(next.content || '<p><br></p>');
                 beginContentSwap();
                 const newProject = { ...project, content: next.content };
                 if (next.bookSettings) newProject.bookSettings = next.bookSettings;
@@ -1010,8 +1013,8 @@ const TextEditor: React.FC<TextEditorProps> = ({
 
     const fullContentReset = useCallback((html: string) => {
         if (!contentRef.current) return;
-        contentRef.current.innerHTML = html || '<p><br></p>';
-        contentRef.current.innerHTML = sanitizeContent(contentRef.current.innerHTML);
+        // BIZTONSÁG: a sanitize az EGYETLEN innerHTML-beállítás előtt fut.
+        contentRef.current.innerHTML = sanitizeContent(html);
         beginContentSwap();
         triggerLayout(true);
     }, [triggerLayout, beginContentSwap]);
@@ -1071,8 +1074,10 @@ const TextEditor: React.FC<TextEditorProps> = ({
         // Ha új projekt vagy még nem volt betöltve, inicializáljuk
         if (!initialContentSet.current || project.id !== lastProjectId.current) {
             lastProjectId.current = project.id;
-            contentRef.current.innerHTML = project.content || '<p><br></p>';
-            contentRef.current.innerHTML = sanitizeContent(contentRef.current.innerHTML);
+            // BIZTONSÁG (2026-12-11): a .story tartalom sanitize-olva kerül a DOM-ba.
+            // Korábban a nyers project.content előbb bekerült az innerHTML-be
+            // (ott az <img onerror> AZONNAL lefutott), és csak utána tisztult.
+            contentRef.current.innerHTML = sanitizeContent(project.content || '<p><br></p>');
             initialContentSet.current = true;
             // M12: a stats-ot a beginContentSwap() ELŐTT olvassuk — az
             // innerText rejtett (visibility:hidden) elemen üres lenne, és
@@ -1120,8 +1125,9 @@ const TextEditor: React.FC<TextEditorProps> = ({
         if (!isFocused && !isHistoryChange.current && project.content && project.content !== contentRef.current.innerHTML && !showInstructionModal) {
             logger.info("Tartalom külső szinkronizálása a DOM-ba...", "Editor");
             isProgrammaticUpdate.current = true;
-            contentRef.current.innerHTML = project.content;
-            contentRef.current.innerHTML = sanitizeContent(contentRef.current.innerHTML);
+            // BIZTONSÁG (2026-12-11): sanite előbb, innerHTML utána — a nyers
+            // tartalom (pl. külső TOC/import) ne futhasson kódot.
+            contentRef.current.innerHTML = sanitizeContent(project.content);
             beginContentSwap();
             isProgrammaticUpdate.current = false;
             triggerLayout(true);

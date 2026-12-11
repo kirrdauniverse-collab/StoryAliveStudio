@@ -1,7 +1,9 @@
 import express from "express";
+import type { Request as ExpressRequest, Response as ExpressResponse } from "express";
 import { createServer as createViteServer } from "vite";
 import path from "path";
 import fs from "fs";
+import crypto from "crypto";
 import archiver from "archiver";
 import { fileURLToPath } from "url";
 import { spawn, execSync } from "child_process";
@@ -32,6 +34,98 @@ async function startServer() {
   // szerveroldalra menthetők legyenek; a 64 MB fölötti testek elutasítása
   // továbbra is ésszerű védelmi határ (szabálytalan küldés ellen).
   app.use(express.json({ limit: '64mb' }));
+
+  // ─── API MUNKAMENET-VÉDELEM (2026-12-11, 1. biztonsági kör) ─────────────
+  // A szerver alapból csak loopbackre figyel (lásd a listen-nél), de a
+  // /api/* végpontok így is elérhetők lennének bármely helyi folyamatból vagy
+  // egy másik weboldalból (CSRF). Ezért minden /api/* kéréshez érvényes,
+  // indításkor generált session-token kell (HttpOnly, SameSite=Strict
+  // cookie), és az Origin fejlécet is ellenőrizzük.
+  //
+  // FONTOS: a token a HTML-válasz Set-Cookie fejlécében jön létre, ezért a
+  // böngésző minden same-origin kérése automatikusan hozza — a kliensoldali
+  // fetch-hívásokat NEM kellett átírni.
+  const API_SESSION_COOKIE = 'sa_session';
+  const API_SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 óra
+  const apiSessions = new Map<string, number>();
+
+  const pruneExpiredSessions = () => {
+    const now = Date.now();
+    for (const [token, expiresAt] of apiSessions) {
+      if (expiresAt <= now) apiSessions.delete(token);
+    }
+  };
+
+  const issueApiSession = (res: ExpressResponse): string => {
+    pruneExpiredSessions();
+    const token = crypto.randomBytes(32).toString('hex');
+    apiSessions.set(token, Date.now() + API_SESSION_TTL_MS);
+    res.setHeader('Set-Cookie', `${API_SESSION_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/`);
+    return token;
+  };
+
+  const readCookie = (req: ExpressRequest, name: string): string | undefined => {
+    const header = req.headers.cookie || '';
+    for (const part of header.split(';')) {
+      const idx = part.indexOf('=');
+      if (idx < 0) continue;
+      if (part.slice(0, idx).trim() === name) {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      }
+    }
+    return undefined;
+  };
+
+  const isTrustedOrigin = (origin: string | undefined, req: ExpressRequest): boolean => {
+    // Nincs Origin (curl, Electron main, service worker belső kérés) — a
+    // cookie-ellenőrzés így is véd.
+    if (!origin) return true;
+    let parsed: URL;
+    try {
+      parsed = new URL(origin);
+    } catch {
+      return false;
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const originHost = parsed.hostname.toLowerCase();
+    if (originHost === 'localhost' || originHost === '127.0.0.1' || originHost === '::1') return true;
+    const stripPort = (value: string) => String(value || '').split(',')[0].trim().replace(/:\d+$/, '').toLowerCase();
+    const reqHost = stripPort(req.headers.host || '');
+    const forwardedHost = stripPort(String(req.headers['x-forwarded-host'] || ''));
+    return !!originHost && (originHost === reqHost || (!!forwardedHost && originHost === forwardedHost));
+  };
+
+  app.use('/api', (req, res, next) => {
+    if (!isTrustedOrigin(req.get('origin') || undefined, req)) {
+      return res.status(403).json({ success: false, message: 'Érvénytelen Origin — a kérés elutasítva.' });
+    }
+    const token = readCookie(req, API_SESSION_COOKIE);
+    const expiresAt = token ? apiSessions.get(token) : undefined;
+    if (!token || !expiresAt || expiresAt <= Date.now()) {
+      if (token) apiSessions.delete(token);
+      return res.status(401).json({
+        success: false,
+        message: 'Hiányzó vagy lejárt munkamenet. Töltsd újra az alkalmazás oldalát.'
+      });
+    }
+    next();
+  });
+
+  // A HTML-oldalak kiszolgálásakor adjuk ki a session-cookie-t, ha még nincs.
+  // (Az /api/* kéréseket ez a middleware nem érinti.)
+  app.use((req, res, next) => {
+    const isDocumentRequest = req.method === 'GET'
+      && !req.path.startsWith('/api/')
+      && (req.path === '/' || req.path === '/index.html' || path.extname(req.path) === '');
+    if (isDocumentRequest) {
+      const token = readCookie(req, API_SESSION_COOKIE);
+      const expiresAt = token ? apiSessions.get(token) : undefined;
+      if (!token || !expiresAt || expiresAt <= Date.now()) {
+        issueApiSession(res);
+      }
+    }
+    next();
+  });
 
   // ─── Cache-Control: mindig frissítse a böngésző a fájlokat ────────────
   // Ez biztosítja, hogy a vízjel és más módosítások azonnal látszódjanak
@@ -152,6 +246,14 @@ async function startServer() {
   });
 
   /** Load all AI settings from the config file */
+  /** API-kulcs maszkolása a kliensnek visszaadott konfigban (pl. „••••ab12"). */
+  function maskApiKey(value: unknown): string {
+    const key = typeof value === 'string' ? value : '';
+    if (!key) return '';
+    if (key.length <= 8) return '••••';
+    return `••••${key.slice(-4)}`;
+  }
+
   app.get("/api/load-ai-config", (req, res) => {
     try {
       if (!fs.existsSync(SETTINGS_FILE)) {
@@ -159,6 +261,22 @@ async function startServer() {
       }
       const raw = fs.readFileSync(SETTINGS_FILE, 'utf-8');
       const data = JSON.parse(raw);
+      // BIZTONSÁG (2026-12-11, 1. biztonsági kör): a nyílt API-kulcsok
+      // ALAPBÓL nem mennek vissza a kliensnek — csak maszkolva. A teljes
+      // kulcsot kizárólag a hitelesített (session-cookie-s) same-origin
+      // kliens kaphatja meg, explicit `?revealKeys=1` kéréssel (ezt a
+      // loadFromBackend használja a helyi kulcstár visszaállításához).
+      const revealKeys = req.query.revealKeys === '1';
+      if (data && typeof data === 'object' && data.apiKeys && typeof data.apiKeys === 'object') {
+        if (!revealKeys) {
+          const masked: Record<string, string> = {};
+          for (const [provider, value] of Object.entries(data.apiKeys as Record<string, unknown>)) {
+            masked[provider] = maskApiKey(value);
+          }
+          data.apiKeys = masked;
+          data.apiKeysMasked = true;
+        }
+      }
       res.json({ success: true, exists: true, data });
     } catch (e: any) {
       console.error("Settings load error:", e);
@@ -726,6 +844,22 @@ async function startServer() {
         return res.status(400).json({ error: `Nem támogatott protokoll: ${parsedUrl.protocol}` });
       }
 
+      // BIZTONSÁG (2026-12-11, 1. biztonsági kör): a helyi LLM proxy csak
+      // loopback célra mehet. Korábban BÁRMELY host elérhető volt (SSRF),
+      // és a kliens Authorization fejléce is továbbítódott oda. Távoli
+      // (pl. ngrok) végponthoz explicit, tudatos kapcsoló kell.
+      const targetHost = parsedUrl.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+      const isLoopbackTarget =
+        targetHost === 'localhost' ||
+        targetHost === '127.0.0.1' ||
+        targetHost === '::1' ||
+        targetHost === '0:0:0:0:0:0:0:1';
+      if (!isLoopbackTarget && process.env.SA_LLM_PROXY_ALLOW_REMOTE !== '1') {
+        return res.status(403).json({
+          error: `A helyi LLM proxy csak loopback (localhost / 127.0.0.1 / ::1) célt engedélyez: ${targetHost}. Távoli végponthoz indítsd a szervert SA_LLM_PROXY_ALLOW_REMOTE=1 környezeti változóval.`
+        });
+      }
+
       // BIZTONSÁG: csak a lokális LLM végpontokat engedélyezzük
       const pathname = parsedUrl.pathname.toLowerCase();
       const isAllowedPath =
@@ -907,6 +1041,10 @@ async function startServer() {
         helpfulMsg = `Nem sikerült csatlakozni a célponthoz. Ha a preview linket használod, a lokális LLM szervered a te gépeden fut, de a szerver távoli. Megoldás: 1) Használj ngrok/cloudflare tunnel-t a lokális LLM szerveredhez (pl. \`ngrok http 11434\`), és add meg az ngrok URL-t a Beállításokban. 2) VAGY futtasd az appot saját gépeden (npm run dev:stable).`;
       }
       res.status(502).json({ error: helpfulMsg, details: errMsg });
+    } finally {
+      // BIZTONSÁG (2026-12-11): a korai return-ök (400/403) is takarítanak —
+      // korábban a Map-be tett AbortController bent maradt (memóriaszivárgás).
+      cleanupGen();
     }
   });
 
@@ -1636,10 +1774,28 @@ async function startServer() {
   // A "0.0.0.0" helyett "::" — IPv6 dual-stack, így a Caddy (amely IPv6-on
   // (localhost → ::1) próbál csatlakozni) is eléri a szervert. A Node.js
   // dual-stack támogatása miatt IPv4 (127.0.0.1) is elérhető marad.
-  const host = process.env.HOST || '::';
+  // BIZTONSÁG (2026-12-11, 1. biztonsági kör): a szerver alapból CSAK
+  // loopbackre figyel. Korábban a '::' minden interfészen (LAN-ról is)
+  // elérhetővé tette a jelszó nélküli API-t. A régi viselkedéshez:
+  // HOST=0.0.0.0 (vagy HOST=::).
+  const host = process.env.HOST || '127.0.0.1';
+  const servers: ReturnType<typeof app.listen>[] = [];
   const server = app.listen(PORT, host, () => {
     console.log(`Server running on http://localhost:${PORT}`);
   });
+  servers.push(server);
+  if (!process.env.HOST) {
+    // Második, csak IPv6-loopback figyelő: bizonyos rendszereken a
+    // `localhost` ::1-re oldódik (pl. egy Caddy reverse proxy), így mindkét
+    // loopback-család elérhető marad — LAN-expozíció nélkül.
+    try {
+      const v6Server = app.listen(PORT, '::1', () => {
+        console.log(`Server also listening on http://[::1]:${PORT} (IPv6 loopback)`);
+      });
+      v6Server.on('error', () => { /* nincs IPv6 támogatás — nem hiba */ });
+      servers.push(v6Server);
+    } catch { /* nincs IPv6 támogatás */ }
+  }
 
   // ─── GRACEFUL SHUTDOWN HANDLERS ────────────────────────────────────────
   // Ezek biztosítják, hogy ha a platform (vagy a felhasználó) SIGTERM/SIGINT
@@ -1653,8 +1809,21 @@ async function startServer() {
     isShuttingDown = true;
     console.log(`\n[${new Date().toISOString()}] ${signal} received — starting graceful shutdown...`);
 
-    // 1. Új kérések elutasítása
-    server.close((err) => {
+    // 1. Új kérések elutasítása — minden figyelőt (IPv4 + IPv6 loopback) lezárunk
+    const closeAllServers = (done: (err?: Error) => void) => {
+      let remaining = servers.length;
+      let firstError: Error | undefined;
+      if (remaining === 0) return done();
+      servers.forEach(s => {
+        s.close((err?: Error) => {
+          if (err && !firstError) firstError = err;
+          remaining -= 1;
+          if (remaining === 0) done(firstError);
+        });
+      });
+    };
+
+    closeAllServers((err) => {
       if (err) {
         console.error("Error closing server:", err);
         process.exit(1);
