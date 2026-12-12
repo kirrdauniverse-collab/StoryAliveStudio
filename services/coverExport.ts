@@ -55,8 +55,14 @@ export const generateCoverExport = async (
     const approxPages = Math.ceil(textLength / 1200);
     const spineWidthMm = Math.max(5, (approxPages / 2) * ((config.paperThicknessGsm || 90) / 800));
 
-    // JAVÍTÁS (HIBA 4): A kifutó (bleedMm) a szerkesztőben megadott érték
-    const bleed = config.bleedMm || 3;
+    // JAVÍTÁS (HIBA 4): A kifutó (bleedMm) a szerkesztőben megadott érték.
+    // 3. kör (2026-12-12): a borítónak KÜLÖN kifutója van (coverBleedMm);
+    // ha az nincs megadva, a belív kifutója érvényes. A 0 is valós érték.
+    const bleed = typeof config.coverBleedMm === 'number'
+        ? Math.max(0, config.coverBleedMm)
+        : typeof config.bleedMm === 'number'
+            ? Math.max(0, config.bleedMm)
+            : 3;
 
     // Méretek számítása a mód alapján
     let totalWidthMm: number;

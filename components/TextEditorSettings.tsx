@@ -128,6 +128,7 @@ export const TextEditorSettings: React.FC<TextEditorSettingsProps> = ({ config, 
                                         mirrorMargins: false,
                                         gutterMm: 0,
                                         bleedMm: 0,
+                                        coverBleedMm: 0,
                                         nightShift: false,
                                         columns: 1,
                                         columnGapMm: 5,
@@ -229,7 +230,8 @@ export const TextEditorSettings: React.FC<TextEditorSettingsProps> = ({ config, 
                 
                 <div className="grid grid-cols-2 gap-2 pt-2">
                         <NumberControl label={translate('editor.settings.margins.gutter')} value={config.gutterMm || 0} onChange={(v) => updateConfig({ gutterMm: v })} />
-                        <NumberControl label={translate('editor.settings.margins.bleed')} value={config.bleedMm || 0} onChange={(v) => updateConfig({ bleedMm: v })} />
+                        <NumberControl label={translate('editor.settings.margins.bleed')} value={config.bleedMm ?? 0} onChange={(v) => updateConfig({ bleedMm: v })} />
+                        <NumberControl label={translate('editor.settings.margins.coverBleed')} value={config.coverBleedMm ?? config.bleedMm ?? 0} onChange={(v) => updateConfig({ coverBleedMm: v })} />
                 </div>
 
                 {/* M20-3a (2026-11-14): KIFUTÓ — szakmai jelentés tisztázása.
@@ -244,7 +246,7 @@ export const TextEditorSettings: React.FC<TextEditorSettingsProps> = ({ config, 
                     trim + 2×kifutó méretű, vágási jelekkel; borító-export:
                     a kiterített lap szélein kifutósáv. Szokásos érték: 3 mm. */}
                 <p className="text-[9px] leading-snug text-zinc-400 dark:text-zinc-500 pt-1">
-                    ℹ️ Kifutó (bleed): a vágási méreten <b>túl</b> nyúló sáv, amit a nyomda levág (szokásos 3&nbsp;mm). A nyomdai PDF lapja vágási méret + 2×kifutó lesz, vágási jelekkel; az e-könyv/PDF nem használja.
+                    ℹ️ Kifutó (bleed): a vágási méreten <b>túl</b> nyúló sáv, amit a nyomda levág (szokásos 3&nbsp;mm). A <b>belív</b> és a <b>borító</b> kifutója külön állítható — a nyomdai PDF a belív-oldalakat a belív, a borítókat a borító kifutójával, vágásméret + 2×kifutó lapon készíti; az e-könyv/PDF nem használja.
                 </p>
 
                 <div className="pt-2 space-y-1 border-t border-zinc-200 dark:border-zinc-700 mt-2">

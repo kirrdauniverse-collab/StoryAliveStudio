@@ -351,7 +351,8 @@ export const en: TranslationDictionary = {
         'editor.settings.margins.left': 'Left (mm)',
         'editor.settings.margins.right': 'Right (mm)',
         'editor.settings.margins.gutter': 'Gutter (mm)',
-        'editor.settings.margins.bleed': 'Bleed (mm)',
+        'editor.settings.margins.bleed': 'Interior bleed (mm)',
+        'editor.settings.margins.coverBleed': 'Cover bleed (mm)',
         'editor.settings.margins.mirror': 'Mirror Margins',
         'editor.settings.margins.mirror.desc': 'Swap left/right margins on even pages.',
         'editor.settings.typography': 'Typography',
@@ -1052,6 +1053,9 @@ export const en: TranslationDictionary = {
         'app.emergency.discarded': 'Emergency save discarded.',
         'app.restore.invalid': 'The backup is corrupted or contains no project. The file was left untouched.',
         'bookbinder.preview.photoPending': 'Preparing photo…',
+        'print.dpi.hint': 'Resolution applies to the trim size (300 DPI = print standard, 600 DPI = extra sharp). Bleeds come from the editor settings.',
+        'print.bleedInterior': 'Interior bleed:',
+        'print.bleedCover': 'Cover bleed:',
 
 };
 

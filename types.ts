@@ -363,7 +363,10 @@ export interface BookConfiguration {  publicationType: PublicationType;
   marginLeftMm?: number;
   marginRightMm?: number;
   gutterMm?: number;
+  /** Belív (szerkesztő) kifutó mm-ben. */
   bleedMm?: number;
+  /** Borító kifutó mm-ben — külön a belívtől. Ha nincs megadva, a bleedMm érvényes. */
+  coverBleedMm?: number;
   lineSpacing?: number;
   mirrorMargins?: boolean;
   showPageNumbers: boolean;

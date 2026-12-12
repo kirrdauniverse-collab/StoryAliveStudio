@@ -15,6 +15,7 @@ export const DEFAULT_BOOK_SETTINGS: BookConfiguration = {
     marginRightMm: 20,                 // 20mm jobb margó
     gutterMm: 8,                       // 8mm kötési margó ( tükörmargózás aktív )
     bleedMm: 3,                        // 3mm kifutó
+    coverBleedMm: 3,                   // 3mm borító-kifutó (külön állítható)
     lineSpacing: 1.15,                // 1.15-ös sorköz
     mirrorMargins: true,              // Tükörmargózás aktív
     showGuides: true,                 // Segédvonalak megjelenítése

@@ -863,12 +863,12 @@ export async function captureNode(node: HTMLElement, width: number, height: numb
             host.appendChild(imported);
             doc.body.appendChild(host);
             try {
-                // Egy rajzolási kör + betűtípusok betöltése — csak ezután mér.
-                await new Promise<void>(res => {
-                    const view = doc.defaultView;
-                    if (!view) return res();
-                    view.requestAnimationFrame(() => view.requestAnimationFrame(() => res()));
-                });
+                // FONTOS: a rejtett (képernyőn kívüli) iframe requestAnimationFrame-je
+                // a Chromiumban ~1 Hz-re throttle-olt — korábban ez oldalanként
+                // ~1 másodpercet várt hiába. A layoutot kényszerített méréssel
+                // frissítjük (a html2canvas úgyis kényszeríti a sajátját).
+                void imported.offsetHeight;
+                await new Promise<void>(res => setTimeout(res, 0));
                 try {
                     await Promise.race([
                         (doc as any).fonts?.ready ?? Promise.resolve(),

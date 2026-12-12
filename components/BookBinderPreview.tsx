@@ -256,41 +256,66 @@ const paperColor = config.paperColor || '#ffffff';
 
         let cancelled = false;
         const gen = pageGenRef.current;
-        // Aktuális oldalpár + a következő pár előrehozása (gyors lapozás).
-        const targets = [currentSpread, currentSpread + 1, currentSpread + 2, currentSpread + 3]
-            .filter(i => i >= 0 && i < pageCount);
+        // Az aktuális oldalpár AZONNAL készül (a felhasználó ezt látja), a
+        // következő pár előrehozása pedig tétlen időben (requestIdleCallback) —
+        // így a háttérmunka nem veszi el a kattintásokat a lapozás közben.
+        const inRange = (i: number) => i >= 0 && i < pageCount;
+        const visible = [currentSpread, currentSpread + 1].filter(inRange);
+        const ahead = [currentSpread + 2, currentSpread + 3].filter(inRange);
+
+        const captureOne = async (i: number) => {
+            if (cancelled || !isMounted.current || gen !== pageGenRef.current) return;
+            if (hasPageImage(imagesRef.current, i) || pendingCapturesRef.current.has(i)) return;
+            pendingCapturesRef.current.add(i);
+            // 3. kör: az izolált rögzítő keret miatt NEM kell elrejteni a
+            // háttér-DOM-ot (a html2canvas már nem az élő dokumentumot
+            // klónozza) — így a natív tartalék nézet sem villan el.
+            try {
+                const node = buildPageNode({
+                    dims: ctx.dims, pageIndex: i, cycleHeight: ctx.cycleHeight, wrapper: ctx.wrapper,
+                    config, project,
+                    paperColor: config.paperColor || '#ffffff',
+                    textColor: ctx.textColor,
+                    hyphenPoints: ctx.hyphenPoints
+                });
+                const url = await captureNode(
+                    node, ctx.dims.pageWidthPx, ctx.dims.pageHeightPx,
+                    previewCaptureScale(), imageCacheRef.current,
+                    { timeoutMs: 15000, noSvgFallback: true }
+                );
+                if (url && isMounted.current && gen === pageGenRef.current) {
+                    imagesRef.current = storePageImage(imagesRef.current, i, url);
+                    setPaginatedImages(imagesRef.current);
+                }
+            } catch {
+                // Hiba/timeout esetén a NativePage natív (helyes) renderelése
+                // marad — nem üres oldal, és nem is áll le a lapozás.
+            } finally {
+                pendingCapturesRef.current.delete(i);
+            }
+        };
+
+        // Egy rövid földobott kör, hogy a "Fotó készül…" jelzés kirajzolódjon
+        // a nehéz (főszálas) rögzítés ELŐTT.
+        const breathe = (ms = 30) => new Promise<void>(res => setTimeout(res, ms));
 
         (async () => {
-            for (const i of targets) {
-                if (cancelled || !isMounted.current || gen !== pageGenRef.current) return;
+            for (const i of visible) {
+                if (cancelled || gen !== pageGenRef.current) return;
+                await breathe(0);
+                await captureOne(i);
+            }
+            for (const i of ahead) {
+                if (cancelled || gen !== pageGenRef.current) return;
                 if (hasPageImage(imagesRef.current, i) || pendingCapturesRef.current.has(i)) continue;
-                pendingCapturesRef.current.add(i);
-                // 2. kör: az izolált rögzítő keret miatt NEM kell elrejteni a
-                // háttér-DOM-ot (a html2canvas már nem az élő dokumentumot
-                // klónozza) — így a natív tartalék nézet sem villan el.
-                try {
-                    const node = buildPageNode({
-                        dims: ctx.dims, pageIndex: i, cycleHeight: ctx.cycleHeight, wrapper: ctx.wrapper,
-                        config, project,
-                        paperColor: config.paperColor || '#ffffff',
-                        textColor: ctx.textColor,
-                        hyphenPoints: ctx.hyphenPoints
-                    });
-                    const url = await captureNode(
-                        node, ctx.dims.pageWidthPx, ctx.dims.pageHeightPx,
-                        previewCaptureScale(), imageCacheRef.current,
-                        { timeoutMs: 15000, noSvgFallback: true }
-                    );
-                    if (url && isMounted.current && gen === pageGenRef.current) {
-                        imagesRef.current = storePageImage(imagesRef.current, i, url);
-                        setPaginatedImages(imagesRef.current);
-                    }
-                } catch {
-                    // Hiba/timeout esetén a NativePage natív (helyes) renderelése
-                    // marad — nem üres oldal, és nem is áll le a lapozás.
-                } finally {
-                    pendingCapturesRef.current.delete(i);
-                }
+                await new Promise<void>(res => {
+                    const idle = (window as any).requestIdleCallback;
+                    if (typeof idle === 'function') idle(() => res(), { timeout: 2500 });
+                    else setTimeout(res, 250);
+                });
+                if (cancelled || gen !== pageGenRef.current) return;
+                await breathe(0);
+                await captureOne(i);
             }
         })();
 

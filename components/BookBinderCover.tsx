@@ -394,7 +394,13 @@ export const BookBinderCover: React.FC<BookBinderCoverProps> = ({ project, confi
                     // Most a kiterített nézet az elérhető szélességhez igazodik, de nem haladja meg a 480px magasságot.
                     // Különbség: 'unfolded' nézetben 2 oldal + gerinc látszik, ezért kisebb magasságra kell méretezni.
                     const isUnfolded = selectedCoverSide === 'unfolded';
-                    const unfoldedWidthMm = 2 * pageW + spineWidthMm + 6; // +6mm bleed (2x3mm)
+                    // 3. kör: a borító kifutója külön állítható (coverBleedMm) —
+                    // az illesztéshez ezt használjuk, hogy nagyobb kifutónál is
+                    // pontosan férjen el az előnézet.
+                    const coverBleedMm = typeof config.coverBleedMm === 'number'
+                        ? Math.max(0, config.coverBleedMm)
+                        : (config.bleedMm || 0);
+                    const unfoldedWidthMm = 2 * pageW + spineWidthMm + 2 * coverBleedMm;
                     
                     // Cél: az unfolded nézet elférjen az elérhető szélességben, de legfeljebb 400px magas legyen
                     // Az egyszerű borító pedig maradjon 480px magas (az eredeti méret)

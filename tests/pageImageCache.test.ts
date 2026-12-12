@@ -47,13 +47,10 @@ test('hasPageImage: csak a nem üres képet tekinti késznek', () => {
     assert.equal(hasPageImage(images, 99), false);
 });
 
-test('previewCaptureScale: 1 és 1.5 közé esik, DPR-től függetlenül', () => {
-    for (const dpr of [0, -1, 0.5, 1, 1.25, 2, 3, Number.NaN, undefined]) {
-        const s = previewCaptureScale(dpr as number);
-        assert.ok(s >= 1 && s <= 1.5, `rossz skála (${dpr}): ${s}`);
-    }
-    assert.equal(previewCaptureScale(1), 1);
-    assert.equal(previewCaptureScale(3), 1.5);
+test('previewCaptureScale: a jó (2×) felbontást adja, nem a DPR-t követi', () => {
+    assert.equal(previewCaptureScale(), 2);
+    assert.equal(previewCaptureScale(1), 2);
+    assert.equal(previewCaptureScale(3), 2);
 });
 
 test('PAGE_IMAGE_WINDOW: ésszerű, korlátozott memóriaablak', () => {

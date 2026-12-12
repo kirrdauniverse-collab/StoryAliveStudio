@@ -48,12 +48,12 @@ export function hasPageImage(images: readonly string[], index: number): boolean 
 /**
  * A fotó-előnézet rögzítési felbontása.
  *
- * A korábbi fix 2× helyett a kijelző sűrűségéhez igazodik, de 1.5× fölé nem
- * megy: az előnézet csak képernyőn látszik, a nyomdai PDF/export továbbra is
- * 2–3× felbontással készül. Ez oldalanként ~44%-kal kevesebb pixel (és
- * memória), miközben a képernyőn éles marad.
+ * 3. kör (2026-12-12): a felhasználó kérése — MARADJON a jó (2×) felbontás,
+ * a sebesség nem elsődleges, csak a fagyás nem megengedett. A 2× a belív
+ * CSS-pixeljeit kétszeresére rögzíti (éles, fotószerű oldalképek). A fagyást
+ * nem ez, hanem a lusta rögzítés + az izolált rögzítő keret szüntette meg
+ * (csak a látható oldalpár készül el, oldalanként ~90–300 ms).
  */
-export function previewCaptureScale(dpr?: number): number {
-    const d = typeof dpr === 'number' && Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
-    return Math.min(1.5, Math.max(1, d));
+export function previewCaptureScale(): number {
+    return 2;
 }

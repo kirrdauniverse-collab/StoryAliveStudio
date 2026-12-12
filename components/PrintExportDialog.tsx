@@ -22,7 +22,7 @@ const EXPORT_TYPES: { id: PrintExportOptions['exportType']; label: string; desc:
 
 const COLOR_MODES: { id: PrintExportOptions['colorMode']; label: string; desc: string }[] = [
     { id: 'rgb', label: 'RGB', desc: 'Képernyőre / digitális terjesztés' },
-    { id: 'cmyk', label: 'CMYK', desc: 'Nyomdai színbontás (színelválasztás)' }
+    { id: 'cmyk', label: 'CMYK', desc: 'Nyomdai színbontás — a papír/kifutó valódi CMYK, a képek RGB-ben (a nyomda RIP-je konvertál)' }
 ];
 
 const DPIS = [150, 300, 600];
@@ -235,6 +235,16 @@ export const PrintExportDialog: React.FC<PrintExportDialogProps> = ({ project, c
                             </button>
                         ))}
                     </div>
+                    <p className="mt-1.5 text-[10px] text-zinc-400 leading-snug">{translate('print.dpi.hint')}</p>
+                    {/* 3. kör: a kifutók NEM itt állíthatók — a szerkesztő
+                        Margók beállításaiból jönnek (belív és borító külön). */}
+                    {exportType === 'print' && (
+                        <p className="mt-1 text-[10px] font-semibold text-indigo-500 dark:text-indigo-300 leading-snug">
+                            {translate('print.bleedInterior')} {config.bleedMm ?? 0} mm
+                            {' · '}
+                            {translate('print.bleedCover')} {config.coverBleedMm ?? config.bleedMm ?? 0} mm
+                        </p>
+                    )}
                 </div>
                 )}
 

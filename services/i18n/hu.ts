@@ -398,7 +398,8 @@ export const hu: TranslationDictionary = {
         'editor.settings.margins.left': 'Bal (mm)',
         'editor.settings.margins.right': 'Jobb (mm)',
         'editor.settings.margins.gutter': 'Kötési margó (mm)',
-        'editor.settings.margins.bleed': 'Kifutó (mm)',
+        'editor.settings.margins.bleed': 'Belív kifutó (mm)',
+        'editor.settings.margins.coverBleed': 'Borító kifutó (mm)',
         'editor.settings.margins.mirror': 'Tükörmargózás',
         'editor.settings.margins.mirror.desc': 'Páros oldalakon felcseréli a bal/jobb margót.',
         'editor.settings.typography': 'Tipográfia',
@@ -1139,6 +1140,9 @@ export const hu: TranslationDictionary = {
         'app.emergency.discarded': 'Vészhelyzeti mentés elvetve.',
         'app.restore.invalid': 'A biztonsági mentés sérült vagy nem tartalmaz projektet. A fájl érintetlen maradt.',
         'bookbinder.preview.photoPending': 'Fotó készül…',
+        'print.dpi.hint': 'A felbontás a vágási méretre vonatkozik (300 DPI = nyomdai alap, 600 DPI = extra éles). A kifutók a szerkesztő beállításaiból jönnek.',
+        'print.bleedInterior': 'Belív kifutó:',
+        'print.bleedCover': 'Borító kifutó:',
 
 };
 

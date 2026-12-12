@@ -36,6 +36,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
             marginRightMm: 20,
             gutterMm: 8,
             bleedMm: 3,
+            coverBleedMm: 3,
             mirrorMargins: true,
             showGuides: true,
             lineSpacing: 1.15,
