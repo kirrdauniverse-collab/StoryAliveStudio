@@ -5,9 +5,10 @@ import { Loader2, BookOpen, RefreshCw, FileText, ArrowRight, AlertTriangle, Zoom
 import { SIZES, MM_TO_PX, PAPER_COLORS, GAP_SIZE } from './BookBinderConstants';
 import { executeLayout, roundLayoutDimensions, LayoutDimensions } from './editor/EditorLayoutEngine';
 import { PrintExportDialog } from './PrintExportDialog';
-import { buildPageNode, captureNode, collectHyphenationPoints } from '../services/captureService';
+import { buildPageNode, captureNode, collectHyphenationPoints, HyphenPoint } from '../services/captureService';
 import { cleanContentForExport } from '../components/editor/ContentSanitizer';
 import { sanitizeEditorHtml } from './editor/HtmlSanitizer';
+import { hasPageImage, previewCaptureScale, storePageImage } from '../services/pageImageCache';
 
 interface BookBinderPreviewProps {
     project: Project;
@@ -37,6 +38,26 @@ export const BookBinderPreview: React.FC<BookBinderPreviewProps> = ({ project, c
     const paginationMeasureRef = useRef<HTMLDivElement>(null);
     const isMounted = useRef(false);
 
+    // ─── 2. kör: LUSTA fotó-előnézet állapota ─────────────────────────────
+    // A tördelőmotor kimenetét (wrapper + dims + kötőjelpontok) itt őrizzük,
+    // hogy oldalanként, igény szerint tudjunk rögzíteni — a teljes könyv
+    // előre lefotózása helyett.
+    const captureCtxRef = useRef<{
+        wrapper: HTMLElement;
+        dims: LayoutDimensions;
+        cycleHeight: number;
+        hyphenPoints: HyphenPoint[];
+        textColor: string;
+    } | null>(null);
+    /** Minden újratördelésnél nő — az elavult (későn érkező) képeket eldobjuk. */
+    const pageGenRef = useRef(0);
+    /** Éppen futó rögzítések (ne indítsuk el ugyanazt az oldalt kétszer). */
+    const pendingCapturesRef = useRef<Set<number>>(new Set());
+    /** A React state tükre a rögzítő effekt számára. */
+    const imagesRef = useRef<string[]>([]);
+    /** Beágyazott képek data-URL gyorsítára (oldalak között újrahasznosítva). */
+    const imageCacheRef = useRef<Map<string, string>>(new Map());
+
     const isFormatted = project.isProofread;
 
     // M9 (2026-11-13): „Formázottként megjelölés” — a felhasználó kérése:
@@ -56,6 +77,10 @@ export const BookBinderPreview: React.FC<BookBinderPreviewProps> = ({ project, c
         setProgress(0);
         setCurrentSpread(0);
         setPageCount(0);
+        // A korábbi (esetleg nagy) oldalképek azonnal felszabadulnak.
+        setPaginatedImages([]);
+        imagesRef.current = [];
+        captureCtxRef.current = null;
 
         try {
             const m = paginationMeasureRef.current;
@@ -185,56 +210,111 @@ const paperColor = config.paperColor || '#ffffff';
             // kötőjelet nem tudja rajzolni) — a fotó így a natív belívvel glífusra azonos.
             const hyphenPoints = config.hyphenation ? collectHyphenationPoints(wrapper) : [];
 
-            // Renderelt mód: nincs html2canvas — a NativePage a DOM-ban rendereli pontosan a szerkesztő beállításaival.
-            // Fotó mód: oldalanként NATÍV rögzítés (SVG foreignObject) — a tördelőmotor már
-            // elrendezte a tartalmat, így nincs újrarenderelés/újratördelés (gyors + pixel-pontos).
-            const images: string[] = [];
+            // ─── 2. kör: LUSTA fotó-előnézet ──────────────────────────────────
+            // KORÁBBAN itt a TELJES könyv előre lefotózódott (minden oldal
+            // html2canvas, 2× felbontás) → hosszú könyvnél több száz MB
+            // memória + főszál-blokkolás (a böngésző látszólag lefagyott).
+            // MOST: csak a látható oldalpár + egy kis előrehozott ablak készül
+            // el, igény szerint (lásd a lenti capture effektet). Itt csupán a
+            // tördelőmotor kimenetét őrizzük meg a későbbi rögzítéshez.
             const isPhoto = config.interiorPreviewMode === 'photo';
+            pageGenRef.current += 1;
+            pendingCapturesRef.current.clear();
+            if (imageCacheRef.current) imageCacheRef.current.clear();
+            captureCtxRef.current = isPhoto
+                ? { wrapper, dims, cycleHeight: dims.pageHeightPx + GAP_SIZE, hyphenPoints, textColor: baseTextColor }
+                : null;
+            setProgress(100);
 
-            if (isPhoto) {
-                const cycleHeight = dims.pageHeightPx + GAP_SIZE;
-                const imageCache = new Map<string, string>();
-
-                for (let p = 0; p < calculatedPageCount; p++) {
-                    if (!isMounted.current) break;
-                    setProgress(Math.round((p / calculatedPageCount) * 100));
-
-                    try {
-                        const pageNode = buildPageNode({
-                            dims, pageIndex: p, cycleHeight, wrapper,
-                            config, project,
-                            paperColor: config.paperColor || '#ffffff',
-                            textColor: baseTextColor,
-                            hyphenPoints
-                        });
-                        // Kerekítés NÉLKÜL: az SVG viewBox és a vágódiv is a nyers dims-t használja,
-                        // így nincs szubpixeles levágás az oldal szélén.
-                        const dataUrl = await captureNode(pageNode, dims.pageWidthPx, dims.pageHeightPx, 2, imageCache);
-                        images.push(dataUrl || '');
-                    } catch {
-                        images.push('');
-                    }
-                }
-            }
-            
             // BIZTONSÁG (2026-12-11): a tördelőmotor által dúsított DOM is
             // tisztítva kerül a dangerouslySetInnerHTML-be (a style/osztály/
             // data-* megmarad, csak a kódvektorok esnek ki).
             setSanitizedHtml(sanitizeEditorHtml(wrapper.outerHTML));
             setPageCount(calculatedPageCount);
-            setPaginatedImages(images);
             setPreviewDirty(false);
             
         } catch (e) {
             console.error("Preview Generation Failed:", e);
         } finally {
             setLoading(false);
+            // Fotó módban a mérődobozt (és a benne lévő, már eltördelt wrappert)
+            // ÉLETBEN tartjuk: ebből készülnek oldalanként a későbbi rögzítések.
+            // Renderelt módban nincs rá szükség — azonnal ürítjük.
+            if (!captureCtxRef.current && paginationMeasureRef.current) {
+                paginationMeasureRef.current.innerHTML = '';
+                paginationMeasureRef.current.style.display = 'none';
+            }
+        }
+    }, [project, config, setPaginatedImages]);
+
+    // ─── 2. kör: LUSTA oldalkép-rögzítés (csak a látható oldalpár + előrehozás) ──
+    useEffect(() => {
+        if (loading) return;
+        if (config.interiorPreviewMode !== 'photo') return;
+        const ctx = captureCtxRef.current;
+        if (!ctx || pageCount === 0) return;
+
+        let cancelled = false;
+        const gen = pageGenRef.current;
+        // Aktuális oldalpár + a következő pár előrehozása (gyors lapozás).
+        const targets = [currentSpread, currentSpread + 1, currentSpread + 2, currentSpread + 3]
+            .filter(i => i >= 0 && i < pageCount);
+
+        (async () => {
+            for (const i of targets) {
+                if (cancelled || !isMounted.current || gen !== pageGenRef.current) return;
+                if (hasPageImage(imagesRef.current, i) || pendingCapturesRef.current.has(i)) continue;
+                pendingCapturesRef.current.add(i);
+                // 2. kör: az izolált rögzítő keret miatt NEM kell elrejteni a
+                // háttér-DOM-ot (a html2canvas már nem az élő dokumentumot
+                // klónozza) — így a natív tartalék nézet sem villan el.
+                try {
+                    const node = buildPageNode({
+                        dims: ctx.dims, pageIndex: i, cycleHeight: ctx.cycleHeight, wrapper: ctx.wrapper,
+                        config, project,
+                        paperColor: config.paperColor || '#ffffff',
+                        textColor: ctx.textColor,
+                        hyphenPoints: ctx.hyphenPoints
+                    });
+                    const url = await captureNode(
+                        node, ctx.dims.pageWidthPx, ctx.dims.pageHeightPx,
+                        previewCaptureScale(), imageCacheRef.current,
+                        { timeoutMs: 15000, noSvgFallback: true }
+                    );
+                    if (url && isMounted.current && gen === pageGenRef.current) {
+                        imagesRef.current = storePageImage(imagesRef.current, i, url);
+                        setPaginatedImages(imagesRef.current);
+                    }
+                } catch {
+                    // Hiba/timeout esetén a NativePage natív (helyes) renderelése
+                    // marad — nem üres oldal, és nem is áll le a lapozás.
+                } finally {
+                    pendingCapturesRef.current.delete(i);
+                }
+            }
+        })();
+
+        return () => { cancelled = true; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [loading, currentSpread, pageCount, config.interiorPreviewMode]);
+
+    // Renderelt módra váltáskor / unmountkor a fotó-erőforrások felszabadítása.
+    useEffect(() => {
+        if (config.interiorPreviewMode !== 'photo') {
+            captureCtxRef.current = null;
+            imagesRef.current = [];
+            setPaginatedImages([]);
             if (paginationMeasureRef.current) {
                 paginationMeasureRef.current.innerHTML = '';
                 paginationMeasureRef.current.style.display = 'none';
             }
         }
-    }, [project, config]);
+    }, [config.interiorPreviewMode, setPaginatedImages]);
+
+    useEffect(() => () => {
+        // Unmount: a mért wrapper ne maradjon a DOM-ban.
+        if (paginationMeasureRef.current) paginationMeasureRef.current.innerHTML = '';
+    }, []);
 
     useEffect(() => {
         isMounted.current = true;
@@ -515,6 +595,17 @@ const NativePage: React.FC<{
                 </button>
             ) : null}
 
+            {/* 2. kör: a fotó-rögzítés lustán, lapozáskor készül — amíg tart,
+                a natív tartalom látszik, ezzel a jelzéssel. */}
+            {config.interiorPreviewMode === 'photo' && !pageImg ? (
+                <div className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-white/30 dark:bg-black/20 pointer-events-none">
+                    <Loader2 className="w-5 h-5 text-indigo-500 animate-spin" />
+                    <span className="text-xs font-bold text-slate-500 dark:text-slate-300">
+                        {translate('bookbinder.preview.photoPending')}
+                    </span>
+                </div>
+            ) : null}
+
             {pageImg ? (
                 /* Fotó mód: rögzített PNG — SVG viewBox arányos skálázás (változatlan) */
                 <svg viewBox={`0 0 ${pageWidthPx} ${pageHeightPx}`} style={{ width: '100%', height: '100%' }}>
@@ -539,6 +630,7 @@ const NativePage: React.FC<{
                         vágómező tetejére; a wrapper saját padding-top-ja adja a felső
                         margót — pontosan mint a szerkesztő folyamatos tartalma */}
                     <div
+                        className="sa-native-page-content"
                         style={{ position: 'absolute', top: `-${contentTopOffset}px`, left: 0, width: `${pageWidthPx}px` }}
                         dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
                     />

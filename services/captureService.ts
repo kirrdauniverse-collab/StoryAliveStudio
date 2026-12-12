@@ -165,65 +165,133 @@ export function buildPageNode(opts: BuildPageNodeOptions): HTMLDivElement {
         `overflow:hidden`
     ].join(';') + ';';
 
-    // --- A TELJES, már eltördelt wrapper klónja: ugyanaz a DOM + inline stílus,
-    // mint a szerkesztőben (a tördelőmotor minden stílusa benne van). A klónt
-    // felfelé toljuk, hogy a kért oldal CÍME kerüljön a vágómező tetejére —
-    // a wrapper saját padding-top-ja adja a felső margót (a natív móddal 1:1,
-    // korábban itt még + mTop is volt a offsetben, ami a margin-vonalnál vágó
-    // ablakhoz illeszkedett). ---
-    const wrapperClone = wrapper.cloneNode(true) as HTMLElement;
-    wrapperClone.style.position = 'absolute';
-    wrapperClone.style.top = `-${pageIndex * cycleHeight}px`;
-    wrapperClone.style.left = '0';
-    wrapperClone.style.margin = '0';
+    // --- 2. kör (2026-12-12): RÉSZLEGES KLÓN a teljesítményért ---------------
+    // KORÁBBAN minden oldalhoz a TELJES wrapper (az egész könyv DOM-ja)
+    // klónozódott, és a html2canvas ezt a teljes részfát újraértelmezte.
+    // Hosszú könyvnél ez oldalanként több másodperc volt (a fotó előnézet és
+    // a nyomdai PDF is lassult). MOST: csak az oldalablakba eső felső szintű
+    // blokkokat klónozzuk, a mért pozíciókra rögzítve; a kötőjelpontok
+    // útvonalát az új gyerekindexekre számozzuk át. Ha bármi nem várt
+    // szerkezetet találunk, a teljes klón (korábbi viselkedés) a biztonsági út.
+    const winTop = pageIndex * cycleHeight;
+    const winBottom = winTop + pageHeightPx;
+    const WINDOW_SLACK_PX = 200;
 
-    // ─── M7 (2026-11-12): AZ ELVÁLASZTÁSI PONTOK BEVITELE A KLÓNBA ───────
-    // Az élő wrapper auto-elválasztásos (hyphens:auto) — a festett kötőjelek
-    // nem részei a szövegnek, a html2canvas ezért nem rajzolja meg őket. A
-    // klónba valódi '-' karaktert írunk a mért törési pontokra és a klón
-    // elválasztását manual-ra állítjuk → ugyanazok a sorok, de látható
-    // kötőjelekkel (a festett és a beillesztett kötőjel szélessége azonos,
-    // ezért a blokkokon belüli újratorgás glífusra azonos sorokat ad).
-    if (opts.hyphenPoints && opts.hyphenPoints.length > 0) {
-        applyHyphenationPoints(wrapperClone, opts.hyphenPoints);
+    // Nem-üres közvetlen szövegcsomópont esetén a részleges klón kihagyná a
+    // szöveget — ilyenkor nem alkalmazunk részleges klónt.
+    const hasDirectText = Array.from(wrapper.childNodes).some(
+        n => n.nodeType === Node.TEXT_NODE && (n.nodeValue || '').trim().length > 0
+    );
+
+    let wrapperClone: HTMLElement | null = null;
+
+    try {
+        const blocks: Array<{ el: HTMLElement; index: number; top: number; left: number; width: number; height: number }> = [];
+        Array.from(wrapper.childNodes).forEach((node, index) => {
+            if (node.nodeType !== Node.ELEMENT_NODE) return;
+            const el = node as HTMLElement;
+            blocks.push({
+                el, index,
+                top: el.offsetTop, left: el.offsetLeft,
+                width: el.offsetWidth, height: el.offsetHeight
+            });
+        });
+
+        if (!hasDirectText && blocks.length > 0) {
+            const selected = blocks.filter(b =>
+                Number.isFinite(b.top) &&
+                b.top < winBottom + WINDOW_SLACK_PX &&
+                b.top + Math.max(b.height, 1) > winTop - WINDOW_SLACK_PX
+            );
+            // Csak akkor érdemes részlegesen klónozni, ha tényleg kevesebb blokk kell.
+            if (selected.length > 0 && selected.length < blocks.length) {
+                const partial = wrapper.cloneNode(false) as HTMLElement;
+                const indexMap = new Map<number, number>();
+                selected.forEach((b, newIndex) => {
+                    const el = b.el.cloneNode(true) as HTMLElement;
+                    el.style.position = 'absolute';
+                    el.style.top = `${b.top}px`;
+                    el.style.left = `${b.left}px`;
+                    el.style.width = `${b.width}px`;
+                    el.style.margin = '0';
+                    el.style.marginTop = '0';
+                    el.style.marginBottom = '0';
+                    partial.appendChild(el);
+                    indexMap.set(b.index, newIndex);
+                });
+                if (opts.hyphenPoints && opts.hyphenPoints.length > 0) {
+                    const shifted = opts.hyphenPoints
+                        .map(p => {
+                            const newRoot = indexMap.get(p.path[0]);
+                            return newRoot === undefined
+                                ? null
+                                : ({ ...p, path: [newRoot, ...p.path.slice(1)] } as HyphenPoint);
+                        })
+                        .filter((p): p is HyphenPoint => p !== null);
+                    applyHyphenationPoints(partial, shifted);
+                }
+                wrapperClone = partial;
+            }
+        }
+    } catch { /* mérési hiba → teljes klón */ }
+
+    if (!wrapperClone) {
+        // --- TELJES klón: biztonsági út (korábbi viselkedés) ---
+        wrapperClone = wrapper.cloneNode(true) as HTMLElement;
+
+        // ─── M7 (2026-11-12): AZ ELVÁLASZTÁSI PONTOK BEVITELE A KLÓNBA ───────
+        // Az élő wrapper auto-elválasztásos (hyphens:auto) — a festett kötőjelek
+        // nem részei a szövegnek, a html2canvas ezért nem rajzolja meg őket. A
+        // klónba valódi '-' karaktert írunk a mért törési pontokra és a klón
+        // elválasztását manual-ra állítjuk → ugyanazok a sorok, de látható
+        // kötőjelekkel (a festett és a beillesztett kötőjel szélessége azonos,
+        // ezért a blokkokon belüli újratorgás glífusra azonos sorokat ad).
+        if (opts.hyphenPoints && opts.hyphenPoints.length > 0) {
+            applyHyphenationPoints(wrapperClone, opts.hyphenPoints);
+        }
+
+        // ─── B7 (2026-11-07): BLOKK-PÖCÍTEZÉS (frozen layout) ────────────────
+        // A html2canvas a klónt ÚJRA tördeti a saját iframe-jében. Ha ott bármi
+        // másképp mért (pl. egy egyedi betűtípus a klónban később érkezik meg,
+        // lassú Google-Fonts stíluslap, scrollbar-szélesség), a sorok elcsúszhatnak
+        // → alsó margónál levágott szöveg. MEGOLDÁS: a tördelőmotor által KIMÉRT
+        // pozíciókra rögzítjük minden csúcsponti blokkot (position:absolute a
+        // mért offsetTop/offsetLeft/offsetWidth-re) — így a klónban a blokkok
+        // NEM sodródhatnak el, akárhogy is tördel újra a böngésző.
+        // FONTOS: a mért értékeket az EREDETI wrapper gyerekeiről olvassuk (az él
+        // a dokumentumban, ki van tördelve) — a klón ekkor még nincs a DOM-ban, a
+        // leválasztott fa offsetjei nullák lennének! A mért értékeket ezért INDEX
+        // szerint párosítjuk a klón gyerekeivel (a cloneNode megtartja a sorrendet).
+        // Két fázisban: előbb MINDEN offsetet kiolvasunk, csak utána írjuk a
+        // stílusokat. A natív belív (NativePage) ÉLŐ DOM-ot renderel — ott nincs
+        // klón, nincs újratördelés, ott ez a rögzítés nem is szükséges.
+        try {
+            const origBlocks = Array.from(wrapper.children) as HTMLElement[];
+            const measured = origBlocks.map(el => ({
+                top: el.offsetTop,
+                left: el.offsetLeft,
+                width: el.offsetWidth
+            }));
+            const cloneBlocks = Array.from(wrapperClone.children) as HTMLElement[];
+            for (let bi = 0; bi < measured.length && bi < cloneBlocks.length; bi++) {
+                const m = measured[bi];
+                if (!isFinite(m.top) || !isFinite(m.left) || !isFinite(m.width)) continue;
+                const el = cloneBlocks[bi];
+                el.style.position = 'absolute';
+                el.style.top = `${m.top}px`;
+                el.style.left = `${m.left}px`;
+                el.style.width = `${m.width}px`;
+                el.style.margin = '0';
+                el.style.marginTop = '0';
+                el.style.marginBottom = '0';
+            }
+        } catch { /* pinelés hiba esetén a klón sima flow-ban marad — korábbi viselkedés */ }
     }
 
-    // ─── B7 (2026-11-07): BLOKK-PÖCÍTEZÉS (frozen layout) ────────────────
-    // A html2canvas a klónt ÚJRA tördeti a saját iframe-jében. Ha ott bármi
-    // másképp mért (pl. egy egyedi betűtípus a klónban később érkezik meg,
-    // lassú Google-Fonts stíluslap, scrollbar-szélesség), a sorok elcsúszhatnak
-    // → alsó margónál levágott szöveg. MEGOLDÁS: a tördelőmotor által KIMÉRT
-    // pozíciókra rögzítjük minden csúcsponti blokkot (position:absolute a
-    // mért offsetTop/offsetLeft/offsetWidth-re) — így a klónban a blokkok
-    // NEM sodródhatnak el, akárhogy is tördel újra a böngésző.
-    // FONTOS: a mért értékeket az EREDETI wrapper gyerekeiről olvassuk (az él
-    // a dokumentumban, ki van tördelve) — a klón ekkor még nincs a DOM-ban, a
-    // leválasztott fa offsetjei nullák lennének! A mért értékeket ezért INDEX
-    // szerint párosítjuk a klón gyerekeivel (a cloneNode megtartja a sorrendet).
-    // Két fázisban: előbb MINDEN offsetet kiolvasunk, csak utána írjuk a
-    // stílusokat. A natív belív (NativePage) ÉLŐ DOM-ot renderel — ott nincs
-    // klón, nincs újratördelés, ott ez a rögzítés nem is szükséges.
-    try {
-        const origBlocks = Array.from(wrapper.children) as HTMLElement[];
-        const measured = origBlocks.map(el => ({
-            top: el.offsetTop,
-            left: el.offsetLeft,
-            width: el.offsetWidth
-        }));
-        const cloneBlocks = Array.from(wrapperClone.children) as HTMLElement[];
-        for (let bi = 0; bi < measured.length && bi < cloneBlocks.length; bi++) {
-            const m = measured[bi];
-            if (!isFinite(m.top) || !isFinite(m.left) || !isFinite(m.width)) continue;
-            const el = cloneBlocks[bi];
-            el.style.position = 'absolute';
-            el.style.top = `${m.top}px`;
-            el.style.left = `${m.left}px`;
-            el.style.width = `${m.width}px`;
-            el.style.margin = '0';
-            el.style.marginTop = '0';
-            el.style.marginBottom = '0';
-        }
-    } catch { /* pinelés hiba esetén a klón sima flow-ban marad — korábbi viselkedés */ }
+    wrapperClone.style.position = 'absolute';
+    wrapperClone.style.top = `-${winTop}px`;
+    wrapperClone.style.left = '0';
+    wrapperClone.style.margin = '0';
 
     clip.appendChild(wrapperClone);
 
@@ -650,6 +718,131 @@ export interface CaptureImageOptions {
     imageFormat?: 'png' | 'jpeg';
     /** JPEG minőség 0.5–0.95 — csak imageFormat='jpeg' esetén él. */
     jpegQuality?: number;
+    /** html2canvas időkorlát (ms) — alap 60000. */
+    timeoutMs?: number;
+    /**
+     * Ha true, hiba/timeout esetén NEM próbálja az SVG-tartalékot (amely a
+     * FontFace-betűtípusok miatt levágott betűket okozhat), hanem null-t ad.
+     * A fotó-előnézet így a natív (helyes) renderelésnél marad.
+     */
+    noSvgFallback?: boolean;
+}
+
+// ─── 2. kör (2026-12-12): IZOLÁLT RÖGZÍTŐ KERET ─────────────────────────────
+// MIÉRT: a html2canvas a node tulajdonos dokumentumát klónozza. Ha a node az
+// ÉLŐ app-dokumentumban van, minden oldal-fotó a TELJES alkalmazás-DOM-ot
+// (szerkesztő, előnézetek, minden stíluslap) újraértelmezi — mért érték: ~5,3 s
+// oldalanként egy 100×50 px-es dobozra is. Ugyanez a rögzítés egy külön,
+// azonos eredetű, CSAK a szükséges stíluslapokat tartalmazó iframe-ben: ~90 ms.
+// A fotó előnézet így nem fagyasztja a böngészőt, és a nyomdai PDF is gyorsul.
+interface IsolatedFrame {
+    iframe: HTMLIFrameElement;
+    doc: Document;
+    dispose: () => void;
+}
+
+let framePromise: Promise<IsolatedFrame | null> | null = null;
+let frameSignature = '';
+/** A keret egyszerre csak egy rögzítést szolgálhat ki — sorba állítjuk. */
+let captureChain: Promise<unknown> = Promise.resolve();
+
+function currentStyleSignature(): string {
+    const links = Array.from(document.querySelectorAll('link[rel="stylesheet"]'))
+        .map(l => (l as HTMLLinkElement).href).join('|');
+    const styleCount = document.querySelectorAll('style').length;
+    return `${links}#${styleCount}`;
+}
+
+function waitForFrameStyles(doc: Document, iframe: HTMLIFrameElement): Promise<void> {
+    return new Promise<void>(resolve => {
+        let settled = false;
+        const finish = () => { if (!settled) { settled = true; resolve(); } };
+        const links = Array.from(doc.querySelectorAll('link[rel="stylesheet"]')) as HTMLLinkElement[];
+        let remaining = links.length;
+        if (remaining === 0) return finish();
+        const step = () => { if (--remaining <= 0) finish(); };
+        links.forEach(l => {
+            // A cache-elt stíluslap néha a listener előtt betöltődik — a
+            // sheet megléte is elfogadható jel.
+            if ((l as any).sheet) { step(); return; }
+            l.addEventListener('load', step);
+            l.addEventListener('error', step);
+        });
+        iframe.addEventListener('load', finish);
+        setTimeout(finish, 4000);
+    });
+}
+
+async function createIsolatedFrame(): Promise<IsolatedFrame | null> {
+    try {
+        const iframe = document.createElement('iframe');
+        iframe.setAttribute('aria-hidden', 'true');
+        iframe.setAttribute('tabindex', '-1');
+        iframe.style.cssText = `position:fixed; left:-10000px; top:0; width:${Math.max(320, window.innerWidth)}px; height:${Math.max(480, window.innerHeight)}px; border:0; opacity:0; pointer-events:none;`;
+        document.body.appendChild(iframe);
+
+        const doc = iframe.contentDocument;
+        if (!doc) { iframe.remove(); return null; }
+        doc.open();
+        doc.write('<!doctype html><html><head></head><body></body></html>');
+        doc.close();
+
+        // Relatív URL-ek (pl. CSS-ből hivatkozott kép) ugyanoda mutassanak,
+        // mint az élő appban.
+        const base = doc.createElement('base');
+        base.href = document.baseURI;
+        doc.head.appendChild(base);
+
+        // Ugyanazok a stíluslapok, mint az élő appban (a Vite build assetjei is),
+        // plusz a dokumentumba injektált <style> elemek (pl. egyedi betűtípusok
+        // @font-face tükre, data: URL-lel) — így a tördelés és a betűk 1:1.
+        for (const link of Array.from(document.querySelectorAll('link[rel="stylesheet"]'))) {
+            const href = (link as HTMLLinkElement).href;
+            if (!href) continue;
+            const l = doc.createElement('link');
+            l.rel = 'stylesheet';
+            l.href = href;
+            doc.head.appendChild(l);
+        }
+        for (const style of Array.from(document.querySelectorAll('style'))) {
+            const st = doc.createElement('style');
+            st.textContent = style.textContent || '';
+            doc.head.appendChild(st);
+        }
+
+        await waitForFrameStyles(doc, iframe);
+        frameSignature = currentStyleSignature();
+        return { iframe, doc, dispose: () => { try { iframe.remove(); } catch { /* már eltávolítva */ } } };
+    } catch {
+        return null;
+    }
+}
+
+async function getIsolatedFrame(): Promise<IsolatedFrame | null> {
+    const signature = currentStyleSignature();
+    if (framePromise && frameSignature === signature) {
+        const existing = await framePromise.catch(() => null);
+        if (existing && existing.iframe.isConnected) return existing;
+        framePromise = null;
+    }
+    frameSignature = signature;
+    framePromise = createIsolatedFrame();
+    return framePromise.catch(() => null);
+}
+
+/**
+ * Rögzítés az izolált keretben. A keret használata soros: két egyidejű
+ * rögzítés nem osztozhat ugyanazon a DOM-on.
+ */
+function withIsolatedFrame<T>(fn: (doc: Document) => Promise<T>): Promise<T | null> {
+    const run = captureChain.then(async () => {
+        const frame = await getIsolatedFrame();
+        if (!frame) return null;
+        return fn(frame.doc);
+    });
+    // A lánc ne szakadjon meg egy hibától.
+    captureChain = run.catch(() => null);
+    return run.catch(() => null);
 }
 
 export async function captureNode(node: HTMLElement, width: number, height: number, scale: number, cache?: Map<string, string>, imageOpts?: CaptureImageOptions): Promise<string | null> {
@@ -660,68 +853,127 @@ export async function captureNode(node: HTMLElement, width: number, height: numb
     try {
         await inlineImages(node, cache);
 
-        // 1) ÉLŐ DOM-ba akasztás VALÓS MÉRETBEN (képernyőn kívül) — a
-        //    buildPageNode oldal-divje pontosan pageWidth×pageHeight px,
-        //    háttere a papírszín. Fontos: position:absolute (nem fixed), mert
-        //    a html2canvas iframe-klónja a fixed elemeket viewport-pozícióba
-        //    tenné — az absolute dokumentum-koordinátán marad.
-        const host = document.createElement('div');
-        host.setAttribute('data-sa-capture-host', '');
-        host.style.cssText = `position:absolute; top:0; left:-10000px; width:${Math.round(width)}px; height:${Math.round(height)}px; overflow:hidden; pointer-events:none;`;
-        host.appendChild(node);
-        document.body.appendChild(host);
-        try {
-            // 2) Egy rajzolási kör + betűtípusok biztos betöltése — csak ezután
-            //    mér/fest a html2canvas, így a sormagasságok véglegesek.
-            await new Promise<void>(res => requestAnimationFrame(() => requestAnimationFrame(() => res())));
-            try { if ((document as any).fonts?.ready) await (document as any).fonts.ready; } catch { /* nem végzetes */ }
-
-            // A node saját papírszíne opak alapként (sötét papírnál is helyes)
-            let bg = '#ffffff';
+        // 1) IZOLÁLT keret: csak a stíluslapok + ez az oldal van a dokumentumban,
+        //    így a html2canvas nem klónozza az egész alkalmazást.
+        const isolated = await withIsolatedFrame(async (doc) => {
+            const host = doc.createElement('div');
+            host.setAttribute('data-sa-capture-host', '');
+            host.style.cssText = `position:absolute; top:0; left:0; width:${Math.round(width)}px; height:${Math.round(height)}px; overflow:hidden;`;
+            const imported = doc.adoptNode(node) as HTMLElement;
+            host.appendChild(imported);
+            doc.body.appendChild(host);
             try {
-                const c = getComputedStyle(node).backgroundColor;
-                if (c && c !== 'transparent' && c !== 'rgba(0, 0, 0, 0)') bg = c;
-            } catch { /* marad a fehér */ }
+                // Egy rajzolási kör + betűtípusok betöltése — csak ezután mér.
+                await new Promise<void>(res => {
+                    const view = doc.defaultView;
+                    if (!view) return res();
+                    view.requestAnimationFrame(() => view.requestAnimationFrame(() => res()));
+                });
+                try {
+                    await Promise.race([
+                        (doc as any).fonts?.ready ?? Promise.resolve(),
+                        new Promise<void>(res => setTimeout(res, 3000))
+                    ]);
+                } catch { /* nem végzetes */ }
 
-            // 3) Valós méretű rögzítés: a canvas scale-szeres felbontású
-            //    (előnézet: 2×, nyomdai PDF: dpi szerint), a belív/PDF
-            //    zsugorítja a megjelenítési méretre.
-            //
-            //    B7 (2026-11-07): IDŐHATÁR a html2canvas köré. A klón-iframe
-            //    a <head> stíluslapjait is bemásolja — ha a Google-Fonts
-            //    <link> lassú vagy elérhetetlen (offline/proxy/tűzfal), a
-            //    documentClone.fonts.ready órákig is elnyúlhat, és a fotó/
-            //    PDF generálás BERAGAD. 60 mp után áttérünk az SVG-tartalékra
-            //    — jobb egy közel jó fotó, mint örök homokóra.
-            const canvas = await Promise.race([
-                html2canvas(node, {
-                    width: Math.round(width),
-                    height: Math.round(height),
-                    scale,
-                    backgroundColor: bg,
-                    useCORS: true,
-                    allowTaint: false,
-                    imageTimeout: 15000,
-                    logging: false,
-                }),
-                new Promise<never>((_, reject) =>
-                    setTimeout(() => reject(new Error('H2C_TIMEOUT')), 60000))
-            ]);
-            // M14: opcionális JPEG-tömörítés — a „nagy PDF” (100+ MB)
-            // problémára. Alapértelmezés továbbra is PNG (veszteségmentes);
-            // a hívó kérhet JPEG-t minőségi beállítással.
-            if (imageOpts?.imageFormat === 'jpeg') {
-                const q = Math.max(0.5, Math.min(0.95, imageOpts.jpegQuality ?? 0.85));
-                return canvas.toDataURL('image/jpeg', q);
+                let bg = '#ffffff';
+                try {
+                    const view = doc.defaultView;
+                    const c = view ? view.getComputedStyle(imported).backgroundColor : '';
+                    if (c && c !== 'transparent' && c !== 'rgba(0, 0, 0, 0)') bg = c;
+                } catch { /* marad a fehér */ }
+
+                const canvas = await Promise.race([
+                    html2canvas(imported, {
+                        width: Math.round(width),
+                        height: Math.round(height),
+                        scale,
+                        backgroundColor: bg,
+                        useCORS: true,
+                        allowTaint: false,
+                        imageTimeout: 15000,
+                        logging: false,
+                    }),
+                    new Promise<never>((_, reject) =>
+                        setTimeout(() => reject(new Error('H2C_TIMEOUT')), imageOpts?.timeoutMs ?? 60000))
+                ]);
+                // M14: opcionális JPEG-tömörítés (nagy PDF-ek mérete).
+                if (imageOpts?.imageFormat === 'jpeg') {
+                    const q = Math.max(0.5, Math.min(0.95, imageOpts.jpegQuality ?? 0.85));
+                    return canvas.toDataURL('image/jpeg', q);
+                }
+                return canvas.toDataURL('image/png');
+            } finally {
+                if (imported.parentNode === host) host.removeChild(imported);
+                host.remove();
             }
-            return canvas.toDataURL('image/png');
-        } finally {
-            if (node.parentNode === host) host.removeChild(node);
-            host.remove();
-        }
+        });
+        if (isolated) return isolated;
+        // Ha az izolált keret nem jött létre (pl. blob/data: dokumentum),
+        // a korábbi, élő DOM-os út fut tovább — viselkedés változatlan.
+        return await captureNodeInLiveDocument(node, width, height, scale, imageOpts);
     } catch (e) {
         console.error('captureNode (élő DOM, html2canvas) hiba — SVG tartalék útvonal:', e);
+        if (imageOpts?.noSvgFallback) return null;
         return captureNodeViaSvg(node, width, height, scale, cache);
+    }
+}
+
+/** Korábbi viselkedés: rögzítés az ÉLŐ app-dokumentumban (tartalék út). */
+async function captureNodeInLiveDocument(node: HTMLElement, width: number, height: number, scale: number, imageOpts?: CaptureImageOptions): Promise<string | null> {
+    const host = document.createElement('div');
+    host.setAttribute('data-sa-capture-host', '');
+    host.style.cssText = `position:absolute; top:0; left:-10000px; width:${Math.round(width)}px; height:${Math.round(height)}px; overflow:hidden; pointer-events:none;`;
+    host.appendChild(node);
+    document.body.appendChild(host);
+    try {
+        // 2) Egy rajzolási kör + betűtípusok biztos betöltése — csak ezután
+        //    mér/fest a html2canvas, így a sormagasságok véglegesek.
+        await new Promise<void>(res => requestAnimationFrame(() => requestAnimationFrame(() => res())));
+        try { if ((document as any).fonts?.ready) await (document as any).fonts.ready; } catch { /* nem végzetes */ }
+
+        // A node saját papírszíne opak alapként (sötét papírnál is helyes)
+        let bg = '#ffffff';
+        try {
+            const c = getComputedStyle(node).backgroundColor;
+            if (c && c !== 'transparent' && c !== 'rgba(0, 0, 0, 0)') bg = c;
+        } catch { /* marad a fehér */ }
+
+        // 3) Valós méretű rögzítés: a canvas scale-szeres felbontású
+        //    (előnézet: 2×, nyomdai PDF: dpi szerint), a belív/PDF
+        //    zsugorítja a megjelenítési méretre.
+        //
+        //    B7 (2026-11-07): IDŐHATÁR a html2canvas köré. A klón-iframe
+        //    a <head> stíluslapjait is bemásolja — ha a Google-Fonts
+        //    <link> lassú vagy elérhetetlen (offline/proxy/tűzfal), a
+        //    documentClone.fonts.ready órákig is elnyúlhat, és a fotó/
+        //    PDF generálás BERAGAD. 60 mp után áttérünk az SVG-tartalékra
+        //    — jobb egy közel jó fotó, mint örök homokóra.
+        const canvas = await Promise.race([
+            html2canvas(node, {
+                width: Math.round(width),
+                height: Math.round(height),
+                scale,
+                backgroundColor: bg,
+                useCORS: true,
+                allowTaint: false,
+                imageTimeout: 15000,
+                logging: false,
+            }),
+            new Promise<never>((_, reject) =>
+                setTimeout(() => reject(new Error('H2C_TIMEOUT')), imageOpts?.timeoutMs ?? 60000))
+        ]);
+        // M14: opcionális JPEG-tömörítés — a „nagy PDF” (100+ MB)
+        // problémára. Alapértelmezés továbbra is PNG (veszteségmentes);
+        // a hívó kérhet JPEG-t minőségi beállítással.
+        if (imageOpts?.imageFormat === 'jpeg') {
+            const q = Math.max(0.5, Math.min(0.95, imageOpts.jpegQuality ?? 0.85));
+            return canvas.toDataURL('image/jpeg', q);
+        }
+        return canvas.toDataURL('image/png');
+    } finally {
+        if (node.parentNode === host) host.removeChild(node);
+        host.remove();
     }
 }
 

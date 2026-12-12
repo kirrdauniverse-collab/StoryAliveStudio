@@ -32,6 +32,13 @@ import {
   Gamepad2, Sun, Moon, Settings, Bot, AlertCircle
 } from './components/Icons.tsx';
 import { logger } from './services/loggerService.ts';
+import {
+  EMERGENCY_PROJECT_KEY,
+  EMERGENCY_TS_KEY,
+  buildEmergencySnapshot,
+  parseEmergencySnapshot,
+  shouldOfferEmergencyRestore
+} from './services/emergencySnapshot.ts';
 
 // ────────────────────────────────────────────────────────────────────────
 // Verzió (2026-11-09): a vite.config.ts build-időben injektálja a git-állapotból
@@ -138,6 +145,12 @@ const App = () => {
   }, []);
   const [debugMode, setDebugMode] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  /**
+   * 2. kör: a legutóbbi bezáráskor elmentett vészhelyzeti snapshot, ha ÚJABB,
+   * mint a mentett projekt. Ilyenkor felajánljuk a visszaállítást — korábban
+   * ez a mentés elveszett (a check csak logolt és törölte a snapshotot).
+   */
+  const [pendingEmergency, setPendingEmergency] = useState<{ project: Project; timestamp: number } | null>(null);
   
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -679,9 +692,11 @@ const App = () => {
       // Beolvassuk a fájl tartalmát (ha létezik és nem üres), és elmentjük
       // a localforage-be: `file_backup_<projectId>_<timestamp>`.
       // A legutolsó 10 biztonsági mentést megőrizzük.
+      let oldContentForRollback = '';
       try {
         const file = await handle.getFile();
         const oldContent = await file.text();
+        oldContentForRollback = oldContent;
         if (oldContent && oldContent.trim().length > 0) {
           const backupKey = `file_backup_${project.id}_${Date.now()}`;
           await localforage.setItem(backupKey, {
@@ -719,9 +734,28 @@ const App = () => {
       };
       const content = JSON.stringify(dataToSave, null, 2);
       const blob = new Blob([content], { type: 'application/json' });
+      // 2. kör: ATOMIKUS írás — a createWritable() swap-fájlon ír, de a
+      // close() megszakadása (lemez tele, megszakadt írás) sérült fájlt
+      // hagyhat. Ilyenkor visszaírjuk az előbb beolvasott tartalmat (a
+      // localforage-backup mellett ez a második védvonal).
       const writable = await handle.createWritable();
-      await writable.write(blob);
-      await writable.close();
+      try {
+        await writable.write(blob);
+        await writable.close();
+      } catch (writeErr: any) {
+        try { await writable.abort(); } catch {}
+        if (oldContentForRollback) {
+          try {
+            const rb = await handle.createWritable();
+            await rb.write(new Blob([oldContentForRollback], { type: 'application/json' }));
+            await rb.close();
+            logger.warn('[SAVE] Írási hiba — a fájl előző tartalma visszaállítva.', 'App');
+          } catch (rbErr: any) {
+            logger.error(`[SAVE] Írási hiba ÉS a visszaállítás is sikertelen: ${rbErr?.message || rbErr}`, 'App');
+          }
+        }
+        throw writeErr;
+      }
       showToast(`Fájl mentve: ${handle.name}`, "success");
       logger.info(`[SAVE] Explicit mentés sikeres: ${handle.name} (${content.length} bájt).`, "App");
       return true;
@@ -766,6 +800,23 @@ const App = () => {
         showToast("A biztonsági mentés nem található vagy sérült.", "error");
         return false;
       }
+
+      // 2. kör: ATOMIKUS visszaállítás — ELŐBB érvényesítjük a backup
+      // tartalmát, és csak utána nyúlunk a fájlhoz. Korábban a fájl már
+      // felülíródott, mielőtt kiderült volna, hogy a backup sérült vagy nem
+      // tartalmaz projektet (a felhasználó „sikeres” visszaállítást látott).
+      let parsedBackup: any = null;
+      try {
+        parsedBackup = JSON.parse(item.content);
+      } catch {
+        showToast(translate('app.restore.invalid'), "error");
+        return false;
+      }
+      if (!parsedBackup || typeof parsedBackup !== 'object' || !parsedBackup.project || typeof parsedBackup.project !== 'object') {
+        showToast(translate('app.restore.invalid'), "error");
+        return false;
+      }
+
       const handle: any = currentFileHandle;
       if (!handle || handle.isFallback) {
         showToast("Nincs megnyitott fájl, amibe vissza lehetne állítani.", "error");
@@ -783,9 +834,11 @@ const App = () => {
         }
       }
       // Előtte mentsük a jelenlegi tartalmat is (hogy a visszaállítás is visszavonható legyen)
+      let curContentForRollback = '';
       try {
         const file = await handle.getFile();
         const curContent = await file.text();
+        curContentForRollback = curContent;
         if (curContent && curContent.trim().length > 0) {
           await localforage.setItem(`file_backup_${project.id}_${Date.now()}`, {
             content: curContent,
@@ -795,23 +848,30 @@ const App = () => {
           });
         }
       } catch {}
-      // A backup tartalmának írása a fájlba
+      // A backup tartalmának írása a fájlba — hiba esetén visszaállítjuk az
+      // előző tartalmat, hogy a fájl ne maradjon csonka/üres.
       const blob = new Blob([item.content], { type: 'application/json' });
       const writable = await handle.createWritable();
-      await writable.write(blob);
-      await writable.close();
-      // A projekt state frissítése a backup tartalmával
       try {
-        const parsed = JSON.parse(item.content);
-        if (parsed.project) {
-          setProject({ ...parsed.project, lastModified: Date.now() });
-          showToast(`Fájl visszaállítva: ${new Date(item.timestamp).toLocaleString()}`, "success");
-        } else {
-          showToast("Fájl visszaállítva (a projekt state nem frissíthető — régi formátum).", "info");
+        await writable.write(blob);
+        await writable.close();
+      } catch (writeErr: any) {
+        try { await writable.abort(); } catch {}
+        if (curContentForRollback) {
+          try {
+            const rb = await handle.createWritable();
+            await rb.write(new Blob([curContentForRollback], { type: 'application/json' }));
+            await rb.close();
+            logger.warn('[RESTORE] Írási hiba — a fájl előző tartalma visszaállítva.', 'App');
+          } catch (rbErr: any) {
+            logger.error(`[RESTORE] Írási hiba ÉS a visszaállítás is sikertelen: ${rbErr?.message || rbErr}`, 'App');
+          }
         }
-      } catch {
-        showToast("Fájl visszaállítva (a tartalom JSON értelmezése sikertelen).", "info");
+        throw writeErr;
       }
+      // A projekt state frissítése a backup tartalmával (már érvényesítve)
+      setProject({ ...parsedBackup.project, lastModified: Date.now() });
+      showToast(`Fájl visszaállítva: ${new Date(item.timestamp).toLocaleString()}`, "success");
       logger.info(`[RESTORE] Fájl biztonsági mentés visszaállítva: ${backupKey}.`, "App");
       return true;
     } catch (e: any) {
@@ -1494,11 +1554,10 @@ const App = () => {
   useEffect(() => {
       const flushEmergency = () => {
           try {
-              const snapshot = JSON.stringify(projectRef.current);
-              // localStorage limit ~5 MB; csak ha belefér
-              if (snapshot.length < 4_500_000) {
-                  localStorage.setItem('storyalive_emergency_project', snapshot);
-                  localStorage.setItem('storyalive_emergency_ts', String(Date.now()));
+              const snap = buildEmergencySnapshot(projectRef.current);
+              if (snap) {
+                  localStorage.setItem(EMERGENCY_PROJECT_KEY, snap.raw);
+                  localStorage.setItem(EMERGENCY_TS_KEY, String(snap.timestamp));
               }
               // Best-effort: szerverre is mentünk (fetch keepalive-lal)
               try {
@@ -1511,44 +1570,86 @@ const App = () => {
               } catch {}
           } catch {}
       };
+      // 2. kör: a visibilitychange listenert mostantól NÉVESEN vesszük fel,
+      // hogy unmountkor el is tudjuk távolítani (korábban szivárgott).
+      const onVisibilityChange = () => {
+          if (document.visibilityState === 'hidden') flushEmergency();
+      };
       window.addEventListener('beforeunload', flushEmergency);
       window.addEventListener('pagehide', flushEmergency);
-      document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'hidden') flushEmergency();
-      });
+      document.addEventListener('visibilitychange', onVisibilityChange);
       return () => {
           window.removeEventListener('beforeunload', flushEmergency);
           window.removeEventListener('pagehide', flushEmergency);
+          document.removeEventListener('visibilitychange', onVisibilityChange);
       };
   }, []);
 
-  // ─── FIX R4 (folytatás): Vészhelyzeti mentés visszaállítása induláskor ─
-  // Ha van emergency snapshot és újabb, mint a current_project, felajánljuk
-  // a visszaállítást.
+  // ─── 2. kör: Vészhelyzeti mentés VALÓDI visszaállítása ────────────────────
+  // Ha a legutóbbi bezáráskor (beforeunload/pagehide/rejtett fül) maradt nem
+  // mentett tartalom, felajánljuk. Csak akkor, ha a snapshot ÚJABB a mentett
+  // projektnél ÉS a tartalom tényleg eltér (így változatlan munkamenet után
+  // nem zavarjuk felesleges felugró sávval).
   useEffect(() => {
       const checkEmergency = async () => {
           try {
-              const tsStr = localStorage.getItem('storyalive_emergency_ts');
-              const snapStr = localStorage.getItem('storyalive_emergency_project');
-              if (!tsStr || !snapStr) return;
-              const emergencyTs = parseInt(tsStr, 10);
+              const tsStr = localStorage.getItem(EMERGENCY_TS_KEY);
+              const snapStr = localStorage.getItem(EMERGENCY_PROJECT_KEY);
+              const snap = parseEmergencySnapshot(snapStr, tsStr);
+              if (!snap) {
+                  // Hiányzó/sérült/üres snapshot — nincs mit felajánlani.
+                  localStorage.removeItem(EMERGENCY_PROJECT_KEY);
+                  localStorage.removeItem(EMERGENCY_TS_KEY);
+                  return;
+              }
               const stored = unwrapProject<Project>(await localforage.getItem<any>('current_project'));
-              // Csak akkor ajánljuk fel, ha az emergency újabb, mint a current_project
-              if (!stored || (stored.lastModified || 0) < emergencyTs) {
-                  console.log('[Story Alive] Vészhelyzeti mentés található a legutóbbi bezárásból.');
-                  // Ne automatikusan állítsuk vissza — a felhasználó döntsön.
-                  // A forceLoad mechanizmus majd kezeli, ha a projekt betöltése problémás.
+              const sig = (p: Project | null | undefined) => p ? `${p.title || ''}\u0000${p.content || ''}` : null;
+              const differs = !stored || sig(stored) !== sig(snap.project as Project);
+              if (differs && shouldOfferEmergencyRestore(snap.timestamp, stored?.lastModified)) {
+                  logger.info('[EMERGENCY] Nem mentett vészhelyzeti snapshot található — felajánlva.', 'App');
+                  setPendingEmergency({ project: snap.project as Project, timestamp: snap.timestamp });
+              } else {
+                  // Nincs értelmes visszaállítanivaló (már el van mentve) — takarítás.
+                  localStorage.removeItem(EMERGENCY_PROJECT_KEY);
+                  localStorage.removeItem(EMERGENCY_TS_KEY);
               }
-              // Töröljük az emergency-t, ha már betöltöttünk valamit
-              if (stored) {
-                  localStorage.removeItem('storyalive_emergency_project');
-                  localStorage.removeItem('storyalive_emergency_ts');
-              }
-          } catch {}
+          } catch {
+              /* csendes — az indulást nem blokkolhatja */
+          }
       };
       // Kis késleltetéssel, hogy a normál betöltés fusson először
-      setTimeout(checkEmergency, 2000);
+      const t = setTimeout(checkEmergency, 2000);
+      return () => clearTimeout(t);
   }, []);
+
+  const restoreEmergencySnapshot = async () => {
+      if (!pendingEmergency) return;
+      const restored: Project = { ...(pendingEmergency.project as Project), lastModified: Date.now() };
+      try {
+          setProject(restored);
+          try { await localforage.setItem('current_project', { data: restored }); } catch { /* IDB hiba nem végzetes */ }
+          try {
+              await fetch('/api/save-project', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ project: restored })
+              });
+          } catch { /* szerveroldali másolat best-effort */ }
+          showToast(translate('app.emergency.restored'), "success");
+          logger.info(`[EMERGENCY] Visszaállítva (${new Date(pendingEmergency.timestamp).toLocaleString()}).`, 'App');
+      } finally {
+          localStorage.removeItem(EMERGENCY_PROJECT_KEY);
+          localStorage.removeItem(EMERGENCY_TS_KEY);
+          setPendingEmergency(null);
+      }
+  };
+
+  const discardEmergencySnapshot = () => {
+      localStorage.removeItem(EMERGENCY_PROJECT_KEY);
+      localStorage.removeItem(EMERGENCY_TS_KEY);
+      setPendingEmergency(null);
+      showToast(translate('app.emergency.discarded'), "info");
+  };
 
   useEffect(() => {
     localStorage.setItem('provider_settings', JSON.stringify(providerSettings));
@@ -1723,6 +1824,36 @@ const App = () => {
           >
             <AlertCircle className="w-4 h-4 shrink-0" />
             {translate('app.serverSaveError')}
+          </div>
+        )}
+
+        {/* 2. kör: vészhelyzeti mentés visszaállítása — a legutóbbi bezáráskor
+            elmentett, de lemezre/IndexedDB-be már nem került módosítások. */}
+        {pendingEmergency && (
+          <div
+            className="fixed bottom-3 left-3 z-[300] max-w-md rounded-xl bg-amber-500/95 text-slate-900 px-4 py-3 shadow-lg shadow-amber-900/30"
+            role="alert"
+          >
+            <div className="flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="flex flex-col gap-2">
+                <span className="text-xs font-bold leading-snug">{translate('app.emergency.found')}</span>
+                <div className="flex gap-2">
+                  <button
+                    onClick={restoreEmergencySnapshot}
+                    className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 transition-colors"
+                  >
+                    {translate('app.emergency.restore')}
+                  </button>
+                  <button
+                    onClick={discardEmergencySnapshot}
+                    className="px-3 py-1.5 rounded-lg bg-white/70 text-slate-900 text-xs font-bold hover:bg-white transition-colors"
+                  >
+                    {translate('app.emergency.discard')}
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         )}
 

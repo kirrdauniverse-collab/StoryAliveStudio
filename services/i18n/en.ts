@@ -1045,6 +1045,14 @@ export const en: TranslationDictionary = {
         'bookbinder.interior.paperType.thick': 'Thick (120 g)',
         'bookbinder.interior.paperType.thick.desc': 'Thickest paper — for picture books and albums.',
 
+        'app.emergency.found': 'Emergency save: unsaved changes from the last time the app was closed were found.',
+        'app.emergency.restore': 'Restore',
+        'app.emergency.discard': 'Discard',
+        'app.emergency.restored': 'Emergency save restored.',
+        'app.emergency.discarded': 'Emergency save discarded.',
+        'app.restore.invalid': 'The backup is corrupted or contains no project. The file was left untouched.',
+        'bookbinder.preview.photoPending': 'Preparing photo…',
+
 };
 
 export default en;

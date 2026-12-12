@@ -1132,6 +1132,14 @@ export const hu: TranslationDictionary = {
         'bookbinder.interior.paperType.thick': 'Vastag (120 g)',
         'bookbinder.interior.paperType.thick.desc': 'Legvastagabb papír — képeskönyvekhez, albumokhoz.',
 
+        'app.emergency.found': 'Vészhelyzeti mentés: a legutóbbi bezáráskor nem mentett módosítások maradtak.',
+        'app.emergency.restore': 'Visszaállítás',
+        'app.emergency.discard': 'Elvetés',
+        'app.emergency.restored': 'Vészhelyzeti mentés visszaállítva.',
+        'app.emergency.discarded': 'Vészhelyzeti mentés elvetve.',
+        'app.restore.invalid': 'A biztonsági mentés sérült vagy nem tartalmaz projektet. A fájl érintetlen maradt.',
+        'bookbinder.preview.photoPending': 'Fotó készül…',
+
 };
 
 export default hu;
