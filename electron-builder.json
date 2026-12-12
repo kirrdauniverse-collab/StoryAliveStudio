@@ -1,0 +1,100 @@
+{
+  "appId": "com.storyalive.studio",
+  "productName": "StoryAlive Studio",
+  "copyright": "Copyright © 2024-2026 StoryAlive",
+  "directories": {
+    "output": "installer-output",
+    "buildResources": "public"
+  },
+  "files": [
+    "dist/**/*",
+    "server.ts",
+    "types.ts",
+    "components/**/*",
+    "services/**/*",
+    "config/**/*",
+    "public/**/*",
+    "electron-main.cjs",
+    "package.json",
+    {
+      "from": "node_modules",
+      "to": "node_modules",
+      "filter": [
+        "tsx/**/*",
+        "express/**/*",
+        "body-parser/**/*",
+        "archiver/**/*",
+        "docx/**/*",
+        "jszip/**/*",
+        "localforage/**/*",
+        "mammoth/**/*",
+        "@heyputer/**/*",
+        "lamejs/**/*",
+        "html2canvas/**/*",
+        "http-proxy-middleware/**/*",
+        "file-saver/**/*"
+      ]
+    }
+  ],
+  "extraResources": [
+    {
+      "from": "public",
+      "to": "public",
+      "filter": ["**/*"]
+    }
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      },
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ],
+    "icon": "public/icon.ico",
+    "artifactName": "${productName}-Setup-${version}.${ext}"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "StoryAlive Studio",
+    "installerIcon": "public/icon.ico",
+    "uninstallerIcon": "public/icon.ico"
+  },
+  "portable": {
+    "artifactName": "${productName}-Portable-${version}.${ext}"
+  },
+  "linux": {
+    "target": [
+      {
+        "target": "AppImage",
+        "arch": ["x64"]
+      },
+      {
+        "target": "deb",
+        "arch": ["x64"]
+      }
+    ],
+    "icon": "public/icon.png",
+    "category": "Office;Publishing",
+    "synopsis": "AI-alapú írói és publikálási eszköz",
+    "description": "Mesterséges intelligenciával támogatott kreatív írói stúdió könyvek, hangoskönyvek, filmek és játékok készítéséhez."
+  },
+  "appImage": {
+    "artifactName": "${productName}-${version}.${ext}"
+  },
+  "deb": {
+    "depends": ["libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libuuid1"],
+    "artifactName": "${productName}-${version}.${ext}"
+  },
+  "mac": {
+    "target": ["dmg", "zip"],
+    "icon": "public/icon.png",
+    "category": "public.app-category.productivity"
+  }
+}
