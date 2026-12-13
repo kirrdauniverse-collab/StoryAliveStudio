@@ -23,6 +23,7 @@ import { logger } from './loggerService';
 import { executeLayout, roundLayoutDimensions, LayoutDimensions } from '../components/editor/EditorLayoutEngine';
 import { buildPageNode, captureNode, collectHeadingPages, buildTocPageNode, collectHyphenationPoints, TocEntry } from './captureService';
 import { cleanContentForExport, stripLayoutArtifactsForEbook } from '../components/editor/ContentSanitizer';
+import { sanitizeEditorHtml } from '../components/editor/HtmlSanitizer';
 import { SIZES, MM_TO_PX, GAP_SIZE } from '../components/BookBinderConstants';
 import { renderEbookCoverJpegBase64, getCoverSizeMm } from './ebookCoverRender';
 
@@ -151,7 +152,13 @@ export const generateAppleBooksEPUB = async (
     wrapper.className = `content-wrapper editor-content ${pubType}${config.hyphenation ? ' hyphenate' : ''}`;
     wrapper.style.cssText = `width:${dims.pageWidthPx}px; box-sizing:border-box; font-family:${commonFontFamily}; font-size:${commonFontSize}pt; line-height:${commonLineHeight};`;
     wrapper.style.setProperty('--editor-text-color', baseTextColor);
-    wrapper.innerHTML = stripLayoutArtifactsForEbook(cleanContentForExport((project.content || '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g, ""))).trim();
+    // 4. kör (3. rész): a belív-tartalmat sanitizálva tesszük a mérő/rajzoló
+    // wrapperbe (a nyers innerHTML helyett) — a script/onerror vektorok kiesnek,
+    // a szerkezet (span, class, inline style, data-*), a képek és a lágykötőjel
+    // marad.
+    wrapper.innerHTML = sanitizeEditorHtml(
+        stripLayoutArtifactsForEbook(cleanContentForExport((project.content || '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g, ""))).trim()
+    );
     container.appendChild(wrapper);
     wrapper.querySelectorAll('img').forEach(img => {
         img.style.maxWidth = '100%';

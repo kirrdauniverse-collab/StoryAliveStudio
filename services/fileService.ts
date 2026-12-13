@@ -4,6 +4,7 @@ import JSZip from 'jszip';
 import { Project, AIFixSuggestion, BookConfiguration } from '../types';
 import { stripHtml } from './geminiService';
 import { cleanContentForExport } from '../components/editor/ContentSanitizer';
+import { sanitizeEditorHtml } from '../components/editor/HtmlSanitizer';
 import { logger } from './loggerService';
 // M14: új import-formátumok (RTF richtext, ODT, EPUB, régi .doc/.wps)
 import { rtfToHtml, looksLikeRtf } from './import/rtfParser';
@@ -698,7 +699,9 @@ const readTextFile = (file: File, ext: string): Promise<Partial<Project>> => {
             if (ext === 'html') {
                 const parser = new DOMParser();
                 const doc = parser.parseFromString(text, 'text/html');
-                content = doc.body.innerHTML;
+                // 4. kör (3. rész): az importált HTML-t DOMPurify-val tisztítjuk,
+                // mert a nyers .html fájl script/onerror vektorokat tartalmazhat.
+                content = sanitizeEditorHtml(doc.body.innerHTML);
             } else {
                 // MD vagy TXT - bekezdések keresése
                 content = text

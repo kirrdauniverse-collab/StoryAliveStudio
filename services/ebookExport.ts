@@ -648,8 +648,9 @@ export const generateEbookHTML = async (project: Project, opts: EbookExportOptio
     // szerkezete NEM változik, csak id attribútumok egészülnek ki.
     let tocHtml = '';
     if (opts.includeToc) {
-        const tmp = document.createElement('div');
-        tmp.innerHTML = content;
+        // 4. kör (3. rész): DOMParser a nyers innerHTML helyett — nem futtat
+        // scriptet és nem tölt be erőforrást, csak a fejléceket olvassuk ki.
+        const tmp = new DOMParser().parseFromString(content, 'text/html').body;
         // T4 (2026-11-08): a sablon-konténerek (naptár/újság rácsok) címsorai
         // dekorációk (pl. a naptár évszáma), nem fejezetek — kizárva.
         const heads = Array.from(tmp.querySelectorAll('h1, h2')).filter(h => !h.closest('.story-template-container'));
@@ -762,8 +763,7 @@ export const generateEbookTXT = async (project: Project, opts: EbookExportOption
     // H5 (2026-11-08): tartalomjegyzék fejlécekből (opcionális — alapból KI)
     let tocBlock = '';
     if (opts.includeToc) {
-        const tmp = document.createElement('div');
-        tmp.innerHTML = cleanContentForExport(project.content || '');
+        const tmp = new DOMParser().parseFromString(cleanContentForExport(project.content || ''), 'text/html').body;
         const items: string[] = [];
         tmp.querySelectorAll('h1, h2').forEach(h => {
             const label = (h.textContent || '').replace(/\u00AD/g, '').replace(/\u2060/g, '').replace(/\s+/g, ' ').trim();

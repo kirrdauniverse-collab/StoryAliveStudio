@@ -42,7 +42,12 @@ function startServer() {
       PORT: String(PORT),
       STORYALIVE_ROOT_DIR: appRoot,
       STORYALIVE_DIST_DIR: path.join(appRoot, 'dist'),
-      STORYALIVE_DATA_DIR: userDataDir
+      STORYALIVE_DATA_DIR: userDataDir,
+      // 4. kör (3. rész): a process.execPath Electron-alatt az Electron
+      // bináris. Enélkül a gyerekként indított "node" egy ÚJ Electron-ablakot
+      // nyitna a szerver helyett. ELECTRON_RUN_AS_NODE=1 esetén az Electron
+      // bináris Node-ként fut, így a tsx/server.ts helyesen elindul.
+      ELECTRON_RUN_AS_NODE: '1'
     };
 
     // Node.exe elérési útja (csomagolt appban is a beépített Node-ot használjuk)

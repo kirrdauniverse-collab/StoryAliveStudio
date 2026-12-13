@@ -3,6 +3,7 @@ import { t as translate } from '../services/i18n';
 import { Project, AudiobookState, AudioSegment, Anomaly, VoiceSettings, VideoSettings, AudioDetectedCharacter as DetectedCharacter, AudioParagraphAnalysis as ParagraphAnalysis, AudioChapterInfo as ChapterInfo, AudioMusicSuggestion as MusicSuggestion, AudioPreparedText as PreparedTextResult, AudioEmotionType as EmotionType, AudioPacingType as PacingType, AudioMusicMoodType as MusicMoodType, AudioMusicStyleType as MusicStyleType, AudioMusicVolumeType as MusicVolumeType, ProjectUpdate } from '../types';
 import { findAnomalies, applyAnomalyCorrections, chunkText } from '../services/audiobookUtils';
 import { stripHtml, getAIResponse, generateSpeech, extractJson } from '../services/geminiService';
+import { sanitizeEditorHtml } from './editor/HtmlSanitizer';
 import { AudiobookStepReview } from './AudiobookStepReview';
 import { AudiobookStepSettings } from './AudiobookStepSettings';
 import { AudiobookStepPlayer } from './AudiobookStepPlayer';
@@ -315,9 +316,11 @@ const AudiobookCreator: React.FC<AudiobookCreatorProps> = ({ project, updateProj
         // A feldolgozáshoz az előkészített szöveget használjuk, ha van
         const contentToProcess = effectiveContent;
 
-        // Advanced parsing logic to respect data-instruction attributes
+        // Advanced parsing logic to respect data-instruction attributes.
+        // 4. kör (3. rész): a projekt tartalma ELŐBB tisztítva kerül az
+        // innerHTML-be (a data-instruction attribútumok megmaradnak).
         const tempDiv = document.createElement('div');
-        tempDiv.innerHTML = contentToProcess;
+        tempDiv.innerHTML = sanitizeEditorHtml(String(contentToProcess || ''));
 
         let processedSegments: AudioSegment[] = [];
         let processedTextOffset = 0;

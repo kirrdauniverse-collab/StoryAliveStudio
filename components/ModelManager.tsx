@@ -2034,7 +2034,7 @@ useEffect(() => {
                                                                                             srcDoc={result.code}
                                                                                             title="Code Preview"
                                                                                             className="w-full h-full border-0"
-                                                                                            sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
+                                                                                            sandbox="allow-scripts allow-popups allow-forms"
                                                                                         />
                                                                                     </div>
                                                                                     <div className="text-[10px] text-slate-500 dark:text-slate-400 italic px-2 py-1 bg-slate-50 dark:bg-slate-900/50 rounded">

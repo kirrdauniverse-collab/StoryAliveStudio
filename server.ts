@@ -267,6 +267,19 @@ async function startServer() {
       // kliens kaphatja meg, explicit `?revealKeys=1` kéréssel (ezt a
       // loadFromBackend használja a helyi kulcstár visszaállításához).
       const revealKeys = req.query.revealKeys === '1';
+      // 4. kör (3. rész): a nyílt kulcsok CSAK a helyi (loopback) kliensnek
+      // adhatók vissza. A szerver beállítható hálózati interfészre is, ezért
+      // LAN-ról jövő `?revealKeys=1` kérés nem kaphatja meg a kulcsokat.
+      if (revealKeys) {
+        const remoteAddr = String(req.socket?.remoteAddress || '').toLowerCase().replace(/^::ffff:/, '');
+        const isLoopback = remoteAddr === '127.0.0.1' || remoteAddr === '::1';
+        if (!isLoopback) {
+          return res.status(403).json({
+            success: false,
+            message: 'A teljes API-kulcsok csak a helyi gépről kérhetők le.'
+          });
+        }
+      }
       if (data && typeof data === 'object' && data.apiKeys && typeof data.apiKeys === 'object') {
         if (!revealKeys) {
           const masked: Record<string, string> = {};

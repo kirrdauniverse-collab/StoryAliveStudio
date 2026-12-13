@@ -1987,9 +1987,10 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         // ne triggereljen layout-ot. A flag-et egy lokális ref-fel oldjuk
         // meg, ami csak a scrollToSuggestion idejére aktív.
         isProgrammaticUpdate.current = true;
-        const tempDiv = document.createElement('div');
-        tempDiv.innerHTML = s.originalSnippet;
-        const plainText = tempDiv.textContent || "";
+        // 4. kör (3. rész): az AI-javaslat nyers HTML-jét biztonságosan
+        // (script/resource-végrehajtás nélkül) parse-oljuk a DOMParserrel.
+        const parsedDoc = new DOMParser().parseFromString(String(s.originalSnippet || ''), 'text/html');
+        const plainText = parsedDoc.body.textContent || "";
         if (!plainText) {
             isProgrammaticUpdate.current = false;
             return;
