@@ -216,7 +216,7 @@ export const TextEditorToolbar: React.FC<TextEditorToolbarProps> = ({
                     className="h-6 font-bold border rounded px-0.5 bg-white dark:bg-zinc-200 border-zinc-300 dark:border-zinc-400 text-zinc-900 outline-none w-[64px] cursor-pointer shadow-sm"
                     title="Szövegstílus"
                 >
-                    {(config.publicationType === 'SCREENPLAY' ? SCREENPLAY_TEXT_TYPES : TEXT_TYPES).map(t => (
+                    {((config.publicationType === 'SCREENPLAY' || config.publicationType === 'STAGE_PLAY') ? SCREENPLAY_TEXT_TYPES : TEXT_TYPES).map(t => (
                         <option key={t.attr} value={t.attr} style={t.attr === 'instruction_trigger' ? { color: '#eab308', fontWeight: 'bold' } : {}}>{t.label}</option>
                     ))}
                 </select>

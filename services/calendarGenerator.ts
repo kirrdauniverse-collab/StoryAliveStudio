@@ -42,6 +42,8 @@ export const generateTemplateContent = (config: BookConfiguration): string => {
             return generateCalendarWallHtml(config);
         case 'CALENDAR_PLANNER':
             return generateCalendarPlannerHtml(config);
+        case 'CALENDAR_HABIT':
+            return generateCalendarHabitHtml(config);
         case 'NEWSPAPER':
             return generateNewspaperMosaicHtml(config);
         case 'NEWSPAPER_CLASSIC':
@@ -50,7 +52,10 @@ export const generateTemplateContent = (config: BookConfiguration): string => {
             return generateNewspaperMagazineHtml(config);
         case 'NEWSPAPER_TABLOID':
             return generateNewspaperTabloidHtml(config);
+        case 'NEWSPAPER_NEWSLETTER':
+            return generateNewspaperMagazineHtml(config);
         case 'SCREENPLAY':
+        case 'STAGE_PLAY':
             return generateScreenplayHtml(config);
         case 'BLOG':
             return `<h1>Bejegyzés Címe</h1>
@@ -85,6 +90,45 @@ export const generateTemplateContent = (config: BookConfiguration): string => {
             <p>Folytasd a jelen időben, harmadik személyben. Egy jól megírt szinopszis végig a ok-okozati láncolatra épül: miért történik minden, nem csak az, hogy mi. Emeld ki a fordulópontokat és a növekvő tétet.</p>
             <h2>Csúcspont és feloldás</h2>
             <p>Zárd le a fő konfliktus megoldásával, és egy mondatban foglald össze, mit tanul vagy mivé válik a főhős. Végül: milyen műfaj, milyen olvasónak, miért ez a könyv most?</p>`;
+        case 'FAMILY_CHRONICLE':
+            return `<h1>Családi Krónika</h1>
+            <p class="author">Összeállította: Szerző Neve · Kezdődik: 1900-as évek eleje</p>
+            <h2>Első generáció — a gyökerek</h2>
+            <p><b>Nagyapa, Kovács Béla (1932–2009)</b> — Asztalosmester, aki a háború után alapította a családi műhelyt. Emlék: „A jó bútor többet él, mint az ember.”</p>
+            <p>Írd ide a felmenők nevét, születési/helyszín adatait, foglalkozását és egy jellegzetes történetet. Ha van fénykép, illeszd be és adj neki képaláírást.</p>
+            <h2>Második generáció — a hétköznapok</h2>
+            <p>Gyermekkor, iskola, lakóhely, ünnepek és családi szokások. A krónika akkor lesz hiteles, ha konkrét nevek, évszámok és helyszínek szerepelnek benne.</p>
+            <h2>Örökség és üzenet</h2>
+            <p>Mit szeretnél, hogy a következő generáció megőrizzen? Fogalmazd meg egy rövid zárszóban, és sorold fel a családi emlékhelyeket.</p>`;
+        case 'EMAIL_NEWSLETTER':
+            return `<h1>Tárgy: Őszi újdonságok</h1>
+            <p class="author">Kedves Feliratkozó!</p>
+            <p>Ebben a hónapban két új szolgáltatást indítunk, és egy közösségi eseményre is szeretettel várunk. Az alábbiakban röviden összefoglaltuk, mi történt nálunk.</p>
+            <h2>Újdonság 1 — amit érdemes kipróbálni</h2>
+            <p>Írd ide 2–3 mondatban a legfontosabb változást, és azt, hogy az olvasónak miért jó.</p>
+            <h2>Újdonság 2 — közösségi program</h2>
+            <p>Dátum, helyszín, jelentkezés módja. Egy rövid, cselekvésre ösztönző bekezdés.</p>
+            <p><b>Köszönjük, hogy velünk tartasz!</b> — Üdvözlettel: a csapat</p>`;
+        case 'MEETING_MINUTES':
+            return `<h1>Jegyzőkönyv</h1>
+            <p class="author">Értekezlet: projektstátusz · Dátum: ${new Date().toLocaleDateString('hu-HU')} · Helyszín: iroda / online</p>
+            <h2>Résztvevők</h2>
+            <ul><li>Kovács Anna — projektvezető</li><li>Nagy Péter — fejlesztő</li><li>Szabó Eszter — design</li></ul>
+            <h2>Napirend</h2>
+            <ol><li>Projektstátusz áttekintése</li><li>Nyitott kérdések</li><li>Következő lépések</li></ol>
+            <h2>Döntések és feladatok</h2>
+            <p><b>Döntés:</b> a következő szakasz jóváhagyva. <b>Feladat:</b> a specifikáció véglegesítése — Felelős: Kovács Anna, határidő: 2026. január 15.</p>
+            <h2>Következő értekezlet</h2>
+            <p>Időpont: 2026. január 22. 10:00 · Napirend: az előző feladatok ellenőrzése.</p>`;
+        case 'TRAVEL_JOURNAL':
+            return `<h1>Úti Napló</h1>
+            <p class="author">2026. június 3. · Róma, Olaszország</p>
+            <h2>Reggel — Pantheon és kávé</h2>
+            <p>A Pantheon árnyékában sétáltunk, majd egy kis téren kávéztunk. Hangulat: nyugodt, napsütéses. Fotóhely: a kupola belülről.</p>
+            <h2>Délután — a Trastevere utcái</h2>
+            <p>Keskeny utcák, virágzó ablakok, helyi piac. Amit érdemes megjegyezni: a legjobb fagylalt a folyó túloldalán volt.</p>
+            <h2>Este — vacsora és benyomások</h2>
+            <p>Mit vittünk haza emlékként? Mi volt a nap legszebb pillanata? Írd le 2–3 mondatban, mielőtt elfelejted.</p>`;
         default:
             return `<h1>Új Fejezet</h1><p>Kezdj el írni ide...</p>`;
     }
@@ -413,6 +457,90 @@ const generateCalendarHtml = (config: BookConfiguration, landscape: boolean): st
 
     return html;
 };
+// =====================================================================
+// SZOKÁSKÖVETŐ NAPTÁR (CALENDAR_HABIT)
+// — Havi rács, minden nap mellett 3 kipipálható szokás-sáv
+// =====================================================================
+const generateCalendarHabitHtml = (config: BookConfiguration): string => {
+    const year = config.calendarYear || new Date().getFullYear();
+    const weekStart: 0 | 1 = config.calendarWeekStart ?? 1;
+    const showHolidays = config.calendarShowHolidays !== false;
+    const accentColor = config.calendarAccentColor || '#059669';
+    const weekendColor = config.calendarWeekendColor || '#dc2626';
+    const weekdayHeaders = getWeekdayHeaders(weekStart);
+    const habitLabels = (config as any).habitLabels as string[] | undefined;
+    const habits = (habitLabels && habitLabels.length ? habitLabels : ['Mozgás', 'Olvasás', 'Vízivás']).slice(0, 3);
+
+    let html = '';
+    for (let m = 0; m < 12; m++) {
+        const date = new Date(year, m, 1);
+        const monthName = MONTHS[m];
+        const isCurrent = m === new Date().getMonth() && year === new Date().getFullYear();
+        const startDay = getFirstDayOffset(year, m, weekStart);
+        const daysInMonth = new Date(year, m + 1, 0).getDate();
+
+        html += `<div class="${TEMPLATE_CLASS}" style="page-break-after: always;">`;
+        html += `<div style="text-align: center; padding: 14px 0 8px 0;">
+            <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: 2px; color: ${accentColor};">${year}.</h1>
+            <div style="font-size: 20px; font-weight: 800; text-transform: uppercase; letter-spacing: 4px; color: #1e293b;">${monthName}</div>
+            ${isCurrent ? `<div style="font-size: 10px; font-weight: bold; color: ${weekendColor}; margin-top: 2px;">★ EZ A HÓNAP ★</div>` : ''}
+        </div>`;
+
+        // Jelmagyarázat (3 szokás)
+        html += `<div style="display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; margin-bottom: 10px;">`;
+        habits.forEach((label, i) => {
+            html += `<span style="display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; color: #334155;">
+                <span style="display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: ${withAlpha(accentColor, 25 + i * 20)}; border: 1px solid ${accentColor};"></span>${label}</span>`;
+        });
+        html += `</div>`;
+
+        html += `<div style="display: grid; grid-template-columns: repeat(7, 1fr); border-top: 1px solid #cbd5e1; border-left: 1px solid #cbd5e1; background: #ffffff;">`;
+        weekdayHeaders.forEach((d, i) => {
+            const isWeekendHeader = weekStart === 0 ? (i === 0 || i === 6) : (i === 5 || i === 6);
+            html += `<div style="padding: 8px 4px; border-right: 1px solid #cbd5e1; border-bottom: 1px solid #cbd5e1; background: ${withAlpha(accentColor, 10)}; font-weight: bold; text-align: center; font-size: 11px; color: ${isWeekendHeader ? weekendColor : accentColor};">${d}</div>`;
+        });
+
+        for (let i = 0; i < startDay; i++) {
+            html += `<div style="min-height: 84px; padding: 6px; border-right: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; background: #fdfbf7;"></div>`;
+        }
+
+        for (let d = 1; d <= daysInMonth; d++) {
+            const currentDate = new Date(year, m, d);
+            const dow = currentDate.getDay();
+            const isWeekend = dow === 0 || dow === 6;
+            const holiday = showHolidays ? (HOLIDAYS[`${m + 1}-${d}`] || '') : '';
+            const isToday = d === new Date().getDate() && m === new Date().getMonth() && year === new Date().getFullYear();
+            const cellBg = isToday ? withAlpha(accentColor, 12) : (holiday ? '#fef2f2' : (isWeekend ? '#fff7f7' : '#ffffff'));
+            const dayColor = holiday ? weekendColor : (isWeekend ? weekendColor : '#334155');
+            const squares = habits.map((_, hi) => `<span style="display: inline-block; width: 13px; height: 13px; margin: 1px; border-radius: 3px; border: 1px solid ${accentColor}; background: ${withAlpha(accentColor, 8 + hi * 8)};"></span>`).join('');
+
+            html += `
+                <div style="min-height: 84px; padding: 5px 6px; border-right: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; background: ${cellBg}; ${isToday ? `outline: 2px solid ${accentColor}; outline-offset: -2px;` : ''}">
+                    <div style="font-weight: 900; font-size: 14px; color: ${dayColor};">${d}</div>
+                    ${holiday ? `<div style="font-size: 8px; color: ${weekendColor}; font-weight: 700; line-height: 1.2; margin-bottom: 3px;">${holiday}</div>` : ''}
+                    <div style="display: flex; flex-wrap: wrap; margin-top: 4px;">${squares}</div>
+                </div>
+            `;
+        }
+
+        // Üres cellák a hónap végén (teljes rács)
+        const trailing = (7 - ((startDay + daysInMonth) % 7)) % 7;
+        for (let i = 0; i < trailing; i++) {
+            html += `<div style="min-height: 84px; padding: 6px; border-right: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; background: #fdfbf7;"></div>`;
+        }
+
+        html += `</div>`;
+
+        // Heti cél / összesítő sor
+        html += `<div style="margin-top: 12px; padding: 10px 12px; border: 1px dashed ${accentColor}; border-radius: 10px; background: ${withAlpha(accentColor, 6)}; font-size: 11px; color: #334155;">
+            <b style="color: ${accentColor};">Havi cél:</b> a szokások teljesítése — pipáld ki a megtett napokat. &nbsp;·&nbsp; <b style="color: ${accentColor};">Összesítés:</b> ____ / ${daysInMonth} nap
+        </div>`;
+
+        html += `</div>`;
+    }
+    return html;
+};
+
 const generateCalendarSquareHtml = (config: BookConfiguration): string => {
     const year = config.calendarYear || new Date().getFullYear();
     const showNameDays = config.includeNameDays !== false;

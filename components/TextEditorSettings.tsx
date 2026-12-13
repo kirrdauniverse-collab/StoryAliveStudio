@@ -146,6 +146,7 @@ export const TextEditorSettings: React.FC<TextEditorSettingsProps> = ({ config, 
                                     };
                                     updateConfig({ ...neutral, ...tc });
                                 }}
+                                title={`${t.description}\n\nCél: ${t.purpose}\nKitöltési példa: ${t.exampleFill}`}
                                 className={`p-2 rounded-lg border text-left transition-all ${config.publicationType === t.id ? 'bg-indigo-600 border-indigo-500 shadow-lg shadow-indigo-500/20' : 'bg-[var(--ui-bg)] border-[var(--ui-border)] hover:border-indigo-400'}`}
                             >
                                 <div className={`font-bold text-[11px] ${config.publicationType === t.id ? 'text-white' : 'text-[var(--text-color)]'}`}>{t.name}</div>
@@ -153,9 +154,22 @@ export const TextEditorSettings: React.FC<TextEditorSettingsProps> = ({ config, 
                             </button>
                         ))}
                     </div>
+                    {/* 4. kör (4. rész): a kiválasztott sablon célja és kitöltési példája. */}
+                    {(() => {
+                        const sel = PROJECT_TEMPLATES.find(t => t.id === config.publicationType);
+                        if (!sel) return null;
+                        return (
+                            <div className="rounded-lg border border-[var(--ui-border)] bg-[var(--ui-bg)] p-2 text-[9px] leading-snug text-zinc-600 dark:text-zinc-400">
+                                <div className="font-bold uppercase tracking-wider text-indigo-500 mb-0.5">Cél</div>
+                                <div className="mb-1.5">{sel.purpose}</div>
+                                <div className="font-bold uppercase tracking-wider text-indigo-500 mb-0.5">Kitöltési példa</div>
+                                <div className="italic whitespace-pre-line rounded bg-zinc-50 dark:bg-zinc-900/40 p-1 border border-[var(--ui-border)]">{sel.exampleFill}</div>
+                            </div>
+                        );
+                    })()}
                 </div>
 
-                {(config.publicationType === 'CALENDAR_PORTRAIT' || config.publicationType === 'CALENDAR_LANDSCAPE' || config.publicationType === 'CALENDAR_SQUARE' || config.publicationType === 'CALENDAR_DESK' || config.publicationType === 'CALENDAR_WALL' || config.publicationType === 'CALENDAR_PLANNER') && (
+                {(config.publicationType || '').startsWith('CALENDAR') && (
                     <div className="p-3 bg-indigo-50 dark:bg-indigo-900/10 rounded-xl border border-indigo-100 dark:border-indigo-900/30">
                         <CalendarBinderSettings config={config} setConfig={(val: any) => {
                             let next: any;
@@ -184,7 +198,7 @@ export const TextEditorSettings: React.FC<TextEditorSettingsProps> = ({ config, 
                         onClick={() => {
                             // T4: érthető megerősítés — a művelet FELÜLÍRJA a tartalmat.
                             const isCalendar = (config.publicationType || '').startsWith('CALENDAR');
-                            const isTemplate = ['NEWSPAPER', 'NEWSPAPER_CLASSIC', 'NEWSPAPER_MAGAZINE', 'NEWSPAPER_TABLOID', 'SCREENPLAY'].includes(config.publicationType || '');
+                            const isTemplate = ['NEWSPAPER', 'NEWSPAPER_CLASSIC', 'NEWSPAPER_MAGAZINE', 'NEWSPAPER_TABLOID', 'NEWSPAPER_NEWSLETTER', 'SCREENPLAY', 'STAGE_PLAY', 'FAMILY_CHRONICLE', 'EMAIL_NEWSLETTER', 'MEETING_MINUTES', 'TRAVEL_JOURNAL'].includes(config.publicationType || '');
                             const msg = (isCalendar || isTemplate)
                                 ? `Ez a sablon ÚJRAGENERÁLJA a teljes tartalmat (${isCalendar ? 'naptárlapok a beállításaid szerint' : 'sablon-elrendezés'}) és FELÜLÍRJA a jelenlegi szöveget!\n\nFolytatod?`
                                 : `Ez a művelet lecseréli a jelenlegi tartalmat a sablon alapján generált elrendezésre.\n\nFolytatod?`;

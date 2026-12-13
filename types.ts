@@ -306,8 +306,15 @@ export type PublicationType =
     | 'SYNOPSIS'
     | 'POETRY'
     | 'RECIPE'
+    | 'FAMILY_CHRONICLE'
     | 'COMIC_BOOK'
-    | 'PHOTO_BOOK';
+    | 'PHOTO_BOOK'
+    | 'CALENDAR_HABIT'
+    | 'NEWSPAPER_NEWSLETTER'
+    | 'STAGE_PLAY'
+    | 'EMAIL_NEWSLETTER'
+    | 'MEETING_MINUTES'
+    | 'TRAVEL_JOURNAL';
 
 export type CalendarEventCategory = 'ASTRONOMY' | 'CAR_MOTO' | 'EXHIBITIONS' | 'TOURS' | 'FESTIVALS' | 'CONCERTS' | 'SPORTS' | 'HISTORY' | 'TECH' | 'GASTRO' | 'NATURE' | 'ART' | 'NAMEDAYS' | 'MOON' | 'SCHOOL' | 'FILM';
 
