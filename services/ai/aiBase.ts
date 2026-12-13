@@ -12,6 +12,14 @@ import { runWithFallback, sessionFailedModels, providerCircuitBreaker } from './
 import { normalizeModelText } from './responseNormalization';
 import { raceWithTimeout, extractPuterText, normalizePuterError } from './aiUtils';
 import { ProviderError, createEmptyResponseError } from './providerError';
+import {
+    isThinkingModelId,
+    readAssistantParts,
+    requireFinalContent,
+    createTruncatedResponseError,
+    describeFinishReason,
+    isTruncatedFinishReason
+} from './responseFinish';
 // TASK-5: Egyéni szolgáltatók (custom OpenAI-kompatibilis végpontok) támogatása.
 // A customProviders.ts modul tartalmazza a localStorage olvasást/írást és a
 // baseUrl / apiKey / models kikeresését egy custom-<id> alapján.
@@ -552,10 +560,13 @@ export const getAiClient = (providerId: string = 'google'): any => {
         };
 
         const fetchGoogleAPI = async (endpoint: string, payload: any, version: string = 'v1beta', signal?: AbortSignal) => {
-            const url = `https://generativelanguage.googleapis.com/${version}/${endpoint}?key=${key}`;
+            // 4. javítási kör (2. rész): az API kulcs a `x-goog-api-key`
+            // fejlécben megy, NEM az URL query-ben — így nem kerül a
+            // böngészőelőzményekbe, proxy-logokba vagy Referer fejlécbe.
+            const url = `https://generativelanguage.googleapis.com/${version}/${endpoint}`;
             const res = await fetch(url, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
                 body: JSON.stringify(payload),
                 signal: getGoogleFetchSignal(signal)
             });
@@ -605,11 +616,11 @@ export const getAiClient = (providerId: string = 'google'): any => {
                     // Ha a hívó már abortált, azonnal kilépünk — nem indítunk újabb fetch-et.
                     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
                     const version = currentVersion || ((cleanModel.includes('2.0') || cleanModel.includes('thinking') || cleanModel.includes('imagen') || cleanModel.includes('latest') || cleanModel.includes('pro')) ? 'v1beta' : 'v1');
-                    const url = `https://generativelanguage.googleapis.com/${version}/models/${cleanModel}:generateContent?key=${key}`;
+                    const url = `https://generativelanguage.googleapis.com/${version}/models/${cleanModel}:generateContent`;
 
                     const res = await fetch(url, {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
                         body: JSON.stringify({
                             contents: payload.contents,
                             generationConfig: payload.config || payload.generationConfig || {},
@@ -807,7 +818,7 @@ const REFRESH_COOLDOWN = 30000; // 30 seconds cooldown for model list refresh
  * OpenAI-kompatibilis szolgáltatók, amelyek a `/v1/models` végpontot használják.
  * Mindegyik Bearer token authentikációt vár.
  */
-const OPENAI_COMPATIBLE_PROVIDERS = ['openai', 'deepseek', 'mistral', 'kimi', 'glm', 'qwen', 'openrouter', 'grok', 'together'];
+const OPENAI_COMPATIBLE_PROVIDERS = ['openai', 'deepseek', 'mistral', 'kimi', 'glm', 'qwen', 'openrouter', 'grok', 'together', 'huggingface'];
 
 /**
  * Frissíti a dinamikus modell listát az összes KONFIGURÁLT szolgáltatótól.
@@ -845,7 +856,8 @@ export async function refreshAvailableModels(silent: boolean = false) {
     const googleKey = getRawApiKey('google');
     if (googleKey) {
         try {
-            const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${googleKey}`, {
+            const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models`, {
+                headers: { 'x-goog-api-key': googleKey },
                 signal: AbortSignal.timeout(60000)
             });
             if (res.ok) {
@@ -1241,9 +1253,13 @@ export async function getAIResponse(
         
         if (providerId === 'google') {
             const ai = getAiClient();
+            // 4. javítási kör (2. rész): a gondolkodó modellek a gondolkodási
+            // tokeneket is a kimeneti keretből fogyasztják — legalább 16384
+            // token kell nekik, különben a content üres marad.
+            const googleIsThinking = isThinkingModelId(activeModelId);
             const config: any = {
                 temperature: temperature ?? 0.7,
-                maxOutputTokens: maxTokens ?? 4096,
+                maxOutputTokens: maxTokens ?? (googleIsThinking ? 16_384 : 4_096),
             };
             
             const response = await ai.generateContent({
@@ -1253,8 +1269,14 @@ export async function getAIResponse(
                 systemInstruction: systemPrompt
             }, signal);
 
+            const googleFinishReason = (response as any).data?.candidates?.[0]?.finishReason;
             const result = (response.text || "").trim();
-            if (!result) throw createEmptyResponseError('google', activeModelId);
+            if (!result) {
+                if (String(googleFinishReason || '').toUpperCase().includes('MAX_TOKENS')) {
+                    throw createTruncatedResponseError('google', activeModelId, googleFinishReason);
+                }
+                throw createEmptyResponseError('google', activeModelId);
+            }
             if (result.includes("I cannot") || result.includes("Nem áll módomban") || result.includes("As an AI language model")) {
                 throw new Error(`AI_REFUSAL: ${result}`);
             }
@@ -1378,7 +1400,7 @@ export async function getAIResponse(
                     model: stripProviderPrefix(activeModelId),
                     messages,
                     temperature: temperature ?? 0.7,
-                    max_tokens: maxTokens ?? 4096
+                    max_tokens: maxTokens ?? (isThinkingModelId(activeModelId) ? 16_384 : 4_096)
                 }),
                 signal
             });
@@ -1399,12 +1421,15 @@ export async function getAIResponse(
             }
 
             const data = await res.json();
-            let result = data.choices?.[0]?.message?.content || "";
-            // Reasoning modellek: content null + válasz a reasoning mezőben
-            if (!result && data.choices?.[0]?.message?.reasoning) {
-                result = data.choices[0].message.reasoning;
+            // 4. javítási kör (2. rész): a `reasoning` mező SOHA nem lesz
+            // végső válasz. Ha a content üres és a modell kifogyott a
+            // tokenekből, explicit TOKEN_LIMIT hiba; ha csak gondolkodási
+            // szöveg van, REASONING_ONLY hiba (a fallback újrapróbálhat).
+            const parts = readAssistantParts(data.choices?.[0]);
+            if (!parts.content && !parts.reasoning && isThinkingModelId(activeModelId)) {
+                logger.warn(`[getAIResponse] Gondolkodó modell üres content (finish_reason: ${parts.finishReason || 'nincs'}) — ${activeModelId}`, 'GeminiBase');
             }
-            if (!String(result).trim()) throw createEmptyResponseError(effectiveProviderId, activeModelId);
+            const result = requireFinalContent(parts, effectiveProviderId, activeModelId);
             if (result.includes("I cannot") || result.includes("Nem áll módomban") || result.includes("As an AI language model")) {
                 throw new Error(`AI_REFUSAL: ${result}`);
             }
@@ -2542,8 +2567,15 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                     }
                 }
 
-                // Általános chat hívás (text, code, video, audio esetén is)
-                const resp = await puter.ai.chat(testPrompt, { model: targetModel });
+                // Általános chat hívás (text, code, video, audio esetén is).
+                // 4. kör (2. rész): egységes, megszakítható timeout.
+                const puterTimeoutMs = Math.max(60, getProviderSettings().modelResponseTimeout || 60) * 1000;
+                const resp = await raceWithTimeout(
+                    puter.ai.chat(testPrompt, { model: targetModel }),
+                    puterTimeoutMs,
+                    undefined,
+                    'Puter'
+                );
                 const text = extractPuterText(resp);
 
                 // HIBA JAVÍTÁS (2026-10-22): Kódolás teszt — a válaszból
@@ -2558,12 +2590,13 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
 
                 return { success: !!text, message: `Puter.js válasz: "${text.substring(0, 200)}"`, testPrompt, testTask: effectiveTestTask };
             } catch (e: any) {
-                const msg = e?.message || String(e);
+                const normalized = normalizePuterError(e);
+                const msg = (normalized as any)?.message || String(e);
                 // HIBA #2 javítás: 429 — kvóta kimerült specifikus üzenet.
                 if (isQuotaError(msg)) {
                     return { success: false, message: handleQuotaError(msg) };
                 }
-                const needsLogin = msg.includes("401") || msg.toLowerCase().includes('auth') || msg.toLowerCase().includes('login') || msg.toLowerCase().includes('session');
+                const needsLogin = msg.includes("401") || msg.toLowerCase().includes('auth') || msg.toLowerCase().includes('login') || msg.toLowerCase().includes('session') || msg.includes('PUTER_AUTH_REQUIRED');
                 return { success: false, message: needsLogin ? 'Puter: Bejelentkezés szükséges (401)! Kérjük jelentkezz be a Puter ikonra kattintva.' : `Puter hiba: ${msg}` };
             }
         }
@@ -2601,8 +2634,11 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                 let text = polliResult.text || "";
                 // Ha a válasz JSON formátumban jön (choices[0].message.content),
                 // kinyerjük a content mezőt. Ha nyers szöveg, úgy hagyjuk.
+                // 4. javítási kör (2. rész): a reasoning mező SOHA nem lesz
+                // teszt-válasz — csak a tényleges content számít.
                 const trimmed = text.trim();
                 let finishReason: string | undefined;
+                let reasoningOnly = false;
                 if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
                     try {
                         const jsonData = JSON.parse(trimmed);
@@ -2613,7 +2649,8 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                         if (contentText) {
                             text = contentText;
                         } else if (reasoningText) {
-                            text = reasoningText;
+                            text = '';
+                            reasoningOnly = true;
                         }
                     } catch { /* nem JSON — nyers szövegként hagyjuk */ }
                 }
@@ -2630,7 +2667,7 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                     if (!code || code.trim() === '') {
                         return {
                             success: false,
-                            message: `A modell üres választ adott (${finishReason || 'ismeretlen ok'}). ${finishReason === 'length' ? 'A modell kifogyott a tokenekből (reasoning modell). Próbáld meg újra, vagy használj nem-reasoning modellt.' : 'Próbáld meg újra.'}`,
+                            message: `A modell üres választ adott (${finishReason || 'ismeretlen ok'}). ${finishReason === 'length' ? 'A modell kifogyott a tokenekből (reasoning modell). Próbáld meg újra, vagy használj nem-reasoning modellt.' : (reasoningOnly ? 'Csak gondolkodási (reasoning) szöveget adott, végső választ nem — a reasoning nem használható végső válaszként.' : 'Próbáld meg újra.')}`,
                             testPrompt, testTask: 'code', codeTask: options?.codeTask
                         };
                     }
@@ -2773,25 +2810,22 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                 if (res.ok) {
                     const data = await res.json();
                     const choice = data.choices?.[0];
-                    let text = choice?.message?.content || "";
-                    const finishReason = choice?.finish_reason;
-                    const reasoningText = choice?.message?.reasoning || "";
-                    // Ha a content üres és van reasoning, a reasoning-ből kinyerjük
-                    if (!text && reasoningText) {
-                        logger.warn(`[Code Test] content üres, reasoning mezőből kinyerés (finish_reason: ${finishReason})`, "GlobalAI");
-                        text = reasoningText;
-                    }
-                    // Ha a content csonkolt és nincs html benne, de a reasoning tartalmaz html-t
-                    if (text && !text.match(/<html[\s\S]*<\/html>/i) && reasoningText.match(/<html[\s\S]*<\/html>/i)) {
-                        logger.warn(`[Code Test] content csonkolt, reasoning-ből html kinyerése`, "GlobalAI");
-                        text = reasoningText;
-                    }
+                    // 4. javítási kör (2. rész): a reasoning mező SOHA nem
+                    // kerül a teszt-válaszba. Csak a content számít.
+                    const parts = readAssistantParts(choice);
+                    const text = parts.content;
+                    const finishReason = parts.finishReason;
+                    const reasoningOnly = !parts.content && !!parts.reasoning;
                     const codeMatch = text.match(/<html[\s\S]*<\/html>/i) || text.match(/```html([\s\S]*?)```/i) || [null, text];
                     const code = codeMatch[1] || codeMatch[0] || text;
                     if (!code || code.trim() === '') {
                         return {
                             success: false,
-                            message: `A modell üres választ adott (${finishReason || 'ismeretlen ok'}). ${finishReason === 'length' ? 'A modell kifogyott a tokenekből (reasoning modell). Próbáld meg újra, vagy használj nem-reasoning modellt.' : 'Próbáld meg újra.'}`,
+                            message: `A modell üres választ adott (${describeFinishReason(finishReason)}). ${isTruncatedFinishReason(finishReason)
+                                ? 'A modell kifogyott a tokenekből (reasoning modell). Próbáld meg újra, vagy használj nem-reasoning modellt.'
+                                : (reasoningOnly
+                                    ? 'Csak gondolkodási (reasoning) szöveget adott, végső választ nem — a reasoning nem használható végső válaszként.'
+                                    : 'Próbáld meg újra.')}`,
                             testPrompt, testTask: 'code', codeTask: options?.codeTask
                         };
                     }
@@ -2894,17 +2928,18 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                 text = String(textRaw ?? "");
             }
 
-            // HIBA JAVÍTÁS (2026-11-01): Reasoning modellek (pl. nvidia/nemotron-*)
-            // a `content` mezőt null-ra állíthatják, és a válasz a `reasoning`
-            // mezőben van. Ha a content üres, a reasoning mezőből is kinyerjük
-            // a választ. Ez javítja a "Kapcsolat sikeres, de nem adott választ"
-            // hibát, ami a reasoning modellek tesztelésekor jelentkezett.
+            // 4. javítási kör (2. rész): a `reasoning` mező SOHA nem lesz
+            // teszt-válasz. Ha a content üres, a teszt sikertelen — világos
+            // indoklással (token-kimerülés vagy csak-gondolkodás).
             const testChoice = data.choices?.[0];
-            const testFinishReason = testChoice?.finish_reason;
-            const testReasoningText = testChoice?.message?.reasoning || "";
-            if (!text && testReasoningText) {
-                logger.warn(`[Test] content üres, reasoning mezőből kinyerés (finish_reason: ${testFinishReason})`, "GlobalAI");
-                text = testReasoningText;
+            const testParts = readAssistantParts(testChoice);
+            const testFinishReason = testParts.finishReason;
+            const testReasoningOnly = !testParts.content && !!testParts.reasoning;
+            // Csak akkor írjuk felül a korábban kinyert szöveget, ha van
+            // choices[0] (OpenAI-kompatibilis válasz). A content az egyetlen
+            // elfogadható forrás; a reasoning SOHA nem végső válasz.
+            if (testChoice) {
+                text = testParts.content;
             }
 
             // Megpróbáljuk megkeresni a modell barátságos nevét
@@ -2918,10 +2953,8 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
 
             logger.info(`TESZT VÁLASZ (${providerId.toUpperCase()}): ${text.substring(0, 100)}...`, "GlobalAI");
 
-            // HIBA JAVÍTÁS (2026-11-01): Ha a szöveg a reasoning mezőből jött
-            // (gondolkodási szöveg), jelzzük a felhasználónak, hogy ez nem a
-            // végleges válasz, hanem a modell gondolkodási folyamata.
-            const isReasoningFallback = !testChoice?.message?.content && !!testReasoningText;
+            // A reasoning mező SOHA nem lesz teszt-válasz (4. kör, 2. rész).
+            // A testReasoningOnly / testFinishReason alapján adunk magyarázatot.
 
             return {
                 // HIBA JAVÍTÁS (2026-11-01, "SIKERES DE NINCS VÁLASZ"): Korábban
@@ -2932,14 +2965,15 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                 // A felhasználó így zöld "Sikeres" jelzést látott üres válasznál.
                 // MOST: csak akkor sikeres a SZÖVEGES teszt, ha ténylegesen van
                 // válaszszöveg. Az üres válasz világos magyarázattal sikertelen.
+                // A reasoning mező SOHA nem számít válasznak (4. kör, 2. rész).
                 success: text.length > 0,
                 message: text
-                    ? (isReasoningFallback
-                        ? `[${modelDisplayName}] Válasz (reasoning/gondolkodási szövegből): "${text.substring(0, 250)}"`
-                        : `[${modelDisplayName}] Válasz: "${text.substring(0, 250)}"`)
-                    : `[${modelDisplayName}] ${testFinishReason === 'length'
+                    ? `[${modelDisplayName}] Válasz: "${text.substring(0, 250)}"`
+                    : `[${modelDisplayName}] ${isTruncatedFinishReason(testFinishReason)
                         ? 'A modell kifogyott a tokenekből (finish_reason: length) — reasoning modell, amely a gondolkodásra használta az összes tokent. Próbáld újra, vagy válassz nem-reasoning modellt!'
-                        : 'Kapcsolat sikeres, de a modell nem küldött szöveges választ (Multimodális/Kép modell?).'}`
+                        : (testReasoningOnly
+                            ? 'A modell csak gondolkodási (reasoning) szöveget adott, végső választ nem. A reasoning nem használható végső válaszként — próbáld újra, vagy válassz másik modellt.'
+                            : 'Kapcsolat sikeres, de a modell nem küldött szöveges választ (Multimodális/Kép modell?).')}`
             };
         } else {
             const errData = await res.json().catch(() => ({}));
@@ -4076,15 +4110,21 @@ async function readLocalLLMStream(res: Response, signal?: AbortSignal, stopViaPr
  * HIBA JAVÍTÁS (2026-11-15): a stream-eredmény véglegesítése.
  * 1. A tartalomból (full) törli a <think> blokkokat (a gondolkodás ne szennyezze
  *    a JSON-kinyerést).
- * 2. Ha a tartalom üres, de a KÜLÖN reasoning-csatorna nem — a reasoning megy
- *    tovább (a modell csak gondolkodniig jutott, de abban lehet válasz).
+ * 2. 4. javítási kör (2. rész): a KÜLÖN reasoning-csatorna SOHA nem lesz
+ *    végső válasz. Ha a content üres, üres stringet adunk vissza — a hívó
+ *    így egyértelmű "üres válasz" hibát dob, és a fallback újrapróbálhat.
+ *    (Korábban a reasoning szöveget adtuk vissza, ami a gondolkodási
+ *    folyamatot a felhasználói válasz helyére tette.)
  */
 function finalizeLocalStreamResult(full: string, reasoning: string, signal?: AbortSignal): string {
     const cleanedFull = stripThinkBlocks(full);
     if (cleanedFull) return cleanedFull;
     if (reasoning.trim()) {
-        logger.info(`[LocalLLM] A tartalom üres volt — ${reasoning.length} karakter reasoning-eredmény átadva`, 'LocalLLM');
-        return reasoning.trim();
+        logger.warn(
+            `[LocalLLM] A tartalom üres volt, csak ${reasoning.length} karakter reasoning érkezett — ` +
+            `a gondolkodási szöveget szándékosan NEM adjuk vissza végső válaszként.`,
+            'LocalLLM'
+        );
     }
     return '';
 }

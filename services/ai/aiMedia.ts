@@ -8,6 +8,7 @@ import { generateLocalComfyUIAsset, isLocalComfyUIEnabled } from '../comfyUiGene
 import { normalizeAudioAsset, normalizeGeneratedCode, normalizeModelText } from './responseNormalization';
 import { raceWithTimeout, extractPuterText, normalizePuterError } from './aiUtils';
 import { createEmptyResponseError } from './providerError';
+import { readAssistantParts, requireFinalContent } from './responseFinish';
 import { parseInlineMediaInstructions } from './mediaInstructions';
 import { generateImage, generateImagePrompt } from './aiImage';
 import { puter } from '@heyputer/puter.js';
@@ -100,7 +101,8 @@ async function callAIText(modelId: string, prompt: string, signal?: AbortSignal,
         throw new Error(`API hiba (${providerId}/${stripProviderPrefix(modelId)}): ${res.status} - ${errText.substring(0, 200)}`);
     }
     const data = await res.json();
-    return data.choices?.[0]?.message?.content || data.choices?.[0]?.message?.reasoning || '';
+    // 4. kör (2. rész): reasoning soha nem végső válasz.
+    return requireFinalContent(readAssistantParts(data.choices?.[0]), providerId, modelId);
 }
 
 export const generateSpeech = async (
@@ -445,10 +447,10 @@ export const generateVideo = async (prompt: string): Promise<string> => {
     
     // Generálás indítása
     const initRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${videoModel}:predictLongRunning?key=${googleKey}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${videoModel}:predictLongRunning`,
         {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': googleKey },
             body: JSON.stringify({
                 instances: [{ prompt: safePrompt }],
                 parameters: { sampleCount: 1, durationSeconds: 5, resolution: '720p', aspectRatio: '16:9' }
@@ -473,8 +475,8 @@ export const generateVideo = async (prompt: string): Promise<string> => {
         await new Promise(r => setTimeout(r, 5000));
         attempts++;
         const pollRes = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/${opName}?key=${googleKey}`,
-            { method: 'GET' }
+            `https://generativelanguage.googleapis.com/v1beta/${opName}`,
+            { method: 'GET', headers: { 'x-goog-api-key': googleKey } }
         );
         if (!pollRes.ok) continue;
         const pollData = await pollRes.json();
@@ -483,9 +485,19 @@ export const generateVideo = async (prompt: string): Promise<string> => {
         const uri = pollData.response?.generatedVideos?.[0]?.video?.uri;
         if (!uri) throw new Error('A videógenerálás befejeződött, de nincs videó URI a válaszban.');
 
+        // 4. kör (2. rész): a Google kulcsot ELSŐSORBAN fejlécben küldjük
+        // (nem az URL query-ben). Ha a visszakapott média-URI aláírt és
+        // ragaszkodik a query-paraméterhez, 401/403 esetén kompatibilitási
+        // fallbackként mégis a query-t használjuk.
         const videoUrl = new URL(uri);
-        videoUrl.searchParams.set('key', googleKey);
-        const videoRes = await fetch(videoUrl.toString());
+        let videoRes = await fetch(videoUrl.toString(), {
+            headers: { 'x-goog-api-key': googleKey }
+        });
+        if (videoRes.status === 401 || videoRes.status === 403) {
+            const fallbackUrl = new URL(uri);
+            fallbackUrl.searchParams.set('key', googleKey);
+            videoRes = await fetch(fallbackUrl.toString());
+        }
         if (!videoRes.ok) throw new Error(`A videófájl letöltése sikertelen (HTTP ${videoRes.status}).`);
         const blob = await videoRes.blob();
         if (!blob.size) throw new Error('A videószolgáltató üres fájlt adott vissza.');

@@ -1,0 +1,233 @@
+/**
+ * services/ai/responseFinish.ts
+ *
+ * A 4. javítási kör 2. részének központi segédmodulja:
+ *  - a `finish_reason` mező ÉRTELMEZÉSE (nem csak eldobása),
+ *  - a reasoning/gondolkodási mező SOHA nem lesz végső válasz,
+ *  - a token-kimerülés (finish_reason: length / max_tokens) egyértelmű,
+ *    típusos hibát ad,
+ *  - egységes szerkesztői token-keret (minimum) és felső korlát (cap),
+ *  - a "thinking" (gondolkodó) modellek felismerése.
+ *
+ * Miért külön modul: így a viselkedés (reasoning-only, csonkolás, token-keret)
+ * gyorsan és hálózat nélkül tesztelhető.
+ */
+
+import { ProviderError, createEmptyResponseError } from './providerError';
+
+// ────────────────────────────────────────────────────────────────────────
+// finish_reason
+// ────────────────────────────────────────────────────────────────────────
+
+export type NormalizedFinishReason =
+    | 'stop'
+    | 'length'
+    | 'content_filter'
+    | 'tool_calls'
+    | 'unknown';
+
+/** A `finish_reason` normalizálása a szolgáltatóktól eltérő írásmódokból. */
+export const normalizeFinishReason = (reason?: string | null): NormalizedFinishReason => {
+    const raw = String(reason ?? '').trim().toLowerCase();
+    if (!raw) return 'unknown';
+    if (raw === 'stop' || raw === 'end_turn' || raw === 'stop_sequence' || raw === 'eos') return 'stop';
+    if (raw === 'length' || raw === 'max_tokens' || raw === 'max_output_tokens' || raw === 'token_limit') return 'length';
+    if (raw === 'content_filter' || raw === 'safety' || raw === 'blocked') return 'content_filter';
+    if (raw === 'tool_calls' || raw === 'function_call' || raw === 'tool_use') return 'tool_calls';
+    // Google néha nagybetűs enumot ad: MAX_TOKENS, SAFETY, STOP.
+    if (raw.includes('max') && raw.includes('token')) return 'length';
+    if (raw.includes('safety') || raw.includes('filter')) return 'content_filter';
+    if (raw.includes('tool')) return 'tool_calls';
+    return 'unknown';
+};
+
+/** A válasz csonkolt-e (kifogyott a tokenekből). */
+export const isTruncatedFinishReason = (reason?: string | null): boolean =>
+    normalizeFinishReason(reason) === 'length';
+
+/** Emberi nyelvű (magyar) leírás a naplóhoz / hibaüzenethez. */
+export const describeFinishReason = (reason?: string | null): string => {
+    switch (normalizeFinishReason(reason)) {
+        case 'stop': return 'befejeződött (stop)';
+        case 'length': return 'kifogyott a tokenekből (length)';
+        case 'content_filter': return 'tartalomszűrő megállította (content_filter)';
+        case 'tool_calls': return 'eszközhívás (tool_calls)';
+        default: return reason ? `ismeretlen ok (${reason})` : 'ismeretlen ok';
+    }
+};
+
+// ────────────────────────────────────────────────────────────────────────
+// Válasz-részek kiolvasása (content / reasoning)
+// ────────────────────────────────────────────────────────────────────────
+
+export interface AssistantParts {
+    /** A tényleges, felhasználónak szánt válasz. */
+    content: string;
+    /** A gondolkodási (reasoning) csatorna — SOHA nem végső válasz. */
+    reasoning: string;
+    /** Nyers finish_reason. */
+    finishReason?: string;
+    /** Normalizált finish_reason. */
+    normalizedFinishReason: NormalizedFinishReason;
+}
+
+const toText = (value: unknown): string => {
+    if (typeof value === 'string') return value;
+    if (Array.isArray(value)) {
+        return value.map(part => {
+            if (typeof part === 'string') return part;
+            if (part && typeof part === 'object' && typeof (part as any).text === 'string') {
+                return (part as any).text;
+            }
+            return '';
+        }).join('');
+    }
+    if (value && typeof value === 'object' && typeof (value as any).text === 'string') {
+        return (value as any).text;
+    }
+    return '';
+};
+
+/**
+ * Egy OpenAI-kompatibilis `choices[0]` (vagy Google candidates[0]) objektumból
+ * kiolvassa a content és a reasoning mezőket. A reasoning mezőt KÜLÖN tartja:
+ * a hívó dönti el, hogy hibát dob-e, de a reasoning SOHA nem kerül a
+ * felhasználónak szánt szövegbe.
+ */
+export const readAssistantParts = (choice: any): AssistantParts => {
+    const content = toText(
+        choice?.message?.content
+        ?? choice?.delta?.content
+        ?? choice?.text
+        ?? ''
+    ).trim();
+    const reasoning = toText(
+        choice?.message?.reasoning
+        ?? choice?.message?.reasoning_content
+        ?? choice?.delta?.reasoning
+        ?? choice?.delta?.reasoning_content
+        ?? ''
+    ).trim();
+    const finishReason = choice?.finish_reason ?? choice?.finishReason;
+    return {
+        content,
+        reasoning,
+        finishReason,
+        normalizedFinishReason: normalizeFinishReason(finishReason)
+    };
+};
+
+// ────────────────────────────────────────────────────────────────────────
+// Típusos hibák
+// ────────────────────────────────────────────────────────────────────────
+
+/**
+ * A modell kifogyott a tokenekből. Átmeneti hiba: érdemes nagyobb
+ * token-kerettel újrapróbálni (a fallback ezt meg is teszi).
+ */
+export const createTruncatedResponseError = (
+    provider: string,
+    modelId?: string,
+    finishReason?: string
+): ProviderError => new ProviderError(
+    `A modell kifogyott a tokenekből (${describeFinishReason(finishReason)}). ` +
+    `A válasz csonkolt, ezért nem tekinthető végleges eredménynek. ` +
+    `Megoldás: nagyobb max_tokens / kisebb csomag, vagy nem-gondolkodó modell.` +
+    (modelId ? ` [${provider}/${modelId}]` : ` [${provider}]`),
+    {
+        provider,
+        status: undefined,
+        kind: 'transient',
+        code: 'TOKEN_LIMIT'
+    }
+);
+
+/**
+ * A modell csak a gondolkodási (reasoning) csatornán adott szöveget, a
+ * tényleges `content` üres. Ez NEM végleges válasz — külön hibaként jelezzük,
+ * hogy a fallback újrapróbálhasson / modellt válthasson.
+ */
+export const createReasoningOnlyError = (
+    provider: string,
+    modelId?: string,
+    finishReason?: string
+): ProviderError => new ProviderError(
+    `A modell csak gondolkodási (reasoning) szöveget adott, végleges választ nem` +
+    `${finishReason ? ` (${describeFinishReason(finishReason)})` : ''}. ` +
+    `A gondolkodási szöveget a rendszer szándékosan nem használja fel végső válaszként.` +
+    (modelId ? ` [${provider}/${modelId}]` : ` [${provider}]`),
+    {
+        provider,
+        status: undefined,
+        kind: 'transient',
+        code: 'REASONING_ONLY'
+    }
+);
+
+/**
+ * A végleges válasz kötelező kinyerése. Sorrend:
+ *  1. van content → azt adja vissza;
+ *  2. nincs content, de csonkolt → TOKEN_LIMIT hiba;
+ *  3. nincs content, de van reasoning → REASONING_ONLY hiba;
+ *  4. minden üres → EMPTY_RESPONSE hiba.
+ */
+export const requireFinalContent = (
+    parts: AssistantParts,
+    provider: string,
+    modelId?: string
+): string => {
+    if (parts.content) return parts.content;
+    if (isTruncatedFinishReason(parts.finishReason)) {
+        throw createTruncatedResponseError(provider, modelId, parts.finishReason);
+    }
+    if (parts.reasoning) {
+        throw createReasoningOnlyError(provider, modelId, parts.finishReason);
+    }
+    throw createEmptyResponseError(provider, modelId);
+};
+
+// ────────────────────────────────────────────────────────────────────────
+// Token-keret (szerkesztői minimum vs. felső korlát)
+// ────────────────────────────────────────────────────────────────────────
+
+/** Normál szerkesztési feladatok minimális kimeneti token-kerete. */
+export const EDITING_TOKEN_MINIMUM = 16_000;
+/** Gondolkodó (thinking/reasoning) modellek minimális kimeneti token-kerete. */
+export const THINKING_TOKEN_MINIMUM = 16_384;
+/** Abszolút felső korlát, hogy egy elírt beállítás ne küldjön őrült értéket. */
+export const MAX_OUTPUT_TOKEN_CAP = 65_536;
+
+/** Gondolkodó modell-e az azonosító alapján (óvatos, célzott minta). */
+export const isThinkingModelId = (modelId: string): boolean =>
+    /(^|[/:_-])(o1|o3|o4|r1|qwq|reason(?:er|ing)?|think(?:ing)?)([/:_-]|$)/i.test(String(modelId || ''))
+    || /deepseek[-_ ]?r1|nemotron.*reason|gpt-oss/i.test(String(modelId || ''));
+
+/**
+ * A szerkesztési token-keret kiszámítása.
+ *
+ * @param configured A modell beállításaiban megadott maxTokens (lehet 0/undefined).
+ * @param isThinking Gondolkodó modell-e (nagyobb minimum).
+ * @param cap Opcionális, modell-specifikus felső korlát (pl. ismert max output).
+ */
+export const resolveEditingTokenBudget = (
+    configured: number | undefined,
+    isThinking: boolean,
+    cap: number = MAX_OUTPUT_TOKEN_CAP
+): number => {
+    const minimum = isThinking ? THINKING_TOKEN_MINIMUM : EDITING_TOKEN_MINIMUM;
+    const requested = configured && configured > 0 ? configured : 4_096;
+    const upper = cap > 0 ? cap : MAX_OUTPUT_TOKEN_CAP;
+    return Math.min(Math.max(requested, minimum), upper);
+};
+
+/**
+ * Csonkolás utáni nagyobb token-keret (MAX_TOKENS folytatáshoz).
+ * Legalább 4096-tal, legfeljebb a cap-ig növel.
+ */
+export const growTokenBudget = (
+    current: number,
+    cap: number = MAX_OUTPUT_TOKEN_CAP
+): number => {
+    const upper = cap > 0 ? cap : MAX_OUTPUT_TOKEN_CAP;
+    return Math.min(Math.max(current * 2, current + 4_096), upper);
+};

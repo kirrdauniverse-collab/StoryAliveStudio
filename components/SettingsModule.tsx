@@ -190,8 +190,10 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
             try {
                 let res: Response;
                 if (p.id === 'google') {
-                    // Google Generative Language API — modellek listázása
-                    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key || '')}`, {
+                    // Google Generative Language API — modellek listázása.
+                    // 4. javítási kör: a kulcs fejlécben, nem URL query-ben.
+                    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models`, {
+                        headers: key ? { 'x-goog-api-key': key } : undefined,
                         signal: AbortSignal.timeout(15000)
                     });
                 } else if (p.id === 'pollinations') {
@@ -310,8 +312,10 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                 }
                 const start = Date.now();
                 try {
-                    // Google Generative Language API modellek listázása (Imagen elérhetőség)
-                    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(googleKey)}`, {
+                    // Google Generative Language API modellek listázása (Imagen elérhetőség).
+                    // 4. javítási kör: a kulcs fejlécben, nem URL query-ben.
+                    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models`, {
+                        headers: { 'x-goog-api-key': googleKey },
                         signal: AbortSignal.timeout(15000)
                     });
                     const latency = Date.now() - start;

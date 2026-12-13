@@ -39,6 +39,16 @@ import {
     raceWithTimeout, extractPuterText, normalizePuterError
 } from "./aiUtils";
 import { createEmptyResponseError } from './providerError';
+import {
+    isThinkingModelId,
+    readAssistantParts,
+    resolveEditingTokenBudget,
+    growTokenBudget,
+    requireFinalContent,
+    isTruncatedFinishReason,
+    createTruncatedResponseError,
+    createReasoningOnlyError
+} from './responseFinish';
 import { generateOpenRouterText } from '../externalAPIs';
 import { validateEditSuggestions } from './suggestionValidation';
 
@@ -222,10 +232,15 @@ RULES:
                 config: {
                     systemInstruction: currentContext,
                     temperature: strategy.temperature,
-                    maxOutputTokens: 4096
+                    // Gondolkodó modelleknek legalább 16384 kimeneti token kell.
+                    maxOutputTokens: isThinkingModelId(modelId) ? 16_384 : 4_096
                 }
             });
+            const googleFinish = (response as any).data?.candidates?.[0]?.finishReason;
             accumulatedContent = response.text || "";
+            if (!accumulatedContent.trim() && String(googleFinish || '').toUpperCase().includes('MAX_TOKENS')) {
+                throw createTruncatedResponseError('google', modelId, googleFinish);
+            }
         }
  else if (providerId === 'puter') {
             try {
@@ -291,7 +306,8 @@ RULES:
                     if (contentText) {
                         accumulatedContent = contentText;
                     } else if (reasoningText) {
-                        accumulatedContent = reasoningText;
+                        // 4. kör (2. rész): a reasoning SOHA nem végső válasz.
+                        throw createReasoningOnlyError('pollinations', modelId, choice?.finish_reason);
                     }
                 } catch { /* nem JSON — nyers szövegként hagyjuk */ }
             }
@@ -340,12 +356,13 @@ RULES:
                 throw new Error(`API hiba (${res.status}) [${genProviderId}/${stripProviderPrefix(modelId)}]: ${errMsg}`);
             }
             const data = await res.json();
-            accumulatedContent = data.choices?.[0]?.message?.content || "";
-            // HIBA JAVÍTÁS (2026-11-01): reasoning modelleknél a content lehet null,
-            // a válasz a reasoning mezőben — biztonsági kinyerés.
-            if (!accumulatedContent && data.choices?.[0]?.message?.reasoning) {
-                accumulatedContent = data.choices[0].message.reasoning;
-            }
+            // 4. kör (2. rész): a reasoning SOHA nem végső válasz; a csonkolt
+            // (finish_reason: length) válasz explicit TOKEN_LIMIT hibát ad.
+            accumulatedContent = requireFinalContent(
+                readAssistantParts(data.choices?.[0]),
+                genProviderId,
+                modelId
+            );
         }
 
         // --- POLLINATIONS RATE LIMIT DETECTION (2026-11-01, "várj 45mp" hiba) ---
@@ -899,10 +916,20 @@ ${strictModeRules}
                                 responseMimeType: 'application/json',
                                 responseSchema: schema,
                                 // HIBA 2: A hőmérséklet a feladat típusához igazodik
-                                temperature: effectiveTemperature
+                                temperature: effectiveTemperature,
+                                // Gondolkodó modelleknek legalább 16384 kimeneti token.
+                                maxOutputTokens: isThinkingModelId(modelId) ? 16_384 : undefined
                             }
                         });
-                        resultJson = extractJson(response.text || "[]");
+                        const googleFinish = (response as any).data?.candidates?.[0]?.finishReason;
+                        const googleText = (response.text || '').trim();
+                        if (!googleText) {
+                            if (String(googleFinish || '').toUpperCase().includes('MAX_TOKENS')) {
+                                throw createTruncatedResponseError('google', modelId, googleFinish);
+                            }
+                            throw createEmptyResponseError('google', modelId);
+                        }
+                        resultJson = extractJson(googleText);
                     }
  else if (providerId === 'puter') {
                         // Puter API call with explicit model and options.
@@ -936,7 +963,9 @@ ${strictModeRules}
                                 { role: 'user', content: fullPrompt }
                             ],
                             temperature: effectiveTemperature,
-                            maxTokens: modelConfig.maxTokens,
+                            // 4. kör (2. rész): a Pollinations ingyenes szintjén a
+                            // token-keret felső korlátja 8192 (a nagyobb érték 400-at ad).
+                            maxTokens: resolveEditingTokenBudget(modelConfig.maxTokens, isThinkingModelId(modelId), 8_192),
                             apiKey: polliKey,
                             stop: (modelConfig.stopSequences && Array.isArray(modelConfig.stopSequences) && modelConfig.stopSequences.length > 0)
                                 ? modelConfig.stopSequences : undefined,
@@ -952,19 +981,23 @@ ${strictModeRules}
                         let responseText = polliResult.text || "";
                         // Ha a válasz JSON formátumban jön (choices[0].message.content),
                         // kinyerjük a content mezőt. Ha nyers szöveg, úgy hagyjuk.
+                        // 4. kör (2. rész): a reasoning SOHA nem végső válasz.
                         const trimmed = responseText.trim();
                         if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
                             try {
                                 const jsonData = JSON.parse(trimmed);
                                 const choice = jsonData.choices?.[0];
-                                const contentText = choice?.message?.content || "";
-                                const reasoningText = choice?.message?.reasoning || "";
-                                if (contentText) {
-                                    responseText = contentText;
-                                } else if (reasoningText) {
-                                    responseText = reasoningText;
+                                const parts = readAssistantParts(choice);
+                                if (parts.content) {
+                                    responseText = parts.content;
+                                } else if (parts.reasoning) {
+                                    throw createReasoningOnlyError('pollinations', modelId, parts.finishReason);
                                 }
-                            } catch { /* nem JSON — nyers szövegként hagyjuk */ }
+                            } catch (e) {
+                                // Csak a saját, típusos hibánkat engedjük tovább;
+                                // a JSON-parse hibát nyers szövegként kezeljük.
+                                if (e instanceof Error && (e as any).code === 'REASONING_ONLY') throw e;
+                            }
                         }
                         // JAVÍTÁS (2026-11-01, "várj 45mp" hiba): soft rate limit detekció.
                         // A Pollinations HTTP 200-at adhat a rate limit üzenettel a content-ben.
@@ -1018,10 +1051,13 @@ ${strictModeRules}
                                 { role: 'user', content: fullPrompt }
                             ],
                             temperature: effectiveTemperature,
-                            maxTokens: modelConfig.maxTokens,
+                            maxTokens: resolveEditingTokenBudget(modelConfig.maxTokens, isThinkingModelId(modelId)),
                             signal,
                             timeoutMs: localTimeout * 1000
                         });
+                        if (!localReply || !localReply.trim()) {
+                            throw createEmptyResponseError('local', modelId);
+                        }
                         resultJson = extractJson(localReply || '[]');
                     } else {
                         // HIBA JAVÍTÁS (2026-11-01, /undefined URL): Ha a providerId
@@ -1075,69 +1111,77 @@ ${strictModeRules}
                         const isNightShiftOpenAI = globalSettings.nightShiftEnabled === true;
                         const openaiTimeout = isNightShiftOpenAI ? 300 : (globalSettings.modelResponseTimeout || 60);
                         const timeoutSignal = createSignalWithTimeout(signal, openaiTimeout);
-                        // HIBA JAVÍTÁS (2026-10-23): A `reasoning: { effort: "low" }`
-                        // paraméter 404-es hibát okozott az OpenRouter API-n (nem támogatja).
-                        // Visszaállítva: nem küldünk reasoning paramétert.
-                        // Helyette a `max_tokens` növelésével próbáljuk biztosítani, hogy
-                        // a reasoning modellek is kapjanak elég tokenet a válaszra.
-                        // A modelConfig.maxTokens alapértelmezetten 4096, de a reasoning
-                        // modellek (pl. OpenRouter free) ennél többet igényelnek.
-                        // HIBA JAVÍTÁS (2026-11-01): 8000-ről 16000-re emelve.
-                        // A reasoning modellek (pl. nvidia/nemotron-*) a gondolkodási
-                        // tokeneket is a max_tokens keretből fogyasztják — 8000 token
-                        // alatt a modell minden tokenjét a GONDOLKODÁSRA használja
-                        // egy összetett szerkesztési feladatnál (JSON válasz egy
-                        // 30000 kar. csomaghoz), és nem marad token a válaszra.
-                        // Ez okozta a "content üres, reasoning mezőből kinyerés
-                        // (finish_reason: length)" + "Nem érkezett javaslat" hibát.
-                        const effectiveMaxTokens = Math.max(modelConfig.maxTokens || 4096, 16000);
+                        // 4. javítási kör (2. rész): egységes szerkesztői token-keret
+                        // (minimum) és felső korlát. Gondolkodó modellnél 16384 a
+                        // minimum, normálnál 16000 — a beállított maxTokens-t
+                        // tiszteletben tartva, de a cap-ig emelve.
+                        const thinkingModel = !!(modelConfig as any).isThinking || isThinkingModelId(modelId);
+                        let tokenBudget = resolveEditingTokenBudget(modelConfig.maxTokens, thinkingModel);
+
                         // HIBA JAVÍTÁS (2026-10-28): A `stop` paraméter `undefined` vagy
                         // üres tömb esetén 422-es (Mistral) vagy 404-es (OpenRouter) hibát
                         // okoz. Csak akkor küldjük, ha érvényes (nem undefined, nem üres).
-                        const requestBody: any = {
-                            model: stripProviderPrefix(modelId),
-                            messages: [
-                                { role: 'system', content: fullSystemInstruction },
-                                { role: 'user', content: `Return ONLY a valid JSON array (starting with "[" and ending with "]") matching the SCHEMA. NO markdown, NO prose. Process this INPUT TEXT:\n"""${chunk}"""` }
-                            ],
-                            temperature: effectiveTemperature,
-                            max_tokens: effectiveMaxTokens
+                        const buildRequestBody = (budget: number): any => {
+                            const body: any = {
+                                model: stripProviderPrefix(modelId),
+                                messages: [
+                                    { role: 'system', content: fullSystemInstruction },
+                                    { role: 'user', content: `Return ONLY a valid JSON array (starting with "[" and ending with "]") matching the SCHEMA. NO markdown, NO prose. Process this INPUT TEXT:\n"""${chunk}"""` }
+                                ],
+                                temperature: effectiveTemperature,
+                                max_tokens: budget
+                            };
+                            if (modelConfig.stopSequences && Array.isArray(modelConfig.stopSequences) && modelConfig.stopSequences.length > 0) {
+                                body.stop = modelConfig.stopSequences;
+                            }
+                            return body;
                         };
-                        if (modelConfig.stopSequences && Array.isArray(modelConfig.stopSequences) && modelConfig.stopSequences.length > 0) {
-                            requestBody.stop = modelConfig.stopSequences;
-                        }
-                        const res = await fetch(`${baseUrl}/chat/completions`, {
-                            method: "POST",
-                            headers,
-                            body: JSON.stringify(requestBody),
-                            signal: timeoutSignal
-                        });
-                        if (res.ok) {
+
+                        // MAX_TOKENS folytatás: csonkolás esetén EGYSZER újrapróbáljuk
+                        // nagyobb token-kerettel, mielőtt hibát dobnánk.
+                        let responseText = '';
+                        let lastFinishReason: string | undefined;
+                        let reasoningOnly = false;
+                        for (let tokenAttempt = 0; tokenAttempt < 2; tokenAttempt++) {
+                            const res = await fetch(`${baseUrl}/chat/completions`, {
+                                method: "POST",
+                                headers,
+                                body: JSON.stringify(buildRequestBody(tokenBudget)),
+                                signal: timeoutSignal
+                            });
+                            if (!res.ok) {
+                                const errText = await res.text().catch(() => '');
+                                throw new Error(`API error: ${res.status}${errText ? ` — ${errText.substring(0, 150)}` : ''}`);
+                            }
                             const data = await res.json();
-                            // HIBA JAVÍTÁS (2026-10-23): reasoning modellek (pl.
-                            // OpenRouter free modellek: recursive/flint-v1.0:free,
-                            // minimax/minimax-m3.1-flash:free) a `content` mezőt
-                            // null-ra állíthatják, és a válasz a `reasoning` mezőben
-                            // van. Ha a `content` üres, a `reasoning` mezőből is
-                            // kinyerjük a JSON választ. Ez javítja a "Nem érkezett
-                            // javaslat" problémát.
-                            const choice = data.choices?.[0];
-                            let responseText = choice?.message?.content || "";
-                            const reasoningText = choice?.message?.reasoning || "";
-                            if (!responseText && reasoningText) {
-                                logger.warn(`[AIText] ${globalIdx + 1}. csomag: content üres, reasoning mezőből kinyerés (finish_reason: ${choice?.finish_reason})`, "AIText");
-                                responseText = reasoningText;
-                                // HIBA JAVÍTÁS (2026-11-01): Ha a finish_reason "length",
-                                // a modell kifogyott a tokenekből — a reasoning mező a
-                                // gondolkodási szöveget tartalmazza, nem a választ.
-                                if (choice?.finish_reason === 'length') {
-                                    reasoningExhausted = true;
+                            const parts = readAssistantParts(data.choices?.[0]);
+                            lastFinishReason = parts.finishReason;
+                            reasoningOnly = !parts.content && !!parts.reasoning;
+                            responseText = parts.content;
+
+                            if (isTruncatedFinishReason(parts.finishReason)) {
+                                reasoningExhausted = reasoningOnly;
+                                const grown = growTokenBudget(tokenBudget);
+                                if (grown > tokenBudget && tokenAttempt === 0) {
+                                    logger.warn(`[AIText] ${globalIdx + 1}. csomag: finish_reason=length — nagyobb token-keret (${tokenBudget} → ${grown})`, "AIText");
+                                    tokenBudget = grown;
+                                    continue;
                                 }
                             }
-                            resultJson = extractJson(responseText || "[]");
-                        } else {
-                            throw new Error(`API error: ${res.status}`);
+                            break;
                         }
+
+                        // 4. kör (2. rész): a reasoning SOHA nem végső válasz.
+                        if (!responseText) {
+                            if (isTruncatedFinishReason(lastFinishReason)) {
+                                throw createTruncatedResponseError(effectiveProviderId, modelId, lastFinishReason);
+                            }
+                            if (reasoningOnly) {
+                                throw createReasoningOnlyError(effectiveProviderId, modelId, lastFinishReason);
+                            }
+                            throw createEmptyResponseError(effectiveProviderId, modelId);
+                        }
+                        resultJson = extractJson(responseText || "[]");
                     }
                     if (Array.isArray(resultJson) && resultJson.length === 0 && (mode === 'proofread' || mode === 'fix')) { return []; } else if (resultJson.length > 0) {
                         logger.info(`[AIText] SIKER: ${globalIdx + 1}. csomag kész (${resultJson.length} javaslat). Típusok: ${[...new Set(resultJson.map((r: any) => r.type))].join(', ')}`, "AIText");
@@ -1559,9 +1603,9 @@ export const generateBlurb = async (content: string): Promise<string> => {
                 throw new Error(`API hiba (${res.status}) [${providerId}/${stripProviderPrefix(modelId)}]: ${errText.substring(0, 200)}`);
             }
             const data = await res.json();
-            const text = (data.choices?.[0]?.message?.content || data.choices?.[0]?.message?.reasoning || '').trim();
-            if (!text) throw createEmptyResponseError(providerId, modelId);
-            return text;
+            // 4. kör (2. rész): reasoning soha nem végső válasz; üres/csonkolt
+            // válasz típusos hibát ad.
+            return requireFinalContent(readAssistantParts(data.choices?.[0]), providerId, modelId);
         }
     }, targetModelId);
 };

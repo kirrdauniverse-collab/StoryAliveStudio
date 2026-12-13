@@ -5,6 +5,7 @@ import { puter } from '@heyputer/puter.js';
 import { callPollinations } from './aiConstants';
 import { raceWithTimeout, extractPuterText, normalizePuterError } from './aiUtils';
 import { createEmptyResponseError } from './providerError';
+import { readAssistantParts, requireFinalContent } from './responseFinish';
 import { getCustomProviderBaseUrl } from './customProviders';
 // Task C1 (2026-11-06): ha már van gyorsítótárazott történet-vázlat a tartalomhoz
 // (a nagy munkák "Vázlat-kontextus" funkciója), a teljes elemzés is ezt kapja
@@ -97,7 +98,8 @@ async function callAIWithModel(modelId: string, prompt: string, signal?: AbortSi
         throw new Error(`API hiba (${providerId}/${stripProviderPrefix(modelId)}): ${res.status} - ${errText.substring(0, 200)}`);
     }
     const data = await res.json();
-    return data.choices?.[0]?.message?.content || data.choices?.[0]?.message?.reasoning || '';
+    // 4. kör (2. rész): reasoning soha nem végső válasz.
+    return requireFinalContent(readAssistantParts(data.choices?.[0]), providerId, modelId);
 }
 
 /**
