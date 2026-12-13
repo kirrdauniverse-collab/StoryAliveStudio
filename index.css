@@ -137,6 +137,50 @@ html, #root {
   background-color: var(--workspace-bg) !important;
 }
 
+/* ═══════════════════════════════════════════════════════════════════════
+   4. kör (5. rész): egységes UI-megjelenés — betűméret és sűrűség.
+   A services/uiPreferences.ts állítja a <html> data-* attribútumait;
+   ezek a szabályok az egész felületre érvényesek, a szerkesztő papírját
+   (amit inline pt-méret vezérel) NEM érintik.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* Alap: normál betűméret. A rem-alapú Tailwind-méretek ezzel skálázódnak. */
+html { font-size: 16px; }
+html[data-ui-font="small"] { font-size: 14px; }
+html[data-ui-font="large"] { font-size: 18px; }
+
+/* Sűrűség: a rácsok/listák/kártyák térközeit finoman skálázó változók. */
+:root {
+  --ui-density-gap: 1rem;
+  --ui-density-pad: 1.5rem;
+  --ui-density-row: 0.75rem;
+}
+html[data-ui-density="compact"] {
+  --ui-density-gap: 0.5rem;
+  --ui-density-pad: 0.85rem;
+  --ui-density-row: 0.4rem;
+}
+
+/* A density-area jelöléssel ellátott paneleken (Beállítások, listák)
+   ténylegesen is érvényesül a választott sűrűség. Csak ezekre a
+   konténerekre hat, hogy a szerkesztő/belív elrendezés érintetlen maradjon. */
+html[data-ui-density="compact"] .ui-density-area .grid {
+  row-gap: var(--ui-density-gap);
+  column-gap: var(--ui-density-gap);
+}
+html[data-ui-density="compact"] .ui-density-area .space-y-6 > :not([hidden]) ~ :not([hidden]) {
+  margin-top: var(--ui-density-row);
+}
+html[data-ui-density="compact"] .ui-density-area .space-y-4 > :not([hidden]) ~ :not([hidden]) {
+  margin-top: calc(var(--ui-density-row) * 0.75);
+}
+html[data-ui-density="compact"] .ui-density-area .p-6 {
+  padding: var(--ui-density-pad);
+}
+html[data-ui-density="compact"] .ui-density-area .p-4 {
+  padding: calc(var(--ui-density-pad) * 0.75);
+}
+
 /* Custom Scrollbar */
 ::-webkit-scrollbar {
   width: 8px;

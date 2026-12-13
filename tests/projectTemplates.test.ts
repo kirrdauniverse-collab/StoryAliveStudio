@@ -115,3 +115,41 @@ test('getTemplateById ismeretlen id-re az első sablonra esik vissza', () => {
     const fallback = getTemplateById('NEM_LETEZIK' as any);
     assert.equal(fallback, PROJECT_TEMPLATES[0]);
 });
+
+// ─── 5. kör: saját új sablonok ellenőrzése ──────────────────────────────────
+test('az 5. körben hozzáadott saját sablonok jelen vannak és egységes szerkezetűek', () => {
+    const OWN_ROUND5_IDS = ['THESIS', 'MINDFULNESS_JOURNAL', 'CHILDRENS_BOOK'] as const;
+    const ids = new Set(PROJECT_TEMPLATES.map(t => t.id));
+    for (const id of OWN_ROUND5_IDS) {
+        assert.ok(ids.has(id), `hiányzó 5. köri sablon: ${id}`);
+        const t = getTemplateById(id);
+        assert.ok(t.purpose && t.purpose.length > 20, `${id}: rövid purpose`);
+        assert.ok(t.exampleFill && t.exampleFill.length > 30, `${id}: rövid exampleFill`);
+        assert.ok(t.icon, `${id}: hiányzó ikon`);
+        assert.equal(t.config.publicationType, id, `${id}: config.publicationType eltér`);
+        // A kezdőtartalom generálható és nem üres
+        const config = { publicationType: t.id, ...t.config } as BookConfiguration;
+        const html = generateTemplateContent(config);
+        assert.ok(html.trim().length > 20, `${id}: üres kezdőtartalom`);
+    }
+});
+
+test('THESIS sablon A4-es, Times New Roman, 1.5 sorközzel', () => {
+    const t = getTemplateById('THESIS');
+    assert.equal(t.config.size, 'a4');
+    assert.ok(t.config.fontFamily?.includes('Times New Roman'));
+    assert.equal(t.config.lineSpacing, 1.5);
+    assert.equal(t.config.fontSize, 12);
+});
+
+test('MINDFULNESS_JOURNAL halvány levendula háttere van', () => {
+    const t = getTemplateById('MINDFULNESS_JOURNAL');
+    assert.equal(t.config.paperColor, '#f9f7ff');
+    assert.ok(!t.config.showPageNumbers, 'a napló nem számolja az oldalakat');
+});
+
+test('CHILDRENS_BOOK nagy betűméretet és kifutót használ', () => {
+    const t = getTemplateById('CHILDRENS_BOOK');
+    assert.ok((t.config.fontSize ?? 0) >= 14, 'gyerekkönyvben legalább 14pt betűméret kell');
+    assert.ok((t.config.bleedMm ?? 0) > 0, 'gyerekkönyvben van kifutó');
+});

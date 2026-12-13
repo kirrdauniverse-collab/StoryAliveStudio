@@ -32,6 +32,7 @@ import {
   Gamepad2, Sun, Moon, Settings, Bot, AlertCircle
 } from './components/Icons.tsx';
 import { logger } from './services/loggerService.ts';
+import { applyUiPreferences, saveUiPreferences } from './services/uiPreferences.ts';
 import {
   EMERGENCY_PROJECT_KEY,
   EMERGENCY_TS_KEY,
@@ -898,9 +899,21 @@ const App = () => {
               setDarkMode(true);
           } else if (saved === 'light') {
               setDarkMode(false);
+          } else {
+              // Ha nincs mentett téma, a rendszer prefers-color-scheme-et alkalmazzuk.
+              // Ez kényelmesebbé teszi az első indítást — a felhasználó saját rendszertémáját
+              // kapja alapból, nem kell manuálisan váltani.
+              const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)')?.matches ?? false;
+              setDarkMode(prefersDark);
           }
-          // Ha nincs mentett érték, alapértelmezetten VILÁGOS marad (false)
       } catch {}
+  }, []);
+
+  // Induláskor azonnal alkalmazzuk az elmentett UI preferenciákat (betűméret, sűrűség),
+  // hogy az első render már a helyes méretekkel jelenjen meg.
+  useEffect(() => {
+      applyUiPreferences({ fontSize: providerSettings.uiFontSize, density: providerSettings.uiDensity });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // darkMode változás figyelése — alkalmazza a dokumentum :root-ján
@@ -939,6 +952,8 @@ const App = () => {
             useStrictJsonSchema: true,
             // Téma rendszer alapbeállítások — világos téma (UI)
             uiTheme: 'solid',           // 'solid' = professzionális, világos
+            uiFontSize: 'normal',       // egységes UI betűméret
+            uiDensity: 'comfortable',   // rács/lista térköz
             // Az editorPaperColor/editorFontColor itt NEM szerepel szándékosan,
             // mert a szerkesztő színeit a bookSettings.paperColor / bookSettings
             // vezérli (alapértelmezetten fehér papír, fekete szöveg).
@@ -966,7 +981,10 @@ const App = () => {
           textGenerationDelay: 2,
           imageGenerationDelay: 5,
           analysisDelay: 3,
-          maxConcurrentThreads: 2
+          maxConcurrentThreads: 2,
+          uiTheme: 'solid',
+          uiFontSize: 'normal',
+          uiDensity: 'comfortable'
         };
       }
   });
@@ -974,6 +992,19 @@ const App = () => {
   useEffect(() => {
       localStorage.setItem('provider_settings', JSON.stringify(providerSettings));
   }, [providerSettings]);
+
+  // ─── UI BETŰMÉRET ÉS SŰRŰSÉG (4. kör, 5. rész) ─────────────────────────
+  // A beállítás a providerSettings-ben él (localStorage + szerveroldali
+  // szinkron), és a <html> data-ui-font / data-ui-density attribútumain át
+  // érvényesül. Emellett külön kulcsba is mentjük, hogy a következő indítás
+  // azonnal a helyes mérettel rajzoljon.
+  useEffect(() => {
+      const applied = applyUiPreferences({
+          fontSize: providerSettings.uiFontSize,
+          density: providerSettings.uiDensity
+      });
+      saveUiPreferences(applied);
+  }, [providerSettings.uiFontSize, providerSettings.uiDensity]);
 
   // ─── UI NYELV ALKALMAZÁSA ──────────────────────────────────────────────
   // Amikor a felhasználó megváltoztatja az uiLanguage beállítást, frissítjük:
@@ -1986,7 +2017,7 @@ const App = () => {
         {viewMode === ViewMode.AUDIOBOOK && <AudiobookCreator project={project} updateProject={updateProject} showToast={showToast} debugMode={debugMode} providerSettings={providerSettings} setProviderSettings={setProviderSettings} />}
         {viewMode === ViewMode.MOVIE_MAKER && <MovieMaker project={project} updateProject={updateProject} showToast={showToast} debugMode={debugMode} providerSettings={providerSettings} setProviderSettings={setProviderSettings} />}
         {viewMode === ViewMode.GAME_CREATOR && <GameCreator project={project} updateProject={updateProject} showToast={showToast} debugMode={debugMode} providerSettings={providerSettings} setProviderSettings={setProviderSettings} />}
-        {viewMode === ViewMode.SETTINGS && <SettingsModule debugMode={debugMode} setDebugMode={setDebugMode} providerSettings={providerSettings} setProviderSettings={setProviderSettings} />}
+        {viewMode === ViewMode.SETTINGS && <SettingsModule debugMode={debugMode} setDebugMode={setDebugMode} providerSettings={providerSettings} setProviderSettings={setProviderSettings} darkMode={darkMode} setDarkMode={setDarkMode} />}
       </main>
 
     </div>

@@ -155,6 +155,11 @@ export interface ProviderSettings {
   uiLanguage?: string;
   contentLanguage?: string;
   uiTheme?: string;
+  // 4. kör (5. rész): egységes megjelenés-beállítások (localStorage-ban tárolva).
+  /** UI betűméret: kicsi / normál / nagy. */
+  uiFontSize?: 'small' | 'normal' | 'large';
+  /** UI sűrűség: levegős / tömör (rácsok, listák, kártyák térközei). */
+  uiDensity?: 'comfortable' | 'compact';
   customUiBg?: string;
   customUiText?: string;
   customUiBorder?: string;
@@ -314,7 +319,10 @@ export type PublicationType =
     | 'STAGE_PLAY'
     | 'EMAIL_NEWSLETTER'
     | 'MEETING_MINUTES'
-    | 'TRAVEL_JOURNAL';
+    | 'TRAVEL_JOURNAL'
+    | 'THESIS'
+    | 'MINDFULNESS_JOURNAL'
+    | 'CHILDRENS_BOOK';
 
 export type CalendarEventCategory = 'ASTRONOMY' | 'CAR_MOTO' | 'EXHIBITIONS' | 'TOURS' | 'FESTIVALS' | 'CONCERTS' | 'SPORTS' | 'HISTORY' | 'TECH' | 'GASTRO' | 'NATURE' | 'ART' | 'NAMEDAYS' | 'MOON' | 'SCHOOL' | 'FILM';
 

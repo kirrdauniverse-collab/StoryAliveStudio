@@ -87,11 +87,15 @@ export const providerCircuitBreaker = {
         providerBreakerMap.clear();
     },
     get size(): number {
+        // JAVÍTÁS (2026-12-13): a getter ne módosítsa a Mapot — mellékhatás
+        // getterben váratlan viselkedést okozhat. A lejárt bejegyzéseket az
+        // isOpen() és trip() hívások takarítják el természetes úton.
         const now = Date.now();
-        for (const [k, ts] of providerBreakerMap) {
-            if (now - ts > PROVIDER_BREAKER_TTL_MS) providerBreakerMap.delete(k);
+        let count = 0;
+        for (const ts of providerBreakerMap.values()) {
+            if (now - ts <= PROVIDER_BREAKER_TTL_MS) count++;
         }
-        return providerBreakerMap.size;
+        return count;
     }
 };
 

@@ -32,9 +32,13 @@ interface SettingsModuleProps {
     // (prev => ({...prev, ...})) — a React useState setter ezt engedi, a szűk
     // (settings: ProviderSettings) => void prop-típus viszont nem. Bővítve.
     setProviderSettings: (settings: ProviderSettings | ((prev: ProviderSettings) => ProviderSettings)) => void;
+    // 4. kör (5. rész): világos/sötét váltó közvetlenül a beállításokban is.
+    // Opcionális, hogy a komponens önállóan is használható maradjon.
+    darkMode?: boolean;
+    setDarkMode?: (dark: boolean) => void;
 }
 
-const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode, providerSettings, setProviderSettings }) => {
+const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode, providerSettings, setProviderSettings, darkMode, setDarkMode }) => {
     const [activeTab, setActiveTab] = useState<'system' | 'integrations'>('system');
     const [logs, setLogs] = useState<LogEntry[]>([]);
     // Naplózás be/ki (2026-11-09): alapból INAKTÍV, a loggerService tartja az állapotot.
@@ -604,7 +608,7 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
     };
 
     return (
-        <div className="h-full bg-white dark:bg-slate-900 overflow-y-auto p-4 md:p-8">
+        <div className="h-full bg-white dark:bg-slate-900 overflow-y-auto p-4 md:p-8 ui-density-area">
             <div className="max-w-6xl mx-auto space-y-8">
 
                 {/* Header */}
@@ -1202,6 +1206,76 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                         )}
                                     </button>
                                 ))}
+                            </div>
+
+                            {/* 4. kör (5. rész): Megjelenés — világos/sötét, betűméret, sűrűség.
+                                A választások a providerSettings-be (localStorage) mentődnek, a
+                                betűméret/sűrűség pedig a <html> data-* attribútumain át érvényesül. */}
+                            <div className="border-t border-slate-100 dark:border-slate-700 pt-6 mb-6">
+                                <h3 className="text-sm font-black text-slate-400 uppercase tracking-widest mb-4">Megjelenés és elrendezés</h3>
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                    {/* Világos / sötét */}
+                                    <div className="p-3 bg-slate-50 dark:bg-slate-900/50 rounded-xl border dark:border-slate-700">
+                                        <label className="text-xs font-bold dark:text-slate-300 block mb-2">Színmód</label>
+                                        <div className="flex gap-2">
+                                            <button
+                                                type="button"
+                                                onClick={() => setDarkMode ? setDarkMode(false) : undefined}
+                                                disabled={!setDarkMode}
+                                                className={`flex-1 px-2 py-1.5 rounded-lg text-xs font-bold border transition-all ${darkMode === false ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'} disabled:opacity-50`}
+                                            >
+                                                ☀️ Világos
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setDarkMode ? setDarkMode(true) : undefined}
+                                                disabled={!setDarkMode}
+                                                className={`flex-1 px-2 py-1.5 rounded-lg text-xs font-bold border transition-all ${darkMode === true ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'} disabled:opacity-50`}
+                                            >
+                                                🌙 Sötét
+                                            </button>
+                                        </div>
+                                    </div>
+                                    {/* Betűméret */}
+                                    <div className="p-3 bg-slate-50 dark:bg-slate-900/50 rounded-xl border dark:border-slate-700">
+                                        <label className="text-xs font-bold dark:text-slate-300 block mb-2">UI betűméret</label>
+                                        <div className="flex gap-2">
+                                            {([
+                                                { id: 'small', label: 'Kicsi' },
+                                                { id: 'normal', label: 'Normál' },
+                                                { id: 'large', label: 'Nagy' }
+                                            ] as const).map(opt => (
+                                                <button
+                                                    key={opt.id}
+                                                    type="button"
+                                                    onClick={() => handleChange('uiFontSize', opt.id)}
+                                                    className={`flex-1 px-2 py-1.5 rounded-lg text-xs font-bold border transition-all ${(providerSettings.uiFontSize || 'normal') === opt.id ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'}`}
+                                                >
+                                                    {opt.label}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    {/* Sűrűség */}
+                                    <div className="p-3 bg-slate-50 dark:bg-slate-900/50 rounded-xl border dark:border-slate-700">
+                                        <label className="text-xs font-bold dark:text-slate-300 block mb-2">Elrendezés sűrűsége</label>
+                                        <div className="flex gap-2">
+                                            {([
+                                                { id: 'comfortable', label: 'Levegős' },
+                                                { id: 'compact', label: 'Tömör' }
+                                            ] as const).map(opt => (
+                                                <button
+                                                    key={opt.id}
+                                                    type="button"
+                                                    onClick={() => handleChange('uiDensity', opt.id)}
+                                                    className={`flex-1 px-2 py-1.5 rounded-lg text-xs font-bold border transition-all ${(providerSettings.uiDensity || 'comfortable') === opt.id ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'}`}
+                                                >
+                                                    {opt.label}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </div>
                             </div>
 
                             {/* Egyéni Szín Finomhangoló */}
