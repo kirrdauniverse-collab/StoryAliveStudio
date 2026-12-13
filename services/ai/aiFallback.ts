@@ -3,8 +3,14 @@ import {
     getProviderSettings, getAvailableModels,
     getBestModelForTask, inferProviderFromModelId, getRawApiKey
 } from './aiBase';
-import { isPollinationsFreeLimit402, isPollinationsTokenLimit400 } from './aiConstants';
 import type { LocalLLMModel } from '../../types';
+import {
+    ProviderError,
+    assertNonEmptyResponse,
+    classifyProviderError,
+    createAbortError
+} from './providerError';
+import { decideFallbackAction } from './fallbackPolicy';
 
 // --- Session-szintű feketelista TTL-lel (Map alapú, 5 perc) ---------------------
 const SESSION_BLACKLIST_TTL_MS = 5 * 60 * 1000;
@@ -56,22 +62,80 @@ export const sessionFailedModels = {
     }
 };
 
-// Abszolút maximum próbálkozás a night shift loop-ban — végtelen ciklus elkerülése.
-// (Pl. rossz API kulcs esetén minden modell véglegesen tiltva lesz, és a
-// nightShiftHardRetry: true miatt az eredeti kód sosem állt meg.)
-// Most már konfigurálható: a settings.nightShiftMaxRetries felülírja ezt.
-// 0 vagy undefined = végtelen (kompatibilis a korábbi viselkedéssel)
-const DEFAULT_ABSOLUTE_MAX_RETRIES = 100;
+// --- Provider-szintű áramkör-megszakító (csak normál mód) ----------------------
+// 401/403 (érvénytelen kulcs) esetén 10 percig nem próbáljuk ugyanazt a
+// szolgáltatót — így nem pazarolunk 5 retry-t minden egyes modelljére.
+const PROVIDER_BREAKER_TTL_MS = 10 * 60 * 1000;
+const providerBreakerMap = new Map<string, number>();
+
+export const providerCircuitBreaker = {
+    isOpen(provider: string): boolean {
+        if (!provider) return false;
+        const ts = providerBreakerMap.get(provider);
+        if (ts === undefined) return false;
+        if (Date.now() - ts > PROVIDER_BREAKER_TTL_MS) {
+            providerBreakerMap.delete(provider);
+            return false;
+        }
+        return true;
+    },
+    trip(provider: string): void {
+        if (!provider) return;
+        providerBreakerMap.set(provider, Date.now());
+    },
+    reset(): void {
+        providerBreakerMap.clear();
+    },
+    get size(): number {
+        const now = Date.now();
+        for (const [k, ts] of providerBreakerMap) {
+            if (now - ts > PROVIDER_BREAKER_TTL_MS) providerBreakerMap.delete(k);
+        }
+        return providerBreakerMap.size;
+    }
+};
+
+// Az utolsó sikeres modell — a hívó (UI / napló) meg tudja jeleníteni,
+// melyik modell adta a választ. A runWithFallback visszatérési értéke
+// változatlan marad (backward compatible).
+let lastSuccessfulModelId: string | null = null;
+
+/** Melyik modell adta az utolsó sikeres választ (null, ha még nem volt). */
+export const getLastSuccessfulModelId = (): string | null => lastSuccessfulModelId;
+
+/** Az utolsó sikeres modell törlése (pl. új projekt / új kérés előtt). */
+export const clearLastSuccessfulModelId = (): void => {
+    lastSuccessfulModelId = null;
+};
 
 // 429 (rate limit) backoff ütemezés másodpercben — egyre hosszabb várakozás.
 // A settings.nightShiftBackoffSchedule felülírja ezt.
 const DEFAULT_BACKOFF_SCHEDULE = [5, 10, 20, 60, 120, 240];
 
-// Exponenciális backoff kalkulátor: baseDelay * 2^min(retryCount, 6), de legfeljebb 60s.
-// 2^6 = 64x max növekedés, felette már nem emelkedik a várakozási idő.
-const computeBackoffMs = (baseMs: number, retryCount: number): number => {
-    const exponent = Math.min(Math.max(retryCount, 0), 6);
-    return Math.min(baseMs * Math.pow(2, exponent), 60_000);
+/**
+ * Megszakítható várakozás: a Stop gomb (signal abort) AZONNAL kilépteti,
+ * nem kell megvárni a teljes backoff-ot.
+ */
+const interruptibleSleep = (ms: number, signal?: AbortSignal): Promise<void> => {
+    return new Promise<void>((resolve, reject) => {
+        if (signal?.aborted) {
+            reject(createAbortError());
+            return;
+        }
+        const timer = setTimeout(() => {
+            cleanup();
+            resolve();
+        }, Math.max(0, ms));
+        const onAbort = () => {
+            cleanup();
+            reject(createAbortError());
+        };
+        const cleanup = () => {
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', onAbort);
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+    });
 };
 
 export interface AIProgressCallback {
@@ -95,11 +159,16 @@ export const runWithFallback = async <T>(
 
     const retryIntervalMs = (settings.apiRetryInterval || 5) * 1000;
     const maxRetries = settings.apiMaxRetries || 5;
-    const longPauseMs = (settings.apiLongPauseInterval || 180) * 1000;
 
     // Meghatározzuk a kért modell providerjét
     const requestedProvider = inferProviderFromModelId(requestedModelId);
     logger.debug(`[runWithFallback] Kért modell: ${requestedModelId}, Provider: ${requestedProvider}`, 'Fallback');
+
+    /** Modell → provider feloldása a regisztrált listából, majd inferálással. */
+    const resolveProvider = (modelId: string): string => {
+        const info = getAvailableModels().find(m => m.id === modelId);
+        return info?.providerId || inferProviderFromModelId(modelId);
+    };
 
     // --- TASK 15: API kulcs státusz ellenőrzése ---
     // Ha NINCS API kulcs egyetlen provider-hez sem (Google, OpenRouter, OpenAI,
@@ -202,51 +271,95 @@ export const runWithFallback = async <T>(
 
     let lastError: any;
 
-    if (isNightShift && isFallbackEnabled) {
-        // JAVÍTÁS (felhasználói kérés): a Night Shift csak akkor fusson,
-        // ha a fallback (Automatikus Tartalékrendszer) ENGEDÉLYEZVE van.
-        // Ha a fallback LE van tiltva, a rendszer KIZÁRÓLAG a kiválasztott
-        // modellt használja — semmilyen modellváltás nem történik.
-        const nsFallbackThreshold = settings.nightShiftFallbackThreshold || 5;
-        const nsSkipThreshold = settings.nightShiftSkipThreshold || 15;
-        const isHardRetry = settings.nightShiftHardRetry !== false;
+    if (isNightShift) {
+        // ════════════════════════════════════════════════════════════════
+        // ÉJJELI MŰSZAK — SZÁNDÉKOSAN KORLÁTLAN
+        // ════════════════════════════════════════════════════════════════
+        // A felhasználó kérése (2026-12-13):
+        //  - ÁTMENETI hiba (429, timeout, 5xx, hálózat, üres válasz):
+        //    UGYANAZT a modellt próbálja újra, akár örökké, lassú,
+        //    megszakítható backoff-fal; a Retry-After fejlécet tiszteletben
+        //    tartja. 429 esetén TILOS modellt váltani.
+        //  - VÉGLEGES hiba (401/403/refusal): ha a tartalékrendszer aktív,
+        //    váltson modellt; ha nem, álljon le egyértelmű hibával.
+        // Ez NEM bug — ne "javítsd" korlátozásra.
+        const maxRetriesSetting = settings.nightShiftMaxRetries ?? 0; // 0 = végtelen
+        const effectiveMaxAttempts = maxRetriesSetting > 0 ? maxRetriesSetting : Infinity;
+        const backoffSchedule = settings.nightShiftBackoffSchedule || DEFAULT_BACKOFF_SCHEDULE;
+        const refusalStrategy = settings.nightShiftRefusalStrategy || 'both';
 
-        const originalModel = modelsToTry[0];
+        const originalModel = modelsToTry[0] || (isExplicitModel ? requestedModelId : 'auto');
         const fallbackModelList = (settings.nightShiftFallbackModels || "")
             .split(',')
             .map((m: string) => m.trim())
             .filter((m: string) => m.length > 0);
 
+        const canSwitchModel = isFallbackEnabled;
+
         let activeModelId = originalModel;
         let retryCount = 0;
-        let consecutiveErrorCount = 0;
-        let fallbackApplied = false;
-
-        logger.system(`[NIGHT SHIFT] Aktív: ${activeModelId}`, "GeminiBase");
-
-        // ─── KONFIGURÁLHATÓ MAX RETRIES ──────────────────────────────────
-        // 0 vagy undefined = végtelen (a korábbi viselkedés)
-        // 1, 3, 10, 20, 50, 100 = konkrét limit
-        const maxRetriesSetting = settings.nightShiftMaxRetries ?? 0; // 0 = végtelen
-        const effectiveMaxRetries = maxRetriesSetting > 0 ? maxRetriesSetting : Infinity;
-
-        // ─── 429 BACKOFF SCHEDULE ──────────────────────────────────────────
-        // Egyre hosszabb várakozás rate limit esetén: [5, 10, 20, 60, 120, 240] mp
-        const backoffSchedule = settings.nightShiftBackoffSchedule || DEFAULT_BACKOFF_SCHEDULE;
-
-        // ─── AI REFUSAL STRATÉGIA ──────────────────────────────────────────
-        // 'both' = először stratégiák (FICTION → ROBOT → MEDICAL), aztán modellváltás
-        // 'retry_strategies' = csak stratégiák, sose váltson modellt
-        // 'switch_model' = azonnal váltson modellt
-        const refusalStrategy = settings.nightShiftRefusalStrategy || 'both';
-
         let totalAttempts = 0;
-        let refusalCount = 0; // AI_REFUSAL számláló (külön a normál hibáktól)
+        let refusalCount = 0;
 
-        while (totalAttempts < effectiveMaxRetries) {
+        logger.system(`[NIGHT SHIFT] Aktív: ${activeModelId} (max próbálkozás: ${maxRetriesSetting > 0 ? maxRetriesSetting : '∞'})`, "GeminiBase");
+
+        /**
+         * Következő modell kiválasztása éjjeli módban.
+         * Sorrend: nightShiftFallbackModels → modelsToTry → összes elérhető modell.
+         * Kihagyja az aktuálisat, a feketelistázottakat és a nyitott áramkörű providereket.
+         */
+        const pickNextNightModel = (current: string): string | null => {
+            const candidates: string[] = [];
+            const push = (id: string | null | undefined) => {
+                if (!id) return;
+                const trimmed = id.trim();
+                if (trimmed.length > 0 && !candidates.includes(trimmed)) candidates.push(trimmed);
+            };
+            fallbackModelList.forEach(push);
+            modelsToTry.forEach(push);
+            getAvailableModels().forEach(m => {
+                if (!m.isVeo && !m.isImagen && !m.isTTS) push(m.id);
+            });
+            push(originalModel);
+
+            const fresh = candidates.filter(id =>
+                id !== current &&
+                !sessionFailedModels.has(id) &&
+                !providerCircuitBreaker.isOpen(resolveProvider(id))
+            );
+            if (fresh.length > 0) return fresh[0];
+
+            // Ha minden jelölt feketelistán van, töröljük a listát és kezdjük újra
+            // (kivéve az éppen hibázó modellt).
+            const retryable = candidates.filter(id => id !== current);
+            if (retryable.length > 0) {
+                logger.warn('[NIGHT SHIFT] Minden fallback modell kimerült. Session feketelista törlése, újrakezdés.', 'Fallback');
+                sessionFailedModels.clear();
+                return retryable[0];
+            }
+            return null;
+        };
+
+        const permanentStopError = (err: ProviderError, modelId: string): ProviderError => {
+            const reason = err.kind === 'refusal' ? 'tartalom-megtagadás' : 'végleges hiba';
+            const fallbackNote = isFallbackEnabled
+                ? 'Nem található másik próbálható modell.'
+                : 'Az Automatikus Tartalékrendszer ki van kapcsolva, ezért a rendszer nem vált modellt.';
+            const message = `[NIGHT SHIFT] Leállás: ${reason} a(z) ${modelId} modellnél (${err.code}${err.status ? `, HTTP ${err.status}` : ''}). ${fallbackNote} Eredeti hiba: ${err.message}`;
+            logger.error(message, 'Fallback');
+            return new ProviderError(message, {
+                provider: err.provider,
+                status: err.status,
+                code: err.code,
+                kind: 'permanent',
+                cause: err
+            });
+        };
+
+        while (totalAttempts < effectiveMaxAttempts) {
             totalAttempts++;
 
-            if (signal?.aborted) throw new Error("ABORTED");
+            if (signal?.aborted) throw createAbortError();
 
             try {
                 if (onProgress) onProgress({
@@ -257,240 +370,126 @@ export const runWithFallback = async <T>(
                 });
 
                 const result = await operation(activeModelId, retryCount);
-                if (result === null || result === undefined) throw new Error('EMPTY_RESPONSE');
-                if (Array.isArray(result) && result.length === 0) return [] as any as T;
+                const validated = assertNonEmptyResponse(result, resolveProvider(activeModelId), activeModelId);
+                lastSuccessfulModelId = activeModelId;
+                return validated;
+            } catch (rawError: any) {
+                if (signal?.aborted || (rawError as any)?.name === 'AbortError') {
+                    throw createAbortError();
+                }
 
-                return result;
+                const provider = resolveProvider(activeModelId);
+                const err = classifyProviderError(rawError, provider);
+                if (err.kind === 'aborted') throw createAbortError();
+                lastError = err;
 
-            } catch (error: any) {
-                if (signal?.aborted || String(error).includes("ABORTED")) throw new Error("ABORTED");
-                lastError = error;
-                const errorMsg = error.message || String(error);
-                
-                // ─── AI_REFUSAL KÜLÖN KEZELÉSE ──────────────────────────────
-                // Ha az AI megtagadja a választ (tartalom szűrés miatt),
-                // NE várakozzunk backoff-ot — azonnal cselekedjünk.
-                const isAiRefusal = errorMsg.includes("AI_REFUSAL")
-                    || errorMsg.includes("I cannot")
-                    || errorMsg.includes("Nem áll módomban")
-                    || errorMsg.includes("As an AI language model");
-
-                if (isAiRefusal) {
+                // ─── TARTALOM-MEGTAGADÁS ────────────────────────────────
+                // Először prompt-stratégiák (max 3), aztán modellváltás / leállás.
+                if (err.kind === 'refusal') {
                     refusalCount++;
-                    logger.warn(`⚠️ [NIGHT SHIFT] AI megtagadás (${refusalCount}. alkalom): ${activeModelId}`, "Fallback");
+                    logger.warn(`⚠️ [NIGHT SHIFT] AI megtagadás (${refusalCount}. alkalom): ${activeModelId}`, 'Fallback');
 
-                    if (refusalStrategy === 'switch_model') {
-                        // Azonnal váltson modellt — ne várjon
-                        consecutiveErrorCount = nsFallbackThreshold;
-                    } else if (refusalStrategy === 'retry_strategies') {
-                        // Csak stratégiát váltson (a retryCount növelésével az operation
-                        // függvény a következő PROMPT_STRATEGIES-t használja)
+                    const allowStrategyRetry = refusalStrategy !== 'switch_model' && refusalCount <= 3;
+                    if (allowStrategyRetry) {
                         retryCount++;
-                        consecutiveErrorCount++; // Ha eléri a threshold-ot, modellt vált
-                    } else { // 'both'
-                        // Először stratégiák (3 db), aztán modellváltás
-                        if (refusalCount <= 3) {
-                            retryCount++; // következő stratégia
-                        } else {
-                            // 3 stratégia után azonnal váltson modellt
-                            consecutiveErrorCount = nsFallbackThreshold;
-                            refusalCount = 0; // reset az új modellnél
-                        }
+                        continue; // megtagadásnál nincs várakozás
                     }
-                    // AI_REFUSAL esetén NINCS várakozás — azonnal próbálja újra
+
+                    const decision = decideFallbackAction(err, {
+                        nightShift: true,
+                        fallbackEnabled: canSwitchModel,
+                        attempt: totalAttempts,
+                        retryIntervalMs,
+                        backoffSchedule
+                    });
+                    if (decision.action === 'stop') throw permanentStopError(err, activeModelId);
+
+                    const nextModel = pickNextNightModel(activeModelId);
+                    if (!nextModel) throw permanentStopError(err, activeModelId);
+
+                    logger.system(`[NIGHT SHIFT] VÁLTÁS (megtagadás): ${activeModelId} -> ${nextModel}`, 'Fallback');
+                    sessionFailedModels.add(activeModelId);
+                    activeModelId = nextModel;
+                    retryCount = 0;
+                    refusalCount = 0;
                     continue;
                 }
 
-                // Fatális hibák egységesítve a Normal mode-dal:
-                // JAVÍTÁS (2026-11-02, Pollinations 402-es paradoxon): A Pollinations
-                // 402-es "Free limit reached: 1 reply every 45 seconds per IP" üzenet
-                // NEM valódi 402 (fizetés szükséges) — ez egy rate limit! A 400-as
-                // "exhausted its output token limit" sem fatális — reasoning modell
-                // kifogyott a tokenekből. Ezeket rate limit-ként kezeljük, nem
-                // fatális hibaként, így a Night Shift modellt vált vagy backoff-ol.
-                const isPollinationsRateLimit402NS = errorMsg.includes("402")
-                    && isPollinationsFreeLimit402(errorMsg);
-                const isPollinationsTokenLimitNS = errorMsg.includes("400")
-                    && isPollinationsTokenLimit400(errorMsg);
-                const isFatal = (
-                    errorMsg.includes("401")
-                    || (errorMsg.includes("402") && !isPollinationsRateLimit402NS)
-                    || errorMsg.includes("403")
-                    || errorMsg.includes("404")
-                    || errorMsg.includes("Unauthorized")
-                    || errorMsg.includes("Insufficient credits")
-                ) && !isPollinationsTokenLimitNS;
+                // ─── VÉGLEGES HIBA (401/403/404/bad request) ────────────
+                if (err.kind === 'permanent') {
+                    logger.warn(`[NIGHT SHIFT] Végleges hiba (${activeModelId}): ${err.code}${err.status ? ` HTTP ${err.status}` : ''} — ${err.message.substring(0, 160)}`, 'Fallback');
 
-                if (isFatal) {
-                    logger.warn(`[NIGHT SHIFT] Fatális hiba (${activeModelId}): ${errorMsg}. Modell váltás kényszerítve.`, "Fallback");
-                    consecutiveErrorCount = nsFallbackThreshold; // Azonnali váltás kiváltása
-                } else if (isPollinationsRateLimit402NS || isPollinationsTokenLimitNS) {
-                    // JAVÍTÁS (2026-11-02): Pollinations 402/400 rate limit — nem
-                    // fatális, de modellt váltunk (a backoff schedule majd várakozik).
-                    logger.warn(`[NIGHT SHIFT] Pollinations rate limit (${activeModelId}): ${errorMsg.substring(0, 100)}. Modell váltás.`, "Fallback");
-                    consecutiveErrorCount = nsFallbackThreshold; // Modell váltás
+                    const decision = decideFallbackAction(err, {
+                        nightShift: true,
+                        fallbackEnabled: canSwitchModel,
+                        attempt: totalAttempts,
+                        retryIntervalMs,
+                        backoffSchedule
+                    });
+                    if (decision.action === 'stop') throw permanentStopError(err, activeModelId);
+
+                    const nextModel = pickNextNightModel(activeModelId);
+                    if (!nextModel) throw permanentStopError(err, activeModelId);
+
+                    logger.system(`[NIGHT SHIFT] VÁLTÁS: ${activeModelId} -> ${nextModel}`, 'Fallback');
                     sessionFailedModels.add(activeModelId);
-                } else {
-                    consecutiveErrorCount++;
-                    retryCount++;
+                    activeModelId = nextModel;
+                    retryCount = 0;
+                    refusalCount = 0;
+                    continue;
                 }
 
-                const maxRetriesLabel = maxRetriesSetting > 0 ? String(maxRetriesSetting) : '∞';
-                logger.warn(`⚠️ [Night Shift] Error ${activeModelId}: ${errorMsg} (Hiba sorozat: ${consecutiveErrorCount}, összes: ${totalAttempts}/${maxRetriesLabel})`, "AIBase");
+                // ─── ÁTMENETI HIBA / ÜRES VÁLASZ / ISMERETLEN ───────────
+                // UGYANAZ a modell, akár végtelenségig. 429 esetén TILOS váltani.
+                retryCount++;
+                const decision = decideFallbackAction(err, {
+                    nightShift: true,
+                    fallbackEnabled: canSwitchModel,
+                    attempt: totalAttempts,
+                    retryIntervalMs,
+                    backoffSchedule
+                });
+                const waitTime = decision.waitMs;
+                const maxLabel = maxRetriesSetting > 0 ? String(maxRetriesSetting) : '∞';
 
-                // MODELL VÁLTÁS LOGIKA
-                // HIBA JAVÍTÁS (2026-10-04): Korábban a váltás logikája
-                // csak a fallbackModelList-ből választott. Ha a lista üres
-                // volt, vagy a nextModel egyezett az activeModelId-vel,
-                // NEM történt váltás — és a consecutiveErrorCount sem
-                // resetelődött. Ez végtelen ciklushoz vezetett (3036+
-                // próbálkozás ugyanazzal a modellel, lásd napló).
-                //
-                // MOSTANTÓL: ha a fallbackModelList üres vagy nem ad új
-                // modellt, a modelsToTry listából vesszük a következőt.
-                // Ha az is elfogy, a getAvailableModels() listából.
-                // ÉS: fatális hiba (402) esetén az eredeti modellt
-                // session-szintű feketelistára tesszük, hogy ne
-                // próbáljuk újra.
-                if (consecutiveErrorCount >= nsFallbackThreshold) {
-                    // 1. Próbáljuk a fallbackModelList-ből
-                    let nextModel: string | null = null;
-                    if (fallbackModelList.length > 0) {
-                        const currentIndex = fallbackModelList.indexOf(activeModelId);
-                        const nextIndex = (currentIndex + 1) % fallbackModelList.length;
-                        nextModel = fallbackModelList[nextIndex];
-                        if (currentIndex === -1) nextModel = fallbackModelList[0];
-                    }
-                    // 2. Ha a fallbackModelList nem adott új modellt (üres
-                    //    vagy egyezik), próbáljuk a modelsToTry listából.
-                    if (!nextModel || nextModel === activeModelId) {
-                        const currentIndex2 = modelsToTry.indexOf(activeModelId);
-                        const nextIndex2 = (currentIndex2 + 1) % modelsToTry.length;
-                        nextModel = modelsToTry[nextIndex2];
-                        if (currentIndex2 === -1 && modelsToTry.length > 0) {
-                            nextModel = modelsToTry[0];
-                        }
-                    }
-                    // 3. Ha az is egyezik, keressünk bármilyen másik
-                    //    elérhető modellt (getAvailableModels).
-                    if (!nextModel || nextModel === activeModelId) {
-                        const allModels = getAvailableModels();
-                        // HIBA JAVÍTÁS (2026-10-04): ugyanazon provider
-                        // modellek preferálva (az API kulcs valószínűleg
-                        // ugyanahhoz a providerhez van).
-                        const sameProviderModels = allModels.filter(m =>
-                            m.id !== activeModelId &&
-                            !sessionFailedModels.has(m.id) &&
-                            (m.providerId === requestedProvider ||
-                             inferProviderFromModelId(m.id) === requestedProvider)
-                        );
-                        if (sameProviderModels.length > 0) {
-                            nextModel = sameProviderModels[0].id;
-                        } else {
-                            // Végső eset: bármilyen modell
-                            const anyModel = allModels.find(m =>
-                                m.id !== activeModelId &&
-                                !sessionFailedModels.has(m.id) &&
-                                !m.isVeo && !m.isImagen
-                            );
-                            if (anyModel) nextModel = anyModel.id;
-                        }
-                    }
+                logger.warn(
+                    `⚠️ [Night Shift] Átmeneti hiba ${activeModelId}: ${err.code} — ${err.message.substring(0, 160)} ` +
+                    `(összes: ${totalAttempts}/${maxLabel}, várakozás: ${Math.round(waitTime / 1000)} mp)`,
+                    'Fallback'
+                );
 
-                    // 4. Ha találtunk új modellt, váltsunk.
-                    if (nextModel && nextModel !== activeModelId) {
-                        logger.system(`[NIGHT SHIFT] VÁLTÁS: ${activeModelId} -> ${nextModel}`, "Fallback");
-                        // HIBA JAVÍTÁS (2026-10-04): Fatális hiba (402)
-                        // esetén az eredeti modellt session-szintű
-                        // feketelistára tesszük, hogy ne próbáljuk újra.
-                        if (isFatal) {
-                            sessionFailedModels.add(activeModelId);
-                            logger.warn(`[NIGHT SHIFT] ${activeModelId} session feketelistára téve (fatális hiba).`, "Fallback");
-                        }
-                        activeModelId = nextModel;
-                        consecutiveErrorCount = 0; // Reset
-                        fallbackApplied = true;
-                        refusalCount = 0; // Reset refusal count az új modellnél
-                        retryCount = 0; // HIBA JAVÍTÁS: reset retryCount is
-                    } else {
-                        // Ha nem találtunk új modellt, de van a
-                        // sessionFailedModels listán nem szereplő modell,
-                        // azt próbáljuk. Ha minden modell feketelistán van,
-                        // töröljük a listát és kezdjük elölről.
-                        if (sessionFailedModels.size > 0) {
-                            logger.warn(`[NIGHT SHIFT] Minden fallback modell kimerült. Session feketelista törlése, újrakezdés.`, "Fallback");
-                            sessionFailedModels.clear();
-                            consecutiveErrorCount = 0;
-                            retryCount = 0;
-                        }
-                    }
-                }
-
-                if (consecutiveErrorCount >= nsSkipThreshold && !isHardRetry) {
-                    logger.error("[NIGHT SHIFT] Túl sok hiba, csomag kihagyása.", "Fallback");
-                    return (Array.isArray(modelsToTry) ? [] : null) as any as T;
-                }
-
-                // Exponenciális backoff (baseDelay * 2^min(retryCount, 6), max 60s).
-                let waitTime = isFatal ? 1000 : computeBackoffMs(retryIntervalMs, retryCount);
-
-                // 429 vagy hálózati hiba esetén extra minimum várakozás
-                const isRateLimit = errorMsg.includes("429") || errorMsg.includes("quota");
-                const isNetworkError = errorMsg.includes("fetch") || errorMsg.includes("network") || errorMsg.includes("504");
-                
-                if (isRateLimit) {
-                    // ─── KONFIGURÁLHATÓ BACKOFF SCHEDULE ─────────────────────
-                    // A backoffSchedule tömb alapján egyre hosszabb várakozás:
-                    // pl. [5, 10, 20, 60, 120, 240] másodperc
-                    const scheduleIndex = Math.min(retryCount - 1, backoffSchedule.length - 1);
-                    const scheduledWait = (backoffSchedule[scheduleIndex] || backoffSchedule[backoffSchedule.length - 1]) * 1000;
-                    waitTime = Math.max(waitTime, scheduledWait);
-                    logger.warn(`[Night Shift] Rate limit, várakozás: ${scheduledWait / 1000}mp (backoff schedule: ${scheduleIndex + 1}/${backoffSchedule.length})...`, "Fallback");
-                } else if (isNetworkError) {
-                    waitTime = Math.max(waitTime, 10000); 
-                    logger.warn("[Night Shift] Hálózati hiba / Timeout, újrázás (min 10mp)...", "Fallback");
-                } else if (retryCount > 0 && retryCount % maxRetries === 0) {
-                    // Minden maxRetries-ik (sikertelen) próbálkozás után egy hosszabb szünet.
-                    // (Az eredeti `retryCount % maxRetries === 0` feltétel retryCount=0-ra
-                    // is igaz volt — így az első retry után is hosszú szünet állt be. Ezt a
-                    // `retryCount > 0` feltétellel javítjuk.)
-                    waitTime = Math.max(waitTime, longPauseMs);
-                }
-                
-                await new Promise(resolve => setTimeout(resolve, waitTime));
+                await interruptibleSleep(waitTime, signal);
             }
         }
 
-        // Ha ide érünk, a night shift loop elérte az abszolút limitet — nem szabadna
-        // előfordulnia, kivéve ha az összes modell véglegesen tiltva van (pl. rossz API
-        // kulcs + nightShiftHardRetry: true). Ilyenkor a végtelen ciklus helyett
-        // határozottan leállunk és továbbdobjuk az utolsó hibát.
+        // Ha ide érünk, a felhasználó által beállított max próbálkozás elfogyott.
         const maxLabel = maxRetriesSetting > 0 ? String(maxRetriesSetting) : '∞';
-        logger.error(
-            `[NIGHT SHIFT] Elértük a maximum próbálkozást (${maxLabel}). Leállás. Utolsó hiba: ${lastError?.message || lastError || 'ismeretlen'}`,
-            "Fallback"
-        );
-        throw lastError || new Error(`[NIGHT SHIFT] Maximum próbálkozások (${maxLabel}) elérve.`);
+        const lastMessage = lastError ? classifyProviderError(lastError).message : 'ismeretlen';
+        logger.error(`[NIGHT SHIFT] Elértük a beállított maximum próbálkozást (${maxLabel}). Leállás. Utolsó hiba: ${lastMessage}`, 'Fallback');
+        throw lastError || new ProviderError(`[NIGHT SHIFT] Maximum próbálkozások (${maxLabel}) elérve.`, {
+            kind: 'transient'
+        });
     }
 
-    // Normal mode
-    // HIBA JAVÍTÁS (2026-10-03): A felhasználó panasza szerint "több sikertelen
-    // kérés is történt és sajnos sem újrapróbálkozás, sem stratégia váltás és
-    // végül az utolsó lehetőségként a modell váltás sem történt meg!"
-    //
-    // A HIBA oka: a Normal mode korábban minden modellt CSAK EGYSZER próbált —
-    // ha egy modell hibázott, azonnal a következőre váltott. Nem volt
-    // újrapróbálkozás ugyanazzal a modellel, és nem volt stratégia váltás
-    // sem (mert a retryCount nem nőtt ugyanannál a modellnél).
-    //
-    // MEGOLDÁS: Normal mode-ban is legyen újrapróbálkozás (maxRetries alkalom)
-    // ugyanazzal a modellel, retryCount növelésével (ami stratégia váltást
-    // eredményez a PROMPT_STRATEGIES-ön keresztül). Ha minden retry sikertelen,
-    // akkor váltson a következő modellre.
+    // ════════════════════════════════════════════════════════════════════
+    // NORMÁL MÓD
+    // ════════════════════════════════════════════════════════════════════
+    // A felhasználó panasza szerint korábban "több sikertelen kérés is történt
+    // és sem újrapróbálkozás, sem stratégia váltás, sem modellváltás nem volt".
+    // Most: per-modell retry (stratégia-váltással), 429/átmeneti hibánál
+    // backoff + modellváltás, 401/403-nál provider-áramkör + modellváltás.
     let retryCount = 0;
+    const normalizeModelLabel = (modelId: string) => modelId || 'ismeretlen';
+
     for (const modelId of modelsToTry) {
-        if (signal?.aborted) throw new Error("ABORTED");
+        if (signal?.aborted) throw createAbortError();
         if (sessionFailedModels.has(modelId)) continue;
+
+        const provider = resolveProvider(modelId);
+        if (providerCircuitBreaker.isOpen(provider)) {
+            logger.warn(`[Normal] A(z) ${provider} szolgáltató áramköre nyitva (401/403 miatt) — ${modelId} kihagyva.`, 'Fallback');
+            continue;
+        }
 
         // HIBA JAVÍTÁS (2026-10-03): Per-modell retry ciklus. Ugyanazzal a
         // modellel maxRetries alkalommal próbálkozunk, stratégia váltással.
@@ -500,7 +499,7 @@ export const runWithFallback = async <T>(
         let modelFailed = false;
 
         while (modelRetryCount < modelMaxRetries) {
-            if (signal?.aborted) throw new Error("ABORTED");
+            if (signal?.aborted) throw createAbortError();
 
             try {
                 if (onProgress) onProgress({
@@ -509,133 +508,60 @@ export const runWithFallback = async <T>(
                     retryCount: modelRetryCount,
                     isNightShift: false
                 });
-                return await operation(modelId, modelRetryCount);
-            } catch (error: any) {
-                if (signal?.aborted || String(error).includes("ABORTED")) throw new Error("ABORTED");
-                lastError = error;
-                const errStr = String(error);
-
-                // KRITIKUS hibakezelés (Normal mode):
-                //
-                // 1. EGYENLEG hiba ("Insufficient Balance" / "insufficient_balance"):
-                //    A provider kimerült, de MÁSIK provider próbálható (pl. DeepSeek
-                //    egyenlege 0, de Mistral működik). EZÉRT: a modellt session
-                //    feketelistára tesszük, és azonnal a KÖVETKEZŐ modellre ugrunk
-                //    (nem retry, nem fatal-stop). Korábban ez a hiba NEM szerepelt
-                //    a fatal listában, így 5x retry exponenciális backoff-fal
-                //    (~155 másodperc) egyetlen modellen beragadt — ez okozta a
-                //    2+ perces generálási fagyást.
-                //
-                // 1b. NINCS API KULCS hiba ("No API key" / "API kulcs konfigurálva"):
-                //    A Google provider geo-blokkolt ebből a szerverből, és ha nincs
-                //    kulcs beállítva, a getAiClient hibát dob. Ez is skip-model (a
-                //    következő provider-t próbálja, pl. Mistral).
-                //
-                // 2. ÉRVÉNYTELEN kulcs / auth hiba (401/403/404/Unauthorized):
-                //    Ezek ténylegesen fatálisak — a konfiguráció hibás.
-                const errLower = errStr.toLowerCase();
-                const isBalanceError = errLower.includes("insufficient balance")
-                    || errLower.includes("insufficient_balance");
-                const isNoKeyError = errLower.includes("no api key")
-                    || errLower.includes("api kulcs konfigurálva")
-                    || errLower.includes("nincs google api kulcs");
-                if (isBalanceError || isNoKeyError) {
-                    const reason = isBalanceError ? 'Egyenleg hiba' : 'Nincs API kulcs';
-                    logger.warn(`[AIBase] ${reason} (${modelId}): ${errStr}. Modell session feketelistára, váltás a következő modellre.`, "Fallback");
-                    sessionFailedModels.add(modelId);
-                    modelFailed = true;
-                    break; // kilép a per-modell retry loop-ból → következő modell
+                const result = await operation(modelId, modelRetryCount);
+                const validated = assertNonEmptyResponse(result, provider, modelId);
+                lastSuccessfulModelId = modelId;
+                return validated;
+            } catch (rawError: any) {
+                if (signal?.aborted || (rawError as any)?.name === 'AbortError') {
+                    throw createAbortError();
                 }
-                // JAVÍTÁS (felhasználói kérés): a helyi modellek (local: prefix)
-                // 404-es hibája NEM fatális — a Bionic/LM Studio "Just-in-time
-                // model loading" miatt a modell betöltése időbe telik. A 404
-                // azt jelenti, hogy "még nincs betöltve, próbáld újra". A kód
-                // ezért retry-t csinál, nem leáll.
-                const isLocalModel = modelId.startsWith('local:');
-                // JAVÍTÁS (2026-11-02, Pollinations 402-es paradoxon): A Pollinations
-                // az ingyenes tier rate limitet (1 kérés / 45 másodperc IP-alapon)
-                // HTTP 402-es státusszal jelzi: "Free limit reached: 1 reply every
-                // 45 seconds per IP". Ez NEM valódi 402 (fizetés szükséges) — ez
-                // egy rate limit! A korábbi kód a 402-t fatálisnak tekintette és
-                // leállt, ahelyett, hogy modellt váltott volna. MOST: a Pollinations
-                // 402-es "Free limit" üzenetet rate limit-ként kezeljük (modell
-                // feketelista + backoff + következő modell).
-                // Ugyanígy a 400-as "exhausted its output token limit" hiba sem
-                // fatális — a reasoning modell kifogyott a tokenekből, retry-jelzés.
-                const isPollinationsRateLimit402 = errStr.includes("402")
-                    && isPollinationsFreeLimit402(errStr);
-                const isPollinationsTokenLimit = errStr.includes("400")
-                    && isPollinationsTokenLimit400(errStr);
-                const isFatal = !isLocalModel && (
-                    errStr.includes("401")
-                    || (errStr.includes("402") && !isPollinationsRateLimit402)
-                    || errStr.includes("403")
-                    || errStr.includes("404")
-                    || errStr.includes("Unauthorized")
-                    || errStr.includes("Insufficient credits")
-                ) && !isPollinationsTokenLimit;
-                if (isFatal) {
-                    // JAVÍTÁS (2026-12-10): 401/403 (érvénytelen API kulcs) NEM dobjuk
-                    // tovább — csak session feketelistára tesszük ezt a modellt és
-                    // továbblépünk a következőre. Ez lehetővé teszi, hogy ha az egyik
-                    // provider kulcsa hibás, a fallback automatikusan egy másik providert
-                    // (pl. Pollinations/Puter) próbáljon ahelyett, hogy leállna.
-                    // 404 (nem létező modell) szintén skip-et érdemel — nem fatális.
-                    logger.warn(`[AIBase] Érvénytelen kulcs / nem elérhető modell (${modelId}): ${errStr.substring(0, 100)}. Session feketelistára, következő modell.`, "Fallback");
+
+                const err = classifyProviderError(rawError, provider);
+                if (err.kind === 'aborted') throw createAbortError();
+                lastError = err;
+
+                const decision = decideFallbackAction(err, {
+                    nightShift: false,
+                    fallbackEnabled: isFallbackEnabled,
+                    attempt: modelRetryCount + 1,
+                    retryIntervalMs
+                });
+
+                // ─── VÉGLEGES HIBA ─────────────────────────────────────
+                // 401/403 (érvénytelen API kulcs), 404 (nem létező modell),
+                // egyenleg hiba: a modellt feketelistázzuk, és a következőre
+                // lépünk. 401/403 esetén a provider-áramkört is nyitjuk.
+                if (decision.action === 'switch-model' || decision.action === 'stop') {
+                    if (err.status === 401 || err.status === 403) {
+                        providerCircuitBreaker.trip(provider);
+                        logger.warn(`[Normal] ${provider} szolgáltató 401/403 — áramkör ${PROVIDER_BREAKER_TTL_MS / 60000} percre nyitva.`, 'Fallback');
+                    }
+                    logger.warn(`[AIBase] Végleges hiba (${normalizeModelLabel(modelId)}): ${err.code}${err.status ? ` HTTP ${err.status}` : ''} — ${err.message.substring(0, 140)}. Session feketelistára, következő modell.`, 'Fallback');
                     sessionFailedModels.add(modelId);
                     modelFailed = true;
                     break; // kilép a per-modell retry loop-ból → következő modell
                 }
 
-                // JAVÍTÁS (2026-11-05, helyi TTS modellek 400 hiba): Ha a modell
-                // egy TTS modell (modelId tartalmazza a 'tts', 'speech', 'voice',
-                // 'audio', 'vieneu', 'bark', 'whisper' mintát) és 400 Bad Request
-                // hibát kap, azonnal váltson modellt — a TTS modellek sosem fognak
-                // működni szöveges feladatoknál (a chat/completions végpont nem
-                // támogatja őket). Ne 5x próbálkozzon, elég 1x.
-                const lowerModelId = (modelId || '').toLowerCase();
-                const isTtsModelId = lowerModelId.includes('tts') ||
-                    lowerModelId.includes('speech') ||
-                    lowerModelId.includes('voice') ||
-                    lowerModelId.includes('audio') ||
-                    lowerModelId.includes('vieneu') ||
-                    lowerModelId.includes('bark') ||
-                    lowerModelId.includes('whisper');
-                if (isTtsModelId && errStr.includes('400')) {
-                    logger.warn(`[AIBase] TTS modell (${modelId}) 400 hiba — a chat/completions végpont nem támogatja. Modell session feketelistára, váltás a következő modellre.`, "Fallback");
+                // ─── ÁTMENETI / ÜRES / ISMERETLEN / MEGTAGADÁS ─────────
+                // 429/quota esetén a modellt feketelistázzuk (a normál lánc
+                // gyorsan tovább tud lépni), de előbb még retry-olunk rajta.
+                const isRateLimit = err.kind === 'transient' &&
+                    (err.status === 429 || /rate[ _-]?limit|quota/i.test(err.message));
+
+                if (isRateLimit) {
                     sessionFailedModels.add(modelId);
-                    modelFailed = true;
-                    break; // kilép a per-modell retry loop-ból → következő modell
                 }
 
-                // JAVÍTÁS (2026-11-02): A Pollinations 402-es "Free limit" rate
-                // limitet és a 400-as token limitet rate limit-ként kezeljük
-                // (nem fatális). A 429/400-as token limit esetén a modellt session
-                // feketelistára tesszük és backoff-olunk. De a Pollinations 402-es
-                // rate limit esetén NEM tesszük feketelistára — a 45mp-es limit
-                // után újra elérhető lesz, és a 46mp-es várakozás után újra-
-                // próbálkozhatunk ugyanazzal a modellel (ha csak ez az egy modell
-                // van a listában, a feketelista miatt feladná, ami rossz).
-                if (isPollinationsTokenLimit
-                    || errStr.includes("429") || errStr.includes("quota")) {
-                    sessionFailedModels.add(modelId);
-                    // Rate limit esetén hosszabb várakozás
-                    const waitTime = Math.max(computeBackoffMs(retryIntervalMs, modelRetryCount), 10000);
-                    logger.warn(`[Normal] Rate limit (${modelId}), várakozás: ${waitTime / 1000}mp...`, "Fallback");
-                    await new Promise(resolve => setTimeout(resolve, waitTime));
-                } else if (isPollinationsRateLimit402) {
-                    // Pollinations 402-es "Free limit" — NEM feketelistázzuk a modellt,
-                    // mert 45mp múlva újra elérhető. Csak várakozunk 46mp-et, és
-                    // újrapróbálkozunk ugyanazzal a modellel.
-                    const waitTime = 46000; // 46mp (45mp limit + 1mp biztonság)
-                    logger.warn(`[Normal] Pollinations 45mp ingyenes limit (${modelId}), várakozás: ${waitTime / 1000}mp (modell NEM feketelistázva)...`, "Fallback");
-                    await new Promise(resolve => setTimeout(resolve, waitTime));
-                } else {
-                    // Normál hiba — exponenciális backoff
-                    const waitTime = computeBackoffMs(retryIntervalMs, modelRetryCount);
-                    logger.warn(`[Normal] Hiba (${modelId}): ${errStr}. Újrapróbálkozás ${modelRetryCount + 2}/${modelMaxRetries} ${waitTime / 1000}mp múlva...`, "Fallback");
-                    await new Promise(resolve => setTimeout(resolve, waitTime));
-                }
+                const waitTime = decision.waitMs;
+
+                logger.warn(
+                    `[Normal] Hiba (${normalizeModelLabel(modelId)}): ${err.code} — ${err.message.substring(0, 160)}. ` +
+                    `Újrapróbálkozás ${modelRetryCount + 2}/${modelMaxRetries} ${Math.round(waitTime / 1000)} mp múlva...`,
+                    'Fallback'
+                );
+
+                await interruptibleSleep(waitTime, signal);
 
                 modelRetryCount++;
                 retryCount++;
@@ -643,7 +569,9 @@ export const runWithFallback = async <T>(
         }
 
         // Ha ide érünk, a modell összes retry-ja sikertelen volt.
-        logger.warn(`[Normal] Modell ${modelId} kimerült (${modelMaxRetries} sikertelen próbálkozás). Váltás a következő modellre...`, "Fallback");
+        if (!modelFailed) {
+            logger.warn(`[Normal] Modell ${modelId} kimerült (${modelMaxRetries} sikertelen próbálkozás). Váltás a következő modellre...`, 'Fallback');
+        }
     }
 
     throw lastError || new Error("Minden modell sikertelen.");

@@ -3,6 +3,8 @@ import { StoryBible, MovieScene } from '../../types';
 import { logger } from '../loggerService';
 import { puter } from '@heyputer/puter.js';
 import { callPollinations } from './aiConstants';
+import { raceWithTimeout, extractPuterText, normalizePuterError } from './aiUtils';
+import { createEmptyResponseError } from './providerError';
 import { getCustomProviderBaseUrl } from './customProviders';
 // Task C1 (2026-11-06): ha már van gyorsítótárazott történet-vázlat a tartalomhoz
 // (a nagy munkák "Vázlat-kontextus" funkciója), a teljes elemzés is ezt kapja
@@ -30,8 +32,20 @@ async function callAIWithModel(modelId: string, prompt: string, signal?: AbortSi
     }
 
     if (providerId === 'puter') {
-        const resp = await puter.ai.chat(prompt, { model: stripProviderPrefix(modelId) });
-        return typeof resp === 'string' ? resp : (resp as any)?.message?.content || '';
+        try {
+            const puterTimeoutMs = Math.max(60, getProviderSettings().modelResponseTimeout || 60) * 1000;
+            const resp = await raceWithTimeout(
+                puter.ai.chat(prompt, { model: stripProviderPrefix(modelId) }),
+                puterTimeoutMs,
+                signal,
+                'Puter'
+            );
+            const text = extractPuterText(resp).trim();
+            if (!text) throw createEmptyResponseError('puter', modelId);
+            return text;
+        } catch (e) {
+            throw normalizePuterError(e);
+        }
     }
 
     if (providerId === 'pollinations') {

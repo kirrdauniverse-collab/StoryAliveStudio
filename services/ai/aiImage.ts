@@ -4,6 +4,8 @@ import { VideoAspectRatio } from "../../types";
 import { logger } from '../loggerService';
 import { puter } from '@heyputer/puter.js';
 import { generateLocalComfyUIAsset, isLocalComfyUIEnabled } from '../comfyUiGeneration';
+import { raceWithTimeout, extractPuterText, normalizePuterError } from './aiUtils';
+import { createEmptyResponseError } from './providerError';
 
 export const generateImagePrompt = async (
     text: string,
@@ -58,8 +60,15 @@ export const generateImagePrompt = async (
 
 
         if (providerId === 'puter') {
-            const resp = await puter.ai.chat(instruction);
-            return typeof resp === 'string' ? resp : (resp as any)?.message?.content || "Detailed cinematic illustration";
+            try {
+                const puterTimeoutMs = Math.max(60, getProviderSettings().modelResponseTimeout || 60) * 1000;
+                const resp = await raceWithTimeout(puter.ai.chat(instruction), puterTimeoutMs, signal, 'Puter');
+                const text = extractPuterText(resp).trim();
+                if (!text) throw createEmptyResponseError('puter', m);
+                return text;
+            } catch (e) {
+                throw normalizePuterError(e);
+            }
         }
 
         // Pollinations handled via generic flow below since baseUrl is set in aiConstants

@@ -6,6 +6,8 @@ import { AudioSegment, DigitalGenre, AnalogGenre, GameModel, VideoSettings } fro
 import { generateDeepseekCode } from '../externalAPIs';
 import { generateLocalComfyUIAsset, isLocalComfyUIEnabled } from '../comfyUiGeneration';
 import { normalizeAudioAsset, normalizeGeneratedCode, normalizeModelText } from './responseNormalization';
+import { raceWithTimeout, extractPuterText, normalizePuterError } from './aiUtils';
+import { createEmptyResponseError } from './providerError';
 import { parseInlineMediaInstructions } from './mediaInstructions';
 import { generateImage, generateImagePrompt } from './aiImage';
 import { puter } from '@heyputer/puter.js';
@@ -33,8 +35,20 @@ async function callAIText(modelId: string, prompt: string, signal?: AbortSignal,
     }
 
     if (providerId === 'puter') {
-        const resp = await puter.ai.chat(prompt, { model: stripProviderPrefix(modelId) });
-        return typeof resp === 'string' ? resp : (resp as any)?.message?.content || '';
+        try {
+            const puterTimeoutMs = Math.max(60, getProviderSettings().modelResponseTimeout || 60) * 1000;
+            const resp = await raceWithTimeout(
+                puter.ai.chat(prompt, { model: stripProviderPrefix(modelId) }),
+                puterTimeoutMs,
+                signal,
+                'Puter'
+            );
+            const text = extractPuterText(resp).trim();
+            if (!text) throw createEmptyResponseError('puter', modelId);
+            return text;
+        } catch (e) {
+            throw normalizePuterError(e);
+        }
     }
 
     if (providerId === 'pollinations') {

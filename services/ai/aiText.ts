@@ -35,8 +35,10 @@ import {
     stripHtml, simplifyHtmlForAI, normalizeInput, splitIntoParagraphChunks,
     extractJson, protectImages, restoreImages, applySafiRule, getUnsafeSettings,
     cleanRawTextSnippet, isTechnicalArtifact, formatContinuationSnippet,
-    replaceNonTextWithPlaceholders, htmlToCleanText
+    replaceNonTextWithPlaceholders, htmlToCleanText,
+    raceWithTimeout, extractPuterText, normalizePuterError
 } from "./aiUtils";
+import { createEmptyResponseError } from './providerError';
 import { generateOpenRouterText } from '../externalAPIs';
 import { validateEditSuggestions } from './suggestionValidation';
 
@@ -226,8 +228,18 @@ RULES:
             accumulatedContent = response.text || "";
         }
  else if (providerId === 'puter') {
-            const resp = await puter.ai.chat(`${currentContext}\n\n${userPromptBase}`, { model: stripProviderPrefix(modelId) });
-            accumulatedContent = typeof resp === 'string' ? resp : (resp as any)?.message?.content || '';
+            try {
+                const puterTimeoutMs = Math.max(60, getProviderSettings().modelResponseTimeout || 60) * 1000;
+                const resp = await raceWithTimeout(
+                    puter.ai.chat(`${currentContext}\n\n${userPromptBase}`, { model: stripProviderPrefix(modelId) }),
+                    puterTimeoutMs,
+                    signal,
+                    'Puter'
+                );
+                accumulatedContent = extractPuterText(resp);
+            } catch (e) {
+                throw normalizePuterError(e);
+            }
         } else if (providerId === 'pollinations') {
             // JAVÍTÁS (2026-11-01, Pollinations nem működik): A korábbi kód KÉT
             // különböző végpontot használt (text.pollinations.ai/openai/v1/...
@@ -893,33 +905,22 @@ ${strictModeRules}
                         resultJson = extractJson(response.text || "[]");
                     }
  else if (providerId === 'puter') {
-                        // Puter API call with explicit model and options
-                        // HIBA JAVÍTÁS (2026-11-01, PUTER SZÖVEGKINYERÉS): A Puter
-                        // válaszának `message.content` mezője TÖMB is lehet
-                        // (content blocks formátum: [{ type: 'text', text: '...' }]).
-                        // A korábbi kód ilyenkor objektumot adott tovább az
-                        // extractJson-nek, ami "text.replace is not a function"
-                        // hibával elszállt. Most biztonságosan nyerjük ki a szöveget
-                        // (ugyanaz a logika, mint az aiBase.ts extractPuterText).
-                        const resp = await puter.ai.chat(fullPrompt, { model: stripProviderPrefix(modelId) });
-                        let puterContent = '';
-                        if (typeof resp === 'string') {
-                            puterContent = resp;
-                        } else {
-                            const pc = (resp as any)?.message?.content;
-                            if (typeof pc === 'string') {
-                                puterContent = pc;
-                            } else if (Array.isArray(pc)) {
-                                // Content blocks formátum: [{ type: 'text', text: '...' }]
-                                const textPart = pc.find((p: any) => p?.type === 'text' && typeof p?.text === 'string');
-                                puterContent = textPart ? textPart.text : pc.map((p: any) => typeof p?.text === 'string' ? p.text : '').join('');
-                            } else if (pc && typeof pc === 'object') {
-                                puterContent = pc.text || pc.content || '';
-                            } else {
-                                try { puterContent = JSON.stringify(resp); } catch { puterContent = String(resp); }
-                            }
+                        // Puter API call with explicit model and options.
+                        // A válaszkinyerés egységes (aiUtils.extractPuterText) —
+                        // string, content-block tömb és message objektum is működik.
+                        try {
+                            const puterTimeoutMs = Math.max(60, getProviderSettings().modelResponseTimeout || 60) * 1000;
+                            const resp = await raceWithTimeout(
+                                puter.ai.chat(fullPrompt, { model: stripProviderPrefix(modelId) }),
+                                puterTimeoutMs,
+                                undefined,
+                                'Puter'
+                            );
+                            const puterContent = extractPuterText(resp);
+                            resultJson = extractJson(puterContent || '[]');
+                        } catch (e) {
+                            throw normalizePuterError(e);
                         }
-                        resultJson = extractJson(puterContent || '[]');
                     } else if (providerId === 'pollinations') {
                         // JAVÍTÁS (2026-11-01, Pollinations nem működik): A korábbi kód a
                         // gen.pollinations.ai/v1/chat/completions végpontot használta, ami
@@ -1506,7 +1507,24 @@ export const generateBlurb = async (content: string): Promise<string> => {
                 model: stripProviderPrefix(modelId),
                 contents: [{ role: 'user', parts: [{ text: prompt }] }]
             });
-            return res.text || "";
+            const text = (res.text || '').trim();
+            if (!text) throw createEmptyResponseError('google', modelId);
+            return text;
+        } else if (providerId === 'puter') {
+            try {
+                const puterTimeoutMs = Math.max(60, getProviderSettings().modelResponseTimeout || 60) * 1000;
+                const resp = await raceWithTimeout(
+                    puter.ai.chat(prompt, { model: stripProviderPrefix(modelId) }),
+                    puterTimeoutMs,
+                    undefined,
+                    'Puter'
+                );
+                const text = extractPuterText(resp).trim();
+                if (!text) throw createEmptyResponseError('puter', modelId);
+                return text;
+            } catch (e) {
+                throw normalizePuterError(e);
+            }
         } else if (providerId === 'local') {
             // HIBA JAVÍTÁS (2026-10-21): 'local' ág a generateBlurb-hez is.
             const localSettings = getProviderSettings();
@@ -1520,7 +1538,9 @@ export const generateBlurb = async (content: string): Promise<string> => {
                 messages: [{ role: 'user', content: prompt }],
                 temperature: 0.7
             });
-            return localReply || "";
+            const text = (localReply || '').trim();
+            if (!text) throw createEmptyResponseError('local', modelId);
+            return text;
         } else {
             const apiKey = getRawApiKey(providerId);
             const baseUrl = PROVIDER_BASE_URLS[providerId] || PROVIDER_BASE_URLS.openrouter;
@@ -1532,8 +1552,16 @@ export const generateBlurb = async (content: string): Promise<string> => {
                     messages: [{ role: 'user', content: prompt }]
                 })
             });
+            // res.ok ellenőrzés: hibás HTTP-válaszon a res.json() értelmetlen
+            // "üres válasz" hibát adott a valódi státuszkód helyett.
+            if (!res.ok) {
+                const errText = await res.text().catch(() => '');
+                throw new Error(`API hiba (${res.status}) [${providerId}/${stripProviderPrefix(modelId)}]: ${errText.substring(0, 200)}`);
+            }
             const data = await res.json();
-            return data.choices?.[0]?.message?.content || "";
+            const text = (data.choices?.[0]?.message?.content || data.choices?.[0]?.message?.reasoning || '').trim();
+            if (!text) throw createEmptyResponseError(providerId, modelId);
+            return text;
         }
     }, targetModelId);
 };

@@ -20,6 +20,7 @@ export interface SafetySetting {
 
 
 import { logger } from '../loggerService';
+import { ProviderError } from './providerError';
 
 export const stripHtml = (html: string): string => {
     if (typeof document === 'undefined') return html;
@@ -804,4 +805,114 @@ export const htmlToCleanText = (html: string): string => {
     result = result.split('\n').map(l => l.trim()).join('\n');
 
     return result.trim();
+};
+
+// ════════════════════════════════════════════════════════════════════════
+// PUTER ÉS ÁLTALÁNOS ASYNC SEGÉDEK (4. javítási kör, 1. rész)
+// ════════════════════════════════════════════════════════════════════════
+
+/**
+ * Promise-verseny időkorláttal és megszakítható signal-lal.
+ *
+ * A Puter.js `puter.ai.chat()` NEM fogad el AbortSignal-t, ezért ott nem
+ * tudjuk a fetch-hez hasonlóan megszakítani a hívást. Ez a segédfüggvény
+ * egységesíti a viselkedést: a Promise versenyez egy timeouttal és a
+ * felhasználói Stop-signallal. A lassú hívás így sem akasztja fel örökre
+ * az éjjeli műszakot.
+ */
+export const raceWithTimeout = <T>(
+    promise: Promise<T>,
+    timeoutMs: number,
+    signal?: AbortSignal,
+    label: string = 'AI'
+): Promise<T> => {
+    if (signal?.aborted) {
+        return Promise.reject(new DOMException('Aborted', 'AbortError'));
+    }
+    return new Promise<T>((resolve, reject) => {
+        let settled = false;
+        const cleanup = () => {
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', onAbort);
+        };
+        const finish = (fn: () => void) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            fn();
+        };
+        const timer = setTimeout(() => {
+            finish(() => reject(new Error(`${label} időtúllépés (${Math.round(timeoutMs / 1000)} mp).`)));
+        }, Math.max(1, timeoutMs));
+        const onAbort = () => {
+            finish(() => reject(new DOMException('Aborted', 'AbortError')));
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+        promise.then(
+            value => finish(() => resolve(value)),
+            error => finish(() => reject(error))
+        );
+    });
+};
+
+/**
+ * Puter.js válaszának egységes szöveg-kinyerése.
+ * A Puter válaszformátuma verziótól függően lehet:
+ *   - string,
+ *   - { message: { content: string } },
+ *   - { message: { content: [{ type, text }] } },
+ *   - { text: string } / { content: string }.
+ * A gondolkodási (reasoning) mező SOHA nem lesz a végső válasz.
+ */
+export const extractPuterText = (response: unknown): string => {
+    if (response === null || response === undefined) return '';
+    if (typeof response === 'string') return response;
+
+    const anyResponse = response as any;
+    const message = anyResponse.message;
+
+    if (typeof message === 'string') return message;
+
+    if (message && typeof message === 'object') {
+        if (typeof message.content === 'string') return message.content;
+        if (Array.isArray(message.content)) {
+            return message.content
+                .map((part: any) => {
+                    if (typeof part === 'string') return part;
+                    if (part && typeof part.text === 'string') return part.text;
+                    if (part && typeof part.content === 'string') return part.content;
+                    return '';
+                })
+                .join('');
+        }
+    }
+
+    if (typeof anyResponse.text === 'string') return anyResponse.text;
+    if (typeof anyResponse.content === 'string') return anyResponse.content;
+
+    return '';
+};
+
+/**
+ * Puter-hiba normalizálása. A Puter bejelentkezés hiányában különböző
+ * szövegeket ad — ezeket egységes, végleges `PUTER_AUTH_REQUIRED` hibává
+ * alakítjuk, hogy a fallback ne próbálja hiába újra ugyanazt.
+ */
+export const normalizePuterError = (error: unknown): unknown => {
+    if (error instanceof ProviderError) return error;
+    const message = error instanceof Error ? error.message : String(error ?? '');
+    const lower = message.toLowerCase();
+    const looksLikeAuth = /(^|\D)401(\D|$)/.test(message)
+        || lower.includes('auth')
+        || lower.includes('login')
+        || lower.includes('sign in')
+        || lower.includes('session')
+        || lower.includes('not signed');
+    if (looksLikeAuth) {
+        return new ProviderError(
+            `PUTER_AUTH_REQUIRED: Bejelentkezés szükséges a Puter.js szolgáltatáshoz. (${message.substring(0, 160)})`,
+            { provider: 'puter', status: 401, kind: 'permanent', code: 'PUTER_AUTH_REQUIRED', cause: error }
+        );
+    }
+    return error;
 };

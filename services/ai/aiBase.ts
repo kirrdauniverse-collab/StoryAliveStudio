@@ -8,8 +8,10 @@ import { ProviderSettings, ModelCapability, LocalLLMType, LocalLLMModel, LocalLL
 import { logger } from '../loggerService';
 import { PROVIDER_BASE_URLS, formatModelName, isPollinationsRateLimitText, isPollinationsRateLimitStrict, callPollinations, fetchPollinationsModels } from './aiConstants.ts';
 import { puter } from '@heyputer/puter.js';
-import { runWithFallback, sessionFailedModels } from './aiFallback.ts';
+import { runWithFallback, sessionFailedModels, providerCircuitBreaker } from './aiFallback.ts';
 import { normalizeModelText } from './responseNormalization';
+import { raceWithTimeout, extractPuterText, normalizePuterError } from './aiUtils';
+import { ProviderError, createEmptyResponseError } from './providerError';
 // TASK-5: Egyéni szolgáltatók (custom OpenAI-kompatibilis végpontok) támogatása.
 // A customProviders.ts modul tartalmazza a localStorage olvasást/írást és a
 // baseUrl / apiKey / models kikeresését egy custom-<id> alapján.
@@ -232,8 +234,11 @@ export const getAIProcessingStatus = () => isAIProcessingGlobal;
 export const getAICurrentRequestId = () => currentAIRequestId;
 
 export const resetSessionBlacklist = () => {
-    logger.system("Munkamenet tiltólista törlése.", "GeminiBase");
+    logger.system("Munkamenet tiltólista és provider-áramkörök törlése.", "GeminiBase");
     sessionFailedModels.clear();
+    // 4. javítási kör: a 401/403 miatt nyitott provider-áramköröket is
+    // alaphelyzetbe állítjuk (pl. a felhasználó időközben kijavította a kulcsot).
+    providerCircuitBreaker.reset();
 };
 
 export const getModelFetchStatus = () => ({ isStale: isModelListStale, error: modelFetchError });
@@ -1248,7 +1253,8 @@ export async function getAIResponse(
                 systemInstruction: systemPrompt
             }, signal);
 
-            const result = response.text || "";
+            const result = (response.text || "").trim();
+            if (!result) throw createEmptyResponseError('google', activeModelId);
             if (result.includes("I cannot") || result.includes("Nem áll módomban") || result.includes("As an AI language model")) {
                 throw new Error(`AI_REFUSAL: ${result}`);
             }
@@ -1256,18 +1262,25 @@ export async function getAIResponse(
         } else if (providerId === 'puter') {
             try {
                 const fullPrompt = systemPrompt ? `${systemPrompt}\n\n${prompt}` : prompt;
-                const resp = await puter.ai.chat(fullPrompt, { model: activeModelId });
-                const result = typeof resp === 'string' ? resp : (resp as any)?.message?.content || "";
+                // A Puter nem fogad el AbortSignal-t — egységes, megszakítható
+                // timeout-versennyel hívjuk, hogy a Stop gomb és az éjjeli
+                // várakozás ne akadjon fel.
+                const puterSettings = getProviderSettings();
+                const puterTimeoutMs = Math.max(60, puterSettings.modelResponseTimeout || 60) * 1000;
+                const resp = await raceWithTimeout(
+                    puter.ai.chat(fullPrompt, { model: activeModelId }),
+                    puterTimeoutMs,
+                    signal,
+                    'Puter'
+                );
+                const result = extractPuterText(resp).trim();
+                if (!result) throw createEmptyResponseError('puter', activeModelId);
                 if (result.includes("I cannot") || result.includes("Nem áll módomban") || result.includes("As an AI language model")) {
                     throw new Error(`AI_REFUSAL: ${result}`);
                 }
                 return result;
             } catch (e: any) {
-                const msg = String(e);
-                if (msg.includes("401") || msg.toLowerCase().includes("auth") || msg.toLowerCase().includes("login") || msg.toLowerCase().includes("session")) {
-                    throw new Error("PUTER_AUTH_REQUIRED: Bejelentkezés szükséges a Puter.js szolgáltatáshoz.");
-                }
-                throw e;
+                throw normalizePuterError(e);
             }
         } else if (providerId === 'local') {
             // ─── HELYI MODELL (Local LLM — Ollama / LM Studio / GPT4All) ───
@@ -1317,6 +1330,7 @@ export async function getAIResponse(
                 timeoutMs: localResponseTimeoutSec * 1000
             });
 
+            if (!result.trim()) throw createEmptyResponseError('local', activeModelId);
             if (result.includes("I cannot") || result.includes("Nem áll módomban") || result.includes("As an AI language model")) {
                 throw new Error(`AI_REFUSAL: ${result}`);
             }
@@ -1371,18 +1385,30 @@ export async function getAIResponse(
             
             if (!res.ok) {
                 const errData = await res.json().catch(() => ({}));
-                throw new Error(errData.error?.message || `API hiba: ${res.status} [${effectiveProviderId}]`);
+                const retryAfterHeader = Number(res.headers?.get?.('retry-after'));
+                throw new ProviderError(
+                    errData.error?.message || `API hiba: ${res.status} [${effectiveProviderId}]`,
+                    {
+                        provider: effectiveProviderId,
+                        status: res.status,
+                        retryAfterMs: Number.isFinite(retryAfterHeader) && retryAfterHeader >= 0
+                            ? Math.min(retryAfterHeader * 1000, 60 * 60 * 1000)
+                            : undefined
+                    }
+                );
             }
-            
+
             const data = await res.json();
             let result = data.choices?.[0]?.message?.content || "";
             // Reasoning modellek: content null + válasz a reasoning mezőben
             if (!result && data.choices?.[0]?.message?.reasoning) {
                 result = data.choices[0].message.reasoning;
             }
+            if (!String(result).trim()) throw createEmptyResponseError(effectiveProviderId, activeModelId);
             if (result.includes("I cannot") || result.includes("Nem áll módomban") || result.includes("As an AI language model")) {
                 throw new Error(`AI_REFUSAL: ${result}`);
             }
+            logger.debug(`[getAIResponse] Sikeres válasz: ${activeModelId} (${effectiveProviderId})`, 'GeminiBase');
             return result;
         }
     }, modelId, signal);
@@ -2477,22 +2503,8 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                 // HIBA #3 javítás: a normalizált modell ID-t használjuk.
                 const targetModel = normalizedModelId || 'gpt-4o-mini';
 
-                // HIBA JAVÍTÁS (2026-10-22): A Puter.ai.chat() válasza több
-                // formátumú lehet. A `extractPuterText` biztonságosan kinyeri
-                // a szöveget minden formátumból (string, { message: { content } },
-                // vagy { message: { content: [{ type: "text", text }] } }).
-                const extractPuterText = (resp: any): string => {
-                    if (resp == null) return '';
-                    if (typeof resp === 'string') return resp;
-                    const content = resp?.message?.content;
-                    if (typeof content === 'string') return content;
-                    if (Array.isArray(content)) {
-                        const textPart = content.find((p: any) => p?.type === 'text' && typeof p?.text === 'string');
-                        if (textPart) return textPart.text;
-                        return content.map((p: any) => typeof p?.text === 'string' ? p.text : '').join('');
-                    }
-                    try { return JSON.stringify(resp); } catch { return String(resp); }
-                };
+                // A Puter.ai.chat() válasza több formátumú lehet — az egységes
+                // `extractPuterText` (aiUtils) biztonságosan kinyeri a szöveget.
 
                 // HIBA JAVÍTÁS (2026-10-22): Kép teszt a Puter-nél.
                 if (isImageModel) {
