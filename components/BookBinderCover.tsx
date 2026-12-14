@@ -144,8 +144,9 @@ export const BookBinderCover: React.FC<BookBinderCoverProps> = ({ project, confi
             else setBackCoverPrompt(prompt);
             
             showToast(translate('bookbinder.cover.promptGenerated'), "success");
-        } catch (e) {
-            showToast(translate('bookbinder.cover.promptGenerationFailed'), "error");
+        } catch (e: any) {
+            if (e?.name === 'AbortError') showToast('A borítóképprompt generálása megszakadt. A szolgáltató oldali kérés még futhat.', 'info');
+            else showToast(translate('bookbinder.cover.promptGenerationFailed'), "error");
         } finally {
             setLoadingState(s => ({ ...s, prompt: false }));
         }
@@ -183,8 +184,9 @@ export const BookBinderCover: React.FC<BookBinderCoverProps> = ({ project, confi
                                         const b = await generateBlurb(project.content); 
                                         setConfig(p => ({ ...p, coverBlurb: b })); 
                                         showToast(translate('bookbinder.cover.blurbGenerated'), "success"); 
-                                    } catch(e) { 
-                                        showToast(translate('bookbinder.cover.blurbGenerationFailed'), "error"); 
+                                    } catch(e: any) { 
+                                        if (e?.name === 'AbortError') showToast('A fülszöveg-generálás megszakadt. A szolgáltató oldali kérés még futhat.', 'info');
+                                        else showToast(translate('bookbinder.cover.blurbGenerationFailed'), "error"); 
                                     } finally { 
                                         setLoadingState(s => ({ ...s, blurb: false })); 
                                     } 
@@ -249,7 +251,7 @@ export const BookBinderCover: React.FC<BookBinderCoverProps> = ({ project, confi
                                 const img = await generateIllustration(prompt || (selectedCoverSide === 'front' ? config.coverTitle || 'Book cover' : 'detailed book cover background'), '9:16');
                                 setConfig(p => ({ ...p, [selectedCoverSide === 'front' ? 'coverImageFront' : 'coverImageBack']: img }));
                                 showToast(translate('bookbinder.cover.imageGenerated'), "success");
-                            } catch (e) { showToast(translate('bookbinder.cover.generationFailed'), "error"); }
+                            } catch (e: any) { if (e?.name === 'AbortError') showToast('A borítókép-generálás megszakadt. A szolgáltató oldali kérés még futhat.', 'info'); else showToast(translate('bookbinder.cover.generationFailed'), "error"); }
                             finally { setLoadingState(s => ({ ...s, [selectedCoverSide]: false })); }
                         }} disabled={loadingState.front || loadingState.back} className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white py-3 rounded-xl font-bold flex items-center justify-center gap-2">
                             {(loadingState.front || loadingState.back) ? <Loader2 className="w-5 h-5 animate-spin" /> : <Wand2 className="w-5 h-5" />}

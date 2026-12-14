@@ -330,8 +330,8 @@ const ComicCreator: React.FC<ComicCreatorProps> = ({ project, updateProject, sho
       const moodLabel = MOOD_PRESETS.find(m => m.id === mood.mood)?.label || mood.mood;
       showToast(`Hangulat: ${moodLabel} (${Math.round(mood.confidence * 100)}%)`, 'success');
     } catch (e: any) {
-      logger.error(`Mood analysis failed: ${e}`, "ComicCreator");
-      showToast(translate('toast.error'), 'error');
+      if (e?.name === 'AbortError') showToast('A hangulatelemzés megszakadt. A szolgáltató oldali kérés még futhat.', 'info');
+      else { logger.error(`Mood analysis failed: ${e}`, "ComicCreator"); showToast(translate('toast.error'), 'error'); }
     } finally {
       setIsAnalyzingMood(false);
     }
@@ -450,8 +450,8 @@ const ComicCreator: React.FC<ComicCreatorProps> = ({ project, updateProject, sho
       // Automatikus karakterfelismerés a háttérben
       handleDetectCharacters(newPanels);
     } catch (e: any) {
-      logger.error(`${translate('toast.error')} ${e}`, "ComicCreator");
-      showToast(translate('toast.error'), 'error');
+      if (e?.name === 'AbortError') showToast('A képregény-forgatókönyv generálása megszakadt. A távoli feladat még futhat.', 'info');
+      else { logger.error(`${translate('toast.error')} ${e}`, "ComicCreator"); showToast(translate('toast.error'), 'error'); }
     } finally {
       setIsProcessing(false);
     }
@@ -482,9 +482,8 @@ const ComicCreator: React.FC<ComicCreatorProps> = ({ project, updateProject, sho
           updatePanel(panelId, { status: 'success', imageUrl: base64Image });
           if (!options?.skipProcessingLock) showToast(translate('toast.success'), 'success');
       } catch (e: any) {
-          logger.error(`${translate('toast.error')} ${panelId}: ${e}`, "ComicCreator");
-          updatePanel(panelId, { status: 'error' });
-          if (!options?.skipProcessingLock) showToast(translate('toast.error'), 'error');
+          if (e?.name === 'AbortError') { updatePanel(panelId, { status: 'pending' }); if (!options?.skipProcessingLock) showToast('A panelgenerálás megszakadt. A szolgáltató oldali feladat még futhat.', 'info'); }
+          else { logger.error(`${translate('toast.error')} ${panelId}: ${e}`, "ComicCreator"); updatePanel(panelId, { status: 'error' }); if (!options?.skipProcessingLock) showToast(translate('toast.error'), 'error'); }
           // Hibát tovább dobunk, hogy a batch hívó elkapja
           throw e;
       } finally {
@@ -510,9 +509,10 @@ const ComicCreator: React.FC<ComicCreatorProps> = ({ project, updateProject, sho
           setBatchProgress(prev => ({ ...prev, current: i }));
           try {
               await generateOnePanel(pending[i].id, { skipProcessingLock: true });
-          } catch (e) {
-              // Ha egy panel hibázik, tovább megyünk a következőre
+          } catch (e: any) {
               failedIds.push(pending[i].id);
+              if (e?.name === 'AbortError') { logger.info('Panel batch megszakítva a felhasználó kérésére.', "ComicCreator"); break; }
+              // Ha egy panel hibázik, tovább megyünk a következőre
               logger.error(`Panel ${pending[i].id} batch-ben elbukott, folytatás a következővel`, "ComicCreator");
           }
           // Várakozás a hívások között a rate limit elkerüléséért

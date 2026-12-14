@@ -88,8 +88,9 @@ export const CalendarBinderSettings: React.FC<CalendarBinderSettingsProps> = ({ 
                 // generálni a ✨ ELRENDEZÉS gombbal).
                 onEventsDiscovered?.(events.length);
             }
-        } catch (e) {
-            logger.error(`Hiba az események AI keresése során: ${e}`, "CalendarConfig");
+        } catch (e: any) {
+            if (e?.name === 'AbortError') logger.info('A naptári események AI-keresése megszakadt; a szolgáltató oldali kérés még futhat.', "CalendarConfig");
+            else logger.error(`Hiba az események AI keresése során: ${e}`, "CalendarConfig");
         } finally {
             setIsSearching(false);
         }

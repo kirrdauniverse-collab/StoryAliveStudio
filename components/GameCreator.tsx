@@ -486,9 +486,8 @@ ${project.content.substring(0, 15000)}`;
             addLog(`ANALYSIS COMPLETE: ${parsedAnalysis.characters.length} karakter, ${parsedAnalysis.conflicts.length} konfliktus, ${parsedAnalysis.locations.length} helyszín.`);
             showToast("Történet elemzés kész!", "success");
         } catch (e) {
-            logger.error('Story analysis failed: ' + (e as Error)?.message, 'GameCreator');
-            addLog('ANALYSIS FAILED.');
-            showToast("Hiba a történet elemzésekor.", "error");
+            if ((e as any)?.name === 'AbortError') { addLog('ANALYSIS INTERRUPTED.'); showToast('A történetelemzés megszakadt. A szolgáltató oldali kérés még futhat.', 'info'); }
+            else { logger.error('Story analysis failed: ' + (e as Error)?.message, 'GameCreator'); addLog('ANALYSIS FAILED.'); showToast("Hiba a történet elemzésekor.", "error"); }
         } finally {
             setIsAnalyzing(false);
         }
@@ -569,9 +568,8 @@ ${project.content.substring(0, 10000)}`;
             addLog(`QUESTS GENERATED: ${parsedQuests.length} küldetés.`);
             showToast(`${parsedQuests.length} küldetés generálva!`, "success");
         } catch (e) {
-            logger.error('Quest generation failed: ' + (e as Error)?.message, 'GameCreator');
-            addLog('QUEST GENERATION FAILED.');
-            showToast("Hiba a küldetésgenerálás során.", "error");
+            if ((e as any)?.name === 'AbortError') { addLog('QUEST GENERATION INTERRUPTED.'); showToast('A küldetésgenerálás megszakadt. A szolgáltató oldali kérés még futhat.', 'info'); }
+            else { logger.error('Quest generation failed: ' + (e as Error)?.message, 'GameCreator'); addLog('QUEST GENERATION FAILED.'); showToast("Hiba a küldetésgenerálás során.", "error"); }
         } finally {
             setIsGeneratingQuests(false);
         }
@@ -646,9 +644,8 @@ ${project.content.substring(0, 10000)}`;
             addLog(`ITEMS GENERATED: ${parsedItems.length} tárgy.`);
             showToast(`${parsedItems.length} tárgy generálva!`, "success");
         } catch (e) {
-            logger.error('Item generation failed: ' + (e as Error)?.message, 'GameCreator');
-            addLog('ITEM GENERATION FAILED.');
-            showToast("Hiba a tárgygenerálás során.", "error");
+            if ((e as any)?.name === 'AbortError') { addLog('ITEM GENERATION INTERRUPTED.'); showToast('A tárgygenerálás megszakadt. A szolgáltató oldali kérés még futhat.', 'info'); }
+            else { logger.error('Item generation failed: ' + (e as Error)?.message, 'GameCreator'); addLog('ITEM GENERATION FAILED.'); showToast("Hiba a tárgygenerálás során.", "error"); }
         } finally {
             setIsGeneratingItems(false);
         }
@@ -753,9 +750,8 @@ ${project.content.substring(0, 10000)}`;
             }
         } catch (e) {
             const message = (e as Error)?.message || String(e);
-            addLog(`FATAL ERROR DURING GENERATION: ${message}`);
-            showToast(`Hiba a generálás során: ${message}`, "error");
-            setGameState(prev => ({ ...prev, status: 'error' }));
+            if ((e as any)?.name === 'AbortError') { addLog('GENERATION INTERRUPTED.'); showToast('A játék generálása megszakadt. A szolgáltató oldali kérés még futhat.', 'info'); setGameState(prev => ({ ...prev, status: 'draft' })); }
+            else { addLog(`FATAL ERROR DURING GENERATION: ${message}`); showToast(`Hiba a generálás során: ${message}`, "error"); setGameState(prev => ({ ...prev, status: 'error' })); }
         } finally {
             setIsGenerating(false);
         }
