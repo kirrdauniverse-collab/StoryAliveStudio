@@ -3,6 +3,7 @@ import { SAMPLE_RATE, stripHtml } from './geminiService';
 import { logger } from './loggerService';
 import { buildPageNode, captureNode, collectHeadingPages, buildTocPageNode, collectHyphenationPoints } from './captureService';
 import { saveFile } from './fileService';
+import { requireCapturedPage, requireSavedExport } from './exportSafety';
 import { executeLayout, roundLayoutDimensions, LayoutDimensions } from '../components/editor/EditorLayoutEngine';
 import { GAP_SIZE } from '../components/BookBinderConstants';
 import { cleanContentForExport } from '../components/editor/ContentSanitizer';
@@ -777,11 +778,17 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
             config, project, paperColor, textColor: baseTextColor,
             hyphenPoints
         });
-        const dataUrl = await captureNode(pageNode, pageW, pageH, pdfScale, imageCache, {
-            imageFormat: pageImageFormat,
-            jpegQuality: pageJpegQuality,
-        });
-        if (dataUrl) drawPdfPage(dataUrl, pageImageFormat === 'jpeg' ? 'JPEG' : 'PNG', 'SLOW');
+        let dataUrl: string;
+        try {
+            dataUrl = requireCapturedPage(await captureNode(pageNode, pageW, pageH, pdfScale, imageCache, {
+                imageFormat: pageImageFormat,
+                jpegQuality: pageJpegQuality,
+            }), i + 1);
+        } catch (captureError) {
+            container.parentNode?.removeChild(container);
+            throw captureError;
+        }
+        drawPdfPage(dataUrl, pageImageFormat === 'jpeg' ? 'JPEG' : 'PNG', 'SLOW');
 
         if (opts.onProgress) opts.onProgress(i + 1, calculatedPageCount);
         // 3. kör: egy földobott kör oldalanként — a folyamatjelző frissül, és
@@ -798,8 +805,11 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
     const suffix = opts.exportType === 'print' ? 'nyomdai' : opts.exportType === 'ebook' ? 'ebook' : 'pdf';
     const filename = `${project.title.replace(/\s+/g, '_')}_${suffix}.pdf`;
     const pdfBlob = doc.output('blob');
-    await saveFile(pdfBlob, filename, 'PDF Dokumentum');
-    
+    const saveResult = await saveFile(pdfBlob, filename, 'PDF Dokumentum');
+    if (saveResult === null || typeof saveResult === 'undefined') {
+        container.parentNode?.removeChild(container);
+        requireSavedExport(saveResult, filename);
+    }
     document.body.removeChild(container);
     return filename;
 };

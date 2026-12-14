@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import { Project } from '../types';
 import { saveFile } from './fileService';
+import { requireSavedExport } from './exportSafety';
 import { stripHtml } from './geminiService';
 import { logger } from './loggerService';
 import { cleanContentForExport, stripLayoutArtifactsForEbook } from '../components/editor/ContentSanitizer';
@@ -425,7 +426,7 @@ export const generateEPUB = async (project: Project, opts: EbookExportOptions = 
     const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/epub+zip', compression: 'DEFLATE' },
         (meta) => onProgress?.(Math.round(meta.percent)));
     const filename = `${sanitizeFilename(title)}.epub`;
-    await saveFile(blob, filename, 'EPUB e-könyv');
+    requireSavedExport(await saveFile(blob, filename, 'EPUB e-könyv'), filename);
     return filename;
 };
 
@@ -628,7 +629,7 @@ ${coverBinary}</FictionBook>`;
     // a BOM-ra több FB2-olvasó érzékeny.
     const blob = new Blob([xml], { type: 'application/x-fictionbook+xml;charset=utf-8' });
     const filename = `${sanitizeFilename(title)}.fb2`;
-    await saveFile(blob, filename, 'FB2 e-könyv');
+    requireSavedExport(await saveFile(blob, filename, 'FB2 e-könyv'), filename);
     return filename;
 };
 
@@ -728,7 +729,7 @@ export const generateEbookHTML = async (project: Project, opts: EbookExportOptio
 
     const blob = new Blob(['\ufeff', html], { type: 'text/html;charset=utf-8' });
     const filename = `${sanitizeFilename(title)}.html`;
-    await saveFile(blob, filename, 'HTML e-könyv');
+    requireSavedExport(await saveFile(blob, filename, 'HTML e-könyv'), filename);
     return filename;
 };
 
@@ -780,7 +781,7 @@ export const generateEbookTXT = async (project: Project, opts: EbookExportOption
 
     const blob = new Blob(['\ufeff', out], { type: 'text/plain;charset=utf-8' });
     const filename = `${sanitizeFilename(title)}.txt`;
-    await saveFile(blob, filename, 'TXT e-könyv');
+    requireSavedExport(await saveFile(blob, filename, 'TXT e-könyv'), filename);
     return filename;
 };
 
@@ -798,7 +799,7 @@ export const generateEbookMarkdown = async (project: Project, opts: EbookExportO
 
     const blob = new Blob(['\ufeff', out], { type: 'text/markdown;charset=utf-8' });
     const filename = `${sanitizeFilename(title)}.md`;
-    await saveFile(blob, filename, 'Markdown fájl');
+    requireSavedExport(await saveFile(blob, filename, 'Markdown fájl'), filename);
     return filename;
 };
 

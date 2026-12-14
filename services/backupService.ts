@@ -24,6 +24,48 @@
 import localforage from 'localforage';
 import { logger } from './loggerService';
 
+export async function readCompleteIndexedDb(
+    storage: { keys: () => Promise<string[]>; getItem: (key: string) => Promise<any> }
+): Promise<{ keys: string[]; data: Record<string, any> }> {
+    const keys = await storage.keys();
+    const data: Record<string, any> = {};
+    for (const key of keys) data[key] = await storage.getItem(key);
+    return { keys, data };
+}
+
+export function validateFullBackupPayload(value: unknown): {
+    localStorageData: Record<string, string>;
+    sessionStorageData: Record<string, string>;
+    indexedDBData: Record<string, any>;
+} {
+    const isPlainObject = (input: unknown): input is Record<string, any> =>
+        !!input && typeof input === 'object' && !Array.isArray(input);
+    if (!isPlainObject(value)) throw new Error('Ez nem egy érvényes Story Alive backup fájl.');
+    const localStorageData = value.localStorage;
+    const sessionStorageData = value.sessionStorage;
+    const indexedDBData = value.indexedDB;
+    const meta = value.meta;
+    if (!isPlainObject(localStorageData) || !isPlainObject(sessionStorageData) ||
+        !isPlainObject(indexedDBData) || !isPlainObject(meta) || meta.backupType !== 'full') {
+        throw new Error('A biztonsági mentés hiányos: valamelyik tároló vagy a metaadat hiányzik.');
+    }
+    const keys = Object.keys(indexedDBData);
+    if (keys.length === 0) throw new Error('A biztonsági mentés IndexedDB része üres. A visszaállítás megszakadt; a jelenlegi projektek érintetlenek maradnak.');
+    if (typeof meta.indexedDBKeyCount === 'number' && meta.indexedDBKeyCount !== keys.length) {
+        throw new Error('A biztonsági mentés hiányos: az IndexedDB rekordok száma nem egyezik a metaadattal.');
+    }
+    if (typeof meta.totalSize === 'number' && meta.totalSize !== JSON.stringify(indexedDBData).length) {
+        throw new Error('A biztonsági mentés sérült vagy csonka: az IndexedDB mérete nem egyezik a metaadattal.');
+    }
+    for (const [key, entry] of Object.entries(localStorageData)) {
+        if (typeof entry !== 'string') throw new Error(`Érvénytelen backup: localStorage["${key}"] nem szöveg.`);
+    }
+    for (const [key, entry] of Object.entries(sessionStorageData)) {
+        if (typeof entry !== 'string') throw new Error(`Érvénytelen backup: sessionStorage["${key}"] nem szöveg.`);
+    }
+    return { localStorageData, sessionStorageData, indexedDBData };
+}
+
 export interface FullBackup {
     version: string;
     timestamp: string;
@@ -36,6 +78,7 @@ export interface FullBackup {
         includesApiKeys: boolean;
         projectCount: number;
         totalSize: number;
+        indexedDBKeyCount?: number;
     };
 }
 
@@ -58,7 +101,8 @@ export async function createFullBackup(): Promise<FullBackup> {
             }
         }
     } catch (e: any) {
-        logger.warn(`localStorage olvasás hiba: ${e?.message}`, 'BackupService');
+        logger.error(`Teljes backup megszakítva: localStorage olvasás sikertelen: ${e?.message}`, 'BackupService');
+        throw new Error(`A teljes biztonsági mentés nem készült el: localStorage olvasási hiba. ${e?.message || ''}`);
     }
 
     // 2. sessionStorage mentése
@@ -71,7 +115,8 @@ export async function createFullBackup(): Promise<FullBackup> {
             }
         }
     } catch (e: any) {
-        logger.warn(`sessionStorage olvasás hiba: ${e?.message}`, 'BackupService');
+        logger.error(`Teljes backup megszakítva: sessionStorage olvasás sikertelen: ${e?.message}`, 'BackupService');
+        throw new Error(`A teljes biztonsági mentés nem készült el: sessionStorage olvasási hiba. ${e?.message || ''}`);
     }
 
     // 3. IndexedDB (localforage) mentése
@@ -79,16 +124,15 @@ export async function createFullBackup(): Promise<FullBackup> {
     let projectCount = 0;
     let keys: string[] = [];
     try {
-        keys = await localforage.keys();
+        const snapshot = await readCompleteIndexedDb(localforage);
+        keys = snapshot.keys;
+        Object.assign(indexedDBData, snapshot.data);
         for (const key of keys) {
-            const value = await localforage.getItem(key);
-            indexedDBData[key] = value;
-            if (key === 'current_project' || key.startsWith('backup_')) {
-                projectCount++;
-            }
+            if (key === 'current_project' || key.startsWith('backup_')) projectCount++;
         }
     } catch (e: any) {
-        logger.warn(`localforage (IndexedDB) olvasás hiba: ${e?.message}`, 'BackupService');
+        logger.error(`Teljes backup megszakítva: IndexedDB olvasás sikertelen: ${e?.message}`, 'BackupService');
+        throw new Error(`A teljes biztonsági mentés nem készült el: IndexedDB olvasási hiba. ${e?.message || ''}`);
     }
 
     // 4. Ellenőrizzük, vannak-e API kulcsok
@@ -108,6 +152,7 @@ export async function createFullBackup(): Promise<FullBackup> {
             includesApiKeys: hasApiKeys,
             projectCount,
             totalSize: JSON.stringify(indexedDBData).length,
+            indexedDBKeyCount: keys.length,
         }
     };
 
@@ -156,37 +201,14 @@ export async function downloadFullBackup(filename?: string): Promise<void> {
  * @returns true ha sikeres volt a visszaállítás
  */
 export async function restoreFullBackup(file: File): Promise<boolean> {
-    const isPlainObject = (value: unknown): value is Record<string, any> =>
-        !!value && typeof value === 'object' && !Array.isArray(value);
-
     try {
         const text = await file.text();
         const backup = JSON.parse(text) as FullBackup;
 
-        if (!backup.localStorage && !backup.indexedDB) {
-            throw new Error('Ez nem egy érvényes Story Alive backup fájl.');
-        }
-
-        // ── 4. kör (3. rész): ELLENŐRZÉS A TÖRLÉS ELŐTT ────────────────────
-        // Korábban a mentés tartalmát csak a törlés UTÁN dolgoztuk fel, így
-        // egy sérült (pl. nem string értékű localStorage-ot tartalmazó) fájl
-        // az összes jelenlegi adatot eltüntette, mielőtt kiderült a hiba.
-        // Most ELŐBB validálunk mindent, és csak hibátlan szerkezet esetén
-        // nyúlunk a tényleges tárolókhoz.
-        const localStorageData = isPlainObject(backup.localStorage) ? backup.localStorage : {};
-        const sessionStorageData = isPlainObject(backup.sessionStorage) ? backup.sessionStorage : {};
-        const indexedDBData = isPlainObject(backup.indexedDB) ? backup.indexedDB : {};
-
-        for (const [key, value] of Object.entries(localStorageData)) {
-            if (typeof value !== 'string') {
-                throw new Error(`Érvénytelen biztonsági mentés: a localStorage["${key}"] nem szöveg.`);
-            }
-        }
-        for (const [key, value] of Object.entries(sessionStorageData)) {
-            if (typeof value !== 'string') {
-                throw new Error(`Érvénytelen biztonsági mentés: a sessionStorage["${key}"] nem szöveg.`);
-            }
-        }
+        // A teljes tárolókészletet és a metaadatban rögzített méretet még
+        // bármilyen törlés előtt validáljuk. Üres/csonka IndexedDB nem
+        // állítható vissza, így nem törölheti a helyi projektek adatbázisát.
+        const { localStorageData, sessionStorageData, indexedDBData } = validateFullBackupPayload(backup);
 
         // Másolat (snapshot) a jelenlegi állapotról — ha bármi félbeszakad,
         // ebből állítjuk vissza, hogy ne maradjon félkész adat.

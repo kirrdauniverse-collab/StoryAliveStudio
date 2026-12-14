@@ -780,59 +780,16 @@ export const getAIEditSuggestions = async (
                         strictModeRules = `Only flag concrete, demonstrable errors or clarity problems. Do not invent errors, translate, or alter meaning. originalSnippet must be an exact quote from INPUT TEXT. suggestedSnippet must be a minimal corrected version. Explain the specific change in the UI language (${uiLang}), even when the source text is in another language. If uncertain, omit it.`;
                     } else if (mode === 'proofread') {
                         taskDescription = `STRICT PROOFREADING: Correct only obvious typos, spelling, punctuation and unequivocal grammar errors. Do not alter style, vocabulary, sentence structure or formatting.`;
-                        strictModeRules = `Minimal corrections only. No stylistic polish, synonyms, rewriting or subjective preferences. Respect literary phrasing, dialect, names and technical terms. originalSnippet must be exact source text. Explain briefly in the source language. If no genuine error exists, return no suggestion.`;
+                        strictModeRules = `Minimal corrections only. No stylistic polish, synonyms, rewriting or subjective preferences. Respect literary phrasing, dialect, names and technical terms. originalSnippet must be exact source text. Explain briefly in the UI language (${uiLang}), regardless of the source language. If no genuine error exists, return no suggestion.`;
                     } else if (mode === 'expand') {
-                        // BŐVÍTŐ SEGÉD (Gemini specifikáció): magyar, strukturált prompt
-                        // a színhelyek, érzetek, hangulatok és karakterek mélyítésére.
-                        taskDescription = `BŐVÍTÉS (Expand). A megadott magyar szöveg részleteinek gazdagítása, kibontása. KÖVETELMÉNYEK:
-1. Magyar párbeszéd szabály: használd a gondolatjelet (–) a megszólalásokhoz!
-2. Ne írd újra az egész szöveget egyben; mondat- vagy kifejezésszinten tegyél javaslatokat!
-3. TILOS HTML vagy technikai kódjeleket javítani. Csak tiszta emberi szöveget adj vissza.
-4. Az 'originalSnippet' a bővítendő szövegrészlet legyen a megadott szövegből.
-5. A 'suggestedSnippet' az új, kibővített változat legyen.
-6. Típus: 'Bővítés'.`;
-                        strictModeRules = `- Csak tartalmat ADJ hozzá (leírások, atmoszféra, érzeti részletek). NE javíts ki kapcsolat nélküli hibákat, hacsak nem akadályozzák az olvashatóságot.
-- Őrizd meg az eredeti narratív irányt. Ne vezess be új cselekménypontokat vagy karaktereket.
-- Minden javaslat egy specifikus szövegrészlet kibővítése legyen.`;
+                        taskDescription = \`EXPANSION TASK: Enrich the selected passage with concrete sensory details, atmosphere, setting, character reactions and emotional depth. Work in CONTENT_LANGUAGE. Do not rewrite the entire manuscript; provide focused passage-level suggestions. Do not repair unrelated HTML or technical markup. The originalSnippet must quote the exact passage to expand; suggestedSnippet must contain the expanded passage. Use the localized change category in UI_LANGUAGE.\`;
+                        strictModeRules = \`Add descriptive content only. Preserve the existing narrative direction, facts, characters, point of view and authorial voice. Do not introduce new plot events or characters. Every suggestion must target a specific source passage. If CONTENT_LANGUAGE is Hungarian, begin spoken dialogue lines with an en dash (–); otherwise follow the dialogue convention of CONTENT_LANGUAGE. Explanations must be in UI_LANGUAGE.\`;
                     } else if (mode === 'continue') {
-                        // TÖRTÉNET FOLYTATÓ SEGÉD (Gemini specifikáció): magyar, strukturált prompt
-                        // A legfontosabb javítás: a modell gyakran a prompt instrukciókat keverte a
-                        // válaszba és záró megjegyzést fűzött ("ezuttal a formázó AI...").
-                        taskDescription = `FOLYTATÁS (Continue). Feladatod a megkezdett magyar történet befejezésének vagy következő fejezetének megírása az eddigi események alapján.
-
-KÖVETELMÉNYEK:
-1. Folytasd a történetet közvetlenül a legutolsó gondolattól, hűen az előzmények hangulatához, stílusához és szereplőihez!
-2. Tervezett terjedelem: kb. 300-500 szó (több kerek, kidolgozott bekezdés).
-3. Magyar párbeszéd szabály: használd a gondolatjelet (–) a megszólalásokhoz!
-4. A folytatás szövegét formázd HTML bekezdésekkel: <p data-type="normal">Bekezdés szövege...</p>
-5. TILOS a szöveg elé vagy végére felesleges vezérlő karaktereket, megjegyzéseket vagy magyarázó szöveget fűzni!
-6. TILOS a prompt instrukciókat a válaszba keverni!
-7. Válaszolj KIZÁRÓLAG egy érvényes JSON tömbbel pontosan 1 elemmel az alábbi formátumban:
-[
-  {
-    "id": "folytatas-1",
-    "originalSnippet": "[az utolsó mondat a szövegből, mint horgony]",
-    "suggestedSnippet": "<p data-type=\\"normal\\">A folytatás első bekezdése...</p><p data-type=\\"normal\\">A folytatás második bekezdése...</p>",
-    "explanation": "A történet folytatása az előzmények alapján.",
-    "type": "Folytatás"
-  }
-]`;
-                        strictModeRules = `- A suggestedSnippet CSAK a folytatás legyen (új tartalom), nem a meglévő szöveg cseréje.
-- Az originalSnippet a szöveg utolsó néhány mondata legyen (horgony a folytatáshoz).
-- NE változtasd a meglévő szöveget — CSAK új tartalmat adj hozzá utána!
-- NE tegyél bevezető szöveget ("Íme a folytatás:") vagy záró megjegyzést ("Remélem tetszett!")!`;
+                        taskDescription = \`CONTINUATION TASK: Continue the existing story directly from its final thought, or write the next chapter when appropriate. Work in CONTENT_LANGUAGE and stay faithful to the established events, mood, style, point of view and characters. Aim for approximately 300–500 words across several complete, developed paragraphs. Return only one valid JSON array containing exactly one suggestion object. The originalSnippet must quote the final sentences as an anchor. The suggestedSnippet must contain only new continuation text, formatted as HTML paragraphs such as <p data-type="normal">...</p>. Do not include an introduction, conclusion, commentary or prompt instructions. Use the localized change category and explanation language from UI_LANGUAGE.\`;
+                        strictModeRules = \`Do not alter any existing manuscript text. Append only new story content after the anchor. Do not add a preface such as "Here is the continuation" or a closing note. If CONTENT_LANGUAGE is Hungarian, begin spoken dialogue lines with an en dash (–); otherwise follow the dialogue convention of CONTENT_LANGUAGE. Keep all narration in CONTENT_LANGUAGE and all explanations in UI_LANGUAGE.\`;
                     } else if (mode === 'format') {
-                        taskDescription = `FORMÁZÁS (Format). Tipográfia, H1/H2 címek, bekezdéstördelés, párbeszéd gondolatjelek (–) rendezése. NE változtass SEMMILYEN szót, helyesírást vagy nyelvtant! VISZONT a felhasználó egyedi utasításában kérhet színezést, képek beillesztését, vagy más HTML formázást — ezeket VÉGRE KELL HAJTANI.`;
-                        strictModeRules = `- FORMÁZÁSI mód. Ez TIPOGRÁFIAI feladat, nem írási feladat.
-- TILOS: bármilyen szó változtatása, helyesírás javítása, nyelvtan javítása, szókincs változtatása, stílus változtatása (kivéve ha az egyedi utasítás kéri).
-- ENGEDELYEZETT: bekezdés törések, H1/H2/H3 cím tagek, párbeszéd gondolatjelek (–), idézőjelek ("" "), em-dash-ek, bekezdésbehúzás, üres bekezdések jelenetváltásoknál.
-- SZÍNEZÉS ÉS KÉPEK (ha a felhasználó egyedi utasításában kéri):
-  - Színezett szöveg: <span style="color: #RRGGBB">szöveg</span> vagy <span style="background-color: #RRGGBB">szöveg</span>
-  - Kép beillesztése: <img alt="leírás" src="[IMAGE: fájlnév]"> vagy [IMAGE: fájlnév] helyőrző
-  - Egyéb HTML formázás: <b>, <i>, <strong>, <em>, <u>, <mark>, <blockquote> stb.
-  - Ezeket az elemeket a suggestedSnippet-ben VÉGRE KELL HAJTANI, ha az egyedi utasítás kéri!
-- MINDEN [IMAGE: ...] helyőrzőt PONTOSAN úgy őrzünk meg, ahogy a bemenetben szerepel (nem módosítjuk, mozgatjuk vagy töröljük) — KIVÉVE ha az egyedi utasítás kéri.
-- PONTOSAN EGY javaslat objektumot adj vissza, aminek 'originalSnippet'-je a TELJES bemeneti szöveg és 'suggestedSnippet'-je a teljesen formázott verzió UGYANAZOKKAL a szavakkal (kivéve az egyedi utasítás által kért formázást).`;
+                        taskDescription = \`FORMATTING TASK: Improve typography and HTML structure only: heading levels, paragraph boundaries, dialogue layout, indentation, quotation styling and other formatting explicitly requested by the user. Do not change, correct, remove, translate or paraphrase any manuscript words. User-provided custom formatting instructions may request colors, images or other HTML presentation; follow those instructions without changing the manuscript wording. Return one suggestion for the complete input chunk, with originalSnippet quoting the complete input chunk and suggestedSnippet containing the formatted HTML. Use UI_LANGUAGE for the explanation.\`;
+                        strictModeRules = \`This is a formatting task, not a writing or proofreading task. Preserve every word, number, name, punctuation mark and existing image/instruction marker unless the user's explicit formatting instruction requires a presentation-only change. Allowed operations include paragraph breaks, H1/H2/H3 tags, visual indentation, color spans, bold/italic/underline/mark, blockquotes and image placement requested by the user. Never silently omit text. If CONTENT_LANGUAGE is Hungarian, use the Hungarian dialogue convention (en dash –); otherwise follow the dialogue convention of CONTENT_LANGUAGE. The suggestedSnippet must retain the complete source wording. Explain in UI_LANGUAGE.\`;
                     }
 
                     // HIBA 2 JAVÍTÁS: A hőmérséklet a feladat típusához igazodik.

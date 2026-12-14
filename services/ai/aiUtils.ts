@@ -135,7 +135,92 @@ export function normalizeInput(raw: string): string {
         .trim();
 }
 
+const HTML_CHUNK_BLOCK_TAGS = new Set([
+    'P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE',
+    'LI', 'UL', 'OL', 'TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR',
+    'SECTION', 'ARTICLE', 'HEADER', 'FOOTER', 'PRE', 'FIGURE',
+    'FIGCAPTION', 'HR', 'IMG'
+]);
+const HTML_CHUNK_ATOMIC_TAGS = new Set([
+    'P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'TR',
+    'PRE', 'FIGCAPTION', 'HR', 'IMG'
+]);
+
+/** Split only at complete HTML block boundaries; fail closed if DOMParser is unavailable. */
+function splitHtmlIntoSafeChunks(html: string, maxLength: number): string[] {
+    if (typeof DOMParser === 'undefined') return [html];
+    try {
+        const parsed = new DOMParser().parseFromString(html, 'text/html');
+        const hasBlockDescendant = (el: Element): boolean =>
+            Array.from(el.children).some(child =>
+                HTML_CHUNK_BLOCK_TAGS.has(child.tagName) || hasBlockDescendant(child)
+            );
+
+        const collectBlocks = (parent: Element, wrappers: Element[] = []): string[] => {
+            const blocks: string[] = [];
+            let inlineNodes: Node[] = [];
+            const wrap = (fragment: string): string => wrappers.reduceRight((inner, wrapper) => {
+                const clone = wrapper.cloneNode(false) as Element;
+                clone.innerHTML = inner;
+                return clone.outerHTML;
+            }, fragment);
+            const flushInline = () => {
+                if (!inlineNodes.length) return;
+                const holder = parent.ownerDocument!.createElement('div');
+                inlineNodes.forEach(node => holder.appendChild(node.cloneNode(true)));
+                const fragment = holder.innerHTML;
+                if (fragment) blocks.push(wrap(fragment));
+                inlineNodes = [];
+            };
+
+            Array.from(parent.childNodes).forEach(node => {
+                if (node.nodeType === Node.ELEMENT_NODE) {
+                    const el = node as Element;
+                    const nestedBlocks = hasBlockDescendant(el);
+                    const isBlock = HTML_CHUNK_BLOCK_TAGS.has(el.tagName);
+                    const isContainer = isBlock && !HTML_CHUNK_ATOMIC_TAGS.has(el.tagName);
+                    if ((isContainer || !isBlock) && nestedBlocks) {
+                        flushInline();
+                        blocks.push(...collectBlocks(el, [...wrappers, el]));
+                    } else if (isBlock) {
+                        flushInline();
+                        blocks.push(wrap(el.outerHTML));
+                    } else {
+                        inlineNodes.push(node);
+                    }
+                } else {
+                    inlineNodes.push(node);
+                }
+            });
+            flushInline();
+            return blocks;
+        };
+
+        const blocks = collectBlocks(parsed.body);
+        if (!blocks.length) return [html];
+        const chunks: string[] = [];
+        let current = '';
+        const limit = Math.max(1, maxLength);
+        for (const block of blocks) {
+            const candidate = current ? current + '\n' + block : block;
+            if (current && candidate.length > limit) {
+                chunks.push(current);
+                current = block;
+            } else {
+                current = candidate;
+            }
+        }
+        if (current) chunks.push(current);
+        return chunks.length ? chunks : [html];
+    } catch {
+        return [html];
+    }
+}
+
 export function splitIntoParagraphChunks(text: string, maxLength = 4000): string[] {
+    if (/<[a-z][\s\S]*>/i.test(text)) {
+        return splitHtmlIntoSafeChunks(text, maxLength);
+    }
     if (!text || !text.trim()) return [];
 
     // HIBA 1 JAVÍTÁS: Mindig teljes mondatokkal dolgozunk — sose vágjunk mondat közepén.

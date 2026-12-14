@@ -202,7 +202,39 @@ export const smartReplace = (container: HTMLElement, originalText: string, newHt
     }
 };
 
-// --- HTML CSERE (Formázáshoz - "Nukleáris Opció") ---
+/**
+ * Canonical structural comparison for full-document AI formatting.
+ * Temporary suggestion/search wrappers are ignored; manuscript text,
+ * formatting attributes, images and instruction markers are not.
+ */
+export const isSameDocumentContent = (container: HTMLElement, originalHtml: string): boolean => {
+    try {
+        const source = document.createElement('div');
+        source.innerHTML = originalHtml;
+        const canonicalNode = (node: Node): any => {
+            if (node.nodeType === Node.TEXT_NODE) {
+                return ['#text', (node.textContent || '').replace(/\s+/g, ' ')];
+            }
+            if (node.nodeType !== Node.ELEMENT_NODE) return null;
+            const el = node as Element;
+            if (el.classList.contains('search-highlight') || el.hasAttribute('data-suggestion-id')) {
+                return ['#wrapper', Array.from(el.childNodes).map(canonicalNode).filter(Boolean)];
+            }
+            const attrs = Array.from(el.attributes)
+                .filter(attr => attr.name !== 'data-suggestion-id' && attr.name !== 'data-search-id')
+                .map(attr => [attr.name, attr.value])
+                .sort((a, b) => a[0].localeCompare(b[0]));
+            return [el.tagName, attrs, Array.from(el.childNodes).map(canonicalNode).filter(Boolean)];
+        };
+        const currentTree = Array.from(container.childNodes).map(canonicalNode).filter(Boolean);
+        const sourceTree = Array.from(source.childNodes).map(canonicalNode).filter(Boolean);
+        return JSON.stringify(currentTree) === JSON.stringify(sourceTree);
+    } catch {
+        return false;
+    }
+};
+
+// --- HTML CSERE (Formázáshoz - biztonságos teljes dokumentum csere) ---
 const htmlReplace = (container: HTMLElement, originalHtml: string, newHtml: string): boolean => {
     logger.info("HTML alapú csere indítása (Formázás mód)...", "SearchManager");
 
@@ -224,28 +256,18 @@ const htmlReplace = (container: HTMLElement, originalHtml: string, newHtml: stri
         return true;
     }
 
-    // 3. NUKLEÁRIS OPCIÓ (Ha a Range keresés elbukik, de a szöveg hossza gyanúsan egyezik a teljes tartalommal)
-    // Ez akkor kell, ha a formázás az egész dokumentumot érinti (99% az eseteknek)
-    const containerText = container.textContent || "";
-    const originalTextLen = plainOriginal.length;
-    const containerTextLen = containerText.length;
-
-    // Ha a javaslat típusa Formázás, és nem találtuk meg a Range-et, 
-    // sokkal bátrabbak lehetünk, főleg ha nagy a szöveg.
-    const isVeryLong = originalTextLen > 1000;
-    const similarity = Math.abs(containerTextLen - originalTextLen) / Math.max(containerTextLen, 1);
-
-    // Ha a javaslat hossza és a konténer hossza gyanúsan közel van (95%+ egyezés), 
-    // akkor feltételezhetjük, hogy a teljes dokumentumot akarjuk cserélni.
-    if (similarity < 0.05) {
-        logger.info("Teljes dokumentum csere (Hasonlóság: " + Math.round((1 - similarity) * 100) + "%).", "SearchManager");
-        // BIZTONSÁG (2026-12-11): teljes dokumentumcsere is csak tisztított HTML-lel.
+    // Teljes dokumentumcsere csak akkor engedélyezett, ha a teljes DOM
+    // szerkezete (szöveg, formázás, képek és AI-utasítás-jelölések) még mindig
+    // megegyezik az AI kérés elküldésekor látott eredetivel. A puszta 95%-os
+    // hosszhasonlóság nem véd a közben végzett szerkesztések felülírásától.
+    if (isSameDocumentContent(container, originalHtml)) {
+        logger.info("Teljes dokumentumcsere: a forrás DOM tartalmi azonossága igazolt.", "SearchManager");
         container.innerHTML = sanitizeEditorHtml(newHtml);
         container.normalize();
         return true;
     }
 
-    logger.warn(`Veszélyes formázás elutasítva (Hasonlóság: ${Math.round((1 - similarity) * 100)}%, Hossz: ${originalTextLen}). Túl nagy eltérés a teljes cseréhez!`, "SearchManager");
+    logger.warn("Teljes dokumentumcsere elutasítva: a kézirat az AI-kérés óta megváltozott. A felhasználói módosítások megőrzése érdekében a javaslatot nem alkalmaztuk.", "SearchManager");
     return false;
 };
 

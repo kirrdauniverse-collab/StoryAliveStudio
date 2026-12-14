@@ -15,6 +15,13 @@ import { BookConfiguration } from '../types';
 const escHtml = (s: string): string =>
     s.replace(/&(?![a-zA-Z#]\w*;)/g, '&amp;');
 
+export const LOCAL_FORMAT_CONFIRMATION = [
+    'FIGYELEM: a Gyors formázás a szerkesztőből kinyert egyszerű szövegből építi újra a dokumentumot.',
+    'A művelet eltávolítja a képeket, az AI-utasítás-jelöléseket, a hivatkozásokat, a táblázatokat és a kézi HTML-formázást.',
+    'Az eredeti kéziraton ne használd biztonsági másolat nélkül. Előbb ments külön .story példányt!',
+    'A folytatással elfogadod a felsorolt tartalmi és formázási veszteségeket. Folytatod?'
+].join('\n');
+
 // ═════════════════════════════════════════════════════════════════════════
 // 1. ÁLTALÁNOS FORMÁZÓ — markdown #, ALL CAPS címek, idézetek, listák
 // ═════════════════════════════════════════════════════════════════════════

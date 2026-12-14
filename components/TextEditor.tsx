@@ -25,7 +25,7 @@ import { TextEditorInstructionModal } from './TextEditorInstructionModal.tsx';
 import { TextEditorColorizeModal, ColorizeOptions, SimpleColorizeOptions, PaintModeOptions } from './TextEditorColorizeModal.tsx';
 import { MultiImportModal } from './MultiImportModal.tsx';
 import { mergeMultipleFiles } from '../services/multiImportService';
-import { localFormat } from '../services/localFormatter';
+import { localFormat, LOCAL_FORMAT_CONFIRMATION } from '../services/localFormatter';
 import { loadCustomFonts as loadCustomFontsFromService, addCustomFont } from '../services/customFontService';
 import { ModelManager } from './ModelManager.tsx';
 import { SmartInfo } from './SmartInfo.tsx';
@@ -3805,7 +3805,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
             showToast("Nincs formázandó szöveg a szerkesztőben!", "error");
             return;
         }
-        if (!window.confirm("A gyors formázás ÚJRAÉPÍTI a szöveg struktúráját (címsorok, listák, bekezdések) a beépített szabályok szerint.\nA képek és az AI-utasítás-jelölések megmaradnak, de a kézi formázások (félkövér/dölt szakaszok) elveszhetnek.\n\nFolytatod?")) {
+        if (!window.confirm(LOCAL_FORMAT_CONFIRMATION)) {
             return;
         }
         try {
