@@ -24,6 +24,15 @@ describe('normalModeBudget', () => {
   test('deadline wrapper leaves fast responses intact', async () => {
     scope = beginNormalModeBudget(); await expect(raceWithNormalModeDeadline(Promise.resolve('ok'))).resolves.toBe('ok');
   });
+  test('status exposes elapsed time, model and last error', () => {
+    scope = beginNormalModeBudget();
+    recordNormalModeAttempt('model-status');
+    recordNormalModeError('HTTP 503');
+    const status = getNormalModeBudgetSnapshot().status;
+    expect(status).toContain('model-status');
+    expect(status).toContain('HTTP 503');
+    expect(status).toContain('perc');
+  });
   test('ending the last scope deactivates the budget', () => {
     scope = beginNormalModeBudget(); endNormalModeBudget(scope); scope = null;
     expect(getNormalModeBudgetSnapshot().active).toBe(false);
