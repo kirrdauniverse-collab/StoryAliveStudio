@@ -33,6 +33,9 @@ describe('normalModeBudget', () => {
     expect(status).toContain('HTTP 503');
     expect(status).toContain('perc');
   });
+  test('has a fixed thirty-minute deadline', () => {
+    expect(NORMAL_MODE_MAX_DURATION_MS).toBe(30 * 60 * 1000);
+  });
   test('ending the last scope deactivates the budget', () => {
     scope = beginNormalModeBudget(); endNormalModeBudget(scope); scope = null;
     expect(getNormalModeBudgetSnapshot().active).toBe(false);
