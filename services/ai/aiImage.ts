@@ -354,11 +354,11 @@ export const generateImage = async (prompt: string, aspectRatio: VideoAspectRati
     // Auto mód vagy kért modell sikertelen esetén:
     if (settings.imageProvider === 'OPENAI_DALLE' && settings.openaiApiKey) {
         logger.debug("Provider: OpenAI DALL-E", "AIImage");
-        const url = await runDirectNormalModeOperation('OpenAI DALL-E', () => generateOpenAIImage(prompt, settings.openaiApiKey), { nightShift: settings.nightShiftEnabled === true, signal });
+        const url = await runDirectNormalModeOperation('OpenAI DALL-E', effectiveSignal => generateOpenAIImage(prompt, settings.openaiApiKey, effectiveSignal), { nightShift: settings.nightShiftEnabled === true, signal });
         if (url) return await compressImage(url, 1024, 0.8);
     } else if (settings.imageProvider === 'HUGGING_FACE_SDXL' && settings.huggingFaceToken) {
         logger.debug("Provider: Hugging Face SDXL", "AIImage");
-        const url = await runDirectNormalModeOperation('Hugging Face SDXL', () => generateHuggingFaceImage(prompt, settings.huggingFaceToken, 'HUGGING_FACE_SDXL'), { nightShift: settings.nightShiftEnabled === true, signal });
+        const url = await runDirectNormalModeOperation('Hugging Face SDXL', effectiveSignal => generateHuggingFaceImage(prompt, settings.huggingFaceToken, 'HUGGING_FACE_SDXL', effectiveSignal), { nightShift: settings.nightShiftEnabled === true, signal });
         if (url) return await compressImage(url, 1024, 0.8);
     }
 

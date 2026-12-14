@@ -74,7 +74,8 @@ export const generateHuggingFaceVideo = async (prompt: string, token: string, pr
                 "Authorization": `Bearer ${token}`,
                 "Content-Type": "application/json"
             },
-            body: JSON.stringify({ inputs: prompt })
+            body: JSON.stringify({ inputs: prompt }),
+            signal
         });
 
         if (!response.ok) {
@@ -135,7 +136,7 @@ export const generateHuggingFaceAudio = async (text: string, token: string, prov
 };
 
 // IMAGE GENERATION (Hugging Face)
-export const generateHuggingFaceImage = async (prompt: string, token: string, provider: ImageProvider = 'HUGGING_FACE_SDXL'): Promise<string | null> => {
+export const generateHuggingFaceImage = async (prompt: string, token: string, provider: ImageProvider = 'HUGGING_FACE_SDXL', signal?: AbortSignal): Promise<string | null> => {
     if (!token) throw new Error("Hugging Face API Token hiányzik!");
 
     let apiUrl = "https://api-inference.huggingface.co/models/stabilityai/stable-diffusion-xl-base-1.0";
@@ -171,7 +172,7 @@ export const generateHuggingFaceImage = async (prompt: string, token: string, pr
 };
 
 // IMAGE GENERATION (OpenAI DALL-E)
-export const generateOpenAIImage = async (prompt: string, apiKey: string): Promise<string | null> => {
+export const generateOpenAIImage = async (prompt: string, apiKey: string, signal?: AbortSignal): Promise<string | null> => {
     if (!apiKey) throw new Error("OpenAI API Kulcs hiányzik!");
 
     logger.info("Kép generálása DALL-E 3 modellel...", "ExternalAPI");
@@ -190,7 +191,8 @@ export const generateOpenAIImage = async (prompt: string, apiKey: string): Promi
                 size: "1024x1024",
                 response_format: "b64_json",
                 quality: "standard" 
-            })
+            }),
+            signal
         });
 
         if (!response.ok) {

@@ -12,6 +12,7 @@ import {
 import { ModelManager } from './ModelManager';
 import { t as translate } from '../services/i18n';
 import { isLocalComfyUIEnabled } from '../services/comfyUiGeneration';
+import { NormalModeBudgetStatus } from './NormalModeBudgetStatus';
 import { generateMovieMP4 } from '../services/mediaExport';
 import { saveFile } from '../services/fileService';
 
@@ -404,8 +405,8 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
           setStep('SCRIPT');
           showToast("Elemzés kész! Kinyertük a karaktereket és helyszíneket.", 'success');
       } catch (e: any) {
-          logger.error(`Elemzési hiba: ${e}`, "MovieMaker");
-          showToast("Hiba a történet elemzésekor.", 'error');
+          if (e?.name === 'AbortError') showToast('Az elemzés megszakadt. A szolgáltató oldali kérés még befejeződhet.', 'info');
+          else { logger.error(`Elemzési hiba: ${e}`, "MovieMaker"); showToast("Hiba a történet elemzésekor.", 'error'); }
       } finally {
           if (generationAbortRef.current === controller) generationAbortRef.current = null;
            setIsProcessing(false);
@@ -442,8 +443,8 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
       setStep('SETTINGS');
       showToast("Forgatókönyv elkészült!", 'success');
     } catch (e: any) {
-      logger.error(`Szkript hiba: ${e}`, "MovieMaker");
-      showToast("Hiba a forgatókönyv generálásakor.", 'error');
+      if (e?.name === 'AbortError') showToast('A forgatókönyv-generálás megszakadt. A szolgáltató oldali kérés még befejeződhet.', 'info');
+      else { logger.error(`Szkript hiba: ${e}`, "MovieMaker"); showToast("Hiba a forgatókönyv generálásakor.", 'error'); }
     } finally {
       if (generationAbortRef.current === controller) generationAbortRef.current = null;
       setIsProcessing(false);
@@ -480,6 +481,7 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
               try {
                   videoUri = await generateVideo(fullPrompt, controller.signal);
               } catch (videoError: any) {
+                  if (videoError?.name === 'AbortError') { updateScene(sceneId, { status: 'success', imageUrl: imageUri }); showToast('A jelenet képe elkészült; a videó várakozása megszakadt, a távoli feladat még futhat.', 'info'); return; }
                   videoErrorMessage = videoError?.message || String(videoError);
                   logger.error(`Helyi videógenerálási hiba (${sceneId}): ${videoErrorMessage}`, "MovieMaker");
               }
@@ -657,6 +659,7 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
                     <span className="bg-indigo-600 text-[10px] not-italic px-2 py-0.5 rounded-full tracking-widest">PRO</span>
                 </h1>
                 <p className="text-[10px] text-zinc-500 font-bold tracking-widest uppercase">AI Cinematic Engine</p>
+                <NormalModeBudgetStatus />
             </div>
           </div>
 
