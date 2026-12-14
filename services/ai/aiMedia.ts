@@ -495,7 +495,11 @@ const generateVideoInternal = async (prompt: string, signal?: AbortSignal): Prom
             throw new DOMException('A várakozás megszakadt. A Google Veo szerveroldali feladata még futhat.', 'AbortError');
         }
         await new Promise<void>((resolve, reject) => {
-            const onAbort = () => { clearTimeout(timer); reject(new DOMException('A várakozás megszakadt.', 'AbortError')); };
+            const onAbort = () => {
+                clearTimeout(timer);
+                logger.warn(`A StoryAlive leállította a Veo-várakozást, de a Google szerveroldali videófeladata még futhat: ${opName}`, 'AIMedia');
+                reject(new DOMException('A várakozás megszakadt. A Google Veo szerveroldali feladata még futhat.', 'AbortError'));
+            };
             const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, 5000);
             signal?.addEventListener('abort', onAbort, { once: true });
         });

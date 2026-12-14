@@ -531,7 +531,7 @@ export const runWithFallback = async <T>(
                 }
 
                 const err = classifyProviderError(rawError, provider);
-                if (err.kind === 'aborted') throw createAbortError();
+                if (err.kind === 'aborted') { finishNormalBudget(); throw createAbortError(); }
                 lastError = err;
                 recordNormalModeError(err.message);
 
