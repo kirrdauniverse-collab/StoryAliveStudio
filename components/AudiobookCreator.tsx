@@ -16,6 +16,7 @@ import {
 import { ModelManager } from './ModelManager';
 import { logger } from '../services/loggerService';
 import { buildStoryBibleContext } from '../services/storyBibleService';
+import { NormalModeBudgetStatus } from './NormalModeBudgetStatus';
 
 // ════════════════════════════════════════════════════════════════════════
 // ÚJ TÍPUSOK — AI Stúdió funkciókhoz
@@ -253,6 +254,7 @@ const AudiobookCreator: React.FC<AudiobookCreatorProps> = ({ project, updateProj
     const [preparedTextOverride, setPreparedTextOverride] = useState<string | null>(project.audiobookState?.preparedTextOverride || null);
 
     const audioPreviewRef = useRef<HTMLAudioElement | null>(null);
+    const previewAbortRef = useRef<AbortController | null>(null);
 
     // Sync state back to project — M10: funkcionális frissítés (az elavult
     // `project` pillanatkép többé nem írhat felül frissebb adatot), és az AI
@@ -867,7 +869,10 @@ ${plainText.substring(0, 12000)}`;
      */
     const handlePreviewVoice = useCallback(async (character: DetectedCharacter) => {
         if (previewingVoiceId === character.id) {
-            // Stop
+            // Stop both browser playback and any provider request still in flight.
+            previewAbortRef.current?.abort();
+            previewAbortRef.current = null;
+            window.speechSynthesis?.cancel();
             if (audioPreviewRef.current) {
                 audioPreviewRef.current.pause();
             }
@@ -876,6 +881,8 @@ ${plainText.substring(0, 12000)}`;
         }
 
         setPreviewingVoiceId(character.id);
+        const controller = new AbortController();
+        previewAbortRef.current = controller;
         logger.info(`Hangminta generálása: ${character.name} (${character.voiceSuggestion})`, 'AudiobookAI');
 
         try {
@@ -897,7 +904,7 @@ ${plainText.substring(0, 12000)}`;
             const pitch = VOICE_PITCH_MAP[character.voiceSuggestion] ?? 1.0;
             const rate = voiceSettings.speed ?? 1.0;
 
-            const base64Audio = await generateSpeech(sampleText, character.voiceSuggestion, undefined, { rate, pitch });
+            const base64Audio = await generateSpeech(sampleText, character.voiceSuggestion, controller.signal, { rate, pitch });
 
             // JAVÍTÁS (cron-review #5): A generateSpeech most a Web Speech API-t
             // használja (a Google TTS geo-blokkolt). A Web Speech API nem generál
@@ -932,9 +939,11 @@ ${plainText.substring(0, 12000)}`;
                 }
             }
         } catch (e: any) {
-            logger.error(`Hangminta hiba: ${e}`, 'AudiobookAI');
-            showToast('Hangminta generálása sikertelen: ' + (e?.message || e), 'error');
+            if (e?.name === 'AbortError') showToast('A hangminta megszakadt. A szolgáltató oldali feladat még futhat.', 'info');
+            else { logger.error(`Hangminta hiba: ${e}`, 'AudiobookAI'); showToast('Hangminta generálása sikertelen: ' + (e?.message || e), 'error'); }
             setPreviewingVoiceId(null);
+        } finally {
+            if (previewAbortRef.current === controller) previewAbortRef.current = null;
         }
     }, [previewingVoiceId, showToast]);
 
@@ -1102,6 +1111,7 @@ ${plainText.substring(0, 12000)}`;
             </main>
 
             {/* Rejtett audio element hangminta lejátszásához */}
+            <NormalModeBudgetStatus />
             <audio ref={audioPreviewRef} />
         </div>
     );
