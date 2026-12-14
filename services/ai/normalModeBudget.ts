@@ -59,3 +59,39 @@ export function raceWithNormalModeDeadline<T>(promise: Promise<T>): Promise<T> {
     promise.then(value => { clearTimeout(timer); resolve(value); }, error => { clearTimeout(timer); reject(error); });
   });
 }
+
+/** Run a direct provider/media call through the shared foreground budget.
+ * Night shift deliberately bypasses this wrapper. The supplied signal is linked
+ * to an internal controller so a deadline can stop local polling/fetch work too.
+ */
+export async function runDirectNormalModeOperation<T>(
+  modelId: string,
+  operation: (signal: AbortSignal) => Promise<T>,
+  options: { nightShift?: boolean; signal?: AbortSignal } = {}
+): Promise<T> {
+  const externalSignal = options.signal;
+  if (options.nightShift) {
+    const passthrough = externalSignal || new AbortController().signal;
+    return operation(passthrough);
+  }
+
+  const scopeId = beginNormalModeBudget();
+  const controller = new AbortController();
+  const abortFromCaller = () => controller.abort();
+  if (externalSignal?.aborted) controller.abort();
+  else externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
+
+  try {
+    if (controller.signal.aborted) throw new DOMException('A feladat megszakadt.', 'AbortError');
+    const current = recordNormalModeAttempt(modelId);
+    if (!current) throw new NormalModeBudgetExceededError(getNormalModeBudgetSnapshot());
+    return await raceWithNormalModeDeadline(Promise.resolve().then(() => operation(controller.signal)));
+  } catch (error) {
+    if (isNormalModeBudgetExceeded(error)) controller.abort();
+    else if ((error as any)?.name !== 'AbortError') recordNormalModeError((error as any)?.message || String(error));
+    throw error;
+  } finally {
+    externalSignal?.removeEventListener('abort', abortFromCaller);
+    endNormalModeBudget(scopeId);
+  }
+}

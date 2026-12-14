@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { beginNormalModeBudget, endNormalModeBudget, recordNormalModeAttempt, recordNormalModeError, getNormalModeBudgetSnapshot, NORMAL_MODE_MAX_ATTEMPTS, NORMAL_MODE_MAX_DURATION_MS, raceWithNormalModeDeadline } from '../services/ai/normalModeBudget';
+import { beginNormalModeBudget, endNormalModeBudget, recordNormalModeAttempt, recordNormalModeError, getNormalModeBudgetSnapshot, NORMAL_MODE_MAX_ATTEMPTS, NORMAL_MODE_MAX_DURATION_MS, raceWithNormalModeDeadline, runDirectNormalModeOperation } from '../services/ai/normalModeBudget';
 describe('normalModeBudget', () => {
   let scope: string | null = null;
   afterEach(() => { if (scope) endNormalModeBudget(scope); scope = null; });
@@ -23,6 +23,25 @@ describe('normalModeBudget', () => {
   });
   test('deadline wrapper leaves fast responses intact', async () => {
     scope = beginNormalModeBudget(); await expect(raceWithNormalModeDeadline(Promise.resolve('ok'))).resolves.toBe('ok');
+  });
+  test('direct generation enters the shared budget and reports its model', async () => {
+    const result = await runDirectNormalModeOperation('direct-image-model', async () => 'image-data');
+    expect(result).toBe('image-data');
+    expect(getNormalModeBudgetSnapshot().active).toBe(false);
+  });
+  test('direct generation bypasses the normal budget during night shift', async () => {
+    scope = beginNormalModeBudget();
+    const before = getNormalModeBudgetSnapshot().attempts;
+    await runDirectNormalModeOperation('night-video-model', async () => 'video-data', { nightShift: true });
+    expect(getNormalModeBudgetSnapshot().attempts).toBe(before);
+  });
+  test('direct generation receives cancellation signal', async () => {
+    const controller = new AbortController();
+    const pending = runDirectNormalModeOperation('direct-audio-model', signal => new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true });
+    }), { signal: controller.signal });
+    controller.abort();
+    await expect(pending).rejects.toHaveProperty('name', 'AbortError');
   });
   test('has a fixed thirty-minute deadline', () => { expect(NORMAL_MODE_MAX_DURATION_MS).toBe(30 * 60 * 1000); });
   test('ending the last scope deactivates the budget', () => {

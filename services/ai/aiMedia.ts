@@ -14,6 +14,7 @@ import { generateImage, generateImagePrompt } from './aiImage';
 import { getPuter } from './puterLoader';
 import { callPollinations } from './aiConstants';
 import { getCustomProviderBaseUrl } from './customProviders';
+import { runDirectNormalModeOperation } from './normalModeBudget';
 
 /**
  * Provider-agnosztikus szöveges AI hívás az aiMedia belső funkcióihoz.
@@ -106,7 +107,7 @@ async function callAIText(modelId: string, prompt: string, signal?: AbortSignal,
     return requireFinalContent(readAssistantParts(data.choices?.[0]), providerId, modelId);
 }
 
-export const generateSpeech = async (
+const generateSpeechInternal = async (
     text: string,
     voiceName: string = 'Puck',
     signal?: AbortSignal,
@@ -170,6 +171,20 @@ export const generateSpeech = async (
         return capturedAudio || "webspeech:live";
     }
     throw new Error('Nincs exportálható TTS hang. Állíts be Google TTS API-kulcsot vagy helyi audio workflow-t.');
+};
+
+export const generateSpeech = async (
+    text: string,
+    voiceName: string = 'Puck',
+    signal?: AbortSignal,
+    options?: { rate?: number; pitch?: number; volume?: number; captureStream?: MediaStream }
+): Promise<string> => {
+    const settings = getProviderSettings();
+    const modelId = settings.audioModel || settings.textModel || settings.activeModelId || 'browser-tts';
+    return runDirectNormalModeOperation(modelId, effectiveSignal => generateSpeechInternal(text, voiceName, effectiveSignal, options), {
+        nightShift: settings.nightShiftEnabled === true,
+        signal
+    });
 };
 
 export const generateAudiobookIllustration = async (
@@ -421,7 +436,7 @@ export const generateGameCode = async (content: string, genre: DigitalGenre, mod
 };
 
 
-export const generateVideo = async (prompt: string): Promise<string> => {
+const generateVideoInternal = async (prompt: string, signal?: AbortSignal): Promise<string> => {
     const settings = getProviderSettings();
     const isMatureAllowed = settings.allowMatureContent || false;
     const inlineInstructions = parseInlineMediaInstructions(prompt);
@@ -432,7 +447,7 @@ export const generateVideo = async (prompt: string): Promise<string> => {
     const safePrompt = isMatureAllowed ? `Cinematic shot, artistic composition, high budget movie style: ${cleanPrompt}` : cleanPrompt;
 
     if (isLocalComfyUIEnabled('video')) {
-        return generateLocalComfyUIAsset('video', safePrompt);
+        return generateLocalComfyUIAsset('video', safePrompt, signal);
     }
 
     // Veo 3.0 videógenerálás — kizárólag Google API kulccsal érhető el.
@@ -455,7 +470,8 @@ export const generateVideo = async (prompt: string): Promise<string> => {
             body: JSON.stringify({
                 instances: [{ prompt: safePrompt }],
                 parameters: { sampleCount: 1, durationSeconds: 5, resolution: '720p', aspectRatio: '16:9' }
-            })
+            }),
+            signal
         }
     );
 
@@ -473,11 +489,19 @@ export const generateVideo = async (prompt: string): Promise<string> => {
     let attempts = 0;
     const maxAttempts = 60; // 5 perc / 5 mp
     while (attempts < maxAttempts) {
-        await new Promise(r => setTimeout(r, 5000));
+        if (signal?.aborted) {
+            logger.warn(`A StoryAlive leállította a Veo-várakozást, de a Google szerveroldali videófeladata még futhat: ${opName}`, 'AIMedia');
+            throw new DOMException('A várakozás megszakadt. A Google Veo szerveroldali feladata még futhat.', 'AbortError');
+        }
+        await new Promise<void>((resolve, reject) => {
+            const onAbort = () => { clearTimeout(timer); reject(new DOMException('A várakozás megszakadt.', 'AbortError')); };
+            const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, 5000);
+            signal?.addEventListener('abort', onAbort, { once: true });
+        });
         attempts++;
         const pollRes = await fetch(
             `https://generativelanguage.googleapis.com/v1beta/${opName}`,
-            { method: 'GET', headers: { 'x-goog-api-key': googleKey } }
+            { method: 'GET', headers: { 'x-goog-api-key': googleKey }, signal }
         );
         if (!pollRes.ok) continue;
         const pollData = await pollRes.json();
@@ -492,12 +516,12 @@ export const generateVideo = async (prompt: string): Promise<string> => {
         // fallbackként mégis a query-t használjuk.
         const videoUrl = new URL(uri);
         let videoRes = await fetch(videoUrl.toString(), {
-            headers: { 'x-goog-api-key': googleKey }
+            headers: { 'x-goog-api-key': googleKey }, signal
         });
         if (videoRes.status === 401 || videoRes.status === 403) {
             const fallbackUrl = new URL(uri);
             fallbackUrl.searchParams.set('key', googleKey);
-            videoRes = await fetch(fallbackUrl.toString());
+            videoRes = await fetch(fallbackUrl.toString(), { signal });
         }
         if (!videoRes.ok) throw new Error(`A videófájl letöltése sikertelen (HTTP ${videoRes.status}).`);
         const blob = await videoRes.blob();
@@ -509,6 +533,15 @@ export const generateVideo = async (prompt: string): Promise<string> => {
     }
 
     throw new Error('A videógenerálás túllépte az időkorlátot (5 perc). Próbáld meg újra.');
+};
+
+export const generateVideo = async (prompt: string, signal?: AbortSignal): Promise<string> => {
+    const settings = getProviderSettings();
+    const modelId = settings.videoModel || 'veo-3.0-generate-001';
+    return runDirectNormalModeOperation(modelId, effectiveSignal => generateVideoInternal(prompt, effectiveSignal), {
+        nightShift: settings.nightShiftEnabled === true,
+        signal
+    });
 };
 
 export const generateComicScript = async (c: string, customInstruction?: string, signal?: AbortSignal) => {

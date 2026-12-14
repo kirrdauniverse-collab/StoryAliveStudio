@@ -106,7 +106,7 @@ async function callAIWithModel(modelId: string, prompt: string, signal?: AbortSi
 /**
  * Analyzes the text and extracts characters, locations, and plot points to build a StoryBible.
  */
-export const analyzeStoryForBible = async (text: string, currentBible?: StoryBible, customInstruction?: string): Promise<StoryBible> => {
+export const analyzeStoryForBible = async (text: string, currentBible?: StoryBible, customInstruction?: string, signal?: AbortSignal): Promise<StoryBible> => {
     const ai = getAiClient();
     const existingData = currentBible ? `Már létező adatok (ne ismételd, csak bővítsd): ${JSON.stringify(currentBible)}` : '';
 
@@ -140,7 +140,7 @@ ${text.substring(0, 15000)} // Limitáljuk a hosszt a biztonság kedvéért
     const settings = getProviderSettings();
     return await runWithFallback(async (modelId: string) => {
         logger.info(`StoryBible generálása indul (${modelId})...`, "StoryAnalyzer");
-        const rawText = await callAIWithModel(modelId, prompt, undefined, true);
+        const rawText = await callAIWithModel(modelId, prompt, signal, true);
         
         const extractedArr = extractJson(rawText || "{}");
         // Az extractJson mindig tömböt ad vissza. Ha egy objektumot kaptunk,
@@ -158,13 +158,13 @@ ${text.substring(0, 15000)} // Limitáljuk a hosszt a biztonság kedvéért
         };
         
         return bible;
-    }, settings.textModel || settings.activeModelId || 'auto');
+    }, settings.textModel || settings.activeModelId || 'auto', signal);
 };
 
 /**
  * Generates a detailed screenplay based on the text and the extracted StoryBible.
  */
-export const generateMovieScriptFromBible = async (text: string, bible: StoryBible, mood: string, style: string): Promise<MovieScene[]> => {
+export const generateMovieScriptFromBible = async (text: string, bible: StoryBible, mood: string, style: string, signal?: AbortSignal): Promise<MovieScene[]> => {
     const settings = getProviderSettings();
     
     const bibleContext = `
@@ -209,7 +209,7 @@ ${text.substring(0, 10000)}
 
     return await runWithFallback(async (modelId: string) => {
         logger.info(`Forgatókönyv generálása Bible alapján (${modelId})...`, "StoryAnalyzer");
-        const rawText = await callAIWithModel(modelId, prompt, undefined, true);
+        const rawText = await callAIWithModel(modelId, prompt, signal, true);
         
         const extracted = extractJson(rawText || "[]");
         if (!Array.isArray(extracted)) throw new Error("Nem megfelelő JSON formátum (tömböt vártam).");
@@ -238,7 +238,7 @@ ${text.substring(0, 10000)}
             status: 'pending'
             };
         });
-    }, settings.textModel || settings.activeModelId || 'auto');
+    }, settings.textModel || settings.activeModelId || 'auto', signal);
 };
 
 /**

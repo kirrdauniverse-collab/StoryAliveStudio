@@ -6,6 +6,7 @@ import { getPuter } from './puterLoader';
 import { generateLocalComfyUIAsset, isLocalComfyUIEnabled } from '../comfyUiGeneration';
 import { raceWithTimeout, extractPuterText, normalizePuterError } from './aiUtils';
 import { createEmptyResponseError } from './providerError';
+import { runDirectNormalModeOperation, isNormalModeBudgetExceeded } from './normalModeBudget';
 
 export const generateImagePrompt = async (
     text: string,
@@ -132,7 +133,7 @@ export const generateImage = async (prompt: string, aspectRatio: VideoAspectRati
     logger.info(`Képgenerálás indítása. Prompt: "${prompt.substring(0, 50)}...", Modell: ${modelId}`, "AIImage");
 
     if (isLocalComfyUIEnabled('image')) {
-        return generateLocalComfyUIAsset('image', prompt, signal);
+        return runDirectNormalModeOperation('ComfyUI image', effectiveSignal => generateLocalComfyUIAsset('image', prompt, effectiveSignal), { nightShift: settings.nightShiftEnabled === true, signal });
     }
 
     if (modelId !== 'auto') {
@@ -353,11 +354,11 @@ export const generateImage = async (prompt: string, aspectRatio: VideoAspectRati
     // Auto mód vagy kért modell sikertelen esetén:
     if (settings.imageProvider === 'OPENAI_DALLE' && settings.openaiApiKey) {
         logger.debug("Provider: OpenAI DALL-E", "AIImage");
-        const url = await generateOpenAIImage(prompt, settings.openaiApiKey);
+        const url = await runDirectNormalModeOperation('OpenAI DALL-E', () => generateOpenAIImage(prompt, settings.openaiApiKey), { nightShift: settings.nightShiftEnabled === true, signal });
         if (url) return await compressImage(url, 1024, 0.8);
     } else if (settings.imageProvider === 'HUGGING_FACE_SDXL' && settings.huggingFaceToken) {
         logger.debug("Provider: Hugging Face SDXL", "AIImage");
-        const url = await generateHuggingFaceImage(prompt, settings.huggingFaceToken, 'HUGGING_FACE_SDXL');
+        const url = await runDirectNormalModeOperation('Hugging Face SDXL', () => generateHuggingFaceImage(prompt, settings.huggingFaceToken, 'HUGGING_FACE_SDXL'), { nightShift: settings.nightShiftEnabled === true, signal });
         if (url) return await compressImage(url, 1024, 0.8);
     }
 
@@ -368,14 +369,14 @@ export const generateImage = async (prompt: string, aspectRatio: VideoAspectRati
         try {
             logger.debug("Provider: Gemini Image (Standard Fallback)", "AIImage");
             const ai = getAiClient();
-            const response = await ai.generateContent({
+            const response = await runDirectNormalModeOperation('Google Imagen', effectiveSignal => ai.generateContent({
                 model: 'imagen-3.0-generate-001',
                 contents: [{ role: 'user', parts: [{ text: prompt }] }],
                 config: {
                     imageConfig: { aspectRatio },
-                    abortSignal: signal
+                    abortSignal: effectiveSignal
                 }
-            });
+            }), { nightShift: settings.nightShiftEnabled === true, signal });
 
             const rawData = response.data || {};
             const part = rawData.candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData);
@@ -385,7 +386,7 @@ export const generateImage = async (prompt: string, aspectRatio: VideoAspectRati
             logger.info("Sikeres Gemini kép!", "AIImage");
             return `data:${part.inlineData.mimeType};base64,${part.inlineData.data}`;
         } catch (e: any) {
-            if (signal?.aborted || e.message === 'ABORTED') throw new Error("ABORTED");
+            if (signal?.aborted || e.message === 'ABORTED' || isNormalModeBudgetExceeded(e)) throw e;
             logger.warn(`Gemini Kép Fallback Hiba: ${e.message}`, "AIImage");
         }
     }
