@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { beginNormalModeBudget, endNormalModeBudget, recordNormalModeAttempt, recordNormalModeError, getNormalModeBudgetSnapshot, NORMAL_MODE_MAX_ATTEMPTS, NORMAL_MODE_MAX_DURATION_MS, raceWithNormalModeDeadline, runDirectNormalModeOperation, registerActiveGeneration, getActiveGenerationSnapshot, abortAllActiveGenerations } from '../services/ai/normalModeBudget';
+import { beginNormalModeBudget, endNormalModeBudget, recordNormalModeAttempt, recordNormalModeError, getNormalModeBudgetSnapshot, NORMAL_MODE_MAX_ATTEMPTS, NORMAL_MODE_MAX_DURATION_MS, raceWithNormalModeDeadline, runDirectNormalModeOperation, raceWithAbort, registerActiveGeneration, getActiveGenerationSnapshot, abortAllActiveGenerations } from '../services/ai/normalModeBudget';
 describe('normalModeBudget', () => {
   let scope: string | null = null;
   afterEach(() => { if (scope) endNormalModeBudget(scope); scope = null; });
@@ -40,6 +40,12 @@ describe('normalModeBudget', () => {
     const pending = runDirectNormalModeOperation('direct-audio-model', signal => new Promise((resolve, reject) => {
       signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true });
     }), { signal: controller.signal });
+    controller.abort();
+    await expect(pending).rejects.toHaveProperty('name', 'AbortError');
+  });
+  test('abort race returns promptly when a provider ignores its signal', async () => {
+    const controller = new AbortController();
+    const pending = raceWithAbort(new Promise<string>(() => {}), controller.signal);
     controller.abort();
     await expect(pending).rejects.toHaveProperty('name', 'AbortError');
   });

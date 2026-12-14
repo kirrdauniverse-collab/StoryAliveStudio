@@ -77,14 +77,15 @@ export async function runDirectNormalModeOperation<T>(
   let scopeId: string | null = null;
   try {
     if (controller.signal.aborted) throw new DOMException('A feladat megszakadt.', 'AbortError');
-    if (options.nightShift) return await operation(controller.signal);
+    const operationPromise = Promise.resolve().then(() => {
+      if (controller.signal.aborted) throw new DOMException('A feladat megszakadt.', 'AbortError');
+      return operation(controller.signal);
+    });
+    if (options.nightShift) return await raceWithAbort(operationPromise, controller.signal);
     scopeId = beginNormalModeBudget();
     const current = recordNormalModeAttempt(modelId);
     if (!current) throw new NormalModeBudgetExceededError(getNormalModeBudgetSnapshot());
-    return await raceWithNormalModeDeadline(Promise.resolve().then(() => {
-      if (controller.signal.aborted) throw new DOMException('A feladat megszakadt.', 'AbortError');
-      return operation(controller.signal);
-    }));
+    return await raceWithNormalModeDeadline(raceWithAbort(operationPromise, controller.signal));
   } catch (error) {
     if (isNormalModeBudgetExceeded(error)) controller.abort();
     else if ((error as any)?.name !== 'AbortError') recordNormalModeError((error as any)?.message || String(error));
@@ -116,4 +117,16 @@ export function subscribeActiveGenerations(listener: ActiveGenerationListener): 
 }
 export function abortAllActiveGenerations(): number {
  const controllers = Array.from(activeGenerationControllers.keys()); controllers.forEach(c => { try { c.abort(); } catch {} }); return controllers.length;
+}
+
+
+/** Resolve promptly when the user aborts, even if a remote SDK ignores AbortSignal. */
+export function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new DOMException('A feladat megszakadt.', 'AbortError'));
+  return new Promise<T>((resolve, reject) => {
+    const cleanup = () => signal.removeEventListener('abort', onAbort);
+    const onAbort = () => { cleanup(); reject(new DOMException('A feladat megszakadt. A szolgáltató oldali kérés még futhat.', 'AbortError')); };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(value => { cleanup(); resolve(value); }, error => { cleanup(); reject(error); });
+  });
 }

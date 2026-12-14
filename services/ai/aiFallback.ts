@@ -1,5 +1,5 @@
 import { logger } from '../loggerService';
-import { ensureNormalModeBudget, endNormalModeBudget, recordNormalModeAttempt, recordNormalModeError, getNormalModeBudgetSnapshot, raceWithNormalModeDeadline, NormalModeBudgetExceededError, isNormalModeBudgetExceeded, registerActiveGeneration } from './normalModeBudget';
+import { ensureNormalModeBudget, endNormalModeBudget, recordNormalModeAttempt, recordNormalModeError, getNormalModeBudgetSnapshot, raceWithNormalModeDeadline, NormalModeBudgetExceededError, isNormalModeBudgetExceeded, registerActiveGeneration, raceWithAbort } from './normalModeBudget';
 import {
     getProviderSettings, getAvailableModels,
     getBestModelForTask, inferProviderFromModelId, getRawApiKey
@@ -605,8 +605,13 @@ export const runWithFallback = async <T>(
  const abortFromCaller = () => controller.abort();
  if (externalSignal?.aborted) controller.abort(); else externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
  const unregister = registerActiveGeneration(controller, requestedModelId, getProviderSettings().nightShiftEnabled === true);
- try { return await runWithFallbackInternal(operation, requestedModelId, controller.signal, onProgress); }
- finally { externalSignal?.removeEventListener('abort', abortFromCaller); unregister(); }
+ try {
+  if (controller.signal.aborted) throw createAbortError();
+  return await raceWithAbort(runWithFallbackInternal(operation, requestedModelId, controller.signal, onProgress), controller.signal);
+ } catch (error) {
+  if (isNormalModeBudgetExceeded(error)) controller.abort();
+  throw error;
+ } finally { externalSignal?.removeEventListener('abort', abortFromCaller); unregister(); }
 };
 
 // ════════════════════════════════════════════════════════════════════════
