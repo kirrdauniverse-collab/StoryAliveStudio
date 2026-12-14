@@ -85,7 +85,10 @@ export async function runDirectNormalModeOperation<T>(
     if (controller.signal.aborted) throw new DOMException('A feladat megszakadt.', 'AbortError');
     const current = recordNormalModeAttempt(modelId);
     if (!current) throw new NormalModeBudgetExceededError(getNormalModeBudgetSnapshot());
-    return await raceWithNormalModeDeadline(Promise.resolve().then(() => operation(controller.signal)));
+    return await raceWithNormalModeDeadline(Promise.resolve().then(() => {
+      if (controller.signal.aborted) throw new DOMException('A feladat megszakadt.', 'AbortError');
+      return operation(controller.signal);
+    }));
   } catch (error) {
     if (isNormalModeBudgetExceeded(error)) controller.abort();
     else if ((error as any)?.name !== 'AbortError') recordNormalModeError((error as any)?.message || String(error));
