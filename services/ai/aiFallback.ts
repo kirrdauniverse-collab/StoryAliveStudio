@@ -385,7 +385,7 @@ export const runWithFallback = async <T>(
 
                 const provider = resolveProvider(activeModelId);
                 const err = classifyProviderError(rawError, provider);
-                if (err.kind === 'aborted') { finishNormalBudget(); throw createAbortError(); }
+                if (err.kind === 'aborted') throw createAbortError();
                 lastError = err;
 
                 // ─── TARTALOM-MEGTAGADÁS ────────────────────────────────
