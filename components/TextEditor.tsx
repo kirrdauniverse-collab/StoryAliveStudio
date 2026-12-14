@@ -1302,6 +1302,8 @@ const buildFinalImagePrompt = (basePrompt: string, style: string, frameId: strin
 const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: string, frame?: string, resolution?: string, orientation?: string) => {
         if (!contentRef.current) return;
         setLoading(true);
+        const controller = new AbortController();
+        imageGenerationAbortRef.current = controller;
         try {
             const selection = window.getSelection();
             let contextText = '';
@@ -1330,13 +1332,14 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                 }
             }
             
-            const prompt = await generateImagePrompt(contextText, imageGenStyle, '', '', '', promptModelId === 'auto' ? undefined : promptModelId, undefined, adultThemes, customInstruction || imageCustomInstruction);
+            const prompt = await generateImagePrompt(contextText, imageGenStyle, '', '', '', promptModelId === 'auto' ? undefined : promptModelId, controller.signal, adultThemes, customInstruction || imageCustomInstruction);
             setImagePrompt(prompt);
             showToast("Kép prompt sikeresen elkészítve az AI által.", "success");
         } catch (e: any) {
-            logger.error(`Prompt hiba: ${e.message}`, "Editor");
-            showToast("Hiba a prompt generálásakor: " + e.message, "error");
+            if (e?.name === 'AbortError' || controller.signal.aborted) showToast('A képprompt-generálás megszakadt. A szolgáltató oldali kérés még befejeződhet.', 'info');
+            else { logger.error(`Prompt hiba: ${e.message}`, "Editor"); showToast("Hiba a prompt generálásakor: " + e.message, "error"); }
         } finally {
+            if (imageGenerationAbortRef.current === controller) imageGenerationAbortRef.current = null;
             setLoading(false);
         }
     };
@@ -1344,6 +1347,8 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
     const handleGenerateImageFromPrompt = async (adultThemes: string[] = [], frame: string = 'none', resolution: string = '1024x1024', orientation: string = '1:1') => {
         if (!imagePrompt) return;
         setLoading(true);
+        const controller = new AbortController();
+        imageGenerationAbortRef.current = controller;
         // JAVÍTÁS: Mentsük el a kurzor pozícióját a kép generálás előtt
         const savedRangeForImage = savedRange.current?.cloneRange() || null;
         try {
@@ -1353,7 +1358,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
             // alkalmazta őket) — mostantól valóban belekerülnek a hívásba.
             const finalPrompt = buildFinalImagePrompt(imagePrompt, imageGenStyle, frame);
             const dims = computeImageDims(resolution, orientation);
-            const imageUrl = await generateIllustration(finalPrompt, orientation as any, undefined, imageModelId === 'auto' ? undefined : imageModelId, dims);
+            const imageUrl = await generateIllustration(finalPrompt, orientation as any, controller.signal, imageModelId === 'auto' ? undefined : imageModelId, dims);
             logger.info(`Képgenerálás kész (${dims.width}x${dims.height}). URL: ${imageUrl.substring(0, 100)}...`, "Editor");
 
             if (imageUrl && (imageUrl.startsWith('http') || imageUrl.startsWith('data:image'))) {
@@ -4617,7 +4622,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
             {/* HIBA JAVÍTÁS (2026-10-09, Betűtípusok bővíthetősége):
                 Rejtett input egyedi betűtípus (.ttf/.otf/.woff/.woff2) feltöltéséhez. */}
             <input type="file" ref={customFontInputRef} className="hidden" accept=".ttf,.otf,.woff,.woff2" onChange={handleCustomFontFile} />
-            <TextEditorImageModal show={showImageModal} onClose={() => setShowImageModal(false)} imageGenStyle={imageGenStyle} setImageGenStyle={setImageGenStyle} contextSource={contextSource} setContextSource={setContextSource} contextLength={contextLength} setContextLength={setContextLength} promptModelId={promptModelId} setPromptModelId={setPromptModelId} imageModelId={imageModelId} setImageModelId={setImageModelId} refreshingModels={refreshingModels} handleRefreshModels={handleRefreshModels} providerSettings={providerSettings} setProviderSettings={setProviderSettings} handleAutoPrompt={handleAutoPromptImage} handleAbort={stopAI} loading={loading} imagePrompt={imagePrompt} setImagePrompt={setImagePrompt} customInstruction={imageCustomInstruction} setCustomInstruction={setImageCustomInstruction} fileInputRef={fileInputRef} onUploadClick={() => fileInputRef.current?.click()} handleGenerateImage={handleGenerateImageFromPrompt} />
+            <TextEditorImageModal show={showImageModal} onClose={() => setShowImageModal(false)} imageGenStyle={imageGenStyle} setImageGenStyle={setImageGenStyle} contextSource={contextSource} setContextSource={setContextSource} contextLength={contextLength} setContextLength={setContextLength} promptModelId={promptModelId} setPromptModelId={setPromptModelId} imageModelId={imageModelId} setImageModelId={setImageModelId} refreshingModels={refreshingModels} handleRefreshModels={handleRefreshModels} providerSettings={providerSettings} setProviderSettings={setProviderSettings} handleAutoPrompt={handleAutoPromptImage} handleAbort={stopEditorAI} loading={loading} imagePrompt={imagePrompt} setImagePrompt={setImagePrompt} customInstruction={imageCustomInstruction} setCustomInstruction={setImageCustomInstruction} fileInputRef={fileInputRef} onUploadClick={() => fileInputRef.current?.click()} handleGenerateImage={handleGenerateImageFromPrompt} />
             <TextEditorImageTools imageNode={selectedImageNode} onClose={() => setSelectedImageNode(null)} onUpdate={() => { handleInput(); triggerLayout(); }} />
             <TextEditorInstructionModal show={showInstructionModal} onClose={() => setShowInstructionModal(false)} currentInstruction={currentInstruction} setCurrentInstruction={setCurrentInstruction} editingInstructionNode={editingInstructionNode} saveInstruction={saveInstruction} removeInstruction={removeInstruction} instructionType={instructionType} setInstructionType={setInstructionType} />
             <TextEditorColorizeModal

@@ -7,7 +7,7 @@ import {
     Film, Wand2, Loader2, Trash2, ArrowRight, Play, RefreshCw, 
     AlertTriangle, Settings, Video, Bot, Monitor, Clapperboard, 
     Camera, Music, Layers, Share2, Download, ChevronRight, ChevronLeft,
-    Check, Maximize2, Clock, Zap, User, FileText, Sparkles, Edit3, Eye
+    Check, Maximize2, Clock, Zap, User, FileText, Sparkles, Edit3, Eye, StopCircle
 } from './Icons';
 import { ModelManager } from './ModelManager';
 import { t as translate } from '../services/i18n';
@@ -321,6 +321,10 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
   const [storyboardLoading, setStoryboardLoading] = useState(false);
 
   const timelineRef = useRef<HTMLDivElement>(null);
+  const generationAbortRef = useRef<AbortController | null>(null);
+  const productionStopRef = useRef(false);
+  const beginGeneration = () => { const controller = new AbortController(); generationAbortRef.current = controller; return controller; };
+  const stopGeneration = () => { productionStopRef.current = true; generationAbortRef.current?.abort(); showToast('A StoryAlive megszakította a várakozást. A már átvett ComfyUI/Veo feladat a szolgáltató oldalán még futhat.', 'info'); };
 
   useEffect(() => {
     // M10: funkcionális frissítés + a kameramozgás/zene-metaadat, a
@@ -392,9 +396,10 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
   const handleAnalyze = async () => {
       if (!project.content) { showToast("Nincs tartalom a szerkesztőben!", 'error'); return; }
       setIsProcessing(true);
+       const controller = beginGeneration();
       try {
           logger.info("Történet elemzése a Story Bible-höz...", "MovieMaker");
-          const bible = await analyzeStoryForBible(project.content, project.storyBible, "Fókuszálj a vizuális elemekre a filmhez!");
+          const bible = await analyzeStoryForBible(project.content, project.storyBible, "Fókuszálj a vizuális elemekre a filmhez!", controller.signal);
           updateProject(prev => ({ ...prev, storyBible: bible }));
           setStep('SCRIPT');
           showToast("Elemzés kész! Kinyertük a karaktereket és helyszíneket.", 'success');
@@ -402,7 +407,8 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
           logger.error(`Elemzési hiba: ${e}`, "MovieMaker");
           showToast("Hiba a történet elemzésekor.", 'error');
       } finally {
-          setIsProcessing(false);
+          if (generationAbortRef.current === controller) generationAbortRef.current = null;
+           setIsProcessing(false);
       }
   };
 
@@ -416,6 +422,7 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
     }
     
     setIsProcessing(true);
+     const controller = beginGeneration();
     try {
       logger.info("Film forgatókönyv generálása Bible alapján...", "MovieMaker");
       // === NEW: Jelenet leírás (sablon/egyedi) beépítése a promptba (Smart Feature 1) ===
@@ -426,7 +433,7 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
       const enhancedStyle = trimmedInstruction
           ? `${style}\n\n[Jelenet leírás (sablon/egyedi)]: ${trimmedInstruction}`
           : style;
-      const newScenes = await generateMovieScriptFromBible(project.content, project.storyBible, activeMood, enhancedStyle);
+      const newScenes = await generateMovieScriptFromBible(project.content, project.storyBible, activeMood, enhancedStyle, controller.signal);
       setScenes(newScenes);
       setSceneMeta({}); // Reset meta so it re-detects for new scenes
       setPacingResults(null);
@@ -438,6 +445,7 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
       logger.error(`Szkript hiba: ${e}`, "MovieMaker");
       showToast("Hiba a forgatókönyv generálásakor.", 'error');
     } finally {
+      if (generationAbortRef.current === controller) generationAbortRef.current = null;
       setIsProcessing(false);
     }
   };
@@ -448,6 +456,7 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
       if (!scene || isProcessing) return;
 
       setIsProcessing(true);
+       const controller = beginGeneration();
       updateScene(sceneId, { status: 'loading' });
 
       try {
@@ -463,13 +472,13 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
               
           logger.info(`Keyframe generálása: ${sceneId} Prompt: ${fullPrompt}`, "MovieMaker");
           
-          const imageUri = await generateImage(fullPrompt);
+          const imageUri = await generateImage(fullPrompt, aspectRatio, controller.signal);
           const localVideoEnabled = isLocalComfyUIEnabled('video');
           let videoUri: string | null = null;
           let videoErrorMessage = '';
           if (localVideoEnabled) {
               try {
-                  videoUri = await generateVideo(fullPrompt);
+                  videoUri = await generateVideo(fullPrompt, controller.signal);
               } catch (videoError: any) {
                   videoErrorMessage = videoError?.message || String(videoError);
                   logger.error(`Helyi videógenerálási hiba (${sceneId}): ${videoErrorMessage}`, "MovieMaker");
@@ -494,7 +503,8 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
           updateScene(sceneId, { status: 'error' });
           showToast(`Hiba történt a kép generálása közben: ${message}`, 'error');
       } finally {
-          setIsProcessing(false);
+          if (generationAbortRef.current === controller) generationAbortRef.current = null;
+           setIsProcessing(false);
       }
   };
 
@@ -663,7 +673,8 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
 
             <div className="h-8 w-[1px] bg-white/10"></div>
 
-            <ModelManager 
+            {isProcessing && <button type="button" onClick={stopGeneration} className="flex items-center gap-2 rounded-lg border border-red-500/40 bg-red-600/15 px-3 py-2 text-xs font-bold text-red-300 hover:bg-red-600/25"><StopCircle className="h-4 w-4" /> Megszakítás</button>}
+             <ModelManager 
                 selectedModelId={selectedModel}
                 onSelect={(m) => setSelectedModel(m.id)} 
                 providerSettings={providerSettings}

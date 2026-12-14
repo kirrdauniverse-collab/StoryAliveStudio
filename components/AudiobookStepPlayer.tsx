@@ -8,7 +8,7 @@ import { generateFullVideo, mergeAndExportAudio } from '../services/mediaExport'
 import { saveFile } from '../services/fileService';
 import { normalizeAudioAsset } from '../services/ai/responseNormalization';
 import { 
-    Play, Pause, SkipBack, SkipForward, Loader2, Volume2,
+    Play, Pause, SkipBack, SkipForward, Loader2, Volume2, StopCircle,
     Download, RefreshCw, AlertCircle, Headphones, CheckCircle, Upload,
     ChevronLeft, Music, Waves, Sparkles, Mic2, User, Image as ImageIcon
 } from './Icons';
@@ -33,6 +33,11 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
   const [speechCaptureStream, setSpeechCaptureStream] = useState<MediaStream | null>(null);
   const [volume, setVolume] = useState(0.8);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const generationAbortRef = useRef<AbortController | null>(null);
+  const batchStopRef = useRef(false);
+  const [generationStatus, setGenerationStatus] = useState('');
+  const beginGeneration = (label: string) => { const controller = new AbortController(); generationAbortRef.current = controller; setGenerationStatus(label); return controller; };
+  const stopGeneration = () => { batchStopRef.current = true; generationAbortRef.current?.abort(); setIsPlaying(false); window.speechSynthesis?.cancel(); setGenerationStatus('Megszakítás elküldve — a szolgáltató oldali feladat még futhat.'); };
 
   const currentSegment = segments[currentIndex];
 
@@ -70,6 +75,7 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
 
     onUpdateSegment(id, { status: 'loading', errorMessage: undefined });
     logger.info(`Audio generálás: ${id}`, "AudiobookPlayer");
+     const controller = beginGeneration("Hang generálása folyamatban…");
 
     try {
       const voice = segment.voiceOverride || settings.voiceName;
@@ -81,7 +87,7 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
       };
       const pitch = VOICE_PITCH_MAP[voice] ?? 1.0;
       const rate = settings.speed ?? 1.0;
-      const data = await generateSpeech(segment.text, voice, undefined, { rate, pitch, captureStream: speechCaptureStream || undefined });
+      const data = await generateSpeech(segment.text, voice, controller.signal, { rate, pitch, captureStream: speechCaptureStream || undefined });
 
       // JAVÍTÁS (cron-review #9): A Web Speech API "webspeech:live" jelzőt ad vissza
       // (élő beszéd, nem base64 audió). Ebben az esetben NEM készítünk base64 URL-t
@@ -121,8 +127,9 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
       if (!segment || illustratingSegmentId) return;
       setIllustratingSegmentId(id);
       onUpdateSegment(id, { illustrationError: undefined });
+       const controller = beginGeneration('Illusztráció generálása folyamatban…');
       try {
-          const imageUrl = await generateAudiobookIllustration(segment.text, segment.chapterTitle);
+          const imageUrl = await generateAudiobookIllustration(segment.text, segment.chapterTitle, controller.signal);
           onUpdateSegment(id, { imageUrl, illustrationError: undefined });
       } catch (error: any) {
           const message = error?.message || String(error);
@@ -137,6 +144,7 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
       const chapter = chapterGroups.find(group => group.id === chapterId);
       if (!chapter || illustratingChapterId || illustratingSegmentId) return;
       setIllustratingChapterId(chapterId);
+       const controller = beginGeneration('Fejezet-storyboard generálása folyamatban…');
       try {
           await generateAudiobookChapterIllustrations(chapter.segments, chapter.title, videoSettings, frame => {
               onUpdateSegment(frame.segmentId, {
@@ -273,6 +281,8 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
                 <span className="text-xs font-black uppercase tracking-widest">Vissza a beállításokhoz</span>
             </button>
             <div className="flex flex-wrap items-center justify-end gap-3">
+                {generationStatus && <div role="status" aria-live="polite" className="text-[10px] font-bold text-amber-300">{generationStatus}</div>}
+                {generationAbortRef.current && <button type="button" onClick={stopGeneration} className="flex items-center gap-2 rounded-full bg-red-700 px-3 py-1.5 text-[10px] font-black uppercase tracking-wide text-white"><StopCircle className="h-3.5 w-3.5" /> Leállítás</button>}
                 <button
                     type="button"
                     onClick={toggleSpeechCapture}
