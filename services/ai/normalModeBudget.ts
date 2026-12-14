@@ -70,19 +70,15 @@ export async function runDirectNormalModeOperation<T>(
   options: { nightShift?: boolean; signal?: AbortSignal } = {}
 ): Promise<T> {
   const externalSignal = options.signal;
-  if (options.nightShift) {
-    const passthrough = externalSignal || new AbortController().signal;
-    return operation(passthrough);
-  }
-
-  const scopeId = beginNormalModeBudget();
   const controller = new AbortController();
   const abortFromCaller = () => controller.abort();
-  if (externalSignal?.aborted) controller.abort();
-  else externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
-
+  if (externalSignal?.aborted) controller.abort(); else externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
+  const unregister = registerActiveGeneration(controller, modelId, options.nightShift === true);
+  let scopeId: string | null = null;
   try {
     if (controller.signal.aborted) throw new DOMException('A feladat megszakadt.', 'AbortError');
+    if (options.nightShift) return await operation(controller.signal);
+    scopeId = beginNormalModeBudget();
     const current = recordNormalModeAttempt(modelId);
     if (!current) throw new NormalModeBudgetExceededError(getNormalModeBudgetSnapshot());
     return await raceWithNormalModeDeadline(Promise.resolve().then(() => {
@@ -95,6 +91,29 @@ export async function runDirectNormalModeOperation<T>(
     throw error;
   } finally {
     externalSignal?.removeEventListener('abort', abortFromCaller);
-    endNormalModeBudget(scopeId);
+    if (scopeId) endNormalModeBudget(scopeId);
+    unregister();
   }
+}
+
+
+export interface ActiveGenerationSnapshot { activeCount: number; models: string[]; nightShift: boolean; }
+type ActiveGenerationListener = (snapshot: ActiveGenerationSnapshot) => void;
+const activeGenerationControllers = new Map<AbortController, { modelId: string; nightShift: boolean }>();
+const activeGenerationListeners = new Set<ActiveGenerationListener>();
+function activeGenerationSnapshot(): ActiveGenerationSnapshot {
+ const values = Array.from(activeGenerationControllers.values());
+ return { activeCount: values.length, models: Array.from(new Set(values.map(v => v.modelId).filter(Boolean))), nightShift: values.some(v => v.nightShift) };
+}
+function notifyActiveGenerations(): void { const current = activeGenerationSnapshot(); activeGenerationListeners.forEach(listener => { try { listener(current); } catch {} }); }
+export function registerActiveGeneration(controller: AbortController, modelId: string, nightShift: boolean): () => void {
+ activeGenerationControllers.set(controller, { modelId: modelId || 'ismeretlen modell', nightShift }); notifyActiveGenerations();
+ return () => { if (activeGenerationControllers.delete(controller)) notifyActiveGenerations(); };
+}
+export function getActiveGenerationSnapshot(): ActiveGenerationSnapshot { return activeGenerationSnapshot(); }
+export function subscribeActiveGenerations(listener: ActiveGenerationListener): () => void {
+ activeGenerationListeners.add(listener); listener(activeGenerationSnapshot()); return () => activeGenerationListeners.delete(listener);
+}
+export function abortAllActiveGenerations(): number {
+ const controllers = Array.from(activeGenerationControllers.keys()); controllers.forEach(c => { try { c.abort(); } catch {} }); return controllers.length;
 }

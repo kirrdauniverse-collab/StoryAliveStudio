@@ -1,5 +1,5 @@
 import { logger } from '../loggerService';
-import { ensureNormalModeBudget, endNormalModeBudget, recordNormalModeAttempt, recordNormalModeError, getNormalModeBudgetSnapshot, raceWithNormalModeDeadline, NormalModeBudgetExceededError, isNormalModeBudgetExceeded } from './normalModeBudget';
+import { ensureNormalModeBudget, endNormalModeBudget, recordNormalModeAttempt, recordNormalModeError, getNormalModeBudgetSnapshot, raceWithNormalModeDeadline, NormalModeBudgetExceededError, isNormalModeBudgetExceeded, registerActiveGeneration } from './normalModeBudget';
 import {
     getProviderSettings, getAvailableModels,
     getBestModelForTask, inferProviderFromModelId, getRawApiKey
@@ -152,7 +152,7 @@ export interface AIProgressCallback {
     }): void;
 }
 
-export const runWithFallback = async <T>(
+const runWithFallbackInternal = async <T>(
     operation: (modelId: string, retryCount: number) => Promise<T>,
     requestedModelId: string = 'auto',
     signal?: AbortSignal,
@@ -591,6 +591,22 @@ export const runWithFallback = async <T>(
 
     finishNormalBudget();
     throw lastError || new Error("Minden modell sikertelen.");
+};
+
+
+/** Public wrapper: all fallback-backed generation routes share one global stop control. */
+export const runWithFallback = async <T>(
+ operation: (modelId: string, retryCount: number) => Promise<T>,
+ requestedModelId: string = 'auto',
+ externalSignal?: AbortSignal,
+ onProgress?: AIProgressCallback
+): Promise<T> => {
+ const controller = new AbortController();
+ const abortFromCaller = () => controller.abort();
+ if (externalSignal?.aborted) controller.abort(); else externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
+ const unregister = registerActiveGeneration(controller, requestedModelId, getProviderSettings().nightShiftEnabled === true);
+ try { return await runWithFallbackInternal(operation, requestedModelId, controller.signal, onProgress); }
+ finally { externalSignal?.removeEventListener('abort', abortFromCaller); unregister(); }
 };
 
 // ════════════════════════════════════════════════════════════════════════

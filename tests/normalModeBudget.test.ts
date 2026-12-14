@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { beginNormalModeBudget, endNormalModeBudget, recordNormalModeAttempt, recordNormalModeError, getNormalModeBudgetSnapshot, NORMAL_MODE_MAX_ATTEMPTS, NORMAL_MODE_MAX_DURATION_MS, raceWithNormalModeDeadline, runDirectNormalModeOperation } from '../services/ai/normalModeBudget';
+import { beginNormalModeBudget, endNormalModeBudget, recordNormalModeAttempt, recordNormalModeError, getNormalModeBudgetSnapshot, NORMAL_MODE_MAX_ATTEMPTS, NORMAL_MODE_MAX_DURATION_MS, raceWithNormalModeDeadline, runDirectNormalModeOperation, registerActiveGeneration, getActiveGenerationSnapshot, abortAllActiveGenerations } from '../services/ai/normalModeBudget';
 describe('normalModeBudget', () => {
   let scope: string | null = null;
   afterEach(() => { if (scope) endNormalModeBudget(scope); scope = null; });
@@ -42,6 +42,11 @@ describe('normalModeBudget', () => {
     }), { signal: controller.signal });
     controller.abort();
     await expect(pending).rejects.toHaveProperty('name', 'AbortError');
+  });
+  test('global stop interrupts all registered direct generation controllers', () => {
+    const controller = new AbortController(); const unregister = registerActiveGeneration(controller, 'global-stop-test', true);
+    expect(getActiveGenerationSnapshot().activeCount).toBe(1); expect(abortAllActiveGenerations()).toBe(1);
+    expect(controller.signal.aborted).toBe(true); unregister(); expect(getActiveGenerationSnapshot().activeCount).toBe(0);
   });
   test('has a fixed thirty-minute deadline', () => { expect(NORMAL_MODE_MAX_DURATION_MS).toBe(30 * 60 * 1000); });
   test('ending the last scope deactivates the budget', () => {
