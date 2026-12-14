@@ -369,7 +369,7 @@ export const generateImage = async (prompt: string, aspectRatio: VideoAspectRati
         try {
             logger.debug("Provider: Gemini Image (Standard Fallback)", "AIImage");
             const ai = getAiClient();
-            const response = await runDirectNormalModeOperation('Google Imagen', effectiveSignal => ai.generateContent({
+            const response: any = await runDirectNormalModeOperation('Google Imagen', effectiveSignal => ai.generateContent({
                 model: 'imagen-3.0-generate-001',
                 contents: [{ role: 'user', parts: [{ text: prompt }] }],
                 config: {

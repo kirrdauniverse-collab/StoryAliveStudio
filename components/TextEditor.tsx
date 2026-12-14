@@ -372,6 +372,16 @@ const TextEditor: React.FC<TextEditorProps> = ({
         activeAiMode, setActiveAiMode, handleAIAction: executeAIAction, stopAI, clearPendingWork,
         abortControllerRef: aiAbortRef
     } = useTextEditorAI(contentRef, project, updateProject, showToast, triggerLayout);
+     const imageGenerationAbortRef = useRef<AbortController | null>(null);
+     const stopEditorAI = () => {
+         const imageController = imageGenerationAbortRef.current;
+         if (imageController) {
+             imageController.abort();
+             const selected = String(providerSettings?.imageModel || providerSettings?.textModel || '').toLowerCase();
+             showToast(selected.includes('puter') ? 'A StoryAlive megszakította a várakozást; a Puter szolgáltatónál a már átvett feladat még futhat.' : 'A megszakítás elküldve. A távoli képszolgáltató vagy ComfyUI már átvett feladata még futhat.', 'info');
+         }
+         stopAI();
+     };
 
     // 5. Remaining UI States
     const [loadingMessage, setLoadingMessage] = useState("Dolgozom...");

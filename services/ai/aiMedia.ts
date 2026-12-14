@@ -14,6 +14,7 @@ import { generateImage, generateImagePrompt } from './aiImage';
 import { getPuter } from './puterLoader';
 import { callPollinations } from './aiConstants';
 import { getCustomProviderBaseUrl } from './customProviders';
+import { logger } from '../loggerService';
 import { runDirectNormalModeOperation } from './normalModeBudget';
 
 /**
