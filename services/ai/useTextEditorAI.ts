@@ -5,6 +5,14 @@ import { logger } from '../loggerService.ts';
 import { getAICurrentRequestId, setAIProcessingStatus, getAIProcessingStatus } from './aiBase.ts';
 import { getAIEditSuggestions } from './aiText.ts';
 import { markSuggestionsInDom } from '../../components/editor/SearchManager.ts';
+import {
+    pendingWorkKey,
+    stoppedFlagKey,
+    isPendingWorkExpired,
+    shouldAutoResumeGeneration,
+    shouldRestoreSuggestions,
+    buildPendingWorkPayload
+} from './nightShiftJobStore.ts';
 
 export interface AIProgress {
     current: number;
@@ -88,23 +96,22 @@ export const useTextEditorAI = (
                 //   • „Minden adat törlése" → TÖRÖLVE (localStorage.clear())
                 // ─────────────────────────────────────────────────────────────
                 const stoppedFlag = (() => {
-                    try { return localStorage.getItem(`storyalive_stopped_${project.id}`); }
+                    try { return localStorage.getItem(stoppedFlagKey(project.id)); }
                     catch { return null; }
                 })();
 
                 // Szigorúan projekt-specifikus tárolás
-                const data: any = await localforage.getItem(`pending_ai_work_${project.id}`);
+                const data: any = await localforage.getItem(pendingWorkKey(project.id));
                 if (data && data.suggestions && data.suggestions.length > 0) {
                     // HIBA JAVÍTÁS (2026-10-05): Biztonsági védelem — ha a mentett
                     // munka nagyon régi (több mint 24 órája), automatikusan töröljük.
                     // Ez megakadályozza, hogy egy régi, elfelejtett munka mindig
                     // betöltődjön és blokkolja a felhasználót.
                     const dataAge = Date.now() - (data.timestamp || 0);
-                    const MAX_PENDING_AGE_MS = 24 * 60 * 60 * 1000; // 24 óra
-                    if (dataAge > MAX_PENDING_AGE_MS) {
+                    if (isPendingWorkExpired(data)) {
                         logger.warn(`[RESUME] A mentett munka túl régi (${Math.round(dataAge / 1000 / 60)} perce). Törlés.`, "useTextEditorAI");
-                        await localforage.removeItem(`pending_ai_work_${project.id}`);
-                        try { localStorage.removeItem(`storyalive_stopped_${project.id}`); } catch {}
+                        await localforage.removeItem(pendingWorkKey(project.id));
+                        try { localStorage.removeItem(stoppedFlagKey(project.id)); } catch {}
                         setSuggestions([]);
                         return;
                     }
@@ -124,15 +131,15 @@ export const useTextEditorAI = (
                     // (a régi, megbízhatatlan útvonal — hátha a localforage
                     // mégis sikerült kiírni a completed=true-t).
                     // ─────────────────────────────────────────────────────────
-                    if (stoppedFlag || data.completed === true) {
+                    if (!shouldRestoreSuggestions(data, stoppedFlag)) {
                         logger.info(
                             `[RESUME] A munkát a felhasználó STOP gombbal szakította meg (stopped=${!!stoppedFlag}) vagy már "completed" státuszú (completed=${data.completed === true}). ` +
                             `Nincs automatikus folytatás — a rendszer nem erőlteti. Tiszta lappal indulás.`,
                             "useTextEditorAI"
                         );
                         // Flag és pending work törlése — tiszta állapot
-                        try { localStorage.removeItem(`storyalive_stopped_${project.id}`); } catch {}
-                        await localforage.removeItem(`pending_ai_work_${project.id}`);
+                        try { localStorage.removeItem(stoppedFlagKey(project.id)); } catch {}
+                        await localforage.removeItem(pendingWorkKey(project.id));
                         setSuggestions([]);
                         return;
                     }
@@ -150,7 +157,7 @@ export const useTextEditorAI = (
                     //  return-öltünk, így ide csak `completed !== true` esetén jutunk el.)
                     if (data.completed === true) {
                         logger.info(`[RESUME] A munka már "completed" státuszú — nincs automatikus újraindítás.`, "useTextEditorAI");
-                    } else if (data.mode && data.settings && !loading && !getAIProcessingStatus()) {
+                    } else if (shouldAutoResumeGeneration(data, stoppedFlag) && !loading && !getAIProcessingStatus()) {
                         logger.info(`[RESUME] Művelet újraindítása (${data.mode})...`, "useTextEditorAI");
                         setTimeout(() => {
                             handleAIAction(data.mode, data.settings, data);
@@ -180,23 +187,13 @@ export const useTextEditorAI = (
     const savePendingWork = useCallback(async (content: string, suggestions: AIFixSuggestion[], mode: string, settings: any, completedCount: number, completed: boolean = false, totalCount?: number) => {
         // HIBA JAVÍTÁS (2026-10-03): A totalCount-ot is elmentjük, hogy a
         // folytatás ablak a HELYES total értéket mutassa.
-        const data = {
-            content,
-            suggestions,
-            mode,
-            settings,
-            completedCount,
-            totalCount: totalCount ?? lastTotalCountRef.current,
-            completed,
-            timestamp: Date.now(),
-            projectId: project.id
-        };
-        await localforage.setItem(`pending_ai_work_${project.id}`, data);
+        const data = buildPendingWorkPayload(project.id, content, suggestions, mode, settings, completedCount, completed, totalCount ?? lastTotalCountRef.current);
+        await localforage.setItem(pendingWorkKey(project.id), data);
         logger.system(`[STABILITY] Részbeni munka mentve (${project.id}) - Kész: ${completedCount}/${data.totalCount}, Befejezett: ${completed}, forcedModel: ${(settings as any)?.forcedModel || 'auto'}`, "useTextEditorAI");
     }, [project.id]);
 
     const clearPendingWork = useCallback(async () => {
-        await localforage.removeItem(`pending_ai_work_${project.id}`);
+        await localforage.removeItem(pendingWorkKey(project.id));
         // Biztonság kedvéért a régi globális kulcsot is töröljük egyszer, ha létezik
         await localforage.removeItem('pending_ai_work');
         logger.debug(`Várakozó AI munka törölve (${project.id}).`, "useTextEditorAI");
@@ -333,7 +330,7 @@ export const useTextEditorAI = (
                 // most explicit új munkát indít — a korábbi STOP már nem
                 // releváns. Ha ezt nem tennénk, egy korábbi STOP miatt soha
                 // nem indulna el az új (crash-utáni) auto-resume.
-                try { localStorage.removeItem(`storyalive_stopped_${project.id}`); } catch {}
+                try { localStorage.removeItem(stoppedFlagKey(project.id)); } catch {}
                 setSuggestions([]); // Régi javaslatok törlése
             }
 

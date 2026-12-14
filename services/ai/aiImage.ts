@@ -2,7 +2,7 @@ import { getAiClient, getProviderSettings, runWithFallback, compressImage, getUn
 import { generateHuggingFaceImage, generateOpenAIImage } from '../externalAPIs';
 import { VideoAspectRatio } from "../../types";
 import { logger } from '../loggerService';
-import { puter } from '@heyputer/puter.js';
+import { getPuter } from './puterLoader';
 import { generateLocalComfyUIAsset, isLocalComfyUIEnabled } from '../comfyUiGeneration';
 import { raceWithTimeout, extractPuterText, normalizePuterError } from './aiUtils';
 import { createEmptyResponseError } from './providerError';
@@ -60,6 +60,7 @@ export const generateImagePrompt = async (
 
 
         if (providerId === 'puter') {
+                const puter = await getPuter();
             try {
                 const puterTimeoutMs = Math.max(60, getProviderSettings().modelResponseTimeout || 60) * 1000;
                 const resp = await raceWithTimeout(puter.ai.chat(instruction), puterTimeoutMs, signal, 'Puter');

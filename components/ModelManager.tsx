@@ -3,7 +3,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Bot, Check, Play, ChevronDown, ChevronUp, X, Loader2, Search, Settings, Star, LogIn } from './Icons.tsx';
 import { getAvailableModels, testConnection, saveApiKey, fetchProviderModels, refreshAvailableModels, exportAIConfigToFile, importAIConfigFromFile, generateVisionTestImage, generateOCRTestImage, getTestPromptForTask, refreshLocalLLMModels, getProviderSettings, registerModelProvider, CODE_TEST_TASKS, TEXT_TEST_PROMPTS, IMAGE_TEST_PROMPTS, VIDEO_TEST_PROMPTS, AUDIO_TEST_PROMPTS } from '../services/ai/aiBase.ts';
-import { puter } from '@heyputer/puter.js';
+import { getPuter, isPuterLoaded } from '../services/ai/puterLoader.ts';
 import { ModelCapability, ProviderSettings } from '../types.ts';
 import { Download, Upload } from './Icons.tsx';
 import { t as translate } from '../services/i18n';
@@ -741,34 +741,30 @@ useEffect(() => {
                                     <>
                                         {/* HIBA #4 javítás: Ellenőrizzük, hogy a puter.ai SDK elérhető-e.
                                             Ha nem, mutatunk egy figyelmeztetést + útmutatót a script betöltéséhez. */}
-                                        {typeof puter === 'undefined' || typeof (puter as any)?.ai === 'undefined' ? (
-                                            <div className="w-full mb-3 px-3 py-2 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl text-[10px] text-amber-700 dark:text-amber-300">
-                                                ⚠️ A Puter.js SDK nem érhető el. Töltsd újra az oldalt, vagy ellenőrizd, hogy a Puter.js script be van-e töltve.
-                                            </div>
-                                        ) : (
-                                            <button
-                                                onClick={async () => {
-                                                    try {
-                                                        // HIBA #4 javítás: puter.auth.signIn() hívás —
-                                                        // OAuth/session alapú bejelentkezés a Puter.js-szel.
-                                                        await (puter as any).auth.signIn();
-                                                        // Sikeres bejelentkezés után frissítjük a modell listát.
-                                                        const fetched = await fetchProviderModels('puter');
-                                                        if (fetched && fetched.length > 0) {
-                                                            setRealModels(prev => ({ ...prev, puter: fetched }));
-                                                        }
-                                                        alert(translate('toast.success'));
-                                                    } catch (e: any) {
-                                                        console.error('[Puter] Bejelentkezési hiba:', e);
-                                                        const msg = e?.message || String(e);
-                                                        alert(`Puter bejelentkezés sikertelen: ${msg}`);
+                                        <button
+                                            onClick={async () => {
+                                                try {
+                                                    const puter = await getPuter();
+                                                    if (!puter?.ai) {
+                                                        alert('A Puter.js SDK betöltődött, de az AI felület nem érhető el.');
+                                                        return;
                                                     }
-                                                }}
-                                                className="w-full mb-3 px-4 py-2 bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 rounded-xl text-xs font-black flex items-center justify-center gap-2 border border-indigo-200 dark:border-indigo-800 animate-pulse"
-                                            >
-                                                <LogIn className="w-4 h-4" /> {translate('common.start')}: PUTER
-                                            </button>
-                                        )}
+                                                    await (puter as any).auth.signIn();
+                                                    const fetched = await fetchProviderModels('puter');
+                                                    if (fetched && fetched.length > 0) {
+                                                        setRealModels(prev => ({ ...prev, puter: fetched }));
+                                                    }
+                                                    alert(translate('toast.success'));
+                                                } catch (e: any) {
+                                                    console.error('[Puter] Bejelentkezési hiba:', e);
+                                                    alert(`Puter bejelentkezés sikertelen: ${e?.message || String(e)}`);
+                                                }
+                                            }}
+                                            className="w-full mb-3 px-4 py-2 bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 rounded-xl text-xs font-black flex items-center justify-center gap-2 border border-indigo-200 dark:border-indigo-800 animate-pulse"
+                                        >
+                                            <LogIn className="w-4 h-4" /> {translate('common.start')}: PUTER
+                                            {isPuterLoaded() ? '' : ' (betöltés kattintáskor)'}
+                                        </button>
                                     </>
                                 )}
                                 {/* HIBA JAVÍTÁS (2026-10-03): "⭐ Kedvencek" virtuális tab.

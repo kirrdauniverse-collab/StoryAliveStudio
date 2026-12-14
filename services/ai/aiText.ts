@@ -2,7 +2,7 @@
 // kód volt — a sémák natív objektumliterálok (EDIT_SUGGESTION_SCHEMA), a Type
 // enum sehol nem volt használatban. Az SDK amúgy is ki van véve a hívási
 // útvonalból (aiBase, 2026-10) — ezzel a bundle-be sem húzódik bele többé.
-import { puter } from '@heyputer/puter.js';
+import { getPuter } from './puterLoader';
 import { GeneratedContent, AIFixSuggestion, AIEditSettings } from "../../types.ts";
 import { logger } from '../loggerService';
 import {
@@ -243,6 +243,7 @@ RULES:
             }
         }
  else if (providerId === 'puter') {
+                const puter = await getPuter();
             try {
                 const puterTimeoutMs = Math.max(60, getProviderSettings().modelResponseTimeout || 60) * 1000;
                 const resp = await raceWithTimeout(
@@ -889,6 +890,7 @@ ${strictModeRules}
                         resultJson = extractJson(googleText);
                     }
  else if (providerId === 'puter') {
+                            const puter = await getPuter();
                         // Puter API call with explicit model and options.
                         // A válaszkinyerés egységes (aiUtils.extractPuterText) —
                         // string, content-block tömb és message objektum is működik.
@@ -1512,6 +1514,7 @@ export const generateBlurb = async (content: string): Promise<string> => {
             if (!text) throw createEmptyResponseError('google', modelId);
             return text;
         } else if (providerId === 'puter') {
+                const puter = await getPuter();
             try {
                 const puterTimeoutMs = Math.max(60, getProviderSettings().modelResponseTimeout || 60) * 1000;
                 const resp = await raceWithTimeout(

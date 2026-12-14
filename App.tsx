@@ -554,29 +554,32 @@ const App = () => {
     const newProj = {...DEFAULT_PROJECT, id: `project-${Date.now()}`};
     setProject(newProj);
     
-    // JAVÍTÁS: A saveStoryFile hívást timeout védelembe tesszük.
-    // Ha a showSaveFilePicker blokkolódik (pl. preview iframe-ben),
-    // 5 másodperc után lemondjuk a mentést és továbbmegyünk.
-    try {
-        logger.info("Új projekt: Mentési hely kérése...", "App");
-        const now = new Date();
-        const pad = (n: number) => String(n).padStart(2, '0');
-        const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
-        const suggestedName = `Új StoryAlive projekt (${stamp})`;
-        
-        // Timeout védelem: 5 másodperc
-        const savePromise = saveStoryFile(newProj, suggestedName, newProj.suggestions);
-        const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000));
-        const handle = await Promise.race([savePromise, timeoutPromise]);
-        
-        if (handle) {
-            setCurrentFileHandle(handle);
-            showToast("Projektfájl létrehozva és összekapcsolva.", "success");
-        } else {
-            logger.warn("Új projekt: A mentés megszakítva vagy timeout.", "App");
+    // Round 2: az OS mentés ablak (showSaveFilePicker) csak akkor jelenik meg,
+    // ha a felhasználó a Beállításokban visszakapcsolta (promptSaveOnNewProject).
+    // Alapértelmezett: false — új projekt azonnal indul, fájlhely nélkül.
+    const shouldPromptSave = providerSettings.promptSaveOnNewProject === true;
+    if (shouldPromptSave) {
+        try {
+            logger.info("Új projekt: Mentési hely kérése (beállítás BE)...", "App");
+            const now = new Date();
+            const pad = (n: number) => String(n).padStart(2, '0');
+            const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
+            const suggestedName = `Új StoryAlive projekt (${stamp})`;
+            const savePromise = saveStoryFile(newProj, suggestedName, newProj.suggestions);
+            const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000));
+            const handle = await Promise.race([savePromise, timeoutPromise]);
+            if (handle) {
+                setCurrentFileHandle(handle);
+                showToast("Projektfájl létrehozva és összekapcsolva.", "success");
+            } else {
+                logger.warn("Új projekt: A mentés megszakítva vagy timeout.", "App");
+            }
+        } catch (err: any) {
+            logger.error(`Hiba az új projekt mentésekor: ${err.message}`, "App");
         }
-    } catch (err: any) {
-        logger.error(`Hiba az új projekt mentésekor: ${err.message}`, "App");
+    } else {
+        logger.info("Új projekt: mentés ablak kihagyva (promptSaveOnNewProject=false).", "App");
+        setCurrentFileHandle(null);
     }
     
     setShowWizard(true);
@@ -944,6 +947,7 @@ const App = () => {
             aiChunkSize: 150000,
             autoBackupEnabled: true,
             autoBackupInterval: 5,
+            promptSaveOnNewProject: false,
             apiCallFrequency: 5,
             textGenerationDelay: 2,
             imageGenerationDelay: 5,
@@ -977,6 +981,7 @@ const App = () => {
           aiChunkSize: 150000,
           autoBackupEnabled: true,
           autoBackupInterval: 5,
+          promptSaveOnNewProject: false,
           apiCallFrequency: 5,
           textGenerationDelay: 2,
           imageGenerationDelay: 5,

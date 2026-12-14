@@ -1,7 +1,7 @@
 import { getAiClient, runWithFallback, extractJson, getProviderSettings, getRawApiKey, getAvailableModels, inferProviderFromModelId, PROVIDER_BASE_URLS, stripProviderPrefix } from './aiBase';
 import { StoryBible, MovieScene } from '../../types';
 import { logger } from '../loggerService';
-import { puter } from '@heyputer/puter.js';
+import { getPuter } from './puterLoader';
 import { callPollinations } from './aiConstants';
 import { raceWithTimeout, extractPuterText, normalizePuterError } from './aiUtils';
 import { createEmptyResponseError } from './providerError';
@@ -33,6 +33,7 @@ async function callAIWithModel(modelId: string, prompt: string, signal?: AbortSi
     }
 
     if (providerId === 'puter') {
+            const puter = await getPuter();
         try {
             const puterTimeoutMs = Math.max(60, getProviderSettings().modelResponseTimeout || 60) * 1000;
             const resp = await raceWithTimeout(

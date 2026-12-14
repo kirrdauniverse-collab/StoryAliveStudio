@@ -11,7 +11,7 @@ import { createEmptyResponseError } from './providerError';
 import { readAssistantParts, requireFinalContent } from './responseFinish';
 import { parseInlineMediaInstructions } from './mediaInstructions';
 import { generateImage, generateImagePrompt } from './aiImage';
-import { puter } from '@heyputer/puter.js';
+import { getPuter } from './puterLoader';
 import { callPollinations } from './aiConstants';
 import { getCustomProviderBaseUrl } from './customProviders';
 
@@ -36,6 +36,7 @@ async function callAIText(modelId: string, prompt: string, signal?: AbortSignal,
     }
 
     if (providerId === 'puter') {
+            const puter = await getPuter();
         try {
             const puterTimeoutMs = Math.max(60, getProviderSettings().modelResponseTimeout || 60) * 1000;
             const resp = await raceWithTimeout(

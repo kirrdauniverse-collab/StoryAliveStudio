@@ -128,6 +128,12 @@ export interface ProviderSettings {
   editorFontColor?: string;
   autoBackupEnabled?: boolean;
   autoBackupInterval?: number;
+  /**
+   * Új projekt indításakor kérjen-e azonnal mentési helyet (showSaveFilePicker).
+   * Alapértelmezett: false — a Windows/OS mentés ablak ne ugorjon fel automatikusan.
+   * A Beállítások → Rendszer panelen visszakapcsolható.
+   */
+  promptSaveOnNewProject?: boolean;
   autoChunkSize?: boolean;
   // JAVÍTÁS (2026-11-04): AI beállítások automatikus szinkronizálása a backend-del.
   // Ha bekapcsolva (alapértelmezett), az automatikus mentés mellé az AI beállítások

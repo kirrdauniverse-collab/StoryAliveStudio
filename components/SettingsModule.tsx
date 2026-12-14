@@ -1722,6 +1722,34 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                 {activeTab === 'system' && (
                     <>
                         <div className="space-y-8 animate-fade-in">
+                        {/* Round 2: Új projekt mentés ablak */}
+                        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-6">
+                            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                                <div>
+                                    <h2 className="text-xl font-bold dark:text-white flex items-center gap-2">
+                                        <Download className="w-5 h-5 text-amber-500" />
+                                        Mentés ablak új projektnél
+                                    </h2>
+                                    <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm max-w-2xl">
+                                        Ha bekapcsolod, új projekt indításakor azonnal megjelenik a rendszer mentési ablaka (.story fájl helye).
+                                        Alapértelmezett: kikapcsolva — az új projekt azonnal elindul, fájlhely nélkül; mentés később, amikor kéred.
+                                    </p>
+                                </div>
+                                <div className="flex items-center gap-3 bg-slate-100 dark:bg-slate-900 p-2 rounded-lg border dark:border-slate-700">
+                                    <span className={`text-sm font-bold uppercase ${providerSettings.promptSaveOnNewProject ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'}`}>
+                                        {providerSettings.promptSaveOnNewProject ? 'BEKAPCSOLVA' : 'KIKAPCSOLVA'}
+                                    </span>
+                                    <button
+                                        onClick={() => handleChange('promptSaveOnNewProject', !providerSettings.promptSaveOnNewProject)}
+                                        className={`relative w-14 h-7 rounded-full transition-colors duration-300 focus:outline-none ${providerSettings.promptSaveOnNewProject ? 'bg-amber-500' : 'bg-slate-400'}`}
+                                        aria-pressed={!!providerSettings.promptSaveOnNewProject}
+                                        title="Mentés ablak új projekt indításakor"
+                                    >
+                                        <div className={`absolute top-1 w-5 h-5 bg-white rounded-full shadow-md transform transition-transform duration-300 ${providerSettings.promptSaveOnNewProject ? 'left-8' : 'left-1'}`} />
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
                         {/* Auto Backup Section */}
                         <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-6">
                             <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">

@@ -7,7 +7,7 @@ import { ALL_STATIC_MODELS } from './staticRegistry';
 import { ProviderSettings, ModelCapability, LocalLLMType, LocalLLMModel, LocalLLMTestResult } from "../../types";
 import { logger } from '../loggerService';
 import { PROVIDER_BASE_URLS, formatModelName, isPollinationsRateLimitText, isPollinationsRateLimitStrict, callPollinations, fetchPollinationsModels } from './aiConstants.ts';
-import { puter } from '@heyputer/puter.js';
+import { getPuter } from './puterLoader.ts';
 import { runWithFallback, sessionFailedModels, providerCircuitBreaker } from './aiFallback.ts';
 import { normalizeModelText } from './responseNormalization';
 import { raceWithTimeout, extractPuterText, normalizePuterError } from './aiUtils';
@@ -1282,6 +1282,7 @@ export async function getAIResponse(
             }
             return result;
         } else if (providerId === 'puter') {
+                const puter = await getPuter();
             try {
                 const fullPrompt = systemPrompt ? `${systemPrompt}\n\n${prompt}` : prompt;
                 // A Puter nem fogad el AbortSignal-t — egységes, megszakítható
@@ -2524,6 +2525,7 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
 
 
         if (providerId === 'puter') {
+                        const puter = await getPuter();
             try {
                 // HIBA #3 javítás: a normalizált modell ID-t használjuk.
                 const targetModel = normalizedModelId || 'gpt-4o-mini';
@@ -3195,6 +3197,7 @@ export const fetchProviderModels = async (providerId: string): Promise<ModelCapa
     }
 
     if (providerId === 'puter') {
+            const puter = await getPuter();
         try {
             // Puter SDK uses listModels() instead of getModels()
             const puterModels = await (puter as any).ai.listModels();
