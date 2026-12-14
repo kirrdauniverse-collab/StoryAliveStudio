@@ -12,7 +12,6 @@ import {
 import { ModelManager } from './ModelManager';
 import { t as translate } from '../services/i18n';
 import { isLocalComfyUIEnabled } from '../services/comfyUiGeneration';
-import { NormalModeBudgetStatus } from './NormalModeBudgetStatus';
 import { generateMovieMP4 } from '../services/mediaExport';
 import { saveFile } from '../services/fileService';
 
@@ -659,7 +658,6 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
                     <span className="bg-indigo-600 text-[10px] not-italic px-2 py-0.5 rounded-full tracking-widest">PRO</span>
                 </h1>
                 <p className="text-[10px] text-zinc-500 font-bold tracking-widest uppercase">AI Cinematic Engine</p>
-                <NormalModeBudgetStatus />
             </div>
           </div>
 

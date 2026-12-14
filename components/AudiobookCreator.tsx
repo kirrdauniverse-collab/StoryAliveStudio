@@ -16,7 +16,6 @@ import {
 import { ModelManager } from './ModelManager';
 import { logger } from '../services/loggerService';
 import { buildStoryBibleContext } from '../services/storyBibleService';
-import { NormalModeBudgetStatus } from './NormalModeBudgetStatus';
 
 // ════════════════════════════════════════════════════════════════════════
 // ÚJ TÍPUSOK — AI Stúdió funkciókhoz
@@ -1111,7 +1110,6 @@ ${plainText.substring(0, 12000)}`;
             </main>
 
             {/* Rejtett audio element hangminta lejátszásához */}
-            <NormalModeBudgetStatus />
             <audio ref={audioPreviewRef} />
         </div>
     );

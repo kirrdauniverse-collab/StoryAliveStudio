@@ -7,7 +7,6 @@ import { generateFullBookPDF } from '../services/mediaExport.ts';
 import { logger } from '../services/loggerService.ts';
 import { resetSessionBlacklist, refreshAvailableModels, getAICurrentRequestId, setAIProcessingStatus } from '../services/ai/aiBase.ts';
 import { useTextEditorAI } from '../services/ai/useTextEditorAI.ts';
-import { NormalModeBudgetStatus } from './NormalModeBudgetStatus';
 // M11 (2026-11-13) TEXTEDITOR-BONTÁS 1. LÉPÉS: a kurzor-kontextus gépezet
 // (StoryContextPosition, STORY_SENTENCE_START, rangeToInnerTextOffset,
 // getCaretTextOffset, extractStoryContext) a ./editor/utils/storyContextUtils.ts
@@ -4255,7 +4254,6 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         <div className="flex flex-col h-full bg-[var(--workspace-bg)] relative overflow-hidden transition-colors duration-300" 
              onClick={() => { setShowColorPicker(false); setShowFileMenu(false); setShowImageTools(false); setSelectedImageNode(null); }}
              style={editorPaperColor ? { '--page-bg': editorPaperColor } as any : {}}>
-            <NormalModeBudgetStatus />
             {/* Modals */}
             {showClearConfirmModal && (
                 <div className="absolute inset-0 z-[1001] bg-black/80 flex items-center justify-center p-4 backdrop-blur-sm animate-fade-in">

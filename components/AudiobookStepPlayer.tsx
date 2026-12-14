@@ -7,7 +7,6 @@ import { logger } from '../services/loggerService';
 import { generateFullVideo, mergeAndExportAudio } from '../services/mediaExport';
 import { saveFile } from '../services/fileService';
 import { normalizeAudioAsset } from '../services/ai/responseNormalization';
-import { NormalModeBudgetStatus } from './NormalModeBudgetStatus';
 import { 
     Play, Pause, SkipBack, SkipForward, Loader2, Volume2, StopCircle,
     Download, RefreshCw, AlertCircle, Headphones, CheckCircle, Upload,
@@ -282,7 +281,6 @@ export const AudiobookStepPlayer: React.FC<AudiobookStepPlayerProps> = ({
                 <span className="text-xs font-black uppercase tracking-widest">Vissza a beállításokhoz</span>
             </button>
             <div className="flex flex-wrap items-center justify-end gap-3">
-                <NormalModeBudgetStatus />
                 {generationStatus && <div role="status" aria-live="polite" className="text-[10px] font-bold text-amber-300">{generationStatus}</div>}
                 {generationAbortRef.current && <button type="button" onClick={stopGeneration} className="flex items-center gap-2 rounded-full bg-red-700 px-3 py-1.5 text-[10px] font-black uppercase tracking-wide text-white"><StopCircle className="h-3.5 w-3.5" /> Leállítás</button>}
                 <button

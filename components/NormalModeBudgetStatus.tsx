@@ -6,7 +6,7 @@ export const NormalModeBudgetStatus: React.FC = () => {
     useEffect(() => subscribeNormalModeBudget(setSnapshot), []);
     if (!snapshot.active) return null;
     return (
-        <div role="status" aria-live="polite" className="mt-1 max-w-[min(42rem,80vw)] rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[10px] font-semibold text-amber-300">
+        <div role="status" aria-live="polite" className="fixed right-3 top-3 z-[500] max-w-[min(42rem,80vw)] rounded-md border border-amber-500/40 bg-zinc-950/95 px-3 py-2 text-[10px] font-semibold text-amber-200 shadow-xl">
             {snapshot.status}
         </div>
     );

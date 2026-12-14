@@ -10,6 +10,7 @@ import BookBinder from './components/BookBinder.tsx';
 import ComicCreator from './components/ComicCreator.tsx';
 import AudiobookCreator from './components/AudiobookCreator.tsx';
 import MovieMaker from './components/MovieMaker.tsx';
+import { NormalModeBudgetStatus } from './components/NormalModeBudgetStatus.tsx';
 
 // JAVÍTÁS (mentési hiba: IDBObjectStore put in-line keys):
 // A `current_project` korábban közvetlenül a `Project` objektumot tartalmazta,
@@ -1839,6 +1840,7 @@ const App = () => {
 
   return (
     <div className="flex flex-col md:flex-row h-screen w-screen bg-[var(--workspace-bg)] text-[var(--workspace-text)] overflow-hidden font-sans transition-colors duration-300">
+        <NormalModeBudgetStatus />
         <StartupModal 
             isOpen={showStartupModal} 
             onNewProject={handleNewProject} 
