@@ -243,6 +243,15 @@ const htmlReplace = (container: HTMLElement, originalHtml: string, newHtml: stri
     tempDiv.innerHTML = originalHtml;
     const plainOriginal = tempDiv.textContent || "";
 
+    // Ha a teljes dokumentum szövege egyezik, de a DOM-szerkezet vagy a
+    // formázás közben megváltozott, a Range-csere sem írhatja felül ezeket.
+    const normalizeText = (value: string) => value.replace(/\\s+/g, ' ').trim();
+    if (normalizeText(container.textContent || '') === normalizeText(plainOriginal) &&
+        !isSameDocumentContent(container, originalHtml)) {
+        logger.warn("Formázási javaslat elutasítva: a kézirat formázása az AI-kérés óta megváltozott.", "SearchManager");
+        return false;
+    }
+
     // 2. Próbáljuk megkeresni a szöveget
     const range = findTextRange(container, plainOriginal);
 
