@@ -293,7 +293,7 @@ export const useTextEditorAI = (
         }
         currentModeRef.current = null;
 
-        const stoppedModel = String(currentSettings?.forcedModel || currentSettings?.modelId || "").toLowerCase();
+        const stoppedModel = String(currentSettings?.forcedModel || getProviderSettings().textModel || "").toLowerCase();
         const remoteMayContinue = inferProviderFromModelId(stoppedModel) === 'puter' || stoppedModel.startsWith("puter:") || stoppedModel.startsWith("claude");
         showToast(remoteMayContinue ? "A StoryAlive megszakította a várakozást; a Puter oldalon a már átvett feladat még futhat. A részeredmények megmaradtak." : "AI művelet megszakítva. A részeredmények megmaradtak; a szolgáltató a már átvett kérést még befejezheti.", "info");
     }, [showToast, clearPendingWork, savePendingWork]);

@@ -380,7 +380,6 @@ export const runWithFallback = async <T>(
                 return validated;
             } catch (rawError: any) {
                 if (signal?.aborted || (rawError as any)?.name === 'AbortError') {
-                    finishNormalBudget();
                     throw createAbortError();
                 }
 
@@ -464,8 +463,7 @@ export const runWithFallback = async <T>(
                     'Fallback'
                 );
 
-                try { await interruptibleSleep(waitTime, signal); }
-                catch (sleepError) { finishNormalBudget(); throw sleepError; }
+                await interruptibleSleep(waitTime, signal);
             }
         }
 
@@ -577,7 +575,8 @@ export const runWithFallback = async <T>(
                     'Fallback'
                 );
 
-                await interruptibleSleep(waitTime, signal);
+                try { await interruptibleSleep(waitTime, signal); }
+                catch (sleepError) { finishNormalBudget(); throw sleepError; }
 
                 modelRetryCount++;
                 retryCount++;
