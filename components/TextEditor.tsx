@@ -3,6 +3,8 @@ import localforage from 'localforage';
 import { Minus, Plus, RotateCw, RefreshCw, Trash2, Loader2, AlertTriangle, StopCircle, Bot, Check, X } from './Icons.tsx';
 import { AIEditSettings, generateIllustration, generateImagePrompt } from '../services/geminiService.ts';
 import { saveStoryFile, exportToDocx, importFile, exportToTextFile, exportToRtf, exportToOdt } from '../services/fileService.ts';
+import { generateEPUB } from '../services/ebookExport';
+import { cssPropertyName, dedupeTocEntries, tocPageOffset } from '../services/editorFixes';
 import { generateFullBookPDF } from '../services/mediaExport.ts';
 import { logger } from '../services/loggerService.ts';
 import { resetSessionBlacklist, refreshAvailableModels, getAICurrentRequestId, setAIProcessingStatus } from '../services/ai/aiBase.ts';
@@ -2344,10 +2346,11 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
 
         // 1. A fragment-ben lévő span-ek tisztítása (a kijelölt tartalom)
         const clearStyleProp = (node: Node) => {
+            if (node.nodeType === Node.DOCUMENT_FRAGMENT_NODE) { Array.from(node.childNodes).forEach(clearStyleProp); return; }
             if (node.nodeType !== Node.ELEMENT_NODE) return;
             const el = node as HTMLElement;
             if (el.tagName === 'SPAN' && (el.style as any)[styleProp]) {
-                (el.style as any).removeProperty(styleProp);
+                el.style.removeProperty(cssPropertyName(styleProp));
                 // Ha a span-nek már nincs semmilyen stílusa, kicsomagoljuk (unwrap)
                 if (el.style.length === 0 && !el.className) {
                     const parent = el.parentNode;
@@ -2369,7 +2372,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         //    (pl. font-size: 20px) felülírná az új span-t.
         affectedSpans.forEach(span => {
             if ((span.style as any)[styleProp]) {
-                (span.style as any).removeProperty(styleProp);
+                span.style.removeProperty(cssPropertyName(styleProp));
                 if (span.style.length === 0 && !span.className && span.parentNode) {
                     const p = span.parentNode;
                     while (span.firstChild) p.insertBefore(span.firstChild, span);
@@ -2521,7 +2524,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                         spansToClear.push(ancestorEl);
                     }
                     spansToClear.forEach(s => {
-                        s.style.removeProperty('fontSize');
+                        s.style.removeProperty('font-size');
                         if (s.style.length === 0 && !s.className && s.parentNode) {
                             const p = s.parentNode;
                             while (s.firstChild) p.insertBefore(s.firstChild, s);
@@ -2582,7 +2585,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                         spansToClear.push(ancestorEl);
                     }
                     spansToClear.forEach(s => {
-                        s.style.removeProperty('fontFamily');
+                        s.style.removeProperty('font-family');
                         if (s.style.length === 0 && !s.className && s.parentNode) {
                             const p = s.parentNode;
                             while (s.firstChild) p.insertBefore(s.firstChild, s);
@@ -4006,10 +4009,11 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
             nextPageNumber: number;
         }
 
-        const tocEntries: TocEntry[] = headings.map((h, idx) => {
+        const tocOffset = tocPageOffset(placement, headings.length, tocFontSize || 14, dims.pageHeightPx - dims.mTop - dims.mBottom);
+        const tocEntries: TocEntry[] = dedupeTocEntries(headings.map((h, idx) => {
             const offsetTop = h.offsetTop || 0;
             const pageIndex = Math.floor(offsetTop / cycleHeight);
-            const pageNumber = pageIndex + startPageNumber + (blankFirstPage ? 1 : 0);
+            const pageNumber = pageIndex + startPageNumber + (blankFirstPage ? 1 : 0) + tocOffset;
             const level = h.tagName.startsWith('H') ? parseInt(h.tagName.substring(1)) : 1;
 
             let nextPageNumber = pageNumber;
@@ -4017,11 +4021,11 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                 const nextH = headings[idx + 1];
                 const nextOffsetTop = nextH.offsetTop || 0;
                 const nextPageIdx = Math.floor(nextOffsetTop / cycleHeight);
-                nextPageNumber = nextPageIdx + startPageNumber + (blankFirstPage ? 1 : 0);
+                nextPageNumber = nextPageIdx + startPageNumber + (blankFirstPage ? 1 : 0) + tocOffset;
             }
 
             return { text: h.textContent || '', level, pageNumber, nextPageNumber };
-        });
+        }));
 
         const ff = tocFontFamily || 'serif';
         const fs = tocFontSize || 14;
@@ -4038,7 +4042,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         // Most: ha startNewPage=true, akkor a TOC ELŐTT is legyen page-break-before:always,
         // és UTÁNA is page-break-after:always (ez már megvolt).
         const pageBreakStyle = startNewPage ? 'page-break-before: always; ' : '';
-        let tocHtml = `<div class="story-toc-container" style="${pageBreakStyle}page-break-after: always; margin-bottom: 2em; padding: 2.5em; font-family: ${ff} !important; font-size: ${fs}px !important; background: white; border: 1px solid #eee; box-shadow: 0 4px 12px rgba(0,0,0,0.05);">\n`;
+        let tocHtml = `<div class="story-toc-container" style="${pageBreakStyle}page-break-after: always; margin-bottom: 2em; padding: 1.2em 2.5em 2.5em; line-height: 1.25; overflow: visible; font-family: ${ff} !important; font-size: ${fs}px !important; background: white; border: 1px solid #eee; box-shadow: 0 4px 12px rgba(0,0,0,0.05);">\n`;
 
         const title = "Tartalomjegyzék";
         const totalEntries = tocEntries.length;
@@ -4071,7 +4075,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         };
 
         if (tocStyle === 'simple') {
-            tocHtml += `<h1 style="text-align: ${align} !important; margin: 0 0 1.5em 0 !important; font-size: ${titleFontSize}px !important; border-bottom: 2px solid #333 !important; padding-bottom: 0.5em !important; color: #111 !important; font-family: ${ff} !important; font-weight: bold !important;">${title}</h1>\n`;
+            tocHtml += `<h1 style="text-align: ${align} !important; margin: 0.2em 0 1.5em 0 !important; line-height: 1.25 !important; padding-top: 0.15em !important; font-size: ${titleFontSize}px !important; border-bottom: 2px solid #333 !important; padding-bottom: 0.5em !important; color: #111 !important; font-family: ${ff} !important; font-weight: bold !important;">${title}</h1>\n`;
             if (infoPlacement === 'top') tocHtml += summaryLine;
             tocHtml += `<div style="display: flex !important; flex-direction: column !important; gap: 0.2em !important; padding: 0 !important; margin: 0 !important;">\n`;
             tocEntries.forEach((e, idx) => {
@@ -4082,7 +4086,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
             tocHtml += `</div>\n`;
             if (infoPlacement === 'bottom') tocHtml += summaryLine;
         } else if (tocStyle === 'modern') {
-            tocHtml += `<h1 style="text-align: ${align} !important; margin: 0 0 2em 0 !important; font-size: ${titleFontSize}px !important; color: #222 !important; text-transform: uppercase !important; letter-spacing: 3px !important; font-weight: 300 !important; font-family: ${ff} !important;">${title}</h1>\n`;
+            tocHtml += `<h1 style="text-align: ${align} !important; margin: 0.2em 0 2em 0 !important; line-height: 1.25 !important; padding-top: 0.15em !important; font-size: ${titleFontSize}px !important; color: #222 !important; text-transform: uppercase !important; letter-spacing: 3px !important; font-weight: 300 !important; font-family: ${ff} !important;">${title}</h1>\n`;
             if (infoPlacement === 'top') tocHtml += summaryLine;
             tocHtml += `<div style="display: flex !important; flex-direction: column !important; gap: 0.2em !important; border-left: 1px solid #ddd !important; padding: 0 0 0 1.5em !important; margin: 0 !important;">\n`;
             tocEntries.forEach((e, idx) => {
@@ -4094,7 +4098,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
             if (infoPlacement === 'bottom') tocHtml += summaryLine;
         } else {
             // classic (pontozott)
-            tocHtml += `<h1 style="text-align: ${align} !important; margin: 0 0 2.5em 0 !important; font-size: ${titleFontSize}px !important; font-weight: bold !important; font-variant: small-caps !important; color: #000 !important; font-family: ${ff} !important;">${title}</h1>\n`;
+            tocHtml += `<h1 style="text-align: ${align} !important; margin: 0.2em 0 2.5em 0 !important; line-height: 1.25 !important; padding-top: 0.15em !important; font-size: ${titleFontSize}px !important; font-weight: bold !important; font-variant: small-caps !important; color: #000 !important; font-family: ${ff} !important;">${title}</h1>\n`;
             if (infoPlacement === 'top') tocHtml += summaryLine;
             tocHtml += `<div style="display: flex !important; flex-direction: column !important; gap: 0.2em !important; padding: 0 !important; margin: 0 !important;">\n`;
             tocEntries.forEach((e, idx) => {
@@ -4219,7 +4223,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                         fontWeight: config.headerStyle?.isBold ? 'bold' : 'normal',
                         textDecoration: config.headerStyle?.isUnderline ? 'underline' : 'none'
                     }}>
-                        {(config.headerText || '').replace('[CÍM]', project.title || '').replace('[OLDALSZÁM]', formatPageNumber(absolutePageNum, config.pageNumberStyle))}
+                        {((pageIndex === 0 && (project.content || '').trimStart().includes('story-toc-container')) || (pageIndex === pageCount - 1 && (project.content || '').trimEnd().endsWith('</div>') && (project.content || '').includes('story-toc-container') && !(project.content || '').trimStart().includes('story-toc-container'))) ? '' : (config.headerText || '').replace('[CÍM]', project.title || '').replace('[OLDALSZÁM]', formatPageNumber(absolutePageNum, config.pageNumberStyle))}
                     </div>
                     {/* Footer overlay — use full footerStyle config */}
                     <div style={{ 
@@ -4247,7 +4251,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                 </div>
             );
         });
-    }, [pageCount, visibleRange, dims, config, project.title, bleedPx]);
+    }, [pageCount, visibleRange, dims, config, project.title, project.content, bleedPx]);
 
     // 11. Render
     return (
@@ -4517,6 +4521,10 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                         exportToRtf(project);
                     } else if (f === 'odt') {
                         exportToOdt(project);
+                    } else if (f === 'epub') {
+                        generateEPUB(project, { title: project.bookSettings?.coverTitle || project.title, author: project.bookSettings?.coverAuthor || project.author, includeCover: true, includeToc: true })
+                            .then(() => showToast('EPUB e-könyv elkészült!', 'success'))
+                            .catch((e: any) => showToast('EPUB export hiba: ' + (e?.message || e), 'error'));
                     }
                     setShowFileMenu(false);
                 }}

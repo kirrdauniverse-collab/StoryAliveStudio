@@ -11,6 +11,7 @@ import ComicCreator from './components/ComicCreator.tsx';
 import AudiobookCreator from './components/AudiobookCreator.tsx';
 import MovieMaker from './components/MovieMaker.tsx';
 import { NormalModeBudgetStatus } from './components/NormalModeBudgetStatus.tsx';
+import { stripDuplicateLeadingTitle } from './services/editorFixes';
 
 // JAVÍTÁS (mentési hiba: IDBObjectStore put in-line keys):
 // A `current_project` korábban közvetlenül a `Project` objektumot tartalmazta,
@@ -2011,7 +2012,7 @@ const App = () => {
             project={project}
             updateProject={updateProject}
             onGenerate={(text, title) => {
-                const newContent = project.content + (title ? `<h1>${title}</h1>` : '') + text;
+                const newContent = project.content + (title ? `<h1>${title}</h1>` : '') + stripDuplicateLeadingTitle(text, title);
                 updateProject({...project, content: newContent});
                 setViewMode(ViewMode.EDITOR);
             }} 

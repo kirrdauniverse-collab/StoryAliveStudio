@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { syncCoverField } from '../services/editorFixes';
 import { t as translate } from '../services/i18n';
 import { Project, BookConfiguration } from '../types';
 import { BookOpen, AlignLeft, ImagePlus } from './Icons';
@@ -42,6 +43,20 @@ const BookBinder: React.FC<{ project: Project; updateProject: any; showToast: an
         setPaginatedImages([]);
         setPreviewDirty(true);
     }, [project.id]);
+
+    // Cover title/author follow editor Lap-beállítások (project.title/author)
+    // unless the user customised them away from the previous project values.
+    const prevProjectMeta = useRef({ title: project.title, author: project.author });
+    useEffect(() => {
+        const prev = prevProjectMeta.current;
+        if (prev.title !== project.title || prev.author !== project.author) {
+            setConfig(p => ({ ...p,
+                coverTitle: syncCoverField(p.coverTitle, prev.title, project.title),
+                coverAuthor: syncCoverField(p.coverAuthor, prev.author, project.author, 'Story Alive'),
+            }));
+            prevProjectMeta.current = { title: project.title, author: project.author };
+        }
+    }, [project.title, project.author]);
 
     // Sync local config back to global project state
     useEffect(() => {

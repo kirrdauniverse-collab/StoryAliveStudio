@@ -22,20 +22,26 @@ interface AIGeneratorProps {
 type GenerationMode = 'STORY' | 'TRANSLATION' | 'ANALYSIS' | 'BIBLE';
 
 const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGenerate, showToast, providerSettings, setProviderSettings }) => {
-    const [mode, setMode] = useState<GenerationMode>('STORY');
+    const savedForm = (() => { try { return JSON.parse(localStorage.getItem('sa_ai_writer_form') || '{}'); } catch { return {}; } })();
+    const [mode, setMode] = useState<GenerationMode>(savedForm.mode || 'STORY');
     // JAVÍTÁS (2026-11-02): Prompt mód — szerkesztő tartalom alapján (alapértelmezett)
     // vagy teljesen izolált (csak a megadott prompt). STORY módban ez határozza meg,
     // hogy az AI a szerkesztőben lévő tartalmat folytatja/bővíti (true), vagy a
     // megadott promptból nulláról generál (false).
-    const [useEditorAsBasis, setUseEditorAsBasis] = useState<boolean>(true);
+    const [useEditorAsBasis, setUseEditorAsBasis] = useState<boolean>(savedForm.useEditorAsBasis !== false);
     const [settings, setSettings] = useState<StorySettings>({
-        genre: GENRES[0],
-        mood: MOODS[0],
-        style: AI_STYLES[0],
-        lengthCategory: 'short_story',
-        customWordCount: LENGTH_OPTIONS['short_story'].defaultWords,
-        prompt: ''
-    });
+        genre: savedForm.settings?.genre || GENRES[0],
+        mood: savedForm.settings?.mood || MOODS[0],
+        style: savedForm.settings?.style || AI_STYLES[0],
+        lengthCategory: savedForm.settings?.lengthCategory || 'short_story',
+        customWordCount: savedForm.settings?.customWordCount || LENGTH_OPTIONS['short_story'].defaultWords,
+        prompt: savedForm.settings?.prompt || '',
+        customInstruction: savedForm.settings?.customInstruction || ''
+    } as StorySettings);
+    useEffect(() => {
+        try { const { referenceImage, referenceImageMimeType, ...rest } = settings as any;
+          localStorage.setItem('sa_ai_writer_form', JSON.stringify({ mode, useEditorAsBasis, settings: rest })); } catch {}
+    }, [mode, useEditorAsBasis, settings]);
     const [extraParams, setExtraParams] = useState({
         targetLanguage: TARGET_LANGUAGES[0],
         transStyle: TRANS_STYLES[0],

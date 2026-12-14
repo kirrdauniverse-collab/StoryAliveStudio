@@ -38,7 +38,7 @@ interface TextEditorToolbarProps {
     initiateAIAction: (mode: 'fix' | 'expand' | 'continue' | 'proofread' | 'format') => void;
     handleClearContent: () => void;
     handleImportClick: () => void;
-    handleExport: (format: 'docx' | 'txt' | 'html' | 'md' | 'rtf' | 'odt' | 'story') => void;
+    handleExport: (format: 'docx' | 'txt' | 'html' | 'md' | 'rtf' | 'odt' | 'story' | 'epub') => void;
     paletteBtnRef: React.RefObject<HTMLButtonElement>;
     palettePos: { top: number, left: number };
     // Snapshot props
@@ -523,6 +523,7 @@ export const TextEditorToolbar: React.FC<TextEditorToolbarProps> = ({
                     <div className="h-px bg-zinc-200 dark:bg-zinc-700 my-1" />
                     <button onClick={() => handleExport('story')} className="text-left px-3 py-2 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-700 rounded flex items-center gap-2 dark:text-white">Projekt (.story) mentése másként</button>
                     <button onClick={() => handleExport('docx')} className="text-left px-3 py-2 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-700 rounded flex items-center gap-2 dark:text-white">Word (.docx)</button>
+                    <button onClick={() => handleExport('epub')} className="text-left px-3 py-2 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-700 rounded flex items-center gap-2 dark:text-white">E-könyv (.epub)</button>
                     {/* HIBA JAVÍTÁS (2026-10-12): PDF mentés ELTÁVOLÍTVA a szerkesztőből
                         (maradjon a könyvkötő része — ott működik megbízhatóan). */}
                     <button onClick={() => handleExport('rtf')} className="text-left px-3 py-2 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-700 rounded flex items-center gap-2 dark:text-white">Rich Text (.rtf)</button>

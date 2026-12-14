@@ -760,7 +760,7 @@ export const getProviderSettings = (): ProviderSettings => {
 };
 
 export const getBestModelForTask = (taskType: 'creative' | 'code' | 'fast' | 'think'): ModelCapability => {
-    const models = getAvailableModels();
+    const models = getAvailableModels().filter(m => !m.isTTS && !m.isImagen && !m.isVeo && m.testTask !== 'audio' && m.testTask !== 'image' && m.testTask !== 'video' && !/(^|[/:_-])(sfx|tts|speech|voice|audio|music|embedding|embed|flux|veo)([/:_-]|$)/i.test(m.id) && !m.id.toLowerCase().includes('sfx-'));
 
     // TASK 15: Ha NINCS API kulcs konfigurálva egyetlen provider-hez sem
     // (Google, OpenRouter, OpenAI, DeepSeek, Mistral, Grok), a Pollinations
