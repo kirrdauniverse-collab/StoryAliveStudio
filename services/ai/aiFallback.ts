@@ -385,7 +385,7 @@ export const runWithFallback = async <T>(
 
                 const provider = resolveProvider(activeModelId);
                 const err = classifyProviderError(rawError, provider);
-                if (err.kind === 'aborted') throw createAbortError();
+                if (err.kind === 'aborted') { finishNormalBudget(); throw createAbortError(); }
                 lastError = err;
 
                 // ─── TARTALOM-MEGTAGADÁS ────────────────────────────────
@@ -463,7 +463,8 @@ export const runWithFallback = async <T>(
                     'Fallback'
                 );
 
-                await interruptibleSleep(waitTime, signal);
+                try { await interruptibleSleep(waitTime, signal); }
+                catch (sleepError) { finishNormalBudget(); throw sleepError; }
             }
         }
 
