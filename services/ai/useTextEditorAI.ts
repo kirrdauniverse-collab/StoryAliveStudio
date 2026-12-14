@@ -3,7 +3,7 @@ import localforage from 'localforage';
 import { AIFixSuggestion, AIEditSettings, Project } from '../../types.ts';
 import { logger } from '../loggerService.ts';
 import { beginNormalModeBudget, endNormalModeBudget, subscribeNormalModeBudget } from './normalModeBudget.ts';
-import { getAICurrentRequestId, setAIProcessingStatus, getAIProcessingStatus, getProviderSettings } from './aiBase.ts';
+import { getAICurrentRequestId, setAIProcessingStatus, getAIProcessingStatus, getProviderSettings, inferProviderFromModelId } from './aiBase.ts';
 import { getAIEditSuggestions } from './aiText.ts';
 import { markSuggestionsInDom } from '../../components/editor/SearchManager.ts';
 import {
@@ -294,7 +294,7 @@ export const useTextEditorAI = (
         currentModeRef.current = null;
 
         const stoppedModel = String(currentSettings?.forcedModel || currentSettings?.modelId || "").toLowerCase();
-        const remoteMayContinue = stoppedModel.startsWith("puter:") || stoppedModel.startsWith("claude");
+        const remoteMayContinue = inferProviderFromModelId(stoppedModel) === 'puter' || stoppedModel.startsWith("puter:") || stoppedModel.startsWith("claude");
         showToast(remoteMayContinue ? "A StoryAlive megszakította a várakozást; a Puter oldalon a már átvett feladat még futhat. A részeredmények megmaradtak." : "AI művelet megszakítva. A részeredmények megmaradtak; a szolgáltató a már átvett kérést még befejezheti.", "info");
     }, [showToast, clearPendingWork, savePendingWork]);
 

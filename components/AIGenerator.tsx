@@ -6,6 +6,7 @@ import { Wand2, Loader2, ImagePlus, X, PenTool, BookOpen, AlertTriangle, StopCir
 import { ModelManager } from './ModelManager';
 import { CounterInput } from './CounterInput';
 import { logger } from '../services/loggerService';
+import { inferProviderFromModelId } from '../services/ai/aiBase';
 import { beginNormalModeBudget, endNormalModeBudget, subscribeNormalModeBudget } from '../services/ai/normalModeBudget';
 import { t as translate } from '../services/i18n';
 
@@ -238,7 +239,7 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
             showToast(translate('toast.success'), 'success');
         } catch (err: any) {
             if (err.message === 'ABORTED' || err.name === 'AbortError') {
-                const puterMayContinue = selectedModel.toLowerCase().startsWith('puter:') || selectedModel.toLowerCase().startsWith('claude');
+                const puterMayContinue = inferProviderFromModelId(selectedModel) === 'puter' || selectedModel.toLowerCase().startsWith('puter:') || selectedModel.toLowerCase().startsWith('claude');
                 showToast(puterMayContinue ? 'A StoryAlive megszakította a várakozást. A Puter szolgáltatónál a már elindított feladat még futhat; ellenőrizd a szolgáltatói felületet.' : 'A megszakítás elküldve. A szolgáltató a már átvett kérést még befejezheti.', 'info');
             } else {
                 console.error(err);

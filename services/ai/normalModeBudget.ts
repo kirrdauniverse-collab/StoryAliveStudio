@@ -13,7 +13,7 @@ function snapshot(): NormalModeBudgetSnapshot {
   return { active, attempts, maxAttempts: NORMAL_MODE_MAX_ATTEMPTS,
     elapsedMs: active ? Date.now() - startedAt : 0, maxDurationMs: NORMAL_MODE_MAX_DURATION_MS,
     currentModel, lastError,
-    status: active ? `Normál mód: ${attempts}/${NORMAL_MODE_MAX_ATTEMPTS} próbálkozás · ${currentModel || 'modell kiválasztása'} · ${lastError ? 'utolsó hiba: ' + lastError : 'nincs hiba'}` : 'Normál mód: nincs aktív generálás' };
+    status: active ? `Normál mód: ${attempts}/${NORMAL_MODE_MAX_ATTEMPTS} próbálkozás · ${Math.ceil((Date.now() - startedAt) / 60000)} perc · ${currentModel || 'modell kiválasztása'} · ${lastError ? 'utolsó hiba: ' + lastError : 'nincs hiba'}` : 'Normál mód: nincs aktív generálás' };
 }
 function notify(): void { const value = snapshot(); listeners.forEach(listener => { try { listener(value); } catch {} }); }
 export function beginNormalModeBudget(): string {

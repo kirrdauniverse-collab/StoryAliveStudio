@@ -380,6 +380,7 @@ export const runWithFallback = async <T>(
                 return validated;
             } catch (rawError: any) {
                 if (signal?.aborted || (rawError as any)?.name === 'AbortError') {
+                    finishNormalBudget();
                     throw createAbortError();
                 }
 
