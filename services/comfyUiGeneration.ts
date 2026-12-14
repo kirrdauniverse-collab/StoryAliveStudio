@@ -5,6 +5,7 @@ import {
   getComfyUIStatus,
   submitComfyUIWorkflow
 } from './comfyUiClient';
+import { logger } from './loggerService';
 
 export type LocalComfyUIMediaKind = 'image' | 'video' | 'audio';
 type WorkflowConfig = { enabled: boolean; workflow: Record<string, unknown> | null };
@@ -175,7 +176,14 @@ export async function generateLocalComfyUIAsset(
       });
     }
   } catch (error) {
-    try { await cancelComfyUIPrompt(submitted.prompt_id); } catch { /* best-effort cancellation */ }
+    let cancelAccepted = false;
+    try { const cancellation = await cancelComfyUIPrompt(submitted.prompt_id); cancelAccepted = cancellation?.success === true; }
+    catch (cancelError) { logger.warn(`ComfyUI megszakítás: a törlési kérés nem igazolható (${String(cancelError)}). A szerveroldali workflow még futhat: ${submitted.prompt_id}`, 'ComfyUI'); }
+    if ((error as any)?.name === 'AbortError') {
+      const detail = cancelAccepted ? 'A StoryAlive megszakította a várakozást, és a ComfyUI elfogadta a törlési kérést; egy már futó node még befejeződhet.' : 'A StoryAlive megszakította a várakozást, de a ComfyUI szerveroldali feladatának leállása nem igazolt; még futhat.';
+      logger.warn(`${detail} Feladatazonosító: ${submitted.prompt_id}`, 'ComfyUI');
+      throw new DOMException(detail, 'AbortError');
+    }
     throw error;
   }
   if (!outputFile) {

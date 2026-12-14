@@ -6,6 +6,7 @@ import { Wand2, Loader2, ImagePlus, X, PenTool, BookOpen, AlertTriangle, StopCir
 import { ModelManager } from './ModelManager';
 import { CounterInput } from './CounterInput';
 import { logger } from '../services/loggerService';
+import { beginNormalModeBudget, endNormalModeBudget, subscribeNormalModeBudget } from '../services/ai/normalModeBudget';
 import { t as translate } from '../services/i18n';
 
 interface AIGeneratorProps {
@@ -40,6 +41,8 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
         analysisType: ANALYSIS_TYPES[0]
     });
     const [loading, setLoading] = useState(false);
+    const [normalBudgetStatus, setNormalBudgetStatus] = useState('');
+    useEffect(() => subscribeNormalModeBudget(snapshot => { if (snapshot.active) setNormalBudgetStatus(snapshot.status); }), []);
     // HIBA JAVÍTÁS (2026-10-04): A selectedModel induláskor a
     // providerSettings.textModel-ből inicializálódjon — ne 'auto'-ból.
     // Így minden AI munka a SettingsModule-ben beállított fő modellt használja.
@@ -200,6 +203,7 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
 
         setLoading(true);
         abortControllerRef.current = new AbortController();
+        const normalBudgetScope = providerSettings?.nightShiftEnabled === true ? null : beginNormalModeBudget();
 
         try {
             if (mode === 'ANALYSIS' && extraParams.analysisType === 'Karakter és Helyszín kinyerés') {
@@ -233,14 +237,16 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
             onGenerate(result.content, result.title);
             showToast(translate('toast.success'), 'success');
         } catch (err: any) {
-            if (err.message === 'ABORTED') {
-                showToast('Generálás megszakítva.', 'success');
+            if (err.message === 'ABORTED' || err.name === 'AbortError') {
+                const puterMayContinue = selectedModel.toLowerCase().startsWith('puter:') || selectedModel.toLowerCase().startsWith('claude');
+                showToast(puterMayContinue ? 'A StoryAlive megszakította a várakozást. A Puter szolgáltatónál a már elindított feladat még futhat; ellenőrizd a szolgáltatói felületet.' : 'A megszakítás elküldve. A szolgáltató a már átvett kérést még befejezheti.', 'info');
             } else {
                 console.error(err);
                 logger.error(`AI Generálás Hiba: ${err.message}`, "AIGenerator");
                 showToast(err.message || translate('toast.error'), 'error');
             }
         } finally {
+            if (normalBudgetScope) endNormalModeBudget(normalBudgetScope);
             setLoading(false);
             abortControllerRef.current = null;
         }
@@ -279,6 +285,7 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
                 </div>
 
                 <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-6 md:p-10">
+                    {loading && normalBudgetStatus && <div role="status" aria-live="polite" className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">{normalBudgetStatus}</div>}
                     <form onSubmit={handleSubmit} className="space-y-8">
                         {mode === 'BIBLE' && (
                             <div className="space-y-6">

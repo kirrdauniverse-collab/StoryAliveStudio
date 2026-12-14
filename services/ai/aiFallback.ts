@@ -1,4 +1,5 @@
 import { logger } from '../loggerService';
+import { ensureNormalModeBudget, endNormalModeBudget, recordNormalModeAttempt, recordNormalModeError, getNormalModeBudgetSnapshot, raceWithNormalModeDeadline, NormalModeBudgetExceededError, isNormalModeBudgetExceeded } from './normalModeBudget';
 import {
     getProviderSettings, getAvailableModels,
     getBestModelForTask, inferProviderFromModelId, getRawApiKey
@@ -482,11 +483,14 @@ export const runWithFallback = async <T>(
     // és sem újrapróbálkozás, sem stratégia váltás, sem modellváltás nem volt".
     // Most: per-modell retry (stratégia-váltással), 429/átmeneti hibánál
     // backoff + modellváltás, 401/403-nál provider-áramkör + modellváltás.
+    const normalBudget = ensureNormalModeBudget();
+    let normalBudgetFinished = false;
+    const finishNormalBudget = () => { if (!normalBudgetFinished) { normalBudgetFinished = true; endNormalModeBudget(normalBudget.scopeId); } };
     let retryCount = 0;
     const normalizeModelLabel = (modelId: string) => modelId || 'ismeretlen';
 
     for (const modelId of modelsToTry) {
-        if (signal?.aborted) throw createAbortError();
+        if (signal?.aborted) { finishNormalBudget(); throw createAbortError(); }
         if (sessionFailedModels.has(modelId)) continue;
 
         const provider = resolveProvider(modelId);
@@ -503,7 +507,9 @@ export const runWithFallback = async <T>(
         let modelFailed = false;
 
         while (modelRetryCount < modelMaxRetries) {
-            if (signal?.aborted) throw createAbortError();
+            if (signal?.aborted) { finishNormalBudget(); throw createAbortError(); }
+            const budgetSnapshot = recordNormalModeAttempt(modelId);
+            if (!budgetSnapshot) { const exhausted = getNormalModeBudgetSnapshot(); finishNormalBudget(); throw new NormalModeBudgetExceededError(exhausted); }
 
             try {
                 if (onProgress) onProgress({
@@ -512,18 +518,22 @@ export const runWithFallback = async <T>(
                     retryCount: modelRetryCount,
                     isNightShift: false
                 });
-                const result = await operation(modelId, modelRetryCount);
+                const result = await raceWithNormalModeDeadline(operation(modelId, modelRetryCount));
                 const validated = assertNonEmptyResponse(result, provider, modelId);
                 lastSuccessfulModelId = modelId;
+                finishNormalBudget();
                 return validated;
             } catch (rawError: any) {
+                if (isNormalModeBudgetExceeded(rawError)) { finishNormalBudget(); throw rawError; }
                 if (signal?.aborted || (rawError as any)?.name === 'AbortError') {
+                    finishNormalBudget();
                     throw createAbortError();
                 }
 
                 const err = classifyProviderError(rawError, provider);
                 if (err.kind === 'aborted') throw createAbortError();
                 lastError = err;
+                recordNormalModeError(err.message);
 
                 const decision = decideFallbackAction(err, {
                     nightShift: false,
@@ -578,6 +588,7 @@ export const runWithFallback = async <T>(
         }
     }
 
+    finishNormalBudget();
     throw lastError || new Error("Minden modell sikertelen.");
 };
 

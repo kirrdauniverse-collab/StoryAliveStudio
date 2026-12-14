@@ -2,7 +2,8 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import localforage from 'localforage';
 import { AIFixSuggestion, AIEditSettings, Project } from '../../types.ts';
 import { logger } from '../loggerService.ts';
-import { getAICurrentRequestId, setAIProcessingStatus, getAIProcessingStatus } from './aiBase.ts';
+import { beginNormalModeBudget, endNormalModeBudget, subscribeNormalModeBudget } from './normalModeBudget.ts';
+import { getAICurrentRequestId, setAIProcessingStatus, getAIProcessingStatus, getProviderSettings } from './aiBase.ts';
 import { getAIEditSuggestions } from './aiText.ts';
 import { markSuggestionsInDom } from '../../components/editor/SearchManager.ts';
 import {
@@ -31,6 +32,11 @@ export const useTextEditorAI = (
     const [suggestions, setSuggestions] = useState<AIFixSuggestion[]>([]);
     const [progress, setProgress] = useState<AIProgress | null>(null);
     const [activeAiMode, setActiveAiMode] = useState<'fix' | 'expand' | 'continue' | 'proofread' | 'format' | null>(null);
+
+    useEffect(() => subscribeNormalModeBudget(snapshot => {
+        if (!snapshot.active) return;
+        setProgress(previous => previous ? { ...previous, status: snapshot.status } : previous);
+    }), []);
     const abortControllerRef = useRef<AbortController | null>(null);
 
     // HIBA 3 JAVÍTÁS: A jelenleg aktív mód ref-je, hogy az abort után a
@@ -287,7 +293,9 @@ export const useTextEditorAI = (
         }
         currentModeRef.current = null;
 
-        showToast("AI művelet megszakítva. A részeredmények megmaradtak.", "info");
+        const stoppedModel = String(currentSettings?.forcedModel || currentSettings?.modelId || "").toLowerCase();
+        const remoteMayContinue = stoppedModel.startsWith("puter:") || stoppedModel.startsWith("claude");
+        showToast(remoteMayContinue ? "A StoryAlive megszakította a várakozást; a Puter oldalon a már átvett feladat még futhat. A részeredmények megmaradtak." : "AI művelet megszakítva. A részeredmények megmaradtak; a szolgáltató a már átvett kérést még befejezheti.", "info");
     }, [showToast, clearPendingWork, savePendingWork]);
 
     const handleAIAction = async (mode: 'fix' | 'expand' | 'continue' | 'proofread' | 'format', settings: AIEditSettings, resumeState?: any) => {
@@ -320,6 +328,7 @@ export const useTextEditorAI = (
         // A try blokkon KÍVÜL deklaráljuk, hogy a finally is lássa (ha a try korán hibázik).
         const abortController = new AbortController();
         abortControllerRef.current = abortController;
+        const normalBudgetScope = (settings.nightShift === true || getProviderSettings().nightShiftEnabled === true) ? null : beginNormalModeBudget();
 
         try {
             // ÚJ MUNKA INDÍTÁSA - Teljes alaphelyzetbe állítás
@@ -459,6 +468,7 @@ export const useTextEditorAI = (
             // HIBA 4 JAVÍTÁS: Új feladat indítása befejeződött — jöhet a takarítás trigger.
             isStartingNewTaskRef.current = false;
             // Csak akkor állítsuk le a loading-ot, ha ez a kérés volt az aktív
+            if (normalBudgetScope) endNormalModeBudget(normalBudgetScope);
             if (abortControllerRef.current === abortController) {
                 setLoading(false);
                 setAIProcessingStatus(false);
