@@ -750,7 +750,7 @@ ${project.content.substring(0, 10000)}`;
             }
         } catch (e) {
             const message = (e as Error)?.message || String(e);
-            if ((e as any)?.name === 'AbortError') { addLog('GENERATION INTERRUPTED.'); showToast('A játék generálása megszakadt. A szolgáltató oldali kérés még futhat.', 'info'); setGameState(prev => ({ ...prev, status: 'draft' })); }
+            if ((e as any)?.name === 'AbortError') { addLog('GENERATION INTERRUPTED.'); showToast('A játék generálása megszakadt. A szolgáltató oldali kérés még futhat.', 'info'); // A megszakítás nem írja felül az előző, menthető játékállapotot. }
             else { addLog(`FATAL ERROR DURING GENERATION: ${message}`); showToast(`Hiba a generálás során: ${message}`, "error"); setGameState(prev => ({ ...prev, status: 'error' })); }
         } finally {
             setIsGenerating(false);

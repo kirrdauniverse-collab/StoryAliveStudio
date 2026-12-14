@@ -20,7 +20,7 @@ interface BookBinderCoverProps {
     project: Project;
     config: BookConfiguration;
     setConfig: React.Dispatch<React.SetStateAction<BookConfiguration>>;
-    showToast: (msg: string, type: 'success' | 'error') => void;
+    showToast: (msg: string, type: 'success' | 'error' | 'info') => void;
     selectedText: string | null;
     setSelectedText: (id: string | null) => void;
     providerSettings: any;
