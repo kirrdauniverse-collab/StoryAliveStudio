@@ -74,8 +74,7 @@ export const generateHuggingFaceVideo = async (prompt: string, token: string, pr
                 "Authorization": `Bearer ${token}`,
                 "Content-Type": "application/json"
             },
-            body: JSON.stringify({ inputs: prompt }),
-            signal
+            body: JSON.stringify({ inputs: prompt })
         });
 
         if (!response.ok) {
@@ -150,7 +149,8 @@ export const generateHuggingFaceImage = async (prompt: string, token: string, pr
         const response = await fetch(apiUrl, {
             method: "POST",
             headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
-            body: JSON.stringify({ inputs: prompt })
+            body: JSON.stringify({ inputs: prompt }),
+            signal
         });
 
         if (!response.ok) {
