@@ -94,6 +94,7 @@ export function isLikelyForeignLanguageReplacement(original: string, suggested: 
 
 /** Returns null when a suggestion is safe to keep; otherwise a diagnostic reason. */
 export function getEditSuggestionValidationReason(item: any, source: string, mode: string): string | null {
+ if (mode !== 'format' && mode !== 'fix' && mode !== 'proofread') return null;
  if (!item || typeof item !== 'object') return 'invalid-item';
  const original = String(item.originalSnippet ?? '').trim();
  const suggested = String(item.suggestedSnippet ?? '').trim();
