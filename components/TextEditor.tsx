@@ -4,7 +4,7 @@ import { Minus, Plus, RotateCw, RefreshCw, Trash2, Loader2, AlertTriangle, StopC
 import { AIEditSettings, generateIllustration, generateImagePrompt } from '../services/geminiService.ts';
 import { saveStoryFile, exportToDocx, importFile, exportToTextFile, exportToRtf, exportToOdt } from '../services/fileService.ts';
 import { generateEPUB } from '../services/ebookExport';
-import { cssPropertyName, dedupeTocEntries, tocPageOffset } from '../services/editorFixes';
+import { dedupeTocEntries, tocPageOffset, applyFontStylePreservingSelection, elementAtSelectionStart } from '../services/editorFixes';
 import { generateFullBookPDF } from '../services/mediaExport.ts';
 import { logger } from '../services/loggerService.ts';
 import { resetSessionBlacklist, refreshAvailableModels, getAICurrentRequestId, setAIProcessingStatus } from '../services/ai/aiBase.ts';
@@ -339,11 +339,20 @@ const TextEditor: React.FC<TextEditorProps> = ({
                     if (scrollContainer) {
                         requestAnimationFrame(() => {
                             const sel = window.getSelection();
-                            const caretActive = !!(sel && sel.rangeCount > 0
-                                && contentRef.current
-                                && contentRef.current.contains(sel.getRangeAt(0).startContainer));
-                            if (caretActive) {
+                            const liveRange = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+                            const inFlow = !!(liveRange && contentRef.current
+                                && contentRef.current.contains(liveRange.startContainer));
+                            if (inFlow && liveRange!.collapsed) {
                                 scrollCaretIntoView();
+                            } else if (inFlow) {
+                                // 2026-12-15: nem-összeomlott kijelölésnél (pl.
+                                // betűtípus/méret váltás) a nézet NEM mozdulhat:
+                                // abszolút scrollTop visszaállítás. Korábban a
+                                // caretActive a kijelölésre is igaz volt, a
+                                // scrollCaretIntoView viszont kijelölésnél
+                                // kilépett — így a layout utáni scrollt semmi
+                                // nem állította vissza, a nézet elugorhatott.
+                                scrollContainer.scrollTop = savedScrollTop;
                             } else {
                                 // Programmatikus folyamat (betöltés, csere stb.):
                                 // megtartjuk a korábbi stabil viselkedést.
@@ -741,7 +750,7 @@ const TextEditor: React.FC<TextEditorProps> = ({
         return false;
     };
 
-    const saveSelection = () => {
+    const saveSelection = (opts?: { preserveIfOutside?: boolean }) => {
         const sel = window.getSelection();
         const saveRoot = contentRef.current;
         // M5.1 (2026-11-11): GYÖKÉR-SZINTŰ KURZOR = TÖRDELÉSI ARTÉFAKT. Amikor a
@@ -761,6 +770,17 @@ const TextEditor: React.FC<TextEditorProps> = ({
         // üres vagy a rooton kívül van, a korábbi (most már elavult) mentett
         // állapotokat NULLÁZZUK — különben egy későbbi `restoreSelection()` egy
         // régóta nem létező pozícióra írná vissza a kurzort („random ugrás").
+        // 2026-12-15: toolbar-mousedownnál (legördülő megnyitása) az élő
+        // kijelölés már elveszhetett a fókuszváltástól (összeomlott /
+        // szerkesztőn kívül) — ilyenkor a legutóbbi egészséges, nem-
+        // összeomlott mentést NEM dobjuk el, abból dolgozik az exec().
+        if (opts?.preserveIfOutside && savedOffsets.current
+            && savedOffsets.current.end > savedOffsets.current.start
+            && (!sel || sel.rangeCount === 0 || !saveRoot
+                || !saveRoot.contains(sel.getRangeAt(0).startContainer)
+                || sel.getRangeAt(0).collapsed)) {
+            return;
+        }
         if (!sel || sel.rangeCount === 0 || !saveRoot || !saveRoot.contains(sel.getRangeAt(0).startContainer)) {
             savedRange.current = null;
             savedOffsets.current = null;
@@ -1522,7 +1542,15 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         const sel = window.getSelection();
         if (sel && sel.rangeCount > 0) {
             const range = sel.getRangeAt(0);
-            let node = range.startContainer.nodeType === Node.TEXT_NODE ? range.startContainer.parentElement : range.startContainer as HTMLElement;
+            // 2026-12-15: nem-összeomlott kijelölésnél a kijelölt szöveg
+            // első csomópontjának eleméről olvassuk a betűtípust/méretet.
+            // Határon álló kijelölésnél a startContainer szülője a környező
+            // bekezdés (Times New Roman) lehetett, miközben a kijelölt szó
+            // már Courier-spanban volt — a legördülő ettől állt vissza.
+            let node = (!range.collapsed && contentRef.current
+                ? elementAtSelectionStart(contentRef.current, range)
+                : null)
+                || (range.startContainer.nodeType === Node.TEXT_NODE ? range.startContainer.parentElement : range.startContainer as HTMLElement);
             if (!node || !contentRef.current?.contains(node)) return;
 
             const computed = window.getComputedStyle(node);
@@ -2290,193 +2318,33 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         loadCustomFonts();
     }, [loadCustomFonts]);
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // HIBA JAVÍTÁS (2026-10-09, Betűtípusok + kijelölés megőrzése):
-    // Új segédfüggvény: egy Range tartalmára inline stílust alkalmaz —
-    // HELYESEN kezeli a több-blokkos kijelölést (sosem tesz blokk elemeket
-    // egy span belsejébe). Hasonló a `wrapRangeWithInstruction`-hez, de
-    // tetszőleges inline stílusra (fontFamily, fontSize, color, stb.).
-    // A kijelölést is megőrzi (a span-ek létrehozása után visszaállítja).
-    // ─────────────────────────────────────────────────────────────────────────
-    const applyInlineStyleToRange = (range: Range, styleProp: string, value: string) => {
-        if (!range || range.collapsed) return;
-        const BLOCK_TAGS = ['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'BLOCKQUOTE'];
-
-        // HIBA JAVÍTÁS (2026-10-10, Betűméret csökkentése nem működik):
-        // KORÁBBAN: a régi span-ek (pl. font-size: 20px) benne maradtak az új
-        // span-ban (font-size: 14px) → a belső span stílusa FELÜLÍRTA az újat.
-        // MEGOLDÁS: az `extractContents()` ELŐTT összegyűjtjük a kijelölés által
-        // érintett span-eket, és az `extractContents()` UTÁN eltávolítjuk belőlük
-        // a `styleProp`-ot. Csak a kijelöléshez tartozó span-eket tisztítjuk —
-        // nem az összeset (az túl széles lenne).
-        const affectedSpans: HTMLElement[] = [];
-        try {
-            // A közös ős — ha az egy span, hozzáadjuk (a TreeWalker nem veszi be)
-            const ancestor = range.commonAncestorContainer;
-            let ancestorEl: HTMLElement | null = null;
-            if (ancestor.nodeType === Node.ELEMENT_NODE) {
-                ancestorEl = ancestor as HTMLElement;
-            } else if (ancestor.parentElement) {
-                ancestorEl = ancestor.parentElement;
-            }
-            if (ancestorEl && ancestorEl.tagName === 'SPAN' && (ancestorEl.style as any)[styleProp]) {
-                affectedSpans.push(ancestorEl);
-            }
-            // TreeWalker a kijelölés által érintett span-eken
-            const walkerRoot = ancestorEl || contentRef.current!;
-            const walker = document.createTreeWalker(
-                walkerRoot,
-                NodeFilter.SHOW_ELEMENT,
-                { acceptNode: (node) => {
-                    const el = node as HTMLElement;
-                    if (el.tagName === 'SPAN' && (el.style as any)[styleProp] && el !== ancestorEl && range.intersectsNode(el)) {
-                        return NodeFilter.FILTER_ACCEPT;
-                    }
-                    return NodeFilter.FILTER_SKIP;
-                }}
-            );
-            let n: Node | null;
-            while ((n = walker.nextNode())) {
-                affectedSpans.push(n as HTMLElement);
-            }
-        } catch {}
-
-        const fragment = range.extractContents();
-        const topChildren = Array.from(fragment.childNodes);
-        const hasBlock = topChildren.some(n => n.nodeType === Node.ELEMENT_NODE && BLOCK_TAGS.indexOf((n as HTMLElement).tagName) >= 0);
-
-        // 1. A fragment-ben lévő span-ek tisztítása (a kijelölt tartalom)
-        const clearStyleProp = (node: Node) => {
-            if (node.nodeType === Node.DOCUMENT_FRAGMENT_NODE) { Array.from(node.childNodes).forEach(clearStyleProp); return; }
-            if (node.nodeType !== Node.ELEMENT_NODE) return;
-            const el = node as HTMLElement;
-            if (el.tagName === 'SPAN' && (el.style as any)[styleProp]) {
-                el.style.removeProperty(cssPropertyName(styleProp));
-                // Ha a span-nek már nincs semmilyen stílusa, kicsomagoljuk (unwrap)
-                if (el.style.length === 0 && !el.className) {
-                    const parent = el.parentNode;
-                    if (parent) {
-                        while (el.firstChild) parent.insertBefore(el.firstChild, el);
-                        parent.removeChild(el);
-                    }
-                    return;
-                }
-            }
-            // Rekurzív: a gyerekekben is
-            Array.from(el.childNodes).forEach(clearStyleProp);
-        };
-        clearStyleProp(fragment);
-
-        // 2. A kijelölés által érintett span-ek tisztítása (amik nem kerültek a
-        //    fragment-be, mert a kijelölés csak a span tartalmának egy részét
-        //    érintette). Ezek a span-ek még a DOM-ban vannak, és a stílusuk
-        //    (pl. font-size: 20px) felülírná az új span-t.
-        affectedSpans.forEach(span => {
-            if ((span.style as any)[styleProp]) {
-                span.style.removeProperty(cssPropertyName(styleProp));
-                if (span.style.length === 0 && !span.className && span.parentNode) {
-                    const p = span.parentNode;
-                    while (span.firstChild) p.insertBefore(span.firstChild, span);
-                    p.removeChild(span);
-                }
-            }
-        });
-
-        const makeSpan = (): HTMLSpanElement => {
-            const span = document.createElement('span');
-            (span.style as any)[styleProp] = value;
-            span.style.display = 'inline';
-            return span;
-        };
-
-        const processBlockChildren = (block: Element) => {
-            const newChildren: Node[] = [];
-            let inlineBuffer: Node[] = [];
-            const flushInline = () => {
-                if (inlineBuffer.length === 0) return;
-                const span = makeSpan();
-                inlineBuffer.forEach(n => span.appendChild(n));
-                newChildren.push(span);
-                inlineBuffer = [];
-            };
-            Array.from(block.childNodes).forEach(child => {
-                if (child.nodeType === Node.ELEMENT_NODE && BLOCK_TAGS.indexOf((child as HTMLElement).tagName) >= 0) {
-                    flushInline();
-                    processBlockChildren(child as Element);
-                    newChildren.push(child);
-                } else {
-                    inlineBuffer.push(child);
-                }
-            });
-            flushInline();
-            while (block.firstChild) block.removeChild(block.firstChild);
-            newChildren.forEach(c => block.appendChild(c));
-        };
-
-        if (!hasBlock) {
-            // Tiszta inline tartalom — egy span elég
-            const span = makeSpan();
-            span.appendChild(fragment);
-            range.insertNode(span);
-        } else {
-            // Több-blokkos kijelölés — minden blokk inline gyermeleit span-be tesszük
-            const processed = document.createDocumentFragment();
-            let inlineBuffer: Node[] = [];
-            const flushInline = () => {
-                if (inlineBuffer.length === 0) return;
-                const span = makeSpan();
-                inlineBuffer.forEach(n => span.appendChild(n));
-                processed.appendChild(span);
-                inlineBuffer = [];
-            };
-            topChildren.forEach(node => {
-                if (node.nodeType === Node.ELEMENT_NODE && BLOCK_TAGS.indexOf((node as HTMLElement).tagName) >= 0) {
-                    flushInline();
-                    processBlockChildren(node as Element);
-                    processed.appendChild(node);
-                } else {
-                    inlineBuffer.push(node);
-                }
-            });
-            flushInline();
-            range.insertNode(processed);
-        }
-
-        // HIBA JAVÍTÁS (2026-10-10, Betűméret csökkentése — üres span-ek eltávolítása):
-        // A `extractContents()` után a régi span-ek (pl. 20px) üresek maradhatnak
-        // a DOM-ban, és a `clearStyleProp` lehet, hogy nem találta meg őket. Most
-        // eltávolítjuk az ÖSSZES üres span-t a contentRef.current-ből, aminek
-        // nincs gyermeke (vagy csak üres szöveg), és van `styleProp` stílusa.
-        // Ez biztonságos: egy üres span nem tartalmaz semmit, nem vesztünk el adatot.
-        try {
-            if (contentRef.current) {
-                const allSpans = Array.from(contentRef.current.querySelectorAll('span'));
-                allSpans.forEach(s => {
-                    const isEmpty = !s.textContent || s.textContent.trim() === '';
-                    const hasStyleProp = (s.style as any)[styleProp];
-                    if (isEmpty && hasStyleProp && s.parentNode) {
-                        // Csak ha nincsenek elem gyermekei (pl. img, br)
-                        if (!s.querySelector('img, br')) {
-                            s.parentNode.removeChild(s);
-                        }
-                    }
-                });
-            }
-        } catch {}
-    };
+    // 2026-12-15: az applyInlineStyleToRange a services/editorFixes.ts-be
+    // költözött (applyInlineStyleToRangeInRoot + applyFontStylePreserving-
+    // Selection), hogy jsdom regressziós tesztekkel bizonyítható legyen a
+    // kijelölés-, betűtípus- és scroll-megőrzés. Lásd
+    // tests/editorFontSelection.test.ts.
 
     const exec = (command: string, value?: string, attr?: string) => {
         if (!contentRef.current) return;
         // JAVÍTÁS: workspaceRef.current a valódi scroll container (nem contentRef.current.closest)
         const scrollContainer = workspaceRef.current;
         const savedScrollTop = scrollContainer?.scrollTop || 0;
-        restoreSelection();
-        // HIBA JAVÍTÁS (2026-10-09, Kijelölés megőrzése):
-        // KORÁBBAN: `if (command !== 'fontSize' && command !== 'fontName') focus()`
-        // — a fontName/fontSize ágon NEM volt focus(), így a restoreSelection
-        // visszaállított kijelölés láthatatlan maradt a böngésző számára.
-        // MOSTANTÓL: MINDIG focus() (preventScroll-lal), hogy a kijelölés élő maradjon.
+        const savedScrollLeft = scrollContainer?.scrollLeft || 0;
+        // 2026-12-15 GYÖKÉROK-JAVÍTÁS (sorrend!): korábban restoreSelection()
+        // futott ELŐBB, és csak utána focus(). Amikor a fókusz a toolbar
+        // legördülőjén volt, a focus() a kurzort a dokumentum elejére
+        // omlasztotta, megsemmisítve a frissen visszaállított kijelölést —
+        // nem volt mire betűtípust alkalmazni, a nézet a dokumentum
+        // elejére ugrott, a legördülő pedig Times New Romanra állt vissza.
+        // Helyes sorrend: élő kijelölés rögzítése (ha van) → focus
+        // preventScroll-lal → kijelölés visszaállítása → parancs.
+        const liveBefore = window.getSelection();
+        if (liveBefore && liveBefore.rangeCount > 0 && !liveBefore.getRangeAt(0).collapsed
+            && contentRef.current.contains(liveBefore.getRangeAt(0).startContainer)) {
+            saveSelection();
+        }
         contentRef.current.focus({ preventScroll: true });
+        restoreSelection();
 
         // JAVÍTÁS: Kijelölés határainak mentése, hogy pontosan csak a kijelölt szövegre hasson
         const sel = window.getSelection();
@@ -2491,117 +2359,47 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         // művelet után vissza tudjuk állítani a kijelölést (az offset-ek DOM-függetlenek).
         const execSavedOffsets = execSavedRange ? computeSelectionOffsets() : null;
 
-        if (command === 'fontSize' && value) {
-            // HIBA JAVÍTÁS (2026-10-09, Kijelölés megőrzése + betűtípusok):
-            // KORÁBBAN: `surroundContents(span)` — ha a kijelölés blokkhatárokon
-            // átível, `InvalidStateError`-t dob, és a kijelölést is elveszti.
-            // MOSTANTÓL: az új `applyInlineStyleToRange` segédfüggvényt használjuk,
-            // ami helyesen kezeli a több-blokkos kijelölést és megőrzi a
-            // kijelölést a művelet után is.
-            // HIBA JAVÍTÁS (2026-10-10, Betűméret csökkentése):
-            // MIELŐTT az új span-t létrehozzuk, távolítsuk el a kijelölésben
-            // lévő ÖSSZES span `fontSize` stílusát. Így a régi 20px-es span
-            // nem fogja felülírni az új 14px-es span-t.
-            if (execSavedRange && contentRef.current) {
-                const clearSpansInSelection = (root: Node, range: Range) => {
-                    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
-                        acceptNode: (node) => {
-                            const el = node as HTMLElement;
-                            if (el.tagName === 'SPAN' && el.style.fontSize && range.intersectsNode(el)) {
-                                return NodeFilter.FILTER_ACCEPT;
-                            }
-                            return NodeFilter.FILTER_SKIP;
-                        }
-                    });
-                    const spansToClear: HTMLElement[] = [];
-                    let n: Node | null;
-                    while ((n = walker.nextNode())) spansToClear.push(n as HTMLElement);
-                    // A közös ős is, ha span
-                    const ancestor = range.commonAncestorContainer;
-                    const ancestorEl = ancestor.nodeType === Node.ELEMENT_NODE
-                        ? ancestor as HTMLElement
-                        : ancestor.parentElement;
-                    if (ancestorEl && ancestorEl.tagName === 'SPAN' && ancestorEl.style.fontSize) {
-                        spansToClear.push(ancestorEl);
-                    }
-                    spansToClear.forEach(s => {
-                        s.style.removeProperty('font-size');
-                        if (s.style.length === 0 && !s.className && s.parentNode) {
-                            const p = s.parentNode;
-                            while (s.firstChild) p.insertBefore(s.firstChild, s);
-                            p.removeChild(s);
-                        }
-                    });
-                };
-                try { clearSpansInSelection(contentRef.current, execSavedRange); } catch {}
-            }
-            if (execSavedRange) {
-                applyInlineStyleToRange(execSavedRange, 'fontSize', value + 'px');
-            } else {
+        if ((command === 'fontSize' || command === 'fontName') && value) {
+            // 2026-12-15: közös, tesztelt útvonal (services/editorFixes):
+            // focus(preventScroll) → kijelölés visszaállítása offsetekből →
+            // stílus alkalmazása → kijelölés szinkron visszaállítása →
+            // scroll visszaállítása. A korábbi ágankénti elő-tisztítás
+            // (clearSpansInSelection / clearFontFamilyInSelection) törölve:
+            // a részben érintett span nem kijelölt maradékáról is levette
+            // a formázást, és a range végpontjait érvényteleníthette; a
+            // kijelölésen belüli régi stílust a segédfüggvény tisztítja.
+            const isSize = command === 'fontSize';
+            const res = applyFontStylePreservingSelection({
+                root: contentRef.current,
+                savedRange: savedRange.current,
+                savedOffsets: savedOffsets.current,
+                styleProp: isSize ? 'fontSize' : 'fontFamily',
+                value: isSize ? value + 'px' : value,
+                scrollContainer,
+            });
+            const hadSavedSelection = !!(savedOffsets.current
+                && savedOffsets.current.end > savedOffsets.current.start);
+            if (res.applied) {
+                if (res.range) savedRange.current = res.range;
+                if (res.offsets) savedOffsets.current = res.offsets;
+            } else if (hadSavedSelection) {
+                // Volt mentett kijelölés, de nem állítható vissza: NE fusson
+                // a kurzoros fallback (az a dokumentum elején állítana
+                // gépelési stílust), és a legördülő se mutasson hamis értéket.
+                return;
+            } else if (isSize) {
+                // Nincs kijelölés (csak kurzor): gépelési stílus a régi úton.
                 document.execCommand('fontSize', false, '7');
                 contentRef.current.querySelectorAll('font[size="7"]').forEach(f => {
-                    const s = document.createElement('span');
-                    s.style.fontSize = value + 'px'; s.style.fontFamily = activeFontFamily;
-                    while (f.firstChild) s.appendChild(f.firstChild);
-                    f.parentNode?.replaceChild(s, f);
+                    const sp = document.createElement('span');
+                    sp.style.fontSize = value + 'px'; sp.style.fontFamily = activeFontFamily;
+                    while (f.firstChild) sp.appendChild(f.firstChild);
+                    f.parentNode?.replaceChild(sp, f);
                 });
-            }
-            setActiveFontSize(value);
-        } else if (command === 'fontName' && value) {
-            // HIBA JAVÍTÁS (2026-10-09, Betűtípusok + kijelölés megőrzése):
-            // KORÁBBAN: `surroundContents(span)` — ha a kijelölés blokkhatárokon
-            // átível (több bekezdés), `InvalidStateError`-t dob, és a fallback
-            // `document.execCommand('fontName')` elavult `<font face="">` tag-et
-            // generál, amit a böngésző már nem mindig tisztel (ezért pl. Roboto
-            // nem működött — a `<font face="Roboto">` nem alkalmazza a tényleges
-            // font-family-t, ha a CSS nem töltötte be a Roboto fontot).
-            //
-            // MOSTANTÓL: `extractContents()` + minden blokk inline gyermeleit
-            // span-be csomagoljuk (hasonlóan a `wrapRangeWithInstruction`-höz).
-            // Így a blokk struktúra érintetlen marad, és a betűtípus HELYESEN
-            // alkalmazódik az inline szövegre. A kijelölés is megőrizhető.
-            // HIBA JAVÍTÁS (2026-10-10, Betűtípus csere):
-            // MIELŐTT az új span-t létrehozzuk, távolítsuk el a kijelölésben
-            // lévő ÖSSZES span `fontFamily` stílusát. Így a régi betűtípus
-            // nem fogja felülírni az újat.
-            if (execSavedRange && contentRef.current) {
-                const clearFontFamilyInSelection = (root: Node, range: Range) => {
-                    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
-                        acceptNode: (node) => {
-                            const el = node as HTMLElement;
-                            if (el.tagName === 'SPAN' && el.style.fontFamily && range.intersectsNode(el)) {
-                                return NodeFilter.FILTER_ACCEPT;
-                            }
-                            return NodeFilter.FILTER_SKIP;
-                        }
-                    });
-                    const spansToClear: HTMLElement[] = [];
-                    let n: Node | null;
-                    while ((n = walker.nextNode())) spansToClear.push(n as HTMLElement);
-                    const ancestor = range.commonAncestorContainer;
-                    const ancestorEl = ancestor.nodeType === Node.ELEMENT_NODE
-                        ? ancestor as HTMLElement
-                        : ancestor.parentElement;
-                    if (ancestorEl && ancestorEl.tagName === 'SPAN' && ancestorEl.style.fontFamily) {
-                        spansToClear.push(ancestorEl);
-                    }
-                    spansToClear.forEach(s => {
-                        s.style.removeProperty('font-family');
-                        if (s.style.length === 0 && !s.className && s.parentNode) {
-                            const p = s.parentNode;
-                            while (s.firstChild) p.insertBefore(s.firstChild, s);
-                            p.removeChild(s);
-                        }
-                    });
-                };
-                try { clearFontFamilyInSelection(contentRef.current, execSavedRange); } catch {}
-            }
-            if (execSavedRange) {
-                applyInlineStyleToRange(execSavedRange, 'fontFamily', value);
             } else {
                 document.execCommand('fontName', false, value);
             }
-            setActiveFontFamily(value);
+            if (isSize) setActiveFontSize(value); else setActiveFontFamily(value);
         } else if (command === 'formatBlock' && value) {
             // HIBA JAVÍTÁS (2026-10-09, formatBlock — rossz bekezdést módosított):
             // KORÁBBAN: a kód a `window.getSelection().anchorNode`-ból indult —
@@ -2716,62 +2514,39 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         // (`computeSelectionOffsets()`), és a művelet UTÁN visszaállítjuk
         // offset-ekből (`restoreSelectionFromOffsets()`). Az offset-ek DOM-
         // függetlenek, tehát a `extractContents` után is érvényesek.
-        if (execSavedOffsets) {
-            // Először próbáljuk a savedRange.current ref-et (friss DOM ref)
-            try {
-                const sc = savedRange.current?.startContainer;
-                const ec = savedRange.current?.endContainer;
-                const root = contentRef.current;
-                const valid = savedRange.current && root && sc && ec &&
-                    (root === sc || root.contains(sc)) && (root === ec || root.contains(ec)) &&
-                    sc.isConnected && ec.isConnected;
-                if (valid) {
-                    const selAfter = window.getSelection();
-                    if (selAfter) {
-                        selAfter.removeAllRanges();
-                        selAfter.addRange(savedRange.current.cloneRange());
-                    }
-                } else {
-                    // Ha a savedRange.current érvénytelen, offset-ekből állítjuk vissza
-                    restoreSelectionFromOffsets(execSavedOffsets.start, execSavedOffsets.end);
+        // 2026-12-15: a kijelölést SZINKRON állítjuk vissza offsetekből,
+        // MÉG a handleInput() előtt. Korábban ez csak requestAnimationFrame-
+        // ben történt, így a handleInput saveSelection()-je az alkalmazás
+        // utáni összeomlott kijelölést mentette felül, a késleltetett
+        // updateToolbarState pedig rossz helyről (pl. dokumentum eleje,
+        // Times New Roman) olvasta vissza a legördülő értékét.
+        const restoreExecSelection = () => {
+            if (!execSavedOffsets) return;
+            if (restoreSelectionFromOffsets(execSavedOffsets.start, execSavedOffsets.end)) {
+                const selAfter = window.getSelection();
+                if (selAfter && selAfter.rangeCount > 0) {
+                    savedRange.current = selAfter.getRangeAt(0).cloneRange();
+                    savedOffsets.current = { ...execSavedOffsets };
                 }
-            } catch { /* ignore */ }
-        }
-        // HIBA JAVÍTÁS (2026-10-12, Kijelölés megőrzése betűméret változtatásakor):
-        // KORÁBBAN: `saveSelection()` a `triggerLayout()` ELŐTT futott, ami az
-        // újratördelés UTÁNI kijelölést mentette (ami érvénytelen volt a DOM
-        // változások miatt). A `triggerLayout()` után a `restoreSelection()` a
-        // `savedRange.current`-et használta, ami a `triggerLayout()` miatt már
-        // érvénytelen volt → a kijelölés elveszett.
-        // MOSTANTÓL: a `triggerLayout()` ELŐTT elmentjük az `execSavedOffsets`-et
-        // (már megtörtént fent), és a `triggerLayout()` UTÁN az `execSavedOffsets`-ből
-        // állítjuk vissza a kijelölést (nem a `savedRange.current`-ből).
-        // A `saveSelection()`-t NEM hívjuk meg a `triggerLayout()` előtt — helyette
-        // az `execSavedOffsets`-et használjuk.
+            }
+        };
+        restoreExecSelection();
+        // Elavult, még függő toolbar-leolvasás ne írja felül a friss értéket;
+        // a handleInput handleSelectionChange-e újat ütemez a már
+        // visszaállított kijelölésről.
+        if (selectionChangeTimeout.current) clearTimeout(selectionChangeTimeout.current);
         handleInput(); triggerLayout();
-        // A kijelölés visszaállítása a `triggerLayout()` UTÁN — az `execSavedOffsets`-ből,
-        // ami DOM-független, tehát a `triggerLayout()` (DOM módosítás) után is érvényes.
-        if (execSavedOffsets) {
-            requestAnimationFrame(() => {
-                try {
-                    restoreSelectionFromOffsets(execSavedOffsets.start, execSavedOffsets.end);
-                    // Frissítsük a savedRange.current ref-et is, hogy a következő
-                    // művelet is helyes kijelölést lásson.
-                    const sel = window.getSelection();
-                    if (sel && sel.rangeCount > 0) {
-                        savedRange.current = sel.getRangeAt(0).cloneRange();
-                    }
-                } catch { /* ignore */ }
-            });
-        } else {
-            requestAnimationFrame(() => {
-                restoreSelection();
-            });
-        }
-        // JAVÍTÁS: Mindig állítsuk vissza a scroll pozíciót (ne csak ha volt scrollTop)
-        if (scrollContainer) {
-            requestAnimationFrame(() => { scrollContainer.scrollTop = savedScrollTop; });
-        }
+        // Layout (debounce-olt újratördelés) után is ugyanaz a kijelölés és
+        // ugyanaz a scroll pozíció maradjon; a triggerLayout a nem-
+        // összeomlott kijelölésnél szintén abszolút scrollt állít vissza.
+        requestAnimationFrame(() => {
+            if (execSavedOffsets) restoreExecSelection();
+            else restoreSelection();
+            if (scrollContainer) {
+                scrollContainer.scrollTop = savedScrollTop;
+                scrollContainer.scrollLeft = savedScrollLeft;
+            }
+        });
     };
 
     const handleFormatChange = (v: string) => {
@@ -4546,7 +4321,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                 customFonts={customFonts}
                 onAddCustomFont={handleAddCustomFont}
                 // HIBA JAVÍTÁS (2026-10-09, Kijelölés megőrzése):
-                saveSelection={saveSelection}
+                saveSelection={() => saveSelection({ preserveIfOutside: true })}
                 // HIBA JAVÍTÁS (2026-10-12, Kényszerített újratördelés):
                 onForceRelayout={handleForceRelayout}
                 paletteBtnRef={paletteBtnRef} 
@@ -4582,7 +4357,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                             <div className="absolute left-0 transition-transform duration-200" style={{ top: '24px', width: `${dims.pageWidthPx}px`, transform: `scale(${scale})`, transformOrigin: 'top left' }}>
                                 <div className="absolute inset-0 pointer-events-none">{renderedPages}</div>
                                 <div
-                                    ref={contentRef} contentEditable suppressContentEditableWarning onInput={handleInput} onMouseUp={handleSelectionChange} onKeyDown={handleKeyDown} onKeyUp={handleKeyUp} onPaste={handlePaste} onSelect={saveSelection} onClick={handleEditorClick}
+                                    ref={contentRef} contentEditable suppressContentEditableWarning onInput={handleInput} onMouseUp={handleSelectionChange} onKeyDown={handleKeyDown} onKeyUp={handleKeyUp} onPaste={handlePaste} onSelect={() => saveSelection()} onClick={handleEditorClick}
                                     className={`relative z-10 outline-none editor-content cursor-${config.cursorStyle || 'neon'} ${config.publicationType?.toLowerCase() || 'book'} ${config.hyphenation ? 'hyphenate' : ''} ${config.dropCaps ? 'drop-caps' : ''}`}
                                     style={{ 
                                         padding: `${dims.mTop}px ${config.mirrorMargins ? (dims.mLeft + dims.gutter + dims.mRight) / 2 : dims.mRight}px ${dims.mBottom}px ${config.mirrorMargins ? (dims.mLeft + dims.gutter + dims.mRight) / 2 : (dims.mLeft + dims.gutter)}px`, 
