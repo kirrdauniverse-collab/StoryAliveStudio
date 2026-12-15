@@ -38,7 +38,7 @@ import {
     replaceNonTextWithPlaceholders, htmlToCleanText,
     raceWithTimeout, extractPuterText, normalizePuterError
 } from "./aiUtils";
-import { createEmptyResponseError } from './providerError';
+import { createEmptyResponseError, isRefusalResponse } from './providerError';
 import {
     isThinkingModelId,
     readAssistantParts,
@@ -50,7 +50,7 @@ import {
     createReasoningOnlyError
 } from './responseFinish';
 import { generateOpenRouterText } from '../externalAPIs';
-import { validateEditSuggestions } from './suggestionValidation';
+import { validateEditSuggestions, getEditSuggestionValidationReason, isExplicitEmptySuggestionArray, isLikelyForeignLanguageReplacement } from './suggestionValidation';
 
 /**
  * HIBA JAVÍTÁS (2026-10-04): Kombinált AbortSignal — egyesíti a külső
@@ -385,10 +385,8 @@ RULES:
         }
 
         // --- REFUSAL DETECTION ---
-        if (accumulatedContent.includes("I cannot") || accumulatedContent.includes("Nem áll módomban") ||
-            accumulatedContent.includes("As an AI language model") ||
-            (accumulatedContent.length < 50 && (accumulatedContent.toLowerCase().includes("bocsánat") || accumulatedContent.toLowerCase().includes("elnézést")))) {
-            throw new Error(`AI_REFUSAL: ${accumulatedContent}`);
+        if (isRefusalResponse(accumulatedContent)) {
+            throw new Error(`AI_REFUSAL: ${accumulatedContent.substring(0, 1200)}`);
         }
 
         // JAVÍTÁS (éjszakai tesztelés): Ha az accumulatedContent üres vagy csak
@@ -861,6 +859,7 @@ ${strictModeRules}
 
                     const fullPrompt = `${fullSystemInstruction}\n\n${strategy.context}${continuityContext}${outlineContext}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""${chunk}"""`;
                     let resultJson: any[] = [];
+                    let rawModelResponse = '';
                     // HIBA JAVÍTÁS (2026-11-01): reasoningExhausted flag — akkor
                     // igaz, ha a modell kifogyott a tokenekből (finish_reason: length)
                     // és a content üres volt (a gondolkodás minden tokent elhasznált).
@@ -887,6 +886,8 @@ ${strictModeRules}
                             }
                             throw createEmptyResponseError('google', modelId);
                         }
+                        rawModelResponse = googleText;
+                        if (isRefusalResponse(googleText)) throw new Error(`AI_REFUSAL: ${googleText.substring(0, 1200)}`);
                         resultJson = extractJson(googleText);
                     }
  else if (providerId === 'puter') {
@@ -903,7 +904,9 @@ ${strictModeRules}
                                 'Puter'
                             );
                             const puterContent = extractPuterText(resp);
-                            resultJson = extractJson(puterContent || '[]');
+                            rawModelResponse = puterContent;
+                            if (isRefusalResponse(puterContent)) throw new Error(`AI_REFUSAL: ${puterContent.substring(0, 1200)}`);
+                            resultJson = extractJson(puterContent || '');
                         } catch (e) {
                             throw normalizePuterError(e);
                         }
@@ -963,7 +966,9 @@ ${strictModeRules}
                         if (isPollinationsRateLimitStrict(responseText) || isPollinationsRateLimitText(responseText)) {
                             throw new Error(`429 Pollinations rate limit (soft, HTTP 200 content): ${(responseText || '').substring(0, 120)}`);
                         }
-                        resultJson = extractJson(responseText || "[]");
+                        rawModelResponse = responseText;
+                        if (isRefusalResponse(responseText)) throw new Error(`AI_REFUSAL: ${responseText.substring(0, 1200)}`);
+                        resultJson = extractJson(responseText || '');
                     } else if (providerId === 'local') {
                         // ─── HELYI MODELL (Local LLM — Ollama / LM Studio / GPT4All) ───
                         // HIBA JAVÍTÁS (2026-10-21): EZ AZ ÁG HIÁNYZOTT!
@@ -1017,7 +1022,15 @@ ${strictModeRules}
                         if (!localReply || !localReply.trim()) {
                             throw createEmptyResponseError('local', modelId);
                         }
-                        resultJson = extractJson(localReply || '[]');
+                        rawModelResponse = localReply;
+                        // A refusal is not the same as a valid [] ("no corrections").
+                        if (isRefusalResponse(localReply)) {
+                            throw new Error(`AI_REFUSAL: ${localReply.substring(0, 1200)}`);
+                        }
+                        resultJson = extractJson(localReply);
+                        if (resultJson.length === 0 && !isExplicitEmptySuggestionArray(localReply)) {
+                            throw new Error(`A helyi modell nem érvényes JSON javaslatot adott. Válaszkezdet: ${localReply.substring(0, 180)}`);
+                        }
                     } else {
                         // HIBA JAVÍTÁS (2026-11-01, /undefined URL): Ha a providerId
                         // 'unknown' (nem regisztrált modell), a PROVIDER_BASE_URLS
@@ -1140,47 +1153,24 @@ ${strictModeRules}
                             }
                             throw createEmptyResponseError(effectiveProviderId, modelId);
                         }
-                        resultJson = extractJson(responseText || "[]");
+                        rawModelResponse = responseText;
+                        if (isRefusalResponse(responseText)) throw new Error(`AI_REFUSAL: ${responseText.substring(0, 1200)}`);
+                        resultJson = extractJson(responseText || '');
                     }
-                    if (Array.isArray(resultJson) && resultJson.length === 0 && (mode === 'proofread' || mode === 'fix')) { return []; } else if (resultJson.length > 0) {
-                        logger.info(`[AIText] SIKER: ${globalIdx + 1}. csomag kész (${resultJson.length} javaslat). Típusok: ${[...new Set(resultJson.map((r: any) => r.type))].join(', ')}`, "AIText");
-                    } else {
-                        // HIBA JAVÍTÁS (2026-11-01): Ha a modell kifogyott a
-                        // tokenekből (finish_reason: length), egyértelmű hibaüzenetet
-                        // adunk — a "Nem érkezett javaslat" túl homályos volt.
-                        // A reasoningExhausted flaget az OpenAI kompatibilis ág
-                        // állítja be, amikor a reasoning mező a gondolkodási
-                        // szöveget tartalmazza (nem a JSON választ).
-                        if (reasoningExhausted) {
-                            throw new Error(`A modell kifogyott a tokenekből (reasoning modell): a gondolkodás minden tokent elhasznált, a JSON válasz nem készült el. Megoldás: (1) kisebb csomagméret, (2) nem-reasoning modell, (3) nagyobb max_tokens a modell beállításokban.`);
+                    if (Array.isArray(resultJson) && resultJson.length === 0) {
+                        // Only an explicit JSON [] is a valid "no corrections" result.
+                        // Refusals and malformed prose/JSON must reach fallback instead of
+                        // silently masquerading as a successful proofreading result.
+                        if ((mode === 'proofread' || mode === 'fix') && isExplicitEmptySuggestionArray(rawModelResponse)) {
+                            return [];
                         }
-                        // JAVÍTÁS (2026-11-02, "nem végzett semmit pedig a teszt
-                        // sikeres volt"): Korábban a kód CSAK logolta, hogy "Nem
-                        // érkezett javaslat", és visszatért üres tömbbel — a hívó
-                        // kód (batchResults.forEach) ezt "sikeres" csomagnak tekintette
-                        // (mert nem volt hiba). A felhasználó így látta, hogy a teszt
-                        // sikeres (1 rövid kérésre volt válasz), de a szerkesztés "nem
-                        // végzett semmit" (a nagy csomagra üres válasz jött, de a kód
-                        // nem jelezte hibaként).
-                        //
-                        // MOST: ha a resultJson üres (0 javaslat) és nem reasoning
-                        // kimerülés, HIBÁT dobunk, amit a runWithFallback elkap. Így
-                        // a rendszer újrapróbálkozik (esetleg kisebb csomaggal, másik
-                        // stratégiával), vagy modellt vált. Ha minden retry sikertelen,
-                        // a felhasználó érthető hibaüzenetet kap ahelyett, hogy
-                        // csendben "nem végez semmit".
-                        const inputLen = chunk.length;
-                        const responseEmpty = !resultJson || resultJson.length === 0;
-                        logger.warn(`[AIText] ${globalIdx + 1}. csomag: Nem érkezett javaslat (modell: ${modelId}, csomagméret: ${inputLen} kar.). Hibát dobunk a runWithFallback-nek.`, "AIText");
                         throw new Error(
-                            `A modell (${modelId}) nem adott javaslatot a ${inputLen} karakteres csomagra. ` +
-                            `Lehetséges okok: (1) a csomag túl nagy a modell számára (${inputLen} kar.), ` +
-                            `(2) a modell nem értette a JSON formátum utasítást, ` +
-                            `(3) a modell üres tömbbel ([] ) válaszolt (nincs javítanivaló). ` +
-                            `Megoldás: (1) kisebb csomagméret, (2) másik modell, (3) próbáld újra.`
+                            `A modell nem adott érvényes javaslatlistát a ${chunk.length} karakteres csomagra. ` +
+                            `Válaszkezdet: ${String(rawModelResponse || '').substring(0, 180)}`
                         );
+                    } else if (resultJson.length > 0) {
+                        logger.info(`[AIText] SIKER: ${globalIdx + 1}. csomag kész (${resultJson.length} javaslat). Típusok: ${[...new Set(resultJson.map((r: any) => r.type))].join(', ')}`, "AIText");
                     }
-
                     // Task C1: a sikeres csomag eredményének RÖVID kivonata —
                     // a következő csomagok vázlat-kontextusába kerül ("eddig mi történt").
                     if (storyOutline) {
@@ -1310,6 +1300,12 @@ ${strictModeRules}
                     // JAVÍTÁS (2026-11-01, Gemini specifikáció): Technika artefaktum
                     // szűrés — ha a modell HTML tag-et vagy JSON szintaxist javasol
                     // (pl. <p>, </span>, "id": "fix-1"), automatikusan eldobja.
+                    const validationReason = getEditSuggestionValidationReason(item, chunk, mode);
+                    if (validationReason) {
+                        logger.warn(`[AIText] Javaslat eldobva (validáció: ${validationReason}) | Modell: ${targetModelId}`, "AIText");
+                        batchFailed++;
+                        return;
+                    }
                     const validItems = validateEditSuggestions([item], chunk, mode);
                     if (validItems.length === 0) { batchFailed++; return; }
                     item = validItems[0];
@@ -1332,82 +1328,28 @@ ${strictModeRules}
                         : cleanRawTextSnippet(suggestedRaw);
                     const cleanedOriginal = cleanRawTextSnippet(originalRaw);
 
-                    // JAVÍTÁS (2026-11-05, angol fordítások kiszűrése): A Llama 3 8b Lexi
-                    // (és más kismodellek) néha ANGOLRA FORDÍTJÁK a magyar szöveget a
-                    // javítás helyett (pl. "„hardwer”" → "a 'hardware'", vagy "A robotlány
-                    // letérdelt..." → "The robot girl knelt..."). Ezek a javaslatok
-                    // értéktelenek — a felhasználó MAGYAR szöveget szerkeszt, nem fordítást
-                    // kér. MOST: nyelv-ellenőrzés — ha a suggestedSnippet túlnyomórészt
-                    // angol, a javaslatot eldobjuk.
-                    //
-                    // A nyelv-ellenőrzés heurisztikus: megszámoljuk a magyar specifikus
-                    // karaktereket (á, é, í, ó, ö, ő, ú, ü, ű) és tipikus magyar szavakat
-                    // (és, hogy, nem, volt, van, lesz, este, most, itt), és összehasonlítjuk
-                    // a tipikus angol szavakkal (the, and, was, is, are, that, with, for).
-                    // Ha az angol szavak aránya magasabb, mint a magyar, a javaslat angol.
-                    if (mode !== 'format') {
-                        const hungarianMarkers = (cleanedOriginal.match(/[áéíóöőúüű]/gi) || []).length;
-                        const hungarianWords = (cleanedOriginal.toLowerCase().match(/\b(és|hogy|nem|volt|van|lesz|este|most|itt|igen|nagy|vagy|még|csak|meg)\b/g) || []).length;
-                        const hungarianScore = hungarianMarkers + hungarianWords * 2;
-                        const englishWords = (cleanedSuggested.toLowerCase().match(/\b(the|and|was|is|are|that|with|for|not|but|his|her|from|they|this|have|will|your)\b/g) || []).length;
-                        const hungarianMarkersInSuggested = (cleanedSuggested.match(/[áéíóöőúüű]/gi) || []).length;
-                        const hungarianWordsInSuggested = (cleanedSuggested.toLowerCase().match(/\b(és|hogy|nem|volt|van|lesz|este|most|itt|igen|nagy|vagy|még|csak|meg)\b/g) || []).length;
-                        const hungarianScoreInSuggested = hungarianMarkersInSuggested + hungarianWordsInSuggested * 2;
-                        // Ha az EREDETI szöveg magyar (hungarianScore > 5), de a JAVASOLT
-                        // szöveg angol (hungarianScoreInSuggested < englishWords * 2),
-                        // a modell fordított — eldobjuk.
-                        if (hungarianScore > 5 && hungarianScoreInSuggested < englishWords * 2 && englishWords >= 3) {
-                            logger.warn(`[AIText] Angol fordítás javaslat eldobva: original="${cleanedOriginal.substring(0, 50)}..." → suggested="${cleanedSuggested.substring(0, 50)}..."`, "AIText");
-                            return; // Értéktelen javaslat — a modell fordított a javítás helyett
-                        }
+                    // Strongly detected full-language translations are still rejected, but
+                    // short/mixed-language technical snippets are intentionally retained.
+                    if (mode !== 'format' && isLikelyForeignLanguageReplacement(cleanedOriginal, cleanedSuggested)) {
+                        logger.warn(`[AIText] Valószínű teljes angol fordítás eldobva: original="${cleanedOriginal.substring(0, 50)}..." → suggested="${cleanedSuggested.substring(0, 50)}..."`, "AIText");
+                        batchFailed++;
+                        return;
                     }
 
-                    // JAVÍTÁS (2026-11-04, felesleges javaslatok szűrése): A felhasználó
-                    // panasza szerint a Mistral (és más) modellek a prompt finomhangolás
-                    // ellenére is "Szükségtelen a javítás", "Nyelvtanilag helyes" típusú
-                    // javaslatokat adnak vissza, ahol a suggestedSnippet megegyezik az
-                    // originalSnippet-tel. Bár a tokenek már elmentek, legalább a
-                    // felesleges javaslatok ne jelenjenek meg a felhasználónak.
-                    //
-                    // CSAK fix és proofread módoknál szűrünk — expand/continue módoknál
-                    // a suggestedSnippet mindig tartalmaz új tartalmat, ott a hasonlóság
-                    // nem jelenti a feleslegességet.
+                    // The validator already rejects unchanged text. Keep this final
+                    // post-cleanup equality check, but never reject a real correction
+                    // merely because its explanation contains words such as "helyes"
+                    // or "correct".
                     if ((mode === 'fix' || mode === 'proofread') && cleanedSuggested && cleanedOriginal) {
-                        // Normalizált összehasonlítás: whitespace, íráselemek, kisbetűsítés.
-                        // Ez elkapja azokat az eseteket, ahol a modell csak whitespace-t
-                        // vagy íráselemet változtatott, de a tartalom azonos.
                         const normalizeForCompare = (s: string) => s
+                            .replace(/[\u00AD\u2060]/g, '')
                             .replace(/\s+/g, ' ')
-                            .replace(/["'""'']/g, '"')
-                            .replace(/[–—]/g, '-')
+                            .replace(/[“”„]/g, '"')
+                            .replace(/[’‘]/g, "'")
                             .trim()
                             .toLowerCase();
-                        const normalizedSuggested = normalizeForCompare(cleanedSuggested);
-                        const normalizedOriginal = normalizeForCompare(cleanedOriginal);
-                        // Ha a normalizált suggested megegyezik az original-lel, a javaslat
-                        // felesleges (nincs tényleges változás).
-                        if (normalizedSuggested === normalizedOriginal) {
+                        if (normalizeForCompare(cleanedSuggested) === normalizeForCompare(cleanedOriginal)) {
                             logger.debug(`[AIText] Felesleges javaslat eldobva (nincs tényleges változás): original="${cleanedOriginal.substring(0, 60)}..."`, "AIText");
-                            return; // Nem adjuk hozzá a javaslatot, de batchFailed sem — nem hiba, csak felesleges
-                        }
-                        // JAVÍTÁS (2026-11-04): Szűrjük az "explanation" mezőben lévő
-                        // "helyes", "nincs hiba", "szükségtelen" típusú javaslatokat is.
-                        // Ha az explanation ilyen, és a suggested megegyezik az original-lel,
-                        // az is felesleges.
-                        const explanation = (item.explanation || '').toLowerCase();
-                        const isNoChangeExplanation = (
-                            explanation.includes('helyes') ||
-                            explanation.includes('nincs hiba') ||
-                            explanation.includes('nincs szükség') ||
-                            explanation.includes('szükségtelen') ||
-                            explanation.includes('nincs módosítás') ||
-                            explanation.includes('megfelelő') ||
-                            explanation.includes('correct') ||
-                            explanation.includes('no change') ||
-                            explanation.includes('no need')
-                        );
-                        if (isNoChangeExplanation) {
-                            logger.debug(`[AIText] Felesleges javaslat eldobva (explanation: "${(item.explanation || '').substring(0, 60)}..."): original="${cleanedOriginal.substring(0, 60)}..."`, "AIText");
                             return;
                         }
                     }
