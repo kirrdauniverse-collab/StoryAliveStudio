@@ -1,4 +1,4 @@
-/** Deterministic guardrails for AI editing suggestions. */
+/** Deterministic guardrails for AI editing suggestions. Rejections are reason-coded; explanation wording alone never invalidates a real edit. */
 
 const normalize = (s: string) => String(s ?? '')
  .replace(/[\u00AD\u2060]/g, '')
