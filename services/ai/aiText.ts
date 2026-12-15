@@ -386,7 +386,7 @@ RULES:
 
         // --- REFUSAL DETECTION ---
         if (isRefusalResponse(accumulatedContent)) {
-            throw new Error(`AI_REFUSAL: ${accumulatedContent.substring(0, 1200)}`);
+            throw new Error('AI_REFUSAL: A modell megtagadta a kérést.');
         }
 
         // JAVÍTÁS (éjszakai tesztelés): Ha az accumulatedContent üres vagy csak
@@ -888,7 +888,7 @@ ${strictModeRules}
                             throw createEmptyResponseError('google', modelId);
                         }
                         rawModelResponse = googleText;
-                        if (isRefusalResponse(googleText)) throw new Error(`AI_REFUSAL: ${googleText.substring(0, 1200)}`);
+                        if (isRefusalResponse(googleText)) throw new Error('AI_REFUSAL: A modell megtagadta a szerkesztési kérést.');
                         resultJson = extractJson(googleText);
                     }
  else if (providerId === 'puter') {
@@ -906,7 +906,7 @@ ${strictModeRules}
                             );
                             const puterContent = extractPuterText(resp);
                             rawModelResponse = puterContent;
-                            if (isRefusalResponse(puterContent)) throw new Error(`AI_REFUSAL: ${puterContent.substring(0, 1200)}`);
+                            if (isRefusalResponse(puterContent)) throw new Error('AI_REFUSAL: A modell megtagadta a szerkesztési kérést.');
                             resultJson = extractJson(puterContent || '');
                         } catch (e) {
                             throw normalizePuterError(e);
@@ -968,7 +968,7 @@ ${strictModeRules}
                             throw new Error(`429 Pollinations rate limit (soft, HTTP 200 content): ${(responseText || '').substring(0, 120)}`);
                         }
                         rawModelResponse = responseText;
-                        if (isRefusalResponse(responseText)) throw new Error(`AI_REFUSAL: ${responseText.substring(0, 1200)}`);
+                        if (isRefusalResponse(responseText)) throw new Error('AI_REFUSAL: A modell megtagadta a szerkesztési kérést.');
                         resultJson = extractJson(responseText || '');
                     } else if (providerId === 'local') {
                         // ─── HELYI MODELL (Local LLM — Ollama / LM Studio / GPT4All) ───
@@ -1026,11 +1026,11 @@ ${strictModeRules}
                         rawModelResponse = localReply;
                         // A refusal is not the same as a valid [] ("no corrections").
                         if (isRefusalResponse(localReply)) {
-                            throw new Error(`AI_REFUSAL: ${localReply.substring(0, 1200)}`);
+                            throw new Error('AI_REFUSAL: A helyi modell megtagadta a szerkesztési kérést.');
                         }
                         resultJson = extractJson(localReply);
                         if (resultJson.length === 0 && !isExplicitEmptySuggestionArray(localReply)) {
-                            throw new Error(`A helyi modell nem érvényes JSON javaslatot adott. Válaszkezdet: ${localReply.substring(0, 180)}`);
+                            throw new Error('A helyi modell nem érvényes JSON javaslatlistát adott (nem explicit üres tömb).');
                         }
                     } else {
                         // HIBA JAVÍTÁS (2026-11-01, /undefined URL): Ha a providerId
@@ -1155,7 +1155,7 @@ ${strictModeRules}
                             throw createEmptyResponseError(effectiveProviderId, modelId);
                         }
                         rawModelResponse = responseText;
-                        if (isRefusalResponse(responseText)) throw new Error(`AI_REFUSAL: ${responseText.substring(0, 1200)}`);
+                        if (isRefusalResponse(responseText)) throw new Error('AI_REFUSAL: A modell megtagadta a szerkesztési kérést.');
                         resultJson = extractJson(responseText || '');
                     }
                     if (Array.isArray(resultJson) && resultJson.length === 0) {
