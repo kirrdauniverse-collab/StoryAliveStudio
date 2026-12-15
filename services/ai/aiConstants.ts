@@ -190,6 +190,15 @@ const POLLINATIONS_RATE_LIMIT_PATTERNS = [
     'try again in',
     'retry after',
     'quota exceeded',
+    // JAVÍTÁS (2026-12-15, élő teszt): üres pollen-egyenlegnél a gen végpont
+    // HTTP 200-zal adja vissza az egyenleg-üzenetet a contentben:
+    // "This request needs about $0.0005 available. That is more than your
+    // balance. [Complete a Quest](https://enter.pollinations.ai/...)"
+    // Ez nem modellválasz — kvóta/egyenleg hibaként kell kezelni, különben
+    // teszt-sikerként és akár kéziratszövegként is megjelenhet.
+    'more than your balance',
+    'this request needs about',
+    'agent_low_balance',
     'requests per',
     'per minute',
     'per second',

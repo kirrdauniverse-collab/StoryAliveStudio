@@ -3,6 +3,7 @@ import {
   parsePollinationsModelList,
   normalizePollinationsChatText,
   pollinationsClassicModel,
+  isPollinationsRateLimitText,
   PROVIDER_BASE_URLS,
 } from '../services/ai/aiConstants';
 import { GOOGLE_MODELS } from '../services/ai/staticRegistry';
@@ -45,6 +46,14 @@ describe('Pollinations gen végpont (2026-12-15)', () => {
     expect(pollinationsClassicModel('openai-fast')).toBe('openai');
     expect(pollinationsClassicModel('mistral')).toBe('openai');
     expect(pollinationsClassicModel('openai/gpt-5.4-nano')).toBeNull();
+  });
+
+  test('üres egyenleg 200-as üzenete kvótahiba, nem modellválasz (2026-12-15 élő teszt)', () => {
+    const balanceMsg = 'This request needs about $0.0005 available. That is more than your balance. '
+      + '[Complete a Quest](https://enter.pollinations.ai/quests?ref=agent_low_balance_quests) or top up.';
+    expect(isPollinationsRateLimitText(balanceMsg)).toBe(true);
+    // Valódi rövid magyar válasz nem esik bele
+    expect(isPollinationsRateLimitText('Igen, a teszt működik.')).toBe(false);
   });
 });
 
