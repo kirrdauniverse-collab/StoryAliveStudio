@@ -861,6 +861,7 @@ ${strictModeRules}
                     const fullPrompt = `${fullSystemInstruction}\n\n${strategy.context}${continuityContext}${outlineContext}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""${chunk}"""`;
                     let resultJson: any[] = [];
                     let rawModelResponse = '';
+                    // Keep the raw reply in memory only; diagnostics store rejection reasons, not manuscript text.
                     // HIBA JAVÍTÁS (2026-11-01): reasoningExhausted flag — akkor
                     // igaz, ha a modell kifogyott a tokenekből (finish_reason: length)
                     // és a content üres volt (a gondolkodás minden tokent elhasznált).
