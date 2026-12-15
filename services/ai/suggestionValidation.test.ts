@@ -27,5 +27,5 @@ describe('validateEditSuggestions',()=>{
    'The robot stopped at the gate and watched the empty street while the lights slowly faded away into the darkness.'
   )).toBe(true);
  });
- test('does not enforce proofread guard on other modes',()=>{const item={originalSnippet:'a',suggestedSnippet:'b',explanation:'x'};expect(validateEditSuggestions([item],'unrelated','expand')).toEqual([item]);});
+ test('does not enforce proofread guard on other modes',()=>{const item={originalSnippet:'not in source',suggestedSnippet:'new passage',explanation:'x'};expect(validateEditSuggestions([item],'unrelated','expand')).toEqual([item]);});
 });
