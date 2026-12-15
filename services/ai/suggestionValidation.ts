@@ -83,7 +83,7 @@ export function isLikelyForeignLanguageReplacement(original: string, suggested: 
  if (sourceWords.length < 6 || replacementWords.length < 8) return false;
 
  const huWords = /\b(és|hogy|nem|volt|van|lesz|este|most|itt|igen|nagy|vagy|még|csak|meg|az|egy|de|mint|aki|ami|ezt|azt)\b/g;
- const enWords = /\b(the|and|was|were|is|are|that|with|for|not|but|his|her|from|they|this|have|will|your|you|we|can|cannot|should|would|could|of|to|in|on|as|it)\b/g;
+ const enWords = /\b(the|and|was|were|is|are|that|with|for|not|but|his|her|from|they|this|have|will|your|you|we|can|cannot|should|would|could|of|to|in|on|as|it|at|while|into|away|by)\b/g;
  const sourceHu = (source.match(/[áéíóöőúüű]/g) || []).length + (source.match(huWords) || []).length * 2;
  const suggestedHu = (replacement.match(/[áéíóöőúüű]/g) || []).length + (replacement.match(huWords) || []).length * 2;
  const suggestedEnglish = (replacement.match(enWords) || []).length;
