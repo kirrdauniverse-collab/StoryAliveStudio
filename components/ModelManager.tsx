@@ -2055,7 +2055,11 @@ useEffect(() => {
                 </div>
             ), document.body)}
 
-            {configuringProvider && (
+            {/* Kulcsbeadó modal portalban (document.body): a modellkezelő
+                fő ablaka is portal z-[999999]-cel, portal nélkül ez a modal
+                a szülő stacking contextjébe zárva MÖGÉ került hiába a nagy
+                z-index — Sanyi jelezte, be kellett zárni a modellkezelőt. */}
+            {configuringProvider && createPortal((
                 <div className="fixed inset-0 z-[1000000000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
                     <div className="bg-[var(--ui-bg)] rounded-2xl shadow-2xl w-full max-w-md p-6 border border-[var(--ui-border)] animate-fade-in max-h-[90vh] overflow-y-auto">
                         <div className="flex justify-between items-center mb-4">
@@ -2165,7 +2169,7 @@ useEffect(() => {
                         </div>
                     </div>
                 </div>
-            )}
+            ), document.body)}
             {/* TASK-5: "Új egyéni szolgáltató hozzáadása" modal.
                 A formmezők: név (kötelező), baseUrl (kötelező), API kulcs
                 (opcionális — nyílt szervernél üresen hagyható), és a modellek
@@ -2175,7 +2179,7 @@ useEffect(() => {
                 a localStorage.custom_providers tömbben. A modal a
                 configuringProvider modal-hoz hasonló stílust használ (z-[…]
                 overlay, max-w-md, fade-in animáció, azonos színséma). */}
-            {addingCustomProvider && (
+            {addingCustomProvider && createPortal((
                 <div className="fixed inset-0 z-[1000000000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
                     <div className="bg-[var(--ui-bg)] rounded-2xl shadow-2xl w-full max-w-md p-6 border border-[var(--ui-border)] animate-fade-in max-h-[90vh] overflow-y-auto">
                         <div className="flex justify-between items-center mb-4">
@@ -2366,8 +2370,8 @@ useEffect(() => {
                         </div>
                     </div>
                 </div>
-            )}
-            {confirmBlacklist && (
+            ), document.body)}
+            {confirmBlacklist && createPortal((
                 <div className="fixed inset-0 z-[1000000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
                     <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-sm p-6 border border-slate-200 dark:border-slate-800 animate-fade-in">
                         <h3 className="text-lg font-bold text-slate-800 dark:text-white mb-2">{translate('common.confirm')}: {translate('models.blacklist')}?</h3>
@@ -2391,7 +2395,7 @@ useEffect(() => {
                         </div>
                     </div>
                 </div>
-            )}
+            ), document.body)}
         </div>
     );
 };

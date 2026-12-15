@@ -28,3 +28,15 @@ describe('API kulcs megadás a Beállításokban (2026-12-15)', () => {
     expect('mistralApiKey' in settings).toBe(false);
   });
 });
+
+describe('Kulcsbeadó modal rétegsorrendje (2026-12-15)', () => {
+  test('a kulcsbeadó és almodalok portalban nyílnak a modellkezelő elé', async () => {
+    const src = await Bun.file(new URL('../components/ModelManager.tsx', import.meta.url)).text();
+    // A modellkezelő fő ablaka portal; portal nélkül a kulcsbeadó a szülő
+    // stacking contextjébe zárva mögé kerül, hiába a nagy z-index.
+    expect(src).toContain('{configuringProvider && createPortal((');
+    expect(src).toContain('{addingCustomProvider && createPortal((');
+    expect(src).toContain('{confirmBlacklist && createPortal((');
+    expect(src.match(/\), document\.body\)\}/g)?.length).toBe(4);
+  });
+});
