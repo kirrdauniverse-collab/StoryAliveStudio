@@ -49,32 +49,82 @@ const preservesAll = (required: string[] | null, actual: string[] | null): boole
  return true;
 };
 
+/**
+ * Distinguish an intentional [] proofreading result from malformed prose/JSON.
+ * extractJson() returns [] for both cases, so callers must check the raw reply.
+ */
+export function isExplicitEmptySuggestionArray(raw: string): boolean {
+ const text = String(raw ?? '').trim()
+  .replace(/^\uFEFF/, '')
+  .replace(/^\`\`\`(?:json)?\s*/i, '')
+  .replace(/\s*\`\`\`$/, '')
+  .trim();
+ try {
+  const parsed = JSON.parse(text);
+  if (Array.isArray(parsed)) return parsed.length === 0;
+  if (parsed && typeof parsed === 'object') {
+   for (const key of ['suggestions', 'results', 'items', 'data', 'changes', 'edits', 'output']) {
+    if (Array.isArray((parsed as any)[key])) return (parsed as any)[key].length === 0;
+   }
+  }
+ } catch { /* malformed output is not a valid no-change result */ }
+ return false;
+}
+
+/**
+ * Conservative guard against a small model translating Hungarian source text.
+ * Short snippets and mixed-language/technical text are deliberately retained.
+ */
+export function isLikelyForeignLanguageReplacement(original: string, suggested: string): boolean {
+ const source = String(original ?? '').toLowerCase();
+ const replacement = String(suggested ?? '').toLowerCase();
+ const sourceWords = source.match(/[\p{L}]+/gu) || [];
+ const replacementWords = replacement.match(/[\p{L}]+/gu) || [];
+ if (sourceWords.length < 6 || replacementWords.length < 8) return false;
+
+ const huWords = /\b(és|hogy|nem|volt|van|lesz|este|most|itt|igen|nagy|vagy|még|csak|meg|az|egy|de|mint|aki|ami|ezt|azt)\b/g;
+ const enWords = /\b(the|and|was|were|is|are|that|with|for|not|but|his|her|from|they|this|have|will|your|you|we|can|cannot|should|would|could|of|to|in|on|as|it)\b/g;
+ const sourceHu = (source.match(/[áéíóöőúüű]/g) || []).length + (source.match(huWords) || []).length * 2;
+ const suggestedHu = (replacement.match(/[áéíóöőúüű]/g) || []).length + (replacement.match(huWords) || []).length * 2;
+ const suggestedEnglish = (replacement.match(enWords) || []).length;
+ const englishRatio = suggestedEnglish / replacementWords.length;
+ const hungarianRatio = suggestedHu / replacementWords.length;
+ return sourceHu >= 5 && suggestedEnglish >= 6 && englishRatio >= 0.35 && hungarianRatio < 0.08;
+}
+
+/** Returns null when a suggestion is safe to keep; otherwise a diagnostic reason. */
+export function getEditSuggestionValidationReason(item: any, source: string, mode: string): string | null {
+ if (!item || typeof item !== 'object') return 'invalid-item';
+ const original = String(item.originalSnippet ?? '').trim();
+ const suggested = String(item.suggestedSnippet ?? '').trim();
+ const explanation = String(item.explanation ?? '').trim();
+ if (!original || !suggested || !explanation) return 'missing-required-field';
+ if (original === suggested || normalize(original) === normalize(suggested)) return 'unchanged-snippet';
+ // Keep exact source matching: suggestions must be directly applicable to the source chunk.
+ if (!String(source ?? '').includes(original)) return 'source-quote-not-exact';
+
+ if (mode === 'format') {
+  const sourceWords = wordSequence(original);
+  const suggestedWords = wordSequence(suggested);
+  if (!sourceWords || !suggestedWords) return 'html-parser-unavailable';
+  if (sourceWords.length !== suggestedWords.length ||
+      sourceWords.some((word, index) => word !== suggestedWords[index])) return 'format-changed-manuscript-words';
+  if (!preservesAll(imageKeys(original), imageKeys(suggested))) return 'format-dropped-image';
+  if (!preservesAll(instructionKeys(original), instructionKeys(suggested))) return 'format-dropped-instruction-marker';
+  return null;
+ }
+ if (mode !== 'fix' && mode !== 'proofread') return null;
+ // Explanation wording is not evidence that the suggested text is unchanged.
+ // For example, "A helyesírási hiba javítva" is a valid explanation.
+ if (mode === 'proofread') {
+  const ratio = suggested.length / Math.max(original.length, 1);
+  if (ratio < 0.65 || ratio > 1.45) return 'proofread-change-too-large';
+ }
+ return null;
+}
+
 export function validateEditSuggestions(items: any[], source: string, mode: string): any[] {
  if (!Array.isArray(items)) return [];
- if (mode === 'format') {
-  return items.filter((item: any) => {
-   if (!item || typeof item !== 'object') return false;
-   const original = String(item.originalSnippet ?? '').trim();
-   const suggested = String(item.suggestedSnippet ?? '').trim();
-   const explanation = String(item.explanation ?? '').trim();
-   if (!original || !suggested || !explanation || !String(source ?? '').includes(original)) return false;
-   const sourceWords = wordSequence(original);
-   const suggestedWords = wordSequence(suggested);
-   if (!sourceWords || !suggestedWords || sourceWords.length !== suggestedWords.length ||
-       sourceWords.some((word, index) => word !== suggestedWords[index])) return false;
-   if (!preservesAll(imageKeys(original), imageKeys(suggested))) return false;
-   if (!preservesAll(instructionKeys(original), instructionKeys(suggested))) return false;
-   return true;
-  });
- }
- if (mode !== 'fix' && mode !== 'proofread') return items;
- const patterns=[/no errors?|no changes?|text is correct|nothing to correct|no need to change/i,/(nincs hiba|nincs javít|nincs módos|helyes a szöveg|nem szükséges változtat|nem kell javít)/i];
- return items.filter((item:any)=>{
-  if(!item||typeof item!=='object')return false;
-  const original=String(item.originalSnippet??'').trim(), suggested=String(item.suggestedSnippet??'').trim(), explanation=String(item.explanation??'').trim();
-  if(!original||!suggested||!explanation||original===suggested||normalize(original)===normalize(suggested))return false;
-  if(patterns.some(p=>p.test(explanation))||!String(source??'').includes(original))return false;
-  if(mode==='proofread'){const ratio=suggested.length/Math.max(original.length,1);if(ratio<0.65||ratio>1.45)return false;}
-  return true;
- });
+ if (mode !== 'format' && mode !== 'fix' && mode !== 'proofread') return items;
+ return items.filter((item: any) => getEditSuggestionValidationReason(item, source, mode) === null);
 }
