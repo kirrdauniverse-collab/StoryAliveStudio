@@ -14,7 +14,7 @@ describe('validateEditSuggestions',()=>{
  });
  test('recognizes only an explicit empty JSON array as no corrections',()=>{
   expect(isExplicitEmptySuggestionArray('[]')).toBe(true);
-  expect(isExplicitEmptySuggestionArray('  ```json\\n[]\\n```  ')).toBe(true);
+  expect(isExplicitEmptySuggestionArray('  ```json\n[]\n```  ')).toBe(true);
   expect(isExplicitEmptySuggestionArray('The text is correct.')).toBe(false);
   expect(isExplicitEmptySuggestionArray('')).toBe(false);
  });
