@@ -1,0 +1,75 @@
+/** Strukturált futásnapló (2026-12-15, Kör C): mindig aktív, kapcsolótól
+ *  függetlenül. Kéziratszöveget NEM tárol — csak hossz + hash. */
+export interface RunChunkRecord {
+  index: number; model: string; status: 'ok' | 'failed' | 'refused' | 'warning';
+  startedAt: number; finishedAt: number; inputLength: number; inputHash: string;
+  suggestionCount: number; reason?: string;
+}
+export interface RunRecord {
+  id: string; mode: string; model: string; startedAt: number; finishedAt?: number;
+  totalChunks: number; chunks: RunChunkRecord[];
+  summary?: string;
+}
+export function hashText(text: string): string {
+  let h = 0x811c9dc5;
+  const s = String(text ?? '');
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16).padStart(8, '0');
+}
+let current: RunRecord | null = null;
+const KEY = 'sa_run_log';
+function persist(run: RunRecord): void {
+  try {
+    const prev: RunRecord[] = JSON.parse(localStorage.getItem(KEY) || '[]');
+    const next = [...prev.filter(r => r.id !== run.id), run].slice(-20);
+    localStorage.setItem(KEY, JSON.stringify(next));
+  } catch { /* naplóhiba sosem állíthatja meg a munkát */ }
+}
+export function startRun(mode: string, model: string, totalChunks: number): RunRecord {
+  current = { id: `run-${Date.now()}`, mode, model, startedAt: Date.now(), totalChunks, chunks: [] };
+  persist(current);
+  return current;
+}
+export function recordRunChunk(rec: Omit<RunChunkRecord, 'inputHash'> & { inputText?: string }): void {
+  if (!current) return;
+  const { inputText, ...rest } = rec as any;
+  current.chunks.push({ ...rest, inputHash: hashText(inputText ?? '') });
+  persist(current);
+}
+export function summarizeRun(run: RunRecord): string {
+  const ok = run.chunks.filter(c => c.status === 'ok').length;
+  const warn = run.chunks.filter(c => c.status === 'warning').length;
+  const failed = run.chunks.filter(c => c.status === 'failed' || c.status === 'refused').length;
+  const sugg = run.chunks.reduce((a, c) => a + (c.suggestionCount || 0), 0);
+  const reasons = [...new Set(run.chunks.filter(c => c.reason).map(c => c.reason))].join(', ');
+  return `${run.totalChunks} csomag: ${ok} rendben, ${warn} figyelmeztetéssel, ${failed} elutasítva/sikertelen${reasons ? ` (ok: ${reasons})` : ''} · ${sugg} javaslat`;
+}
+export function finishRun(): RunRecord | null {
+  if (!current) return null;
+  current.finishedAt = Date.now();
+  current.summary = summarizeRun(current);
+  persist(current);
+  try { localStorage.setItem('sa_last_run_summary', current.summary); } catch {}
+  const done = current; current = null;
+  return done;
+}
+export function getRunLog(): RunRecord[] {
+  try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch { return []; }
+}
+export function exportRunLogJson(): string {
+  return JSON.stringify(getRunLog(), null, 2);
+}
+/** Csomag-checkpoint: részleges siker is megmarad és megjelenik. */
+export function saveRunCheckpoint(suggestions: unknown[], completedCount: number, totalChunks: number): void {
+  try {
+    localStorage.setItem('sa_run_checkpoint', JSON.stringify({
+      suggestions, completedCount, totalChunks, savedAt: Date.now()
+    }));
+  } catch { /* kvótahiba esetén a futás folytatódik */ }
+}
+export function loadRunCheckpoint(): { suggestions: any[]; completedCount: number; totalChunks: number; savedAt: number } | null {
+  try {
+    const raw = localStorage.getItem('sa_run_checkpoint');
+    return raw ? JSON.parse(raw) : null;
+  } catch { return null; }
+}

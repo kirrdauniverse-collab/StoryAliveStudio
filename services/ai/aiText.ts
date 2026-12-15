@@ -50,6 +50,7 @@ import {
     createReasoningOnlyError
 } from './responseFinish';
 import { generateOpenRouterText } from '../externalAPIs';
+import { startRun, recordRunChunk, finishRun, saveRunCheckpoint } from './runLog';
 import { validateEditSuggestions, getEditSuggestionValidationReason, isExplicitEmptySuggestionArray, isLikelyForeignLanguageReplacement, validateEditSuggestionsTiered, resolveValidationMode } from './suggestionValidation';
 
 /**
@@ -627,6 +628,7 @@ export const getAIEditSuggestions = async (
         }
 
         if (finalChunks.length === 0) { setAIProcessingStatus(false); return []; }
+        startRun(mode, targetModelId, finalChunks.length);
 
         let allSuggestions: AIFixSuggestion[] = [];
         let completedCount = 0;
@@ -1399,6 +1401,8 @@ ${strictModeRules}
             // nem csak a jelenlegi batch-ét. Korábban a useTextEditorAI-ban a setSuggestions
             // felülírta az állapotot a legutóbbi batch-tel, ami miatt a korábbi javaslatok
             // "eltűntek" a UI-ról, és úgy tűnt, csak a szöveg egy részéről jöttek javaslatok.
+            recordRunChunk({ index: i, model: targetModelId, status: batchFailed > 0 && batchSuccessful === 0 ? 'failed' : (batchSuggestions.some((x:any)=>x.validationWarning) ? 'warning' : 'ok'), startedAt: Date.now(), finishedAt: Date.now(), inputLength: batch.join('').length, inputText: batch.join(''), suggestionCount: batchSuggestions.length });
+            saveRunCheckpoint(allSuggestions, completedCount, finalChunks.length);
             if (onBatchComplete) onBatchComplete(allSuggestions, completedCount);
 
             // Sikeres futás regisztrálása az automatikus beállításokhoz
@@ -1450,6 +1454,8 @@ ${strictModeRules}
         // sikerességi arányt és külön kiemeli a megtagadásokat.
         const totalProcessed = totalSuccessful + totalFailed + totalRefused;
         const successRate = totalProcessed > 0 ? Math.round((totalSuccessful / totalProcessed) * 100) : 0;
+        const finishedRun = finishRun();
+        if (finishedRun?.summary) logger.info(`[AIText] Futásösszegzés: ${finishedRun.summary}`, "AIText");
         logger.info(`[AIText] ÖSSZEGZÉS — ${finalChunks.length} csomag | ${totalSuccessful} sikeres, ${totalFailed} sikertelen, ${totalRefused} megtagadva | Sikerességi arány: ${successRate}% | ${allSuggestions.length} javaslat összesen.`, "AIText");
 
         // HIBA JAVÍTÁS (2026-10-22): Ha a sikerességi arány nagyon alacsony

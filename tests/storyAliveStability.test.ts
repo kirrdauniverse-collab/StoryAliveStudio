@@ -60,3 +60,21 @@ describe('Kör B lépcsős validáció', () => {
     }
   });
 });
+
+import { hashText, summarizeRun } from '../services/ai/runLog';
+describe('Kör C futásnapló', () => {
+  test('hash determinisztikus, szöveg nem kerül a naplóba', () => {
+    expect(hashText('titkos kézirat')).toBe(hashText('titkos kézirat'));
+    expect(hashText('titkos kézirat')).not.toContain('titkos');
+  });
+  test('összegzés csomagstátuszokkal és okokkal', () => {
+    const s = summarizeRun({ id:'r', mode:'fix', model:'local:x', startedAt:0, totalChunks:12, chunks:[
+      {index:0,model:'local:x',status:'ok',startedAt:0,finishedAt:1,inputLength:10,inputHash:'a',suggestionCount:3},
+      {index:1,model:'local:x',status:'warning',startedAt:0,finishedAt:1,inputLength:10,inputHash:'b',suggestionCount:1,reason:'source-quote-not-exact'},
+      {index:2,model:'local:x',status:'failed',startedAt:0,finishedAt:1,inputLength:10,inputHash:'c',suggestionCount:0,reason:'timeout'},
+    ]});
+    expect(s).toContain('12 csomag');
+    expect(s).toContain('1 rendben');
+    expect(s).toContain('4 javaslat');
+  });
+});

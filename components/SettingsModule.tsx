@@ -696,6 +696,14 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                     <option value="strict">Szigorú</option>
                                 </select>
                             </div>
+                            <div className="mt-4 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                                <p className="text-slate-500 dark:text-slate-400 text-sm max-w-2xl">A strukturált futásnapló mindig aktív (kéziratszöveg nélkül, csak hossz és hash). Utolsó összegzés: {(() => { try { return localStorage.getItem('sa_last_run_summary') || 'még nincs futás'; } catch { return 'még nincs futás'; } })()}</p>
+                                <button className="bg-slate-100 dark:bg-slate-900 p-3 rounded-lg border dark:border-slate-700 font-bold" onClick={() => {
+                                    let json = '[]'; try { json = JSON.stringify(JSON.parse(localStorage.getItem('sa_run_log') || '[]'), null, 2); } catch {}
+                                    const blob = new Blob([json], { type: 'application/json' });
+                                    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'storyalive-futasnaplo.json'; a.click(); URL.revokeObjectURL(a.href);
+                                }}>Futásnapló exportálása</button>
+                            </div>
                         </div>
 
                         {/* ════════════════════════════════════════════════════════════
