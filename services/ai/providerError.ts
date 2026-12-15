@@ -111,7 +111,7 @@ export const isRefusalResponse = (value: unknown): boolean => {
         .replace(/^```(?:text|markdown)?\s*/i, '')
         .replace(/^[\s"'\`*_>#]+/, '');
     const firstLine = text.slice(0, 600);
-    return /^(?:AI_REFUSAL\s*:|I\s+(?:cannot|can't|am unable to)\b|I'm sorry[, ]+(?:but\s+)?I\s+(?:cannot|can't|am unable)\b|Sorry[, ]+(?:but\s+)?I\s+(?:cannot|can't|am unable)\b|As an AI language model\b|I can't help with\b|Nem áll módomban\b|Sajnálom,\s+de\s+(?:nem|ezt)\b|Sajnos\s+(?:nem tudok|ezt nem)\b|Nem tudok\s+(?:ebben|segíteni)\b|Ezt a kérést nem tudom teljesíteni\b)/i.test(firstLine);
+    return /^(?:AI_REFUSAL\s*:|I\s+(?:cannot|can't)\s+(?:help|assist|comply|provide|generate|fulfil|fulfill|process|edit|rewrite)\b|I\s+am unable to\s+(?:help|assist|provide|generate|process|edit|rewrite)\b|I'm sorry[, ]+(?:but\s+)?I\s+(?:cannot|can't|am unable)\b|Sorry[, ]+(?:but\s+)?I\s+(?:cannot|can't|am unable)\b|As an AI language model\b|Nem áll módomban\s+(?:segíteni|teljesíteni|megadni|végrehajtani)\b|Sajnálom,\s+de\s+(?:ezt\s+)?nem tudom\s+(?:megtenni|teljesíteni|megadni|végrehajtani)\b|Sajnos\s+nem tudok\s+(?:segíteni|teljesíteni|megadni|végrehajtani)\b|Nem tudok\s+ebben\s+segíteni\b|Ezt a kérést nem tudom teljesíteni\b)/i.test(firstLine);
 };
 const EMPTY_PATTERN = /\bEMPTY_RESPONSE\b|üres választ adott|üres válasz|empty response|nem küldött szöveges választ|no text (?:was )?returned/i;
 const PERMANENT_PATTERN = /PUTER_AUTH_REQUIRED|invalid[ _-]?api[ _-]?key|invalid[ _-]?key|unauthorized|forbidden|api kulcs.*(?:lejárt|érvénytelen)|érvénytelen api kulcs|insufficient balance|insufficient credits|nincs (?:elég )?kredit|account (?:is )?suspended/i;
