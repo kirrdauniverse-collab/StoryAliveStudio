@@ -10,6 +10,7 @@ describe('isRefusalResponse', () => {
 
  test('does not classify quoted dialogue or explanatory text as a refusal', () => {
   expect(isRefusalResponse('A szereplő ezt mondta: I cannot leave.')).toBe(false);
+  expect(isRefusalResponse('I cannot leave this room.')).toBe(false);
   expect(isRefusalResponse('A javítás: „Nem áll módomban” helyett „Nem áll módomban.”')).toBe(false);
   expect(isRefusalResponse('[{"originalSnippet":"I cannot leave.","suggestedSnippet":"I cannot leave!"}]')).toBe(false);
   expect(isRefusalResponse('A helyesírási hiba javítva.')).toBe(false);
