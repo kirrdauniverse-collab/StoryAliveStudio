@@ -675,12 +675,12 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                 <label className="flex items-center gap-3 bg-slate-100 dark:bg-slate-900 p-3 rounded-lg border dark:border-slate-700 cursor-pointer hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors">
                                     <input
                                         type="checkbox"
-                                        checked={providerSettings.nightShiftEnabled ?? false}
+                                        checked={providerSettings.nightShiftEnabled ?? true}
                                         onChange={(e) => handleChange('nightShiftEnabled', e.target.checked)}
                                         className="w-5 h-5 accent-indigo-500 rounded"
                                     />
                                     <span className={`text-sm font-bold uppercase ${providerSettings.nightShiftEnabled ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'}`}>
-                                        {providerSettings.nightShiftEnabled ? 'Aktív' : 'Inaktív'}
+                                        {(providerSettings.nightShiftEnabled ?? true) ? 'Aktív' : 'Inaktív'}
                                     </span>
                                 </label>
                             </div>

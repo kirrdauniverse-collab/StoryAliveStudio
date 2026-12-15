@@ -33,6 +33,7 @@ import {
 // --- Provider inference: modell ID alapján meghatározza a szolgáltatót ---
 export const inferProviderFromModelId = (modelId: string): string => {
     if (!modelId || modelId === 'auto') return 'google';
+    if (modelId.startsWith('local:')) return 'local';
 
     // 1. Az ALL_STATIC_MODELS listából próbáljuk meghatározni
     const found = ALL_STATIC_MODELS.find(m => m.id === modelId);
@@ -198,7 +199,7 @@ export const stripProviderPrefix = (modelId: string): string => {
     // Eltávolítjuk a provider prefixet (ha van)
     // Ismert provider prefixek: openrouter:, mistral:, puter:, pollinations:,
     // google:, deepseek:, grok:, openai:, huggingface:
-    const PROVIDER_PREFIXES = ['openrouter:', 'mistral:', 'puter:', 'pollinations:',
+    const PROVIDER_PREFIXES = ['local:', 'openrouter:', 'mistral:', 'puter:', 'pollinations:',
         'google:', 'deepseek:', 'grok:', 'openai:', 'huggingface:', 'qwen:', 'glm:', 'kimi:'];
     for (const prefix of PROVIDER_PREFIXES) {
         if (result.toLowerCase().startsWith(prefix)) {
@@ -3815,20 +3816,27 @@ export async function callLocalLLM(opts: CallLocalLLMOptions): Promise<string> {
     // időben megjön, a timeout ág ELFELEJTŐDIK (nem bántja a streamet), és a
     // body-olvasást a Stop-signal + inaktivitási óra vigyázza.
     const fetchWithTimeout = async (input: string, init: RequestInit): Promise<Response> => {
-        let timeoutRef: ReturnType<typeof setTimeout> | null = null;
-        const timeoutPromise = new Promise<never>((_, reject) => {
-            timeoutRef = setTimeout(() => {
-                reject(new Error(`Időtúllépés: a helyi szerver nem küldött válasz-fejlécet ${connectTimeoutMs / 1000} másodpercen belül (első token / kapcsolat). Ha a modell lassú, növeld a „Válaszvárakozás" beállítást.`));
-            }, connectTimeoutMs);
-        });
+        // Valódi abort: időtúllépéskor a mögöttes fetch is leáll (nem zombi),
+        // de fejléc után a timeout kikapcsol, így a lassú stream nem vágódik le.
+        const ctrl = new AbortController();
+        const callerSignal = init.signal as AbortSignal | undefined;
+        const onCallerAbort = () => ctrl.abort();
+        if (callerSignal?.aborted) ctrl.abort();
+        else callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
+        let timedOut = false;
+        const timeoutRef = setTimeout(() => { timedOut = true; ctrl.abort(); }, connectTimeoutMs);
         try {
-            const res = await Promise.race([
-                fetch(input, init),
-                timeoutPromise
-            ]);
-            return res as Response;
+            return await fetch(input, { ...init, signal: ctrl.signal });
+        } catch (e:any) {
+            if (timedOut && !callerSignal?.aborted) {
+                const err:any = new Error(`Időtúllépés: a helyi szerver nem küldött válasz-fejlécet ${connectTimeoutMs / 1000} másodpercen belül (első token / kapcsolat). Ha a modell lassú, növeld a „Válaszvárakozás" beállítást.`);
+                err.code = 'LOCAL_CONNECT_TIMEOUT';
+                throw err;
+            }
+            throw e;
         } finally {
-            if (timeoutRef) clearTimeout(timeoutRef);
+            clearTimeout(timeoutRef);
+            callerSignal?.removeEventListener('abort', onCallerAbort);
         }
     };
 
@@ -3872,7 +3880,7 @@ export async function callLocalLLM(opts: CallLocalLLMOptions): Promise<string> {
             try {
                 return await inspectConnectionResponse(await fetchOnce(false));
             } catch (directErr: any) {
-                if (opts.signal?.aborted) throw directErr;
+                if (opts.signal?.aborted || directErr?.code === 'LOCAL_CONNECT_TIMEOUT') throw directErr;
                 logger.warn(`[LocalLLM] Direct hívás elbukott (${directErr?.message || directErr}) — proxy-tartalék`, 'LocalLLM');
                 return inspectConnectionResponse(await fetchOnce(true));
             }
@@ -3884,7 +3892,7 @@ export async function callLocalLLM(opts: CallLocalLLMOptions): Promise<string> {
     try {
         res = await requestConfiguredRoute();
     } catch (requestError: any) {
-        if (opts.signal?.aborted) throw requestError;
+        if (opts.signal?.aborted || requestError?.code === 'LOCAL_CONNECT_TIMEOUT') throw requestError;
         const localType = settings.localLLMType || 'ollama';
         if (localType !== 'lmstudio' && localType !== 'ollama') {
             throw new Error(`${requestError?.message || requestError}. ${getLocalLLMSetupInstructions(localType, baseUrl)}`);
@@ -3953,7 +3961,7 @@ export async function callLocalLLM(opts: CallLocalLLMOptions): Promise<string> {
     if (res.body && typeof (res.body as any).getReader === 'function' && !contentType.includes('application/json')) {
         return await readLocalLLMStream(res, streamSignal, stopViaProxy, opts.timeoutMs);
     }
-    const data = await res.json();
+    const data = await Promise.race([res.json(), new Promise((_,rej)=>setTimeout(()=>rej(new Error('Időtúllépés: a helyi szerver válasza nem érkezett meg teljesen.')), Math.max(connectTimeoutMs,300000)))]);
     const text = normalizeModelText(data?.choices?.[0]?.message?.content
         ?? data?.choices?.[0]?.text
         ?? '');

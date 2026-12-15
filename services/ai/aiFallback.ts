@@ -1,5 +1,5 @@
 import { logger } from '../loggerService';
-import { ensureNormalModeBudget, endNormalModeBudget, recordNormalModeAttempt, recordNormalModeError, getNormalModeBudgetSnapshot, raceWithNormalModeDeadline, NormalModeBudgetExceededError, isNormalModeBudgetExceeded, registerActiveGeneration, raceWithAbort } from './normalModeBudget';
+import { ensureNormalModeBudget, endNormalModeBudget, recordNormalModeAttempt, recordNormalModeError, getNormalModeBudgetSnapshot, raceWithNormalModeDeadline, NormalModeBudgetExceededError, isNormalModeBudgetExceeded, registerActiveGeneration, raceWithAbort, recordNightShiftAttempt, clearNightShiftStatus, resolveNightShiftEnabled } from './normalModeBudget';
 import {
     getProviderSettings, getAvailableModels,
     getBestModelForTask, inferProviderFromModelId, getRawApiKey
@@ -153,14 +153,14 @@ export interface AIProgressCallback {
 }
 
 const runWithFallbackInternal = async <T>(
-    operation: (modelId: string, retryCount: number) => Promise<T>,
+    operation: (modelId: string, retryCount: number, signal?: AbortSignal) => Promise<T>,
     requestedModelId: string = 'auto',
     signal?: AbortSignal,
     onProgress?: AIProgressCallback
 ): Promise<T> => {
     const settings = getProviderSettings();
     const isFallbackEnabled = settings.enableAutoFallback !== false;
-    const isNightShift = settings.nightShiftEnabled === true;
+    const isNightShift = resolveNightShiftEnabled(settings.nightShiftEnabled);
 
     const retryIntervalMs = (settings.apiRetryInterval || 5) * 1000;
     const maxRetries = settings.apiMaxRetries || 5;
@@ -346,6 +346,7 @@ const runWithFallbackInternal = async <T>(
         };
 
         const permanentStopError = (err: ProviderError, modelId: string): ProviderError => {
+            clearNightShiftStatus();
             const reason = err.kind === 'refusal' ? 'tartalom-megtagadás' : 'végleges hiba';
             const fallbackNote = isFallbackEnabled
                 ? 'Nem található másik próbálható modell.'
@@ -374,9 +375,11 @@ const runWithFallbackInternal = async <T>(
                     isNightShift: true
                 });
 
-                const result = await operation(activeModelId, retryCount);
+                recordNightShiftAttempt(activeModelId);
+                const result = await operation(activeModelId, retryCount, signal);
                 const validated = assertNonEmptyResponse(result, resolveProvider(activeModelId), activeModelId);
                 lastSuccessfulModelId = activeModelId;
+                clearNightShiftStatus();
                 return validated;
             } catch (rawError: any) {
                 if (signal?.aborted || (rawError as any)?.name === 'AbortError') {
@@ -387,6 +390,7 @@ const runWithFallbackInternal = async <T>(
                 const err = classifyProviderError(rawError, provider);
                 if (err.kind === 'aborted') throw createAbortError();
                 lastError = err;
+                recordNightShiftAttempt(activeModelId, err.message);
 
                 // ─── TARTALOM-MEGTAGADÁS ────────────────────────────────
                 // Először prompt-stratégiák (max 3), aztán modellváltás / leállás.
@@ -511,6 +515,9 @@ const runWithFallbackInternal = async <T>(
             const budgetSnapshot = recordNormalModeAttempt(modelId);
             if (!budgetSnapshot) { const exhausted = getNormalModeBudgetSnapshot(); finishNormalBudget(); throw new NormalModeBudgetExceededError(exhausted); }
 
+            const attemptController = new AbortController();
+            const abortAttempt = () => attemptController.abort();
+            if (signal?.aborted) attemptController.abort(); else signal?.addEventListener('abort', abortAttempt, { once: true });
             try {
                 if (onProgress) onProgress({
                     message: `Próbálkozás: ${modelId} (${modelRetryCount + 1}/${modelMaxRetries}. újrapróbálkozás)`,
@@ -518,12 +525,15 @@ const runWithFallbackInternal = async <T>(
                     retryCount: modelRetryCount,
                     isNightShift: false
                 });
-                const result = await raceWithNormalModeDeadline(operation(modelId, modelRetryCount));
+                const result = await raceWithNormalModeDeadline(operation(modelId, modelRetryCount, attemptController.signal))
+                    .catch((e:any)=>{ if (isNormalModeBudgetExceeded(e)) attemptController.abort(); throw e; });
                 const validated = assertNonEmptyResponse(result, provider, modelId);
                 lastSuccessfulModelId = modelId;
+                signal?.removeEventListener('abort', abortAttempt);
                 finishNormalBudget();
                 return validated;
             } catch (rawError: any) {
+                signal?.removeEventListener('abort', abortAttempt);
                 if (isNormalModeBudgetExceeded(rawError)) { finishNormalBudget(); throw rawError; }
                 if (signal?.aborted || (rawError as any)?.name === 'AbortError') {
                     finishNormalBudget();
@@ -596,7 +606,7 @@ const runWithFallbackInternal = async <T>(
 
 /** Public wrapper: all fallback-backed generation routes share one global stop control. */
 export const runWithFallback = async <T>(
- operation: (modelId: string, retryCount: number) => Promise<T>,
+ operation: (modelId: string, retryCount: number, signal?: AbortSignal) => Promise<T>,
  requestedModelId: string = 'auto',
  externalSignal?: AbortSignal,
  onProgress?: AIProgressCallback
@@ -604,7 +614,7 @@ export const runWithFallback = async <T>(
  const controller = new AbortController();
  const abortFromCaller = () => controller.abort();
  if (externalSignal?.aborted) controller.abort(); else externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
- const unregister = registerActiveGeneration(controller, requestedModelId, getProviderSettings().nightShiftEnabled === true);
+ const unregister = registerActiveGeneration(controller, requestedModelId, resolveNightShiftEnabled(getProviderSettings().nightShiftEnabled));
  try {
   if (controller.signal.aborted) throw createAbortError();
   return await raceWithAbort(runWithFallbackInternal(operation, requestedModelId, controller.signal, onProgress), controller.signal);

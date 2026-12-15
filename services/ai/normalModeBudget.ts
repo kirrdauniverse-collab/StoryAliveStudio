@@ -130,3 +130,30 @@ export function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Prom
     promise.then(value => { cleanup(); resolve(value); }, error => { cleanup(); reject(error); });
   });
 }
+
+/** Night-shift status: unlimited retries stay, but the user must see model/attempt/error. */
+export interface NightShiftStatusSnapshot { active: boolean; model: string | null; attempts: number; lastError: string | null; startedAt: number; status: string; }
+let nightActive=false, nightModel: string|null=null, nightAttempts=0, nightLastError: string|null=null, nightStartedAt=0;
+const nightListeners=new Set<(s:NightShiftStatusSnapshot)=>void>();
+function nightSnapshot(): NightShiftStatusSnapshot {
+  const mins = nightActive ? Math.ceil((Date.now()-nightStartedAt)/60000) : 0;
+  return { active:nightActive, model:nightModel, attempts:nightAttempts, lastError:nightLastError, startedAt:nightStartedAt,
+    status: nightActive ? `Éjjeli mód: ${nightModel||'modell kiválasztása'} · ${nightAttempts}. próbálkozás · ${mins} perc · ${nightLastError?'utolsó hiba: '+nightLastError:'nincs hiba'}` : 'Éjjeli mód: nincs aktív generálás' };
+}
+function notifyNight(){ const v=nightSnapshot(); nightListeners.forEach(l=>{try{l(v)}catch{}}); }
+export function recordNightShiftAttempt(modelId:string, error?:string): void {
+  if(!nightActive){ nightActive=true; nightStartedAt=Date.now(); nightAttempts=0; nightLastError=null; }
+  if(error){ nightLastError=String(error).slice(0,180); }
+  else { nightAttempts++; nightModel=modelId; }
+  notifyNight();
+}
+export function clearNightShiftStatus(): void { nightActive=false; nightModel=null; nightAttempts=0; nightLastError=null; notifyNight(); }
+export function getNightShiftStatusSnapshot(): NightShiftStatusSnapshot { return nightSnapshot(); }
+export function subscribeNightShiftStatus(listener:(s:NightShiftStatusSnapshot)=>void): ()=>void {
+  nightListeners.add(listener); listener(nightSnapshot()); return ()=>{nightListeners.delete(listener);};
+}
+/** Single source of truth for the night-shift default (missing = enabled). */
+export const NIGHT_SHIFT_DEFAULT_ENABLED = true;
+export function resolveNightShiftEnabled(value: boolean|undefined|null): boolean {
+  return value === undefined || value === null ? NIGHT_SHIFT_DEFAULT_ENABLED : value === true;
+}

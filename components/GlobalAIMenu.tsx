@@ -174,7 +174,7 @@ export const GlobalAIMenu: React.FC<GlobalAIMenuProps> = ({ isOpen, onClose, pro
     };
 
     const toggleNightShift = () => {
-        setProviderSettings({ ...providerSettings, nightShiftEnabled: !providerSettings.nightShiftEnabled });
+        setProviderSettings({ ...providerSettings, nightShiftEnabled: !(providerSettings.nightShiftEnabled ?? true) });
     };
 
     const handleTestModel = async (model: ModelCapability) => {

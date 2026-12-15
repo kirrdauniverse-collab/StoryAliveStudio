@@ -208,7 +208,7 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
 
         setLoading(true);
         abortControllerRef.current = new AbortController();
-        const normalBudgetScope = providerSettings?.nightShiftEnabled === true ? null : beginNormalModeBudget();
+        const normalBudgetScope = providerSettings?.nightShiftEnabled === false ? beginNormalModeBudget() : null;
 
         try {
             if (mode === 'ANALYSIS' && extraParams.analysisType === 'Karakter és Helyszín kinyerés') {

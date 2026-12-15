@@ -215,7 +215,9 @@ RULES:
         userPromptBase = `TASK: Analyze text. Input: "${contextText}". Type: ${analysisPrompt}.${customInstructionText}`;
     }
 
-    return await runWithFallback(async (modelId, retryCount) => {
+    const outerSignal = signal;
+    return await runWithFallback(async (modelId, retryCount, opSignal) => {
+        const signal = opSignal || outerSignal;
         if (signal?.aborted) throw new Error("ABORTED");
         const strategy = PROMPT_STRATEGIES[retryCount % PROMPT_STRATEGIES.length];
         const currentContext = `${systemPrompt}\n${isMatureAllowed ? strategy.context : defaultStrategy.context}`;
@@ -224,7 +226,24 @@ RULES:
         const providerId = model?.providerId || inferProviderFromModelId(modelId);
         let accumulatedContent = "";
 
-        if (providerId === 'google') {
+        if (providerId === 'local') {
+            const localSettings = getProviderSettings();
+            const baseUrl = (localSettings.localLLMUrl || getLocalLLMDefaultUrl(localSettings.localLLMType || 'ollama')).replace(/\/+$/, '');
+            const localTimeoutSec = localSettings.localLLMResponseTimeout || (/thinking|reasoning|heretic/i.test(modelId) ? 900 : 300);
+            accumulatedContent = await callLocalLLM({
+                baseUrl,
+                model: modelId.replace(/^local:/, ''),
+                messages: [
+                    { role: 'system', content: currentContext },
+                    { role: 'user', content: userPromptBase }
+                ],
+                temperature: strategy.temperature,
+                maxTokens: isThinkingModelId(modelId) ? 16384 : 4096,
+                signal,
+                timeoutMs: localTimeoutSec * 1000
+            });
+            if (!accumulatedContent || !accumulatedContent.trim()) throw createEmptyResponseError('local', modelId);
+        } else if (providerId === 'google') {
             const cleanModelId = modelId.replace(/^models\//, '');
             const response = await getAiClient().generateContent({
                 model: cleanModelId,
