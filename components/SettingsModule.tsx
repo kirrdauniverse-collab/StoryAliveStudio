@@ -10,7 +10,7 @@ import { t as translate, getAvailableLanguages } from '../services/i18n';
 import {
     getLocalLLMDefaultUrl, testLocalLLMConnection, refreshLocalLLMModels,
     registerLocalLLMAsFallback, unregisterLocalLLMFromFallback, getLocalLLMFallbackModels,
-    getRawApiKey
+    getRawApiKey, saveApiKey, deleteApiKey, syncConfigToBackend
 } from '../services/ai/aiBase';
 import { PROVIDER_BASE_URLS } from '../services/ai/aiConstants';
 import ComfyUIWorkflowSettings from './ComfyUIWorkflowSettings';
@@ -607,6 +607,53 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
         logger.info(`[LocalLLM] Helyi modell eltávolítva a fallback listából: ${modelId}`, 'Settings');
     };
 
+    // ── API KULCSOK (2026-12-15) ────────────────────────────────────────
+    // Korábban a Beállításokban csak státusz volt, kulcsot megadni csak a
+    // modellválasztó fogaskerekénél lehetett — a tulajdonos nem találta.
+    // Most itt, egy helyen: maszkolt mező, mentés a helyi kulcstárba
+    // (localStorage + gitignore-olt config/ai_config.json a saját gépen).
+    const API_KEY_PROVIDERS: { id: string; name: string }[] = [
+        { id: 'google', name: 'Google Gemini' },
+        { id: 'mistral', name: 'Mistral AI' },
+        { id: 'openrouter', name: 'OpenRouter' },
+        { id: 'pollinations', name: 'Pollinations (opcionális)' },
+        { id: 'openai', name: 'OpenAI' },
+        { id: 'deepseek', name: 'DeepSeek' },
+        { id: 'huggingface', name: 'HuggingFace' },
+        { id: 'grok', name: 'xAI Grok' },
+        { id: 'together', name: 'Together AI' },
+        { id: 'qwen', name: 'Qwen' },
+        { id: 'glm', name: 'GLM' },
+        { id: 'kimi', name: 'Kimi' },
+        { id: 'ernie', name: 'Ernie' },
+        { id: 'puter', name: 'Puter' },
+    ];
+    const [apiKeyDrafts, setApiKeyDrafts] = useState<Record<string, string>>({});
+    const [apiKeyMsg, setApiKeyMsg] = useState<string>('');
+    const [apiKeyVersion, setApiKeyVersion] = useState(0);
+    const maskedKeyHint = (providerId: string): string => {
+        void apiKeyVersion;
+        const k = getRawApiKey(providerId);
+        if (!k) return 'Nincs kulcs megadva';
+        return k.length > 4 ? `Mentve: ••••${k.slice(-4)}` : 'Mentve';
+    };
+    const handleSaveApiKey = async (providerId: string, name: string) => {
+        const draft = (apiKeyDrafts[providerId] || '').trim();
+        if (!draft) return;
+        saveApiKey(providerId, draft);
+        setApiKeyDrafts(prev => ({ ...prev, [providerId]: '' }));
+        setApiKeyVersion(v => v + 1);
+        await syncConfigToBackend(providerSettings);
+        setApiKeyMsg(`✅ ${name} kulcs mentve helyben (maszkolva látszik, GitHubra nem kerül).`);
+    };
+    const handleDeleteApiKey = async (providerId: string, name: string) => {
+        deleteApiKey(providerId);
+        setApiKeyDrafts(prev => ({ ...prev, [providerId]: '' }));
+        setApiKeyVersion(v => v + 1);
+        await syncConfigToBackend(providerSettings, { deletedApiKeys: [providerId] });
+        setApiKeyMsg(`🗑 ${name} kulcs törölve.`);
+    };
+
     return (
         <div className="h-full bg-white dark:bg-slate-900 overflow-y-auto p-4 md:p-8 ui-density-area">
             <div className="max-w-6xl mx-auto space-y-8">
@@ -636,6 +683,57 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
 
                 {activeTab === 'integrations' && (
                     <div className="space-y-6 animate-fade-in">
+
+                        {/* API kulcsok — megadás egy helyen (2026-12-15) */}
+                        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-6">
+                            <h2 className="text-xl font-bold dark:text-white flex items-center gap-2">
+                                🔑 API Kulcsok
+                            </h2>
+                            <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm max-w-2xl">
+                                Itt adhatod meg a szolgáltatók kulcsait. A kulcs csak a saját gépeden tárolódik
+                                (böngésző + <code className="font-mono">config/ai_config.json</code>, ami gitignore-olt,
+                                tehát GitHubra nem kerül), és maszkolva látszik. Üres mező mentése nem törli a meglévőt —
+                                törléshez a Törlés gomb való.
+                            </p>
+                            {apiKeyMsg && (
+                                <p className="mt-3 text-sm font-semibold text-emerald-600 dark:text-emerald-400">{apiKeyMsg}</p>
+                            )}
+                            <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-3">
+                                {API_KEY_PROVIDERS.map(p => (
+                                    <div key={p.id} className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50">
+                                        <div className="flex items-center justify-between mb-2">
+                                            <span className="text-sm font-bold text-slate-700 dark:text-slate-200">{p.name}</span>
+                                            <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500">{maskedKeyHint(p.id)}</span>
+                                        </div>
+                                        <div className="flex gap-2">
+                                            <input
+                                                type="password"
+                                                autoComplete="off"
+                                                value={apiKeyDrafts[p.id] || ''}
+                                                onChange={(e) => setApiKeyDrafts(prev => ({ ...prev, [p.id]: e.target.value }))}
+                                                onKeyDown={(e) => { if (e.key === 'Enter') handleSaveApiKey(p.id, p.name); }}
+                                                placeholder="Másold ide a kulcsot..."
+                                                className="flex-1 min-w-0 p-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
+                                            />
+                                            <button
+                                                onClick={() => handleSaveApiKey(p.id, p.name)}
+                                                disabled={!(apiKeyDrafts[p.id] || '').trim()}
+                                                className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-bold rounded-lg"
+                                            >
+                                                Mentés
+                                            </button>
+                                            <button
+                                                onClick={() => handleDeleteApiKey(p.id, p.name)}
+                                                className="px-3 py-2 bg-slate-200 dark:bg-slate-700 hover:bg-red-100 dark:hover:bg-red-900/40 text-slate-600 dark:text-slate-300 text-sm font-bold rounded-lg"
+                                                title={`${p.name} kulcs törlése`}
+                                            >
+                                                Törlés
+                                            </button>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
 
                         {/* Auto-Fallback Control */}
                         <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-6">

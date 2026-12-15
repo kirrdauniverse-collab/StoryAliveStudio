@@ -1,0 +1,30 @@
+import { describe, expect, test } from 'bun:test';
+
+// Egyszerű localStorage-stub a kulcsmentés/törlés tesztjéhez.
+const store = new Map<string, string>();
+(globalThis as any).localStorage = {
+  getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+  setItem: (k: string, v: string) => { store.set(k, String(v)); },
+  removeItem: (k: string) => { store.delete(k); },
+};
+
+import { saveApiKey, deleteApiKey, getRawApiKey } from '../services/ai/aiBase';
+
+describe('API kulcs megadás a Beállításokban (2026-12-15)', () => {
+  test('mentett kulcs visszaolvasható, törlés után nincs meg', () => {
+    saveApiKey('mistral', '  teszt-kulcs-1234  ');
+    expect(getRawApiKey('mistral')).toBe('teszt-kulcs-1234');
+    deleteApiKey('mistral');
+    expect(getRawApiKey('mistral')).toBeNull();
+  });
+
+  test('törlés a régi provider_settings mezőt is üríti', () => {
+    store.set('provider_settings', JSON.stringify({ mistralApiKey: 'regi-kulcs', uiLanguage: 'hu' }));
+    expect(getRawApiKey('mistral')).toBe('regi-kulcs');
+    deleteApiKey('mistral');
+    expect(getRawApiKey('mistral')).toBeNull();
+    const settings = JSON.parse(store.get('provider_settings') || '{}');
+    expect(settings.uiLanguage).toBe('hu');
+    expect('mistralApiKey' in settings).toBe(false);
+  });
+});

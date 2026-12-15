@@ -174,7 +174,7 @@ async function startServer() {
       // ki és nem mentette. Ezért konténer/sandbox újraindulás után ezek a
       // beállítások mind elvesztek. MOSTANTÓL a modelPreferences is a
       // config/ai_config.json-be kerül, és a /api/load-ai-config visszadja.
-      const { providerSettings, apiKeys, modelSettings, modelPreferences, selectedModelId, lastModels } = req.body;
+      const { providerSettings, apiKeys, modelSettings, modelPreferences, selectedModelId, lastModels, deletedApiKeys } = req.body;
       // M24 (2026-12-02) KULCSMEGŐRZŐ VÉDELEM — gyökéroka bizonyítva élőben:
       // a preview-panelről betöltődő app (üres/friss localStorage) boot-kor
       // szinkronizálta a DEFAULT (kulcsok NÉLKÜLI) konfigját, és ezzel
@@ -203,6 +203,14 @@ async function startServer() {
         if (storedNonEmpty.length > 0) {
           console.log(`[save-ai-config] VÉDELEM: a kliens kulcsok nélkül mentett — ${storedNonEmpty.length} tárolt API-kulcs megőrizve (friss/üres böngésző wipe-blokkolva).`);
           for (const [k, v] of storedNonEmpty) apiKeysToSave[k] = v;
+        }
+      }
+      // Szándékos kulcstörlés (UI Törlés gomb): a wipe-védelem után
+      // alkalmazzuk, így az utolsó kulcs törlése is működik, miközben a
+      // véletlen üres mentés továbbra sem töröl semmit.
+      if (Array.isArray(deletedApiKeys)) {
+        for (const p of deletedApiKeys) {
+          if (typeof p === 'string' && p in apiKeysToSave) delete apiKeysToSave[p];
         }
       }
       const providerSettingsToSave: Record<string, any> = { ...(providerSettings || {}) };

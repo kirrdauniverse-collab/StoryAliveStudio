@@ -1442,8 +1442,32 @@ export async function getAIResponse(
 }
 
 export const saveApiKey = (provider: string, key: string) => {
-    localStorage.setItem(`api_key_${provider}`, key);
+    localStorage.setItem(`api_key_${provider}`, key.trim());
     logger.info(`API kulcs mentve: ${provider}`, "GeminiBase");
+};
+
+/** Szándékos kulcstörlés: a localStorage api_key_* és a régi
+ *  provider_settings mező is ürül, hogy a getRawApiKey ne találja meg
+ *  újra. A szerveroldali törléshez a syncConfigToBackend
+ *  deletedApiKeys listája kell (a wipe-védelem különben visszaállítaná). */
+export const deleteApiKey = (provider: string) => {
+    localStorage.removeItem(`api_key_${provider}`);
+    try {
+        const settings = JSON.parse(localStorage.getItem('provider_settings') || '{}');
+        const fieldMapping: Record<string, string> = {
+            google: 'googleApiKey', openai: 'openaiApiKey', deepseek: 'deepseekApiKey',
+            grok: 'grokApiKey', mistral: 'mistralApiKey', openrouter: 'openRouterApiKey',
+            huggingface: 'huggingFaceToken', puter: 'puterApiKey', qwen: 'qwenApiKey',
+            glm: 'glmApiKey', kimi: 'kimiApiKey', together: 'togetherApiKey',
+            ernie: 'ernieApiKey'
+        };
+        const field = fieldMapping[provider];
+        if (field && field in settings) {
+            delete settings[field];
+            localStorage.setItem('provider_settings', JSON.stringify(settings));
+        }
+    } catch { /* sérült provider_settings — az api_key_* már törölve */ }
+    logger.info(`API kulcs törölve: ${provider}`, "GeminiBase");
 };
 
 export const saveProviderSettings = (settings: ProviderSettings) => {
@@ -1589,7 +1613,7 @@ export const applyModelPreferences = (settings: any): any => {
     }
 };
 
-export const syncConfigToBackend = async (settings: ProviderSettings) => {
+export const syncConfigToBackend = async (settings: ProviderSettings, opts?: { deletedApiKeys?: string[] }) => {
     try {
         // CSAK nem-érzékeny beállításokat gyűjtünk (API kulcsok NÉLKÜL)
         const sanitizedSettings = stripSensitiveSettings(settings);
@@ -1645,6 +1669,9 @@ export const syncConfigToBackend = async (settings: ProviderSettings) => {
             modelSettings, // a teljes modelSettings mentődik (incl. note, favorite, stb.)
             modelPreferences, // JAVÍTÁS (2026-11-04): modellválasztó + éjjeli műszak (külön)
             selectedModelId,
+            // Szándékos kulcstörlés jelzése: a szerver wipe-védelme ezt
+            // tiszteletben tartja, az üres/ véletlen mentést továbbra is blokkolja.
+            deletedApiKeys: opts?.deletedApiKeys || [],
             lastModels: {} // NEM mentünk használati adatokat
         };
 
