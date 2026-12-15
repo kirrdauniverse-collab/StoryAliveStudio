@@ -11,7 +11,7 @@ import { getPuter } from './puterLoader.ts';
 import { runWithFallback, sessionFailedModels, providerCircuitBreaker } from './aiFallback.ts';
 import { normalizeModelText } from './responseNormalization';
 import { raceWithTimeout, extractPuterText, normalizePuterError } from './aiUtils';
-import { ProviderError, createEmptyResponseError } from './providerError';
+import { ProviderError, createEmptyResponseError, isRefusalResponse } from './providerError';
 import {
     isThinkingModelId,
     readAssistantParts,
@@ -1277,7 +1277,7 @@ export async function getAIResponse(
                 }
                 throw createEmptyResponseError('google', activeModelId);
             }
-            if (result.includes("I cannot") || result.includes("Nem áll módomban") || result.includes("As an AI language model")) {
+            if (isRefusalResponse(result)) {
                 throw new Error(`AI_REFUSAL: ${result}`);
             }
             return result;
@@ -1298,7 +1298,7 @@ export async function getAIResponse(
                 );
                 const result = extractPuterText(resp).trim();
                 if (!result) throw createEmptyResponseError('puter', activeModelId);
-                if (result.includes("I cannot") || result.includes("Nem áll módomban") || result.includes("As an AI language model")) {
+                if (isRefusalResponse(result)) {
                     throw new Error(`AI_REFUSAL: ${result}`);
                 }
                 return result;
@@ -1354,7 +1354,7 @@ export async function getAIResponse(
             });
 
             if (!result.trim()) throw createEmptyResponseError('local', activeModelId);
-            if (result.includes("I cannot") || result.includes("Nem áll módomban") || result.includes("As an AI language model")) {
+            if (isRefusalResponse(result)) {
                 throw new Error(`AI_REFUSAL: ${result}`);
             }
             return result;
@@ -1431,7 +1431,7 @@ export async function getAIResponse(
                 logger.warn(`[getAIResponse] Gondolkodó modell üres content (finish_reason: ${parts.finishReason || 'nincs'}) — ${activeModelId}`, 'GeminiBase');
             }
             const result = requireFinalContent(parts, effectiveProviderId, activeModelId);
-            if (result.includes("I cannot") || result.includes("Nem áll módomban") || result.includes("As an AI language model")) {
+            if (isRefusalResponse(result)) {
                 throw new Error(`AI_REFUSAL: ${result}`);
             }
             logger.debug(`[getAIResponse] Sikeres válasz: ${activeModelId} (${effectiveProviderId})`, 'GeminiBase');
