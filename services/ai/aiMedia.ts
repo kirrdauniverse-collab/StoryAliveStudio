@@ -556,9 +556,9 @@ export const generateComicScript = async (c: string, customInstruction?: string,
     const prompt = `Convert this story into a professional comic book script (JSON format). 
     Break it down into 6-12 dynamic panels.
     Each panel must have: 
-    - "description": Highly detailed visual description for image generation.
-    - "dialogue": Short, punchy text for speech bubbles (optional).
-    - "caption": Narrative box text (optional).
+    - "description": Highly detailed visual description for image generation, IN ENGLISH (image models understand English prompts best).
+    - "dialogue": Short, punchy text for speech bubbles, in the story's language (optional).
+    - "caption": Narrative box text, in the story's language (optional).
     - "onomatopoeia": Sound effect like "POW!" or "WHAM!" (optional).
     
     Story: ${c.substring(0, 5000)}. 
@@ -578,10 +578,10 @@ export const generateMovieScript = async (c: string, customInstruction?: string,
     
     const prompt = `Convert this story into a cinematic movie storyboard script (JSON format).
     Each scene must have:
-    - "description": Visual details for video generation.
+    - "description": Visual details for video generation, IN ENGLISH (video models understand English prompts best).
     - "camera": Suggested camera movement (Pan, Zoom, Tilt, Tracking).
     - "audio": Sound design or musical cues.
-    - "dialogue": Spoken lines.
+    - "dialogue": Spoken lines, in the story's language.
     
     Story: ${c.substring(0, 5000)}.
     ${isMatureAllowed ? "Preserve the requested mature tone where allowed by the selected provider's safety requirements." : ""}

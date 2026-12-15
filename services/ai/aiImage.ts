@@ -1,4 +1,5 @@
 import { getAiClient, getProviderSettings, runWithFallback, compressImage, getUnsafeSettings, getAvailableModels, getRawApiKey, PROVIDER_BASE_URLS, inferProviderFromModelId } from "./aiBase";
+import { googleImageRoute, extractGoogleImageDataUrl } from "./aiConstants";
 import { generateHuggingFaceImage, generateOpenAIImage } from '../externalAPIs';
 import { VideoAspectRatio } from "../../types";
 import { logger } from '../loggerService';
@@ -27,9 +28,16 @@ export const generateImagePrompt = async (
 
     const customText = customInstruction ? `\n    USER CUSTOM INSTRUCTION: ${customInstruction}\n    Strictly follow this instruction while generating the prompt.` : "";
 
+    // JAVÍTÁS (2026-12-15): a visualContext / settingDetails / mainCharacter
+    // paraméterek korábban nem kerültek be az instrukcióba (elvesztek).
+    const contextText = [
+        visualContext ? `\n    VISUAL CONTEXT: ${visualContext}` : '',
+        settingDetails ? `\n    SETTING DETAILS: ${settingDetails}` : '',
+        mainCharacter ? `\n    MAIN CHARACTER: ${mainCharacter}` : ''
+    ].join('');
     const instruction = `TASK: Create a sophisticated, high-art Image Generation Prompt (English).
     INPUT TEXT: "${text.substring(0, 1000)}"
-    STYLE: ${style}${adultThemesInstruction}${customText}
+    STYLE: ${style}${contextText}${adultThemesInstruction}${customText}
     
     MATURE CONTENT AND SAFETY:
     - Follow the image provider's safety requirements.
@@ -282,30 +290,46 @@ export const generateImage = async (prompt: string, aspectRatio: VideoAspectRati
             }
             if (providerId === 'google') {
                 const ai = getAiClient();
-                // Map to the most stable Imagen 3 IDs
-                const imageModelId = (currentModelId === 'auto-image' || !currentModelId) ? 'imagen-3.0-generate-001' : currentModelId.replace(/^models\//, '');
-                
-                // Imagen supports: '1:1', '3:4', '4:3', '9:16', '16:9'
+                // JAVÍTÁS (2026-12-15): élő Google listában nincs Imagen, csak
+                // Gemini képi modellek (gemini-*-image, nano-banana-*), amelyek
+                // generateContent + IMAGE modalitást igényelnek. Csak az
+                // imagen-* modellek mennek a :predict végpontra.
+                const imageModelId = (currentModelId === 'auto-image' || !currentModelId) ? 'gemini-3.1-flash-image' : currentModelId.replace(/^models\//, '');
+
                 let safeRatio = aspectRatio;
                 if (aspectRatio === '21:9') safeRatio = '16:9';
-                
+
                 try {
-                    const response = await ai.models.generateImages({
+                    if (googleImageRoute(imageModelId) === 'imagen') {
+                        const response = await ai.models.generateImages({
+                            model: imageModelId,
+                            prompt: prompt,
+                            config: {
+                                numberOfImages: 1,
+                                aspectRatio: safeRatio,
+                                outputMimeType: 'image/jpeg'
+                            }
+                        });
+                        const base64Image = response.generatedImages?.[0]?.image?.imageBytes;
+                        if (!base64Image) throw new Error("A modell nem adott vissza képet. Lehetséges biztonsági blokkolás vagy kvóta hiba.");
+                        return `data:image/jpeg;base64,${base64Image}`;
+                    }
+                    const response = await ai.generateContent({
                         model: imageModelId,
-                        prompt: prompt,
+                        contents: [{ role: 'user', parts: [{ text: prompt }] }],
                         config: {
-                            numberOfImages: 1,
-                            aspectRatio: safeRatio,
-                            outputMimeType: 'image/jpeg'
+                            responseModalities: ['TEXT', 'IMAGE'],
+                            imageConfig: { aspectRatio: safeRatio },
+                            abortSignal: signal
                         }
                     });
-                    
-                    const base64Image = response.generatedImages?.[0]?.image?.imageBytes;
-                    if (!base64Image) throw new Error("A modell nem adott vissza képet. Lehetséges biztonsági blokkolás vagy kvóta hiba.");
-                    return `data:image/jpeg;base64,${base64Image}`;
+                    const dataUrl = extractGoogleImageDataUrl(response.data);
+                    if (!dataUrl) throw new Error("A modell nem adott vissza képet. Lehetséges biztonsági blokkolás vagy kvóta hiba.");
+                    return dataUrl;
                 } catch (e: any) {
-                    logger.error(`[Google Imagen Error] ${e.message}`, "AIImage");
-                    throw new Error(`Google Imagen API hiba: ${e.message}`);
+                    if (signal?.aborted || e?.name === 'AbortError') throw new Error("ABORTED");
+                    logger.error(`[Google Image Error] ${e.message}`, "AIImage");
+                    throw new Error(`Google képgenerálás API hiba [${imageModelId}]: ${e.message}`);
                 }
             }
 
@@ -369,22 +393,24 @@ export const generateImage = async (prompt: string, aspectRatio: VideoAspectRati
         try {
             logger.debug("Provider: Gemini Image (Standard Fallback)", "AIImage");
             const ai = getAiClient();
-            const response: any = await runDirectNormalModeOperation('Google Imagen', effectiveSignal => ai.generateContent({
-                model: 'imagen-3.0-generate-001',
+            // JAVÍTÁS (2026-12-15): korábban imagen-3.0 modellt hívtunk
+            // generateContent-tel (rossz végpont, halott modell). Most élő
+            // Gemini képi modell, IMAGE modalitással.
+            const response: any = await runDirectNormalModeOperation('Google Gemini Image', effectiveSignal => ai.generateContent({
+                model: 'gemini-3.1-flash-image',
                 contents: [{ role: 'user', parts: [{ text: prompt }] }],
                 config: {
-                    imageConfig: { aspectRatio },
+                    responseModalities: ['TEXT', 'IMAGE'],
+                    imageConfig: { aspectRatio: aspectRatio === '21:9' ? '16:9' : aspectRatio },
                     abortSignal: effectiveSignal
                 }
             }), { nightShift: settings.nightShiftEnabled === true, signal });
 
-            const rawData = response.data || {};
-            const part = rawData.candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData);
-
-            if (!part) throw new Error("Üres válasz a Gemini-től.");
+            const dataUrl = extractGoogleImageDataUrl(response.data);
+            if (!dataUrl) throw new Error("Üres válasz a Gemini-től.");
 
             logger.info("Sikeres Gemini kép!", "AIImage");
-            return `data:${part.inlineData.mimeType};base64,${part.inlineData.data}`;
+            return dataUrl;
         } catch (e: any) {
             if (signal?.aborted || e.message === 'ABORTED' || isNormalModeBudgetExceeded(e)) throw e;
             logger.warn(`Gemini Kép Fallback Hiba: ${e.message}`, "AIImage");

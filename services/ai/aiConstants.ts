@@ -53,6 +53,43 @@ export const PROVIDER_BASE_URLS: Record<string, string> = {
     together: 'https://api.together.xyz/v1'
 };
 
+// ─── Modell-feladat besorolás + Google képi útvonal (2026-12-15) ──────
+// Élő Google modellistával ellenőrizve: a listában NINCS Imagen/Veo,
+// csak Gemini képi modellek (gemini-*-image, nano-banana-*), amelyek
+// generateContent + responseModalities IMAGE hívást igényelnek, NEM az
+// Imagen :predict végpontot. A korábbi kód minden Google képi modellt
+// :predict-re küldött, ezért egyik sem működött.
+export type ModelTaskKind = 'text' | 'image' | 'video' | 'audio' | 'code' | 'vision' | 'ocr';
+
+export const inferModelTask = (modelId: string): ModelTaskKind => {
+    const lower = (modelId || '').toLowerCase().replace(/^models\//, '');
+    if (lower.includes('imagen') || lower.includes('dall-e') || lower.includes('flux') ||
+        lower.includes('stable-diffusion') || lower.includes('sdxl') || lower.includes('midjourney') ||
+        lower.includes('banana') || /(^|[-_/])image($|[-_/])/.test(lower)) return 'image';
+    if (lower.includes('veo') || lower.includes('sora') || lower.includes('kling') ||
+        /(^|[-_/])video($|[-_/])/.test(lower)) return 'video';
+    if (lower.includes('tts') || lower.includes('speech') || lower.includes('whisper')) return 'audio';
+    if (lower.includes('ocr')) return 'ocr';
+    if (lower.includes('vision') || lower.includes('pixtral') || lower.includes('llava')) return 'vision';
+    if (lower.includes('code') || lower.includes('coder') || lower.includes('codestral')) return 'code';
+    return 'text';
+};
+
+export const googleImageRoute = (modelId: string): 'imagen' | 'gemini-image' | null => {
+    const lower = (modelId || '').toLowerCase().replace(/^models\//, '');
+    if (lower.startsWith('imagen')) return 'imagen';
+    if (lower.includes('banana') || /(^|[-_/])image($|[-_/])/.test(lower)) return 'gemini-image';
+    return null;
+};
+
+/** Google generateContent válaszból a kép data URL-je (inlineData), vagy null. */
+export const extractGoogleImageDataUrl = (data: any): string | null => {
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    const part = parts.find((p: any) => p?.inlineData?.data);
+    if (!part) return null;
+    return `data:${part.inlineData.mimeType || 'image/png'};base64,${part.inlineData.data}`;
+};
+
 export const IMAGE_STYLES = [
     { id: 'watercolor', name: 'Akvarell', prompt: 'ethereal watercolor illustration, soft edges, bleeding colors, artistic' },
     { id: 'oil_painting', name: 'Olajfestmény', prompt: 'classic oil painting, rich textures, visible brushstrokes, dramatic lighting' },

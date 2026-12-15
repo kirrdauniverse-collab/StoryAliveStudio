@@ -6,7 +6,7 @@
 import { ALL_STATIC_MODELS } from './staticRegistry';
 import { ProviderSettings, ModelCapability, LocalLLMType, LocalLLMModel, LocalLLMTestResult } from "../../types";
 import { logger } from '../loggerService';
-import { PROVIDER_BASE_URLS, formatModelName, isPollinationsRateLimitText, isPollinationsRateLimitStrict, callPollinations, fetchPollinationsModels } from './aiConstants.ts';
+import { PROVIDER_BASE_URLS, formatModelName, isPollinationsRateLimitText, isPollinationsRateLimitStrict, callPollinations, fetchPollinationsModels, inferModelTask, googleImageRoute, extractGoogleImageDataUrl } from './aiConstants.ts';
 import { getPuter } from './puterLoader.ts';
 import { runWithFallback, sessionFailedModels, providerCircuitBreaker } from './aiFallback.ts';
 import { normalizeModelText } from './responseNormalization';
@@ -619,13 +619,20 @@ export const getAiClient = (providerId: string = 'google'): any => {
                     const version = currentVersion || ((cleanModel.includes('2.0') || cleanModel.includes('thinking') || cleanModel.includes('imagen') || cleanModel.includes('latest') || cleanModel.includes('pro')) ? 'v1beta' : 'v1');
                     const url = `https://generativelanguage.googleapis.com/${version}/models/${cleanModel}:generateContent`;
 
+                    // JAVÍTÁS (2026-12-15): egyes hívók a systemInstruction-t a
+                    // config-on belül adták meg; az a generationConfig-ba kerülve
+                    // érvénytelen mező volt, a rendszerprompt elveszett. Most
+                    // kiemeljük a kérés tetejére, a generationConfig-ból töröljük.
+                    const rawConfig = { ...(payload.config || payload.generationConfig || {}) };
+                    const systemInstructionText = payload.systemInstruction || rawConfig.systemInstruction;
+                    delete rawConfig.systemInstruction;
                     const res = await fetch(url, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
                         body: JSON.stringify({
                             contents: payload.contents,
-                            generationConfig: payload.config || payload.generationConfig || {},
-                            systemInstruction: payload.systemInstruction ? { parts: [{ text: payload.systemInstruction }] } : undefined
+                            generationConfig: rawConfig,
+                            systemInstruction: systemInstructionText ? { parts: [{ text: systemInstructionText }] } : undefined
                         }),
                         signal: getGoogleFetchSignal(signal)
                     });
@@ -678,7 +685,11 @@ export const getAiClient = (providerId: string = 'google'): any => {
                 }
                 
                 const data = await res.json();
-                const text = data.candidates?.[0]?.content?.parts?.[0]?.text || "";
+                // JAVÍTÁS (2026-12-15): több részes válasz minden szövegrészét
+                // összefűzzük (korábban csak az első part szövege maradt meg).
+                const text = (data.candidates?.[0]?.content?.parts || [])
+                    .map((p: any) => p?.text || '')
+                    .join('');
                 return { text, data };
             }
         };
@@ -864,17 +875,27 @@ export async function refreshAvailableModels(silent: boolean = false) {
             if (res.ok) {
                 const data = await res.json();
                 if (data.models) {
-                    const googleModels: ModelCapability[] = data.models.map((m: any) => ({
-                        id: (m.name || '').replace('models/', '').trim(),
-                        displayName: formatModelName(m.displayName, m.name),
-                        providerId: 'google',
-                        isFast: (m.name || '').includes('flash'),
-                        isPro: (m.name || '').includes('pro'),
-                        testTask: 'text',
-                        type: '📝',
-                        cost: '🆓',
-                        contextWindow: m.inputTokenLimit || 0
-                    })).filter((m: ModelCapability) => m.id);
+                    // JAVÍTÁS (2026-12-15): korábban minden Google modell
+                    // 'text' besorolást kapott, így a képi/TTS modellek is
+                    // szövegtesztet futtattak. Most ID alapján besoroljuk.
+                    const googleModels: ModelCapability[] = data.models.map((m: any) => {
+                        const id = (m.name || '').replace('models/', '').trim();
+                        const task = inferModelTask(id);
+                        return {
+                            id,
+                            displayName: formatModelName(m.displayName, m.name),
+                            providerId: 'google',
+                            isFast: (m.name || '').includes('flash'),
+                            isPro: (m.name || '').includes('pro'),
+                            isImagen: task === 'image',
+                            isVeo: task === 'video',
+                            isTTS: task === 'audio',
+                            testTask: task,
+                            type: task === 'image' ? '🎨' : task === 'video' ? '🎬' : task === 'audio' ? '🔊' : task === 'code' ? '💻' : '📝',
+                            cost: '🆓',
+                            contextWindow: m.inputTokenLimit || 0
+                        } as ModelCapability;
+                    }).filter((m: ModelCapability) => m.id);
                     collected.push(...googleModels);
                     anySuccess = true;
                     logger.info(`[Refresh] Google: ${googleModels.length} modell sikeresen lekérve.`, "GeminiBase");
@@ -1921,20 +1942,25 @@ export const TEXT_TEST_PROMPTS = [
     { id: 'explain',   label: 'Magyarázat',          emoji: '💡', prompt: 'Magyarázd el 4-6 mondatban egy gyereknek, hogyan működik az internet!' },
 ];
 
+// JAVÍTÁS (2026-12-15): a kép/videó tesztpromptok ANGOLUL mennek ki.
+// Élő mérés: a magyar „Egy város éjszaka, neonfények, esős utak" promptra a
+// Pollinations Flux csak várost adott éjjel (neon és eső nélkül), az angol
+// megfelelőre pontos neonos-esős városképet. A címke magyar marad, a
+// megjelenített tesztprompt az elküldött angol szöveg (őszinte).
 export const IMAGE_TEST_PROMPTS = [
-    { id: 'fruit',     label: 'Gyümölcsös tál',       emoji: '🍎', prompt: 'Egy gyümölcsös tál az asztalon, szép fényképen' },
-    { id: 'landscape', label: 'Hegyi tájkép',        emoji: '⛰️', prompt: 'Hófedeles hegyek naplementekor, tó előtt, szép tájkép' },
-    { id: 'animal',    label: 'Állat',               emoji: '🦊', prompt: 'Egy róka az erdőben ősszel, szép kép' },
-    { id: 'city',      label: 'Városi éjszaka',       emoji: '🌃', prompt: 'Egy város éjszaka, neonfények, esős utak' },
-    { id: 'abstract',  label: 'Absztrakt művészet',  emoji: '🎨', prompt: 'Absztrakt festmény, színes foltok, lágy átmenetek' },
-    { id: 'portrait',  label: 'Portré',              emoji: '👤', prompt: 'Egy idősebb halász arcképe, öreg kalapban, festmény' },
+    { id: 'fruit',     label: 'Gyümölcsös tál',       emoji: '🍎', prompt: 'A bowl of fruit on a table, beautiful photograph, soft window light' },
+    { id: 'landscape', label: 'Hegyi tájkép',        emoji: '⛰️', prompt: 'Snow-covered mountains at sunset in front of a lake, beautiful landscape photograph' },
+    { id: 'animal',    label: 'Állat',               emoji: '🦊', prompt: 'A red fox in an autumn forest, beautiful wildlife photograph' },
+    { id: 'city',      label: 'Városi éjszaka',       emoji: '🌃', prompt: 'A city street at night, neon lights, rainy streets with reflections, cinematic photograph' },
+    { id: 'abstract',  label: 'Absztrakt művészet',  emoji: '🎨', prompt: 'Abstract painting, colorful patches, smooth gradients' },
+    { id: 'portrait',  label: 'Portré',              emoji: '👤', prompt: 'Portrait painting of an elderly fisherman wearing an old hat' },
 ];
 
 export const VIDEO_TEST_PROMPTS = [
-    { id: 'bear',      label: 'Medve a kertben',      emoji: '🐻', prompt: 'Egy medve sétál a kertben, 5 másodperces videó' },
-    { id: 'ocean',     label: 'Hullámok',             emoji: '🌊', prompt: 'Hullámok a parton naplementekor, 5 másodperces videó' },
-    { id: 'city',      label: 'Városi forgalom',       emoji: '🚗', prompt: 'Forgalmas utakereszteződés, 5 másodperces videó' },
-    { id: 'space',     label: 'Űr repülés',           emoji: '🚀', prompt: 'Egy űrhajó repül a csillagok között, 5 másodperces videó' },
+    { id: 'bear',      label: 'Medve a kertben',      emoji: '🐻', prompt: 'A bear walking in a garden, 5 second video' },
+    { id: 'ocean',     label: 'Hullámok',             emoji: '🌊', prompt: 'Ocean waves on the shore at sunset, 5 second video' },
+    { id: 'city',      label: 'Városi forgalom',       emoji: '🚗', prompt: 'A busy city intersection with traffic, 5 second video' },
+    { id: 'space',     label: 'Űr repülés',           emoji: '🚀', prompt: 'A spaceship flying among the stars, 5 second video' },
 ];
 
 export const AUDIO_TEST_PROMPTS = [
@@ -2271,7 +2297,7 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
         const effectiveTestTask: 'text' | 'image' | 'video' | 'audio' | 'code' | 'vision' | 'ocr' =
             (options?.testTask as any) ||
             modelInfo?.testTask ||
-            (modelInfo?.isImagen || mid.includes('imagen') || mid.includes('dall-e') || mid.includes('flux') ? 'image' :
+            (modelInfo?.isImagen || inferModelTask(mid) === 'image' ? 'image' :
              modelInfo?.isVeo || mid.includes('veo') || mid.includes('video') || mid.includes('sora') || mid.includes('kling') ? 'video' :
              modelInfo?.isTTS || mid.includes('tts') || mid.includes('speech') || mid.includes('audio') || mid.includes('voice') ? 'audio' :
              mid.includes('code') || mid.includes('coder') ? 'code' :
@@ -2338,34 +2364,53 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
             const targetModel = (normalizedModelId || 'gemini-3.8-flash').replace(/^models\//, '');
             
             if (isImageModel) {
-                // Google Imagen 3 tesztelés a natív képgeneráló végponttal (ai.models.generateImages)
+                // JAVÍTÁS (2026-12-15): a Gemini képi modellek (gemini-*-image,
+                // nano-banana-*) generateContent + IMAGE modalitást igényelnek;
+                // csak az imagen-* modellek mennek a :predict végpontra. Az élő
+                // Google listában Imagen már nincs is, csak banana modellek.
                 try {
-                    const r = await ai.models.generateImages({
+                    if (googleImageRoute(targetModel) === 'imagen') {
+                        const r = await ai.models.generateImages({
+                            model: targetModel,
+                            prompt: testPrompt,
+                            config: {
+                                numberOfImages: 1,
+                                aspectRatio: '1:1',
+                                outputMimeType: 'image/jpeg'
+                            }
+                        });
+                        const base64Image = r.generatedImages?.[0]?.image?.imageBytes;
+                        const url = base64Image ? `data:image/jpeg;base64,${base64Image}` : null;
+                        return {
+                            success: !!url,
+                            message: url ? "Sikeres Google Imagen képgenerálás." : "Nem érkezett képadat (lehetséges biztonsági szűrés vagy kvóta probléma).",
+                            imageUrl: url || undefined,
+                            testPrompt, testTask: 'image'
+                        };
+                    }
+                    const response = await ai.generateContent({
                         model: targetModel,
-                        prompt: testPrompt,
+                        contents: [{ role: 'user', parts: [{ text: testPrompt }] }],
                         config: {
-                            numberOfImages: 1,
-                            aspectRatio: '1:1',
-                            outputMimeType: 'image/jpeg'
+                            responseModalities: ['TEXT', 'IMAGE'],
+                            imageConfig: { aspectRatio: '1:1' }
                         }
                     });
-                    
-                    const base64Image = r.generatedImages?.[0]?.image?.imageBytes;
-                    const url = base64Image ? `data:image/jpeg;base64,${base64Image}` : null;
-                    
-                    return { 
-                        success: !!url, 
-                        message: url ? "Sikeres Google Imagen képgenerálás." : "Nem érkezett képadat (lehetséges biztonsági szűrés vagy kvóta probléma).", 
-                        imageUrl: url || undefined 
+                    const url = extractGoogleImageDataUrl(response.data);
+                    const text = (response.text || '').trim();
+                    return {
+                        success: !!url,
+                        message: url ? `Sikeres Google képgenerálás [${targetModel}].` : `Nem érkezett képadat [${targetModel}]${text ? ` — a modell szöveget adott: "${text.substring(0, 150)}"` : ' (lehetséges biztonsági szűrés vagy kvóta probléma)'}.`,
+                        imageUrl: url || undefined,
+                        testPrompt, testTask: 'image'
                     };
                 } catch (e: any) {
-                    logger.error(`[Imagen Test] Hiba: ${e.message}`, "AIBase");
+                    logger.error(`[Google Image Test] Hiba: ${e.message}`, "AIBase");
                     const errMsg = e?.message || String(e);
-                    // HIBA #2 javítás: 429 — kvóta kimerült specifikus üzenet.
                     if (isQuotaError(errMsg)) {
-                        return { success: false, message: handleQuotaError(errMsg) };
+                        return { success: false, message: handleQuotaError(errMsg), testPrompt, testTask: 'image' };
                     }
-                    return { success: false, message: `Google Imagen hiba: ${errMsg}` };
+                    return { success: false, message: `Google képgenerálás hiba [${targetModel}]: ${errMsg}`, testPrompt, testTask: 'image' };
                 }
             }
 
@@ -2565,7 +2610,10 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                 // HIBA JAVÍTÁS (2026-10-22): Kép teszt a Puter-nél.
                 if (isImageModel) {
                     try {
-                        const imgResp = await (puter.ai as any).txt2img(testPrompt);
+                        // JAVÍTÁS (2026-12-15): a kiválasztott modellt is átadjuk,
+                        // korábban a Puter alapértelmezett modellje futott a
+                        // tesztelt modell helyett.
+                        const imgResp = await (puter.ai as any).txt2img(testPrompt, { model: targetModel });
                         let imageUrl: string | undefined;
                         if (typeof imgResp === 'string' && imgResp.startsWith('data:')) {
                             imageUrl = imgResp;
@@ -2637,10 +2685,34 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                 // HIBA #3 javítás: a normalizált modell ID-t használjuk.
                 const targetModel = normalizedModelId || 'openai';
                 if (isImageModel) {
-                    // HIBA JAVÍTÁS (2026-10-22): seed paraméter a cache-busting-hoz.
+                    // JAVÍTÁS (2026-12-15): a teszt korábban csak URL-t épített
+                    // (token nélkül, enhance alapértékkel) és ellenőrzés nélkül
+                    // sikert jelentett — a böngésző a sebességkorlát
+                    // placeholder-képét is „sikeres" képként mutatta. Most a
+                    // valós generálással azonos úton megy: /api/image-gen proxy,
+                    // mentett tokennel, és csak valódi képadatnál sikeres.
                     const seed = Math.floor(Math.random() * 1000000);
-                    const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(testPrompt)}?model=${targetModel}&nologo=true&seed=${seed}&width=1024&height=1024&referrer=storyalive`;
-                    return { success: true, message: "Sikeres Pollinations képgenerálás. (Ha a kép nem jelenik meg azonnal, a Pollinations szerver éppen generálja — várj 30 másodpercet, vagy próbáld újra.)", imageUrl: url, testPrompt, testTask: 'image' };
+                    const lowerId = targetModel.toLowerCase();
+                    const modelName = lowerId.includes('turbo') ? 'turbo' : 'flux';
+                    const polliKey = getRawApiKey('pollinations');
+                    const tokenParam = polliKey ? `&token=${encodeURIComponent(polliKey)}` : '';
+                    const proxyUrl = `/api/image-gen?prompt=${encodeURIComponent(testPrompt)}`
+                        + `&width=1024&height=1024&model=${encodeURIComponent(modelName)}&seed=${seed}`
+                        + tokenParam + `&XTransformPort=3001`;
+                    try {
+                        const response = await fetch(proxyUrl);
+                        const data = await response.json().catch(() => null);
+                        if (response.ok && data?.success === true && typeof data.dataUrl === 'string' && data.dataUrl.startsWith('data:image/')) {
+                            return { success: true, message: `Sikeres Pollinations képgenerálás [${modelName}].`, imageUrl: data.dataUrl, testPrompt, testTask: 'image' };
+                        }
+                        const errMsg = data?.error || `HTTP ${response.status}`;
+                        if (response.status === 429 || isQuotaError(errMsg)) {
+                            return { success: false, message: handleQuotaError(errMsg), testPrompt, testTask: 'image' };
+                        }
+                        return { success: false, message: `Pollinations képgenerálás hiba [${modelName}]: ${errMsg}`, testPrompt, testTask: 'image' };
+                    } catch (e: any) {
+                        return { success: false, message: `Pollinations képgenerálás hiba [${modelName}]: ${e?.message || e}`, testPrompt, testTask: 'image' };
+                    }
                 }
                 // JAVÍTÁS (2026-11-01, Pollinations nem működik): A korábbi kód az
                 // OpenAI-kompatibilis végpontot (text.pollinations.ai/openai/v1/chat/completions)
@@ -3303,26 +3375,13 @@ export const fetchProviderModels = async (providerId: string): Promise<ModelCapa
             // HIBA JAVÍTÁS (2026-10-03): A modell `type` (emoji) és `testTask`
             // automatikus kinyerése az ID-ből, ha a provider nem adja meg. Ez
             // segít a funkció-szűrésnek (text/image/video/audio/code).
+            // JAVÍTÁS (2026-12-15): közös besoroló (aiConstants.inferModelTask),
+            // a *-image / banana modelleket is felismeri képi modellként.
             const inferType = (modelId: string): string => {
-                const lower = (modelId || '').toLowerCase();
-                if (lower.includes('dall-e') || lower.includes('flux') || lower.includes('stable-diffusion') ||
-                    lower.includes('imagen') || lower.includes('sdxl') || lower.includes('midjourney')) return '🎨';
-                if (lower.includes('tts') || lower.includes('speech') || lower.includes('whisper') ||
-                    lower.includes('voice') || lower.includes('audio')) return '🔊';
-                if (lower.includes('veo') || lower.includes('sora') || lower.includes('video') ||
-                    lower.includes('kling') || lower.includes('wan')) return '🎬';
-                if (lower.includes('code') || lower.includes('coder') || lower.includes('codestral')) return '💻';
-                return '📝';
+                const task = inferModelTask(modelId);
+                return task === 'image' ? '🎨' : task === 'audio' ? '🔊' : task === 'video' ? '🎬' : task === 'code' ? '💻' : '📝';
             };
-            const inferTestTask = (modelId: string): string => {
-                const lower = (modelId || '').toLowerCase();
-                if (lower.includes('dall-e') || lower.includes('flux') || lower.includes('stable-diffusion') ||
-                    lower.includes('imagen')) return 'image';
-                if (lower.includes('tts') || lower.includes('speech') || lower.includes('whisper')) return 'audio';
-                if (lower.includes('veo') || lower.includes('sora') || lower.includes('video')) return 'video';
-                if (lower.includes('code') || lower.includes('coder')) return 'code';
-                return 'text';
-            };
+            const inferTestTask = (modelId: string): string => inferModelTask(modelId);
 
             const fetchedModels: ModelCapability[] = rawModels
                 .map((m: any) => {

@@ -1301,6 +1301,7 @@ const computeImageDims = (resolution: string, orientation: string): { width: num
 const buildFinalImagePrompt = (basePrompt: string, style: string, frameId: string): string => {
     const parts: string[] = [];
     const styleDef = IMAGE_STYLES.find(s => s.id === style);
+    // Az IMAGE_STYLES id mezője maga az angol prompt-kifejezés (EditorConstants).
     if (styleDef && styleDef.id !== 'none') parts.push(styleDef.id);
     parts.push(basePrompt.trim());
     parts.push(IMAGE_QUALITY_BOOSTERS);
