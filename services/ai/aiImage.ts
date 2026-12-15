@@ -1,5 +1,5 @@
-import { getAiClient, getProviderSettings, runWithFallback, compressImage, getUnsafeSettings, getAvailableModels, getRawApiKey, PROVIDER_BASE_URLS, inferProviderFromModelId } from "./aiBase";
-import { googleImageRoute, extractGoogleImageDataUrl } from "./aiConstants";
+import { getAiClient, getProviderSettings, runWithFallback, compressImage, getUnsafeSettings, getAvailableModels, getRawApiKey, PROVIDER_BASE_URLS, inferProviderFromModelId, stripProviderPrefix } from "./aiBase";
+import { googleImageRoute, extractGoogleImageDataUrl, puterTxt2ImgModelCandidates, extractPuterImageUrl } from "./aiConstants";
 import { generateHuggingFaceImage, generateOpenAIImage } from '../externalAPIs';
 import { VideoAspectRatio } from "../../types";
 import { logger } from '../loggerService';
@@ -72,7 +72,9 @@ export const generateImagePrompt = async (
                 const puter = await getPuter();
             try {
                 const puterTimeoutMs = Math.max(60, getProviderSettings().modelResponseTimeout || 60) * 1000;
-                const resp = await raceWithTimeout(puter.ai.chat(instruction), puterTimeoutMs, signal, 'Puter');
+                // JAVÍTÁS (2026-12-15): a kiválasztott modellt is átadjuk,
+                // korábban a Puter alapértelmezettje futott helyette.
+                const resp = await raceWithTimeout(puter.ai.chat(instruction, { model: stripProviderPrefix(m) }), puterTimeoutMs, signal, 'Puter');
                 const text = extractPuterText(resp).trim();
                 if (!text) throw createEmptyResponseError('puter', m);
                 return text;
@@ -133,6 +135,29 @@ export const generateImagePrompt = async (
         .trim();
     logger.debug(`[GENERATED IMG PROMPT]: ${sanitizedResult}`, "AIImage");
     return sanitizedResult;
+};
+
+/**
+ * Puter kép URL -> data URL. A blob: URL munkamenet után érvénytelen,
+ * ezért letöltjük és base64-re alakítjuk; http(s) esetén CORS-hibánál
+ * az eredeti URL marad (legalább megjelenik).
+ */
+const puterImageToDataUrl = async (imageUrl: string): Promise<string> => {
+    if (imageUrl.startsWith('data:image/')) return imageUrl;
+    try {
+        const res = await fetch(imageUrl);
+        if (!res.ok) return imageUrl;
+        const blob = await res.blob();
+        if (!blob.type.startsWith('image/')) return imageUrl;
+        return await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result));
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(blob);
+        });
+    } catch {
+        return imageUrl;
+    }
 };
 
 export const generateImage = async (prompt: string, aspectRatio: VideoAspectRatio = '1:1', signal?: AbortSignal, modelId: string = 'auto', dims?: { width: number; height: number }): Promise<string> => {
@@ -335,13 +360,57 @@ export const generateImage = async (prompt: string, aspectRatio: VideoAspectRati
 
 
 
+            if (providerId === 'puter') {
+                // JAVÍTÁS (2026-12-15): valós képgenerálásban eddig egyáltalán
+                // nem volt Puter-ág — a modell az OpenAI-kompatibilis
+                // /images/generations útra esett kulcs nélkül, és elbukott.
+                // Most puter.ai.txt2img a lista-azonosítóból képzett
+                // jelöltekkel (csupasz név elöl), képkinyeréssel; szöveges
+                // válasz nem számít képnek.
+                const puter = await getPuter();
+                const puterTimeoutMs = Math.max(60, getProviderSettings().modelResponseTimeout || 60) * 1000;
+                const errors: string[] = [];
+                for (const candidate of puterTxt2ImgModelCandidates(currentModelId)) {
+                    try {
+                        const imgResp = await raceWithTimeout(
+                            (puter.ai as any).txt2img(prompt, { model: candidate }),
+                            puterTimeoutMs,
+                            signal,
+                            'Puter'
+                        );
+                        const imageUrl = extractPuterImageUrl(imgResp);
+                        if (imageUrl) return await puterImageToDataUrl(imageUrl);
+                        errors.push(`${candidate}: a válasz nem tartalmazott képet`);
+                    } catch (e: any) {
+                        if (signal?.aborted || e?.name === 'AbortError') throw new Error("ABORTED");
+                        errors.push(`${candidate}: ${e?.message || e}`);
+                    }
+                }
+                // Chat tartalék képi modelleknek — csak valódi képpel siker.
+                try {
+                    const chatResp = await raceWithTimeout(
+                        puter.ai.chat(prompt, { model: stripProviderPrefix(currentModelId) }),
+                        puterTimeoutMs,
+                        signal,
+                        'Puter'
+                    );
+                    const imageUrl = extractPuterImageUrl(chatResp);
+                    if (imageUrl) return await puterImageToDataUrl(imageUrl);
+                    const text = extractPuterText(chatResp).trim();
+                    throw new Error(`a modell szövegben válaszolt kép helyett${text ? ` („${text.substring(0, 120)}")` : ''}`);
+                } catch (e: any) {
+                    if (signal?.aborted || e?.name === 'AbortError') throw new Error("ABORTED");
+                    throw normalizePuterError(new Error(`Puter képgenerálás sikertelen [${currentModelId}]: ${errors.join(' | ')}; chat tartalék: ${e?.message || e}`));
+                }
+            }
+
             const apiKey = getRawApiKey(providerId);
             const baseUrl = PROVIDER_BASE_URLS[providerId];
             if (baseUrl && apiKey) {
                 try {
-                    const headers: Record<string, string> = { 
-                        'Content-Type': 'application/json', 
-                        'Authorization': `Bearer ${apiKey}` 
+                    const headers: Record<string, string> = {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${apiKey}`
                     };
 
                     if (providerId === 'openrouter') {

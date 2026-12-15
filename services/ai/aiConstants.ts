@@ -90,6 +90,64 @@ export const extractGoogleImageDataUrl = (data: any): string | null => {
     return `data:${part.inlineData.mimeType || 'image/png'};base64,${part.inlineData.data}`;
 };
 
+// ─── Puter képgenerálás (2026-12-15) ────────────────────────────────────
+// A Puter modellista (listModels) azonosítói gyártó-előtagosak, pl.
+// "google/gemini-2.5-flash-image-preview", a puter.ai.txt2img() viszont a
+// dokumentáció szerint csupasz nevet vár ("gemini-2.5-flash-image-preview"),
+// újabb listákban pedig "google/gemini-2.5-flash-image" (preview nélkül)
+// szerepel. Korábban a teszt a lista-azonosítót adta át változtatás nélkül,
+// a txt2img hibára futott, és a kód NÉMÁN szöveges chat-tesztre esett vissza:
+// a felhasználó kép helyett „Here's that cinematic night scene..." szöveget
+// kapott „sikeres" válaszként. Ezért: jelöltlista sorrendben próbálva, és
+// kép hiányában őszinte hiba, nem szöveges siker.
+export const puterTxt2ImgModelCandidates = (modelId: string): string[] => {
+    const raw = (modelId || '').trim().replace(/^puter:/i, '').replace(/^models\//, '');
+    if (!raw) return [];
+    const bare = raw.includes('/') ? raw.substring(raw.lastIndexOf('/') + 1) : raw;
+    const vendor = raw.includes('/') ? raw.substring(0, raw.lastIndexOf('/')) : '';
+    const noPreviewBare = bare.replace(/-preview$/, '');
+    const candidates = [
+        bare,                                            // txt2img dokumentált forma
+        raw,                                             // lista-azonosító változatlanul
+        vendor ? `${vendor}/${noPreviewBare}` : '',      // újabb lista: preview nélkül
+        noPreviewBare,
+    ].filter(Boolean);
+    return [...new Set(candidates)];
+};
+
+/**
+ * Puter txt2img / chat válaszból a kép URL-je, vagy null, ha nincs kép.
+ * Formák: data:/http(s):/blob: string, <img> elem (src), Blob,
+ * {src|imageURL|imageUrl|url|data}, chat üzenet képi részei
+ * (image_url, inlineData, image). Szöveges válaszra null — a hívó ilyenkor
+ * NEM jelenthet sikert képgenerálásra.
+ */
+export const extractPuterImageUrl = (resp: any): string | null => {
+    if (!resp) return null;
+    if (typeof resp === 'string') {
+        return /^(data:image\/|https?:\/\/|blob:)/.test(resp) ? resp : null;
+    }
+    if (typeof Blob !== 'undefined' && resp instanceof Blob) {
+        return resp.type.startsWith('image/') ? URL.createObjectURL(resp) : null;
+    }
+    const direct = resp.src || resp.imageURL || resp.imageUrl || resp.url;
+    if (typeof direct === 'string' && /^(data:image\/|https?:\/\/|blob:)/.test(direct)) return direct;
+    if (typeof resp.data === 'string' && resp.data.startsWith('data:image/')) return resp.data;
+    const parts = resp.message?.content || resp.content || resp.candidates?.[0]?.content?.parts;
+    if (Array.isArray(parts)) {
+        for (const part of parts) {
+            if (!part || typeof part !== 'object') continue;
+            const url = part.image_url?.url || part.imageUrl?.url || part.image?.url
+                || (typeof part.image === 'string' ? part.image : undefined)
+                || (part.inlineData?.data
+                    ? `data:${part.inlineData.mimeType || 'image/png'};base64,${part.inlineData.data}`
+                    : undefined);
+            if (typeof url === 'string' && /^(data:image\/|https?:\/\/|blob:)/.test(url)) return url;
+        }
+    }
+    return null;
+};
+
 export const IMAGE_STYLES = [
     { id: 'watercolor', name: 'Akvarell', prompt: 'ethereal watercolor illustration, soft edges, bleeding colors, artistic' },
     { id: 'oil_painting', name: 'Olajfestmény', prompt: 'classic oil painting, rich textures, visible brushstrokes, dramatic lighting' },

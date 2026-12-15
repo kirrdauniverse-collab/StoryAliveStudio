@@ -6,7 +6,7 @@
 import { ALL_STATIC_MODELS } from './staticRegistry';
 import { ProviderSettings, ModelCapability, LocalLLMType, LocalLLMModel, LocalLLMTestResult } from "../../types";
 import { logger } from '../loggerService';
-import { PROVIDER_BASE_URLS, formatModelName, isPollinationsRateLimitText, isPollinationsRateLimitStrict, callPollinations, fetchPollinationsModels, inferModelTask, googleImageRoute, extractGoogleImageDataUrl } from './aiConstants.ts';
+import { PROVIDER_BASE_URLS, formatModelName, isPollinationsRateLimitText, isPollinationsRateLimitStrict, callPollinations, fetchPollinationsModels, inferModelTask, googleImageRoute, extractGoogleImageDataUrl, puterTxt2ImgModelCandidates, extractPuterImageUrl } from './aiConstants.ts';
 import { getPuter } from './puterLoader.ts';
 import { runWithFallback, sessionFailedModels, providerCircuitBreaker } from './aiFallback.ts';
 import { normalizeModelText } from './responseNormalization';
@@ -2294,8 +2294,14 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
         // teszt a képességnek megfelelően fusson (pl. egy image modellhez
         // image generálási teszt fusson, ne text teszt).
         const mid = normalizedModelId?.toLowerCase() || '';
+        // JAVÍTÁS (2026-12-15): egyes dinamikus listák (Puter) minden modellt
+        // 'text'-nek jelöltek, így a képi modell is szöveges tesztet kapott.
+        // Az azonosítóból egyértelműen következő nem-szöveges feladat erősebb
+        // a lista 'text' jelölésénél; a felhasználó kézi választása mindent visz.
+        const inferredTask = inferModelTask(mid);
         const effectiveTestTask: 'text' | 'image' | 'video' | 'audio' | 'code' | 'vision' | 'ocr' =
             (options?.testTask as any) ||
+            (inferredTask !== 'text' ? inferredTask : undefined) ||
             modelInfo?.testTask ||
             (modelInfo?.isImagen || inferModelTask(mid) === 'image' ? 'image' :
              modelInfo?.isVeo || mid.includes('veo') || mid.includes('video') || mid.includes('sora') || mid.includes('kling') ? 'video' :
@@ -2607,32 +2613,64 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                 // A Puter.ai.chat() válasza több formátumú lehet — az egységes
                 // `extractPuterText` (aiUtils) biztonságosan kinyeri a szöveget.
 
-                // HIBA JAVÍTÁS (2026-10-22): Kép teszt a Puter-nél.
+                // Kép teszt a Puter-nél.
+                // JAVÍTÁS (2026-12-15): a lista-azonosító ("google/gemini-2.5-
+                // flash-image-preview") a txt2img-nek csupasz névként kell
+                // ("gemini-2.5-flash-image-preview") — jelölteket próbálunk
+                // sorban. Korábban hiba esetén NÉMA szöveges chat-teszt futott,
+                // és a szöveg („Here's that cinematic night scene...") kép
+                // helyett „sikeres" válaszként jelent meg. Mostantól kép
+                // hiányában őszinte hiba megy vissza, szöveges siker soha.
                 if (isImageModel) {
+                    const puterImgTimeoutMs = Math.max(60, getProviderSettings().modelResponseTimeout || 60) * 1000;
+                    const errors: string[] = [];
+                    for (const candidate of puterTxt2ImgModelCandidates(targetModel)) {
+                        try {
+                            const imgResp = await raceWithTimeout(
+                                (puter.ai as any).txt2img(testPrompt, { model: candidate }),
+                                puterImgTimeoutMs,
+                                undefined,
+                                'Puter'
+                            );
+                            const imageUrl = extractPuterImageUrl(imgResp);
+                            if (imageUrl) {
+                                return { success: true, message: `Sikeres Puter képgenerálás (${candidate}).`, imageUrl, testPrompt, testTask: 'image' };
+                            }
+                            errors.push(`${candidate}: a válasz nem tartalmazott képet`);
+                        } catch (e: any) {
+                            errors.push(`${candidate}: ${e?.message || e}`);
+                        }
+                    }
+                    // Tartalék: a Gemini képi modellek chat úton is generálnak —
+                    // de csak akkor siker, ha a válaszban TÉNYLEG van kép.
                     try {
-                        // JAVÍTÁS (2026-12-15): a kiválasztott modellt is átadjuk,
-                        // korábban a Puter alapértelmezett modellje futott a
-                        // tesztelt modell helyett.
-                        const imgResp = await (puter.ai as any).txt2img(testPrompt, { model: targetModel });
-                        let imageUrl: string | undefined;
-                        if (typeof imgResp === 'string' && imgResp.startsWith('data:')) {
-                            imageUrl = imgResp;
-                        } else if (imgResp instanceof Blob) {
-                            imageUrl = URL.createObjectURL(imgResp);
-                        } else if (imgResp?.src) {
-                            imageUrl = imgResp.src;
-                        } else if (imgResp?.imageURL) {
-                            imageUrl = imgResp.imageURL;
-                        }
+                        const chatResp = await raceWithTimeout(
+                            puter.ai.chat(testPrompt, { model: targetModel }),
+                            puterImgTimeoutMs,
+                            undefined,
+                            'Puter'
+                        );
+                        const imageUrl = extractPuterImageUrl(chatResp);
                         if (imageUrl) {
-                            return { success: true, message: "Sikeres Puter képgenerálás.", imageUrl, testPrompt, testTask: 'image' };
+                            return { success: true, message: `Sikeres Puter képgenerálás chat úton (${targetModel}).`, imageUrl, testPrompt, testTask: 'image' };
                         }
+                        const text = extractPuterText(chatResp).trim();
+                        return {
+                            success: false,
+                            message: `Puter képgenerálás sikertelen [${targetModel}]: a modell szövegben válaszolt kép helyett${text ? ` („${text.substring(0, 120)}")` : ''}. txt2img hibák: ${errors.join(' | ')}`,
+                            testPrompt, testTask: 'image'
+                        };
                     } catch (e: any) {
-                        logger.warn(`Puter txt2img hiba, fallback szöveges tesztre: ${e?.message}`, "GlobalAI");
+                        return {
+                            success: false,
+                            message: `Puter képgenerálás sikertelen [${targetModel}]: ${errors.join(' | ')}; chat tartalék: ${e?.message || e}`,
+                            testPrompt, testTask: 'image'
+                        };
                     }
                 }
 
-                // HIBA JAVÍTÁS (2026-10-22): Vision/OCR teszt a Puter-nél.
+                // Vision/OCR teszt a Puter-nél. Hiba esetén őszinte hiba,
+                // nem néma általános chat „siker" (2026-12-15).
                 if (isVisionModel || isOCRModel) {
                     try {
                         const visionResp = await (puter.ai as any).chat(testPrompt, {
@@ -2642,7 +2680,7 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                         const text = extractPuterText(visionResp);
                         return { success: !!text, message: `Vizuális elemzés sikeres. [${targetModel}] Válasz: "${text.substring(0, 200)}"`, imageUrl: TEST_IMAGE_DATAURL, testPrompt, testTask: effectiveTestTask };
                     } catch (e: any) {
-                        logger.warn(`Puter vision hiba, fallback: ${e?.message}`, "GlobalAI");
+                        return { success: false, message: `Puter vizuális teszt sikertelen [${targetModel}]: ${e?.message || e}`, testPrompt, testTask: effectiveTestTask };
                     }
                 }
 
@@ -3303,26 +3341,34 @@ export const fetchProviderModels = async (providerId: string): Promise<ModelCapa
             // Puter SDK uses listModels() instead of getModels()
             const puterModels = await (puter as any).ai.listModels();
             if (puterModels && Array.isArray(puterModels)) {
-                return puterModels.map((m: any) => ({
-                    id: m.id || m.name,
-                    displayName: m.name || m.id,
-                    description: m.description || `Puter.js (${m.provider || 'AI'}) modell`,
-                    providerId: 'puter',
-                    isPro: false,
-                    isThinking: false,
-                    isFast: true,
-                    isImagen: false,
-                    isVeo: false,
-                    isTTS: false,
-                    type: '📝',
-                    // HIBA JAVÍTÁS (2026-10-03): A Puter minden modellje ingyenes
-                    // (a Puter.js sandbox free) — jelöljük 🆓 jelzéssel.
-                    cost: '🆓',
-                    testTask: 'text' as const,
-                    contextWindow: 0,
-                    usageSnippet: '',
-                    bestFor: 'Ingyenes (Puter.js)'
-                }));
+                // JAVÍTÁS (2026-12-15): korábban MINDEN Puter modell
+                // testTask:'text' volt, így a képi modellek (pl.
+                // google/gemini-2.5-flash-image-preview) is szöveges tesztet
+                // kaptak. Most közös besoroló (inferModelTask) dönt.
+                return puterModels.map((m: any) => {
+                    const id = m.id || m.name;
+                    const task = inferModelTask(id || '');
+                    return {
+                        id,
+                        displayName: m.name || m.id,
+                        description: m.description || `Puter.js (${m.provider || 'AI'}) modell`,
+                        providerId: 'puter',
+                        isPro: false,
+                        isThinking: false,
+                        isFast: true,
+                        isImagen: task === 'image',
+                        isVeo: task === 'video',
+                        isTTS: task === 'audio',
+                        type: task === 'image' ? '🎨' : task === 'video' ? '🎬' : task === 'audio' ? '🔊' : task === 'code' ? '💻' : '📝',
+                        // HIBA JAVÍTÁS (2026-10-03): A Puter minden modellje ingyenes
+                        // (a Puter.js sandbox free) — jelöljük 🆓 jelzéssel.
+                        cost: '🆓',
+                        testTask: task,
+                        contextWindow: 0,
+                        usageSnippet: '',
+                        bestFor: 'Ingyenes (Puter.js)'
+                    };
+                });
             }
         } catch (e) {
             logger.warn("Nem sikerült lekérni a Puter modelleket (listModels), statikus lista használata.", "GeminiBase");
