@@ -639,6 +639,15 @@ export const getAIEditSuggestions = async (
         let totalSuccessful = 0;
         let totalFailed = 0;
         let totalRefused = 0;
+        // JAVÍTÁS (2026-12-15, segéd-ellenőrzés): csomagszintű siker/hiba
+        // külön számlálva. Korábban ha MINDEN csomag elbukott (pl. 429
+        // rate-limit a Mistralon), a függvény üres listát adott vissza, amit
+        // a UI „Az AI nem talált javítani valót" üzenetként mutatott —
+        // néma hiba sikernek álcázva. Az explicit [] (nincs hiba a
+        // szövegben) viszont érvényes sikeres csomag, nem hiba.
+        let successfulChunks = 0;
+        let failedChunks = 0;
+        let lastChunkError = '';
         // A `lastStrategyName` és `lastModelId` azért vannak a cikluson KÍVÜL,
         // hogy a batch-ek között is megőrizzük az állapotot — így észleljük,
         // ha a runWithFallback egy modellváltás után új stratégiára vált.
@@ -1228,7 +1237,12 @@ ${strictModeRules}
                     }
 
                     // HIBA 3 JAVÍTÁS: Sikeres/sikertelen csomag számlálás a batch-en belül.
-                    if (result && Array.isArray(result) && result.length > 0) {
+                    // JAVÍTÁS (2026-12-15): az explicit üres lista ([]) is
+                    // SIKERES csomag (a modell szerint nincs javítani való),
+                    // nem sikertelen — korábban a statisztika hibának
+                    // könyvelte, és összemosódott a valódi hibákkal.
+                    successfulChunks++;
+                    if (result) {
                         batchSuccessful++;
                         totalSuccessful++;
                     } else {
@@ -1249,6 +1263,8 @@ ${strictModeRules}
                     // stratégia-váltás statisztikája ezt használja (különben
                     // minden üres-válasz retry-t is 'megtagadásnak' könyveltünk).
                     lastErrorWasRefusal = errMsg.includes("AI_REFUSAL");
+                    failedChunks++;
+                    lastChunkError = errMsg.substring(0, 300);
                     batchFailed++;
                     totalFailed++;
 
@@ -1462,6 +1478,20 @@ ${strictModeRules}
         // (< 30%), külön figyelmeztetést adunk a felhasználónak.
         if (totalProcessed > 3 && successRate < 30) {
             logger.warn(`[AIText] ALACSONY SIKERESSÉG: ${successRate}% (/${totalProcessed} csomag). A modellek gyakran megtagadták a választ vagy hibát adtak. Próbálj másik modellt, vagy növeld a csomagméretet.`, "AIText");
+        }
+
+        // JAVÍTÁS (2026-12-15): ha egyetlen csomag sem sikerült és nincs
+        // javaslat, az NEM „nincs javítani való", hanem hiba — őszintén
+        // jelezzük, hogy a UI hibaüzenetet mutasson a hamis siker helyett.
+        // (Részleges siker esetén a javaslatok továbbra is visszajönnek;
+        // a sikertelen csomagok száma a naplóban/összegzésben látszik.)
+        if (!signal?.aborted && finalChunks.length > 0 && successfulChunks === 0 &&
+            failedChunks > 0 && allSuggestions.length === 0 &&
+            !(resumeState && Array.isArray(resumeState.suggestions) && resumeState.suggestions.length > 0)) {
+            throw new Error(
+                `Az AI-segéd nem tudta feldolgozni a szöveget: mind a(z) ${failedChunks} csomag sikertelen volt ` +
+                `(modell: ${targetModelId}). Utolsó hiba: ${lastChunkError || 'ismeretlen hiba'}`
+            );
         }
 
         setAIProcessingStatus(false);
