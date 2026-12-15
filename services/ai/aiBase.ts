@@ -1278,7 +1278,7 @@ export async function getAIResponse(
                 throw createEmptyResponseError('google', activeModelId);
             }
             if (isRefusalResponse(result)) {
-                throw new Error(`AI_REFUSAL: ${result}`);
+                throw new Error('AI_REFUSAL: A modell megtagadta a kérést.');
             }
             return result;
         } else if (providerId === 'puter') {
@@ -1299,7 +1299,7 @@ export async function getAIResponse(
                 const result = extractPuterText(resp).trim();
                 if (!result) throw createEmptyResponseError('puter', activeModelId);
                 if (isRefusalResponse(result)) {
-                    throw new Error(`AI_REFUSAL: ${result}`);
+                    throw new Error('AI_REFUSAL: A modell megtagadta a kérést.');
                 }
                 return result;
             } catch (e: any) {
@@ -1355,7 +1355,7 @@ export async function getAIResponse(
 
             if (!result.trim()) throw createEmptyResponseError('local', activeModelId);
             if (isRefusalResponse(result)) {
-                throw new Error(`AI_REFUSAL: ${result}`);
+                throw new Error('AI_REFUSAL: A modell megtagadta a kérést.');
             }
             return result;
         } else {
@@ -1432,7 +1432,7 @@ export async function getAIResponse(
             }
             const result = requireFinalContent(parts, effectiveProviderId, activeModelId);
             if (isRefusalResponse(result)) {
-                throw new Error(`AI_REFUSAL: ${result}`);
+                throw new Error('AI_REFUSAL: A modell megtagadta a kérést.');
             }
             logger.debug(`[getAIResponse] Sikeres válasz: ${activeModelId} (${effectiveProviderId})`, 'GeminiBase');
             return result;
