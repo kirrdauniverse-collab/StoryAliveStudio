@@ -38,5 +38,12 @@ describe('Kulcsbeadó modal rétegsorrendje (2026-12-15)', () => {
     expect(src).toContain('{addingCustomProvider && createPortal((');
     expect(src).toContain('{confirmBlacklist && createPortal((');
     expect(src.match(/\), document\.body\)\}/g)?.length).toBe(4);
+    // Regresszió 2026-12-15: Sanyi pull után újra a modellkezelő mögött
+    // látta a kulcsbeadót. A rétegsorrend ezért nem Tailwind-osztályra
+    // (z-[1000000000], cache-elt CSS-ben hiányozhat), hanem inline
+    // maximális z-indexre épül, ami a fő ablak z-[999999]-ét biztosan veri.
+    expect(src.match(/style=\{\{ zIndex: 2147483647 \}\}/g)?.length).toBe(2);
+    expect(src).toContain('style={{ zIndex: 2147483646 }}');
+    expect(src).not.toContain('z-[1000000000]');
   });
 });

@@ -2060,7 +2060,7 @@ useEffect(() => {
                 a szülő stacking contextjébe zárva MÖGÉ került hiába a nagy
                 z-index — Sanyi jelezte, be kellett zárni a modellkezelőt. */}
             {configuringProvider && createPortal((
-                <div className="fixed inset-0 z-[1000000000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+                <div className="fixed inset-0 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm" style={{ zIndex: 2147483647 }}>
                     <div className="bg-[var(--ui-bg)] rounded-2xl shadow-2xl w-full max-w-md p-6 border border-[var(--ui-border)] animate-fade-in max-h-[90vh] overflow-y-auto">
                         <div className="flex justify-between items-center mb-4">
                             <h3 className="text-lg font-bold text-[var(--text-color)]">{configuringProvider.name} {translate('common.required')}</h3>
@@ -2180,7 +2180,7 @@ useEffect(() => {
                 configuringProvider modal-hoz hasonló stílust használ (z-[…]
                 overlay, max-w-md, fade-in animáció, azonos színséma). */}
             {addingCustomProvider && createPortal((
-                <div className="fixed inset-0 z-[1000000000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+                <div className="fixed inset-0 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm" style={{ zIndex: 2147483647 }}>
                     <div className="bg-[var(--ui-bg)] rounded-2xl shadow-2xl w-full max-w-md p-6 border border-[var(--ui-border)] animate-fade-in max-h-[90vh] overflow-y-auto">
                         <div className="flex justify-between items-center mb-4">
                             <h3 className="text-lg font-bold text-[var(--text-color)]">
@@ -2372,7 +2372,7 @@ useEffect(() => {
                 </div>
             ), document.body)}
             {confirmBlacklist && createPortal((
-                <div className="fixed inset-0 z-[1000000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+                <div className="fixed inset-0 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm" style={{ zIndex: 2147483646 }}>
                     <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-sm p-6 border border-slate-200 dark:border-slate-800 animate-fade-in">
                         <h3 className="text-lg font-bold text-slate-800 dark:text-white mb-2">{translate('common.confirm')}: {translate('models.blacklist')}?</h3>
                         <p className="text-sm text-slate-600 dark:text-slate-400 mb-6">
