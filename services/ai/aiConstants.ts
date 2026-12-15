@@ -47,7 +47,7 @@ export const PROVIDER_BASE_URLS: Record<string, string> = {
     // HuggingFace Router — OpenAI-kompatibilis végpont, Bearer token auth.
     huggingface: 'https://router.huggingface.co/v1',
     puter: 'https://api.puter.com/v1',
-    pollinations: 'https://text.pollinations.ai/openai',
+    pollinations: 'https://gen.pollinations.ai/v1',
     // Together AI — OpenAI-kompatibilis végpont (api.together.xyz/v1).
     // Modell példák: meta-llama/Llama-3.3-70B-Instruct-Turbo, Qwen/Qwen2.5-72B-Instruct-Turbo
     together: 'https://api.together.xyz/v1'
@@ -194,8 +194,11 @@ export const isPollinationsTokenLimit400 = (text: string): boolean => {
 // HIBA: A Story Alive korábban KÉT különböző Pollinations végpontot használt:
 //   - text.pollinations.ai/openai/v1/chat/completions (OpenAI-kompatibilis)
 //   - gen.pollinations.ai/v1/chat/completions (getAIEditSuggestions-ben!)
-// A gen.pollinations.ai végpont NEM működik megbízhatóan — ez okozta, hogy
-// "a teszt működik (text.pollinations.ai), de a szerkesztés nem (gen.pollinations.ai)".
+// 2026-12-15-i élő mérés: a Classic text.pollinations.ai modelllistája már
+// csak 1 modellt ad (openai-fast), az 'openai' alias pedig érvénytelen
+// classic modellre fordul (400). A gen.pollinations.ai/v1 kulccsal 196+
+// modellt ad és a chat működik — ezért kulccsal a gen az elsődleges,
+// a Classic csak tartalék (kulcs nélkül továbbra is az megy).
 //
 // A Gemini változat specifikációja szerint a Pollinations API:
 //   - Végpont: POST https://text.pollinations.ai/  (NEM /openai/v1/chat/completions)
@@ -255,157 +258,166 @@ export interface PollinationsCallResult {
  * üzenetet tartalmaz, a `text`/`errorText` mezőben az szerepel, amit a hívó
  * kód az isPollinationsRateLimitText/Strict függvényekkel ellenőrizhet.
  */
-export const callPollinations = async (options: PollinationsCallOptions): Promise<PollinationsCallResult> => {
-    const start = Date.now();
-    const {
-        model,
-        messages,
-        temperature = 0.7,
-        maxTokens,
-        apiKey,
-        signal,
-        stop,
-        seed,
-    } = options;
+// 2026-12-15: gen.pollinations.ai/v1 az elsődleges (kulccsal), a Classic
+// text.pollinations.ai tartalék. A Classic csak az 'openai' aliast ismeri
+// megbízhatóan, ezért tartalékra csak ismert aliasoknál esünk vissza.
+export const POLLINATIONS_GEN_BASE = 'https://gen.pollinations.ai/v1';
+export const POLLINATIONS_CLASSIC_BASE = 'https://text.pollinations.ai';
 
-    // Body a Gemini specifikáció szerint: messages, model, seed.
-    // A seed paraméter cache-busting-hoz és rate limit enyhítéshez.
-    // M14 (2026-11-13): legacy modellnév-térkép — a Pollinations Classic API
-    // ingyenes szintjéről a "mistral" és "llama" nevek ELTŰNTEK (404/403);
-    // a régi projektekben/beállításokban mentett modellnevek továbbra is
-    // működjenek: az élő "openai" (openai-fast / GPT-OSS 20B) modellre térünk.
-    const LEGACY_POLLINATIONS_MAP: Record<string, string> = {
-        'mistral': 'openai',
-        'llama': 'openai',
-        'openai-large': 'openai',
-        'openai-fast': 'openai',
-    };
-    const effectiveModel = LEGACY_POLLINATIONS_MAP[model] || model || 'openai';
-    const body: any = {
-        messages,
-        model: effectiveModel,
-        seed: seed ?? Math.floor(Math.random() * 1000000),
-        temperature,
-    };
-    if (maxTokens && maxTokens > 0) {
-        body.max_tokens = maxTokens;
-    }
-    if (stop && Array.isArray(stop) && stop.length > 0) {
-        body.stop = stop;
-    }
+const LEGACY_POLLINATIONS_MAP: Record<string, string> = {
+    'mistral': 'openai',
+    'llama': 'openai',
+    'openai-large': 'openai',
+    'openai-fast': 'openai',
+};
 
-    // Headers: Content-Type kötelező; Authorization opcionális (csak ha van kulcs).
-    const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        // Referer header — a Pollinations néha Reference nélkül üres választ ad.
-        // A böngésző küld egyet (az iframe URL-jét), de explicit garantálja.
-        'Referer': typeof window !== 'undefined' ? (window.location.origin || 'https://storyalive.app') : 'https://storyalive.app',
-    };
-    if (apiKey && apiKey.trim().length > 0) {
-        headers['Authorization'] = `Bearer ${apiKey.trim()}`;
-    }
+/** Classic tartalékra alkalmas-e a modell (ismert alias vagy 'openai')? */
+export const pollinationsClassicModel = (model: string): string | null => {
+    const m = (model || 'openai').trim();
+    if (m === 'openai') return 'openai';
+    return LEGACY_POLLINATIONS_MAP[m] || null;
+};
 
-    // M14 (2026-11-13, élőben mérve): BÖNGÉSZŐBŐL a Pollinations a 2026-os
-    // Turnstile-szabálya miatt 403-at ad ("Missing Turnstile token") — a
-    // böngésző minden cross-origin POST-hoz Origin fejlécet küld, a Pollinations
-    // pedig a böngészős kérésektől Turnstile-tokent követel. A SA szerver
-    // /api/pollinations-proxy végpontja ugyanezt a kérést SZERVEROLDALRÓL
-    // (Origin fejléc nélkül) küldi — az ingyenes AI így is működik.
-    // Stratégia: böngészőben ELŐSZÖR a proxyt próbáljuk; ha a proxy nem
-    // elérhető (pl. tisztán statikus telepítés), a régi közvetlen út marad.
-    const isBrowser = typeof window !== 'undefined';
-    if (isBrowser) {
-        try {
-            const proxyBody = {
-                messages,
-                model: effectiveModel,
-                seed: body.seed,
-                temperature: body.temperature,
-                maxTokens: maxTokens && maxTokens > 0 ? maxTokens : undefined,
-                stop: stop && Array.isArray(stop) && stop.length > 0 ? stop : undefined,
-                apiKey: apiKey && apiKey.trim().length > 0 ? apiKey.trim() : undefined,
-            };
-            const proxyRes = await fetch('/api/pollinations-proxy', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(proxyBody),
-                signal,
-            });
-            // A proxy CSAK akkor számít elérhetőnek, ha a végpont létezik (nem
-            // 404/HTML-fallback) — bármilyen valódi Pollinations-válasz (200
-            // vagy 4xx/529) a proxy útján jött, adjuk tovább változatlanul.
-            const contentType = proxyRes.headers.get('content-type') || '';
-            if (contentType.includes('application/json') || contentType.includes('text/plain')) {
-                const latencyMs = Date.now() - start;
-                const text = await proxyRes.text();
-                if (proxyRes.ok) {
-                    return { text, status: proxyRes.status, latencyMs, ok: true };
-                }
-                // A proxy 502-je (szerver nem éri el a Pollinationst) vagy
-                // 4xx-e: a Pollinations maga is hibás lehet (429) — a 429-es
-                // rate-limit választ TOVÁBB adjuk (a hívó fallback-ol);
-                // az 502/404 esetén próbálkozunk a közvetlen úttal.
-                if (proxyRes.status === 429) {
-                    return { text, status: 429, latencyMs, ok: false, errorText: text || proxyRes.statusText };
-                }
-                if (proxyRes.status !== 502 && proxyRes.status !== 404) {
-                    return { text, status: proxyRes.status, latencyMs, ok: false, errorText: text || proxyRes.statusText };
-                }
-                // 502/404 → esés vissza a közvetlen hívásra (lent)
-            }
-        } catch (e: any) {
-            // AbortSignal miatt megszakítás — továbbdobjuk, ne kezeljük hibaként.
-            if (e?.name === 'AbortError' || e?.message === 'ABORTED') {
-                throw e;
-            }
-            // hálózati hiba a proxy felé (pl. statikus hosting) → közvetlen út
-        }
-    }
-
+/** OpenAI JSON válaszból a szöveges tartalom; nyers szöveg változatlan. */
+export const normalizePollinationsChatText = (text: string): string => {
+    const t = (text || '').trim();
+    if (!t.startsWith('{')) return text;
     try {
-        // POST https://text.pollinations.ai/ — a Gemini változat specifikációja szerint.
-        // Válasz: NYERS SZÖVEG (res.text()), nem OpenAI JSON.
-        const res = await fetch(`https://text.pollinations.ai/`, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify(body),
-            signal,
-        });
-        const latencyMs = Date.now() - start;
-        const text = await res.text();
-
-        if (res.ok) {
-            return { text, status: res.status, latencyMs, ok: true };
-        }
-        // Hiba esetén (429/4xx/5xx) — az errorText a válasz body-ja.
-        return {
-            text,
-            status: res.status,
-            latencyMs,
-            ok: false,
-            errorText: text || res.statusText,
-        };
-    } catch (e: any) {
-        const latencyMs = Date.now() - start;
-        const errMsg = e?.message || String(e);
-        // AbortSignal miatt megszakítás — továbbdobjuk, ne kezeljük hibaként.
-        if (e?.name === 'AbortError' || errMsg === 'ABORTED') {
-            throw e;
-        }
-        return {
-            text: '',
-            status: 0,
-            latencyMs,
-            ok: false,
-            errorText: errMsg,
-        };
+        const json = JSON.parse(t);
+        const content = json?.choices?.[0]?.message?.content;
+        return typeof content === 'string' && content ? content : text;
+    } catch {
+        return text;
     }
 };
 
 /**
- * Pollinations modellek listázása a Gemini specifikáció szerint.
- * Végpont: GET https://text.pollinations.ai/models
- * Válasz: JSON tömb a modell listával.
+ * Modellista-válasz normalizálása mindkét végpontról.
+ * gen: {data:[{id,title,category,paid_only,context_length,reasoning,...}]}
+ * classic: [{name,description,reasoning,...}]
+ * Csak szöveges modellek maradnak (category szűrő, ha van category mező).
+ */
+export const parsePollinationsModelList = (data: any): any[] => {
+    const list: any[] = Array.isArray(data) ? data : (data?.data || data?.models || []);
+    return list
+        .filter((m: any) => m && (!m.category || m.category === 'text'))
+        .map((m: any) => ({
+            id: (m.id || m.name || '').toString(),
+            name: (m.name || m.id || '').toString(),
+            title: m.title || undefined,
+            description: m.description || undefined,
+            reasoning: !!m.reasoning,
+            paid_only: !!m.paid_only,
+            context_length: typeof m.context_length === 'number' ? m.context_length : 0,
+        }))
+        .filter((m: any) => m.id);
+};
+
+export const callPollinations = async (options: PollinationsCallOptions): Promise<PollinationsCallResult> => {
+    const start = Date.now();
+    const { model, messages, temperature = 0.7, maxTokens, apiKey, signal, stop, seed } = options;
+    const genModel = (model || 'openai').trim() || 'openai';
+    const classicModel = pollinationsClassicModel(genModel);
+    const hasKey = !!(apiKey && apiKey.trim().length > 0);
+    const seedValue = seed ?? Math.floor(Math.random() * 1000000);
+
+    const finish = (text: string, status: number, ok: boolean): PollinationsCallResult => ({
+        text: normalizePollinationsChatText(text),
+        status,
+        latencyMs: Date.now() - start,
+        ok,
+        ...(ok ? {} : { errorText: text }),
+    });
+
+    // Böngészőben először a saját szerver proxyja (Turnstile miatt); a proxy
+    // maga próbálja a gen végpontot kulccsal, Classic tartalékkal.
+    const isBrowser = typeof window !== 'undefined';
+    if (isBrowser) {
+        try {
+            const proxyRes = await fetch('/api/pollinations-proxy', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    messages,
+                    model: genModel,
+                    seed: seedValue,
+                    temperature,
+                    maxTokens: maxTokens && maxTokens > 0 ? maxTokens : undefined,
+                    stop: stop && stop.length > 0 ? stop : undefined,
+                    apiKey: hasKey ? apiKey!.trim() : undefined,
+                }),
+                signal,
+            });
+            const contentType = proxyRes.headers.get('content-type') || '';
+            if (contentType.includes('application/json') || contentType.includes('text/plain')) {
+                const text = await proxyRes.text();
+                if (proxyRes.ok) return finish(text, proxyRes.status, true);
+                if (proxyRes.status !== 502 && proxyRes.status !== 404) {
+                    return finish(text, proxyRes.status, false);
+                }
+                // 502/404 → közvetlen út lentebb
+            }
+        } catch (e: any) {
+            if (e?.name === 'AbortError' || e?.message === 'ABORTED') throw e;
+            // proxy nem elérhető (statikus hosting) → közvetlen út
+        }
+    }
+
+    const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'Referer': typeof window !== 'undefined' ? (window.location.origin || 'https://storyalive.app') : 'https://storyalive.app',
+    };
+    if (hasKey) headers['Authorization'] = `Bearer ${apiKey!.trim()}`;
+
+    // 1) Kulccsal: gen.pollinations.ai/v1/chat/completions (OpenAI-kompatibilis)
+    let genError: PollinationsCallResult | null = null;
+    if (hasKey) {
+        try {
+            const body: any = { messages, model: genModel, seed: seedValue, temperature };
+            if (maxTokens && maxTokens > 0) body.max_tokens = maxTokens;
+            if (stop && stop.length > 0) body.stop = stop;
+            const res = await fetch(`${POLLINATIONS_GEN_BASE}/chat/completions`, {
+                method: 'POST', headers, body: JSON.stringify(body), signal,
+            });
+            const text = await res.text();
+            if (res.ok) return finish(text, res.status, true);
+            genError = finish(text, res.status, false);
+            // Classic tartalék csak ismert aliasnál értelmes; egyébként a
+            // gen hibáját adjuk vissza változatlanul (429-et is, hogy a
+            // fallback-lánc modellt válthasson).
+            if (!classicModel) return genError;
+        } catch (e: any) {
+            if (e?.name === 'AbortError' || e?.message === 'ABORTED') throw e;
+            genError = { text: '', status: 0, latencyMs: Date.now() - start, ok: false, errorText: e?.message || String(e) };
+            if (!classicModel) return genError;
+        }
+    }
+
+    // 2) Classic tartalék (kulcs nélkül ez az elsődleges út)
+    if (classicModel) {
+        try {
+            const body: any = { messages, model: classicModel, seed: seedValue, temperature };
+            if (maxTokens && maxTokens > 0) body.max_tokens = maxTokens;
+            if (stop && stop.length > 0) body.stop = stop;
+            const res = await fetch(`${POLLINATIONS_CLASSIC_BASE}/`, {
+                method: 'POST', headers, body: JSON.stringify(body), signal,
+            });
+            const text = await res.text();
+            if (res.ok) return finish(text, res.status, true);
+            // Ha a gen is hibázott, annak a hibája az informatívabb.
+            return genError || finish(text, res.status, false);
+        } catch (e: any) {
+            if (e?.name === 'AbortError' || e?.message === 'ABORTED') throw e;
+            return genError || { text: '', status: 0, latencyMs: Date.now() - start, ok: false, errorText: e?.message || String(e) };
+        }
+    }
+
+    return genError || { text: '', status: 0, latencyMs: Date.now() - start, ok: false, errorText: 'Pollinations: nincs elérhető végpont ehhez a modellhez kulcs nélkül.' };
+};
+
+/**
+ * Pollinations szövegmodellek listája: elsődlegesen gen.pollinations.ai/v1/models
+ * (kulccsal a teljes lista), tartalékként a Classic text.pollinations.ai/models.
  */
 export const fetchPollinationsModels = async (apiKey?: string, signal?: AbortSignal): Promise<any[]> => {
     const headers: Record<string, string> = {};
@@ -413,16 +425,21 @@ export const fetchPollinationsModels = async (apiKey?: string, signal?: AbortSig
         headers['Authorization'] = `Bearer ${apiKey.trim()}`;
     }
     try {
-        const res = await fetch(`https://text.pollinations.ai/models`, {
-            method: 'GET',
-            headers,
-            signal: signal ?? AbortSignal.timeout(30000),
+        const res = await fetch(`${POLLINATIONS_GEN_BASE}/models`, {
+            method: 'GET', headers, signal: signal ?? AbortSignal.timeout(30000),
+        });
+        if (res.ok) {
+            const models = parsePollinationsModelList(await res.json());
+            if (models.length > 0) return models;
+        }
+    } catch { /* Classic tartalék lentebb */ }
+    try {
+        const res = await fetch(`${POLLINATIONS_CLASSIC_BASE}/models`, {
+            method: 'GET', headers, signal: signal ?? AbortSignal.timeout(30000),
         });
         if (!res.ok) return [];
-        const data = await res.json();
-        return Array.isArray(data) ? data : (data.data || data.models || []);
+        return parsePollinationsModelList(await res.json());
     } catch {
         return [];
     }
 };
-

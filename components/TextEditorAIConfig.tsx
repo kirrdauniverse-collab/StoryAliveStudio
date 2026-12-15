@@ -168,8 +168,8 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                             selectedModelId={
                                 (project.aiModels && aiConfigMode && project.aiModels[aiConfigMode])
                                 ? project.aiModels[aiConfigMode]
-                                : (aiConfigMode === 'fix' ? (providerSettings.coderModel || providerSettings.textModel || 'gemini-2.0-flash-001') :
-                                   (providerSettings.textModel || providerSettings.defaultTextModel || 'gemini-2.0-flash-001'))
+                                : (aiConfigMode === 'fix' ? (providerSettings.coderModel || providerSettings.textModel || 'gemini-3.8-flash') :
+                                   (providerSettings.textModel || providerSettings.defaultTextModel || 'gemini-3.8-flash'))
                             }
                             onSelect={(m) => {
                                 // JAVÍTÁS (2026-11-04, feladat-specifikus modellválasztás):

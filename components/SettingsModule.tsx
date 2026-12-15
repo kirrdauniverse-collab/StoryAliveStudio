@@ -1494,7 +1494,7 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                 <div className="space-y-2">
                                     <label className="block text-xs font-black text-slate-500 uppercase tracking-widest">Szövegírás / Szerkesztés</label>
                                     <ModelManager
-                                        selectedModelId={providerSettings.textModel || 'gemini-2.0-flash-001'}
+                                        selectedModelId={providerSettings.textModel || 'gemini-3.8-flash'}
                                         onSelect={(m) => handleChange('textModel', m.id)}
                                         providerSettings={providerSettings}
                                         setProviderSettings={setProviderSettings}
@@ -1545,7 +1545,7 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                 <div className="space-y-2">
                                     <label className="block text-xs font-black text-slate-500 uppercase tracking-widest">Kódolás (Játékgenerátor)</label>
                                     <ModelManager
-                                        selectedModelId={providerSettings.coderModel || 'gemini-2.0-flash-001'}
+                                        selectedModelId={providerSettings.coderModel || 'gemini-3.8-flash'}
                                         onSelect={(m) => handleChange('coderModel', m.id)}
                                         providerSettings={providerSettings}
                                         setProviderSettings={setProviderSettings}

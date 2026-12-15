@@ -692,7 +692,7 @@ export const getProviderSettings = (): ProviderSettings => {
     const defaults = {
         googleApiKey: "",
         // JAVÍTÁS (cron-review): Az alapértelmezett modelleket a geo-blokkolt
-        // Google-ről (gemini-2.0-flash-001 — "User location is not supported")
+        // Google-ről (gemini-3.8-flash — "User location is not supported")
         // a MŰKÖDŐ Mistral-ra (szöveg/kód) és Pollinations-ra (kép) állítottuk.
         // A Google Gemini API a szerver földrajzi elhelyezkedése miatt nem
         // használható (FAILED_PRECONDITION: User location is not supported).
@@ -1002,14 +1002,15 @@ export async function refreshAvailableModels(silent: boolean = false) {
                 const rawId = (m.id || m.name || '').toString();
                 return {
                     id: rawId,
-                    displayName: `${rawId} (Pollinations)`,
+                    displayName: m.title ? `${m.title} (Pollinations)` : `${rawId} (Pollinations)`,
                     description: m.description || 'Pollinations AI modell',
                     providerId: 'pollinations',
                     isFast: !m.reasoning,
                     isThinking: !!m.reasoning,
                     type: '📝',
-                    cost: '🆓',
-                    testTask: 'text'
+                    cost: m.paid_only ? '💰' : '🆓',
+                    testTask: 'text',
+                    contextWindow: m.context_length || 0
                 } as ModelCapability;
             }).filter((m: ModelCapability) => m.id);
 
@@ -1385,7 +1386,7 @@ export async function getAIResponse(
             
             const headers: Record<string, string> = { 'Content-Type': 'application/json' };
             const effectiveApiKey = getRawApiKey(effectiveProviderId);
-            if (effectiveApiKey && effectiveProviderId !== 'pollinations') {
+            if (effectiveApiKey) {
                 headers['Authorization'] = `Bearer ${effectiveApiKey}`;
             }
 
@@ -3194,7 +3195,7 @@ export const fetchProviderModels = async (providerId: string): Promise<ModelCapa
                 const rawId = (m.id || m.name || '').toString();
                 return {
                     id: rawId,
-                    displayName: `${rawId} (Pollinations)`,
+                    displayName: m.title ? `${m.title} (Pollinations)` : `${rawId} (Pollinations)`,
                     description: m.description || 'Pollinations AI modell',
                     providerId: 'pollinations',
                     isPro: false,
@@ -3208,11 +3209,11 @@ export const fetchProviderModels = async (providerId: string): Promise<ModelCapa
                     // ingyenes — korábban a `cost` nem volt beállítva, így a
                     // felhasználó nem látta őket az "ingyenes" szűrővel. Most
                     // egyértelműen 🆓 jelzést kapnak.
-                    cost: '🆓',
+                    cost: m.paid_only ? '💰' : '🆓',
                     testTask: 'text' as const,
-                    contextWindow: 0,
+                    contextWindow: m.context_length || 0,
                     usageSnippet: '',
-                    bestFor: 'Ingyenes (Pollinations)'
+                    bestFor: 'Pollinations'
                 };
             }).filter((m: any) => m.id);
             // Registration

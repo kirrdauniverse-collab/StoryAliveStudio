@@ -83,7 +83,7 @@ export const generateImagePrompt = async (
         }
 
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (apiKey && providerId !== 'pollinations') headers['Authorization'] = `Bearer ${apiKey}`;
+        if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
         if (providerId === 'openrouter') {
             headers['HTTP-Referer'] = 'https://storyalive.app';
             headers['X-Title'] = 'Story Alive Studio';
@@ -106,7 +106,7 @@ export const generateImagePrompt = async (
         }
         const data = await res.json();
         return data.choices?.[0]?.message?.content || "Detailed cinematic illustration, 4k resolution";
-    }, (modelId === 'auto' || !modelId) ? (getProviderSettings().textModel || 'gemini-2.0-flash-001') : modelId, signal);
+    }, (modelId === 'auto' || !modelId) ? (getProviderSettings().textModel || 'gemini-3.8-flash') : modelId, signal);
 
     // A3 (2026-11-08, Kiro-minta): a modellválasz tisztítása. Korábban csak a
     // HTML-tag-eket és újsorokat távolítottuk el — a modell azonban gyakran

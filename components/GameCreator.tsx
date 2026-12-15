@@ -291,7 +291,7 @@ const GameCreator: React.FC<GameCreatorProps> = ({ project, updateProject, showT
 
     // --- Meglévő state ---
     const [isGenerating, setIsGenerating] = useState(false);
-    const [selectedModel, setSelectedModel] = useState(providerSettings?.coderModel || 'gemini-2.0-flash-001');
+    const [selectedModel, setSelectedModel] = useState(providerSettings?.coderModel || 'gemini-3.8-flash');
     const [customInstruction, setCustomInstruction] = useState<string>('');
     const [logs, setLogs] = useState<string[]>([]);
 
@@ -387,7 +387,7 @@ const GameCreator: React.FC<GameCreatorProps> = ({ project, updateProject, showT
 
         try {
             const settings = getProviderSettings();
-            const modelId = (settings.coderModel || settings.textModel || selectedModel || 'gemini-2.0-flash-001') as string;
+            const modelId = (settings.coderModel || settings.textModel || selectedModel || 'gemini-3.8-flash') as string;
             const ai = getAiClient();
 
             const bibleCtx = buildStoryBibleContext(project.storyBible);
@@ -507,7 +507,7 @@ ${project.content.substring(0, 15000)}`;
 
         try {
             const settings = getProviderSettings();
-            const modelId = (settings.coderModel || settings.textModel || selectedModel || 'gemini-2.0-flash-001') as string;
+            const modelId = (settings.coderModel || settings.textModel || selectedModel || 'gemini-3.8-flash') as string;
             const ai = getAiClient();
 
             const analysisContext = analysis ? `
@@ -589,7 +589,7 @@ ${project.content.substring(0, 10000)}`;
 
         try {
             const settings = getProviderSettings();
-            const modelId = (settings.coderModel || settings.textModel || selectedModel || 'gemini-2.0-flash-001') as string;
+            const modelId = (settings.coderModel || settings.textModel || selectedModel || 'gemini-3.8-flash') as string;
             const ai = getAiClient();
 
             const analysisContext = analysis ? `
@@ -713,7 +713,7 @@ ${project.content.substring(0, 10000)}`;
                 if (items.length > 0) addLog(`ITEMS ATTACHED: ${items.length}`);
                 addLog('GENERATING HTML5/JS CORE...');
 
-                const model: GameModel = (selectedModel || providerSettings?.coderModel || 'gemini-2.0-flash-001') as GameModel;
+                const model: GameModel = (selectedModel || providerSettings?.coderModel || 'gemini-3.8-flash') as GameModel;
 
                 const code = await generateGameCode(project.content, gameState.digitalGenre, model, augmentedInstruction);
 

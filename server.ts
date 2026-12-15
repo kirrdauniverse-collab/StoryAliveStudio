@@ -1499,32 +1499,67 @@ async function startServer() {
       if (!Array.isArray(messages) || messages.length === 0) {
         return res.status(400).json({ error: "Hiányzó vagy érvénytelen 'messages' tömb." });
       }
-      const body: any = {
+      const requestedModel = typeof model === 'string' && model ? model : 'openai';
+      const hasKey = typeof apiKey === 'string' && apiKey.trim().length > 0;
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (hasKey) headers['Authorization'] = `Bearer ${apiKey.trim()}`;
+      const baseBody: any = {
         messages,
-        model: typeof model === 'string' && model ? model : 'openai',
         seed: typeof seed === 'number' ? seed : Math.floor(Math.random() * 1000000),
         temperature: typeof temperature === 'number' ? temperature : 0.7,
       };
-      if (typeof maxTokens === 'number' && maxTokens > 0) body.max_tokens = maxTokens;
-      if (Array.isArray(stop) && stop.length > 0) body.stop = stop;
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      // Az API kulcsot (ha a kliens küldi) továbbítjuk — a Pollinations
-      // pollen tokenje magasabb limitet ad. NEM tároljuk, csak átadjuk.
-      if (typeof apiKey === 'string' && apiKey.trim().length > 0) {
-        headers['Authorization'] = `Bearer ${apiKey.trim()}`;
+      if (typeof maxTokens === 'number' && maxTokens > 0) baseBody.max_tokens = maxTokens;
+      if (Array.isArray(stop) && stop.length > 0) baseBody.stop = stop;
+
+      // 2026-12-15: kulccsal a gen.pollinations.ai/v1 az elsődleges (a
+      // Classic lista már csak 1 modellt ad, az 'openai' alias 400-at kap);
+      // a Classic csak ismert aliasnál tartalék, kulcs nélkül elsődleges.
+      const classicMap: Record<string, string> = { mistral: 'openai', llama: 'openai', 'openai-large': 'openai', 'openai-fast': 'openai' };
+      const classicModel = requestedModel === 'openai' ? 'openai' : (classicMap[requestedModel] || null);
+
+      const normalize = (text: string): string => {
+        try {
+          const content = JSON.parse(text)?.choices?.[0]?.message?.content;
+          return typeof content === 'string' && content ? content : text;
+        } catch { return text; }
+      };
+
+      let genFailure: { status: number; text: string } | null = null;
+      if (hasKey) {
+        try {
+          const r = await fetch('https://gen.pollinations.ai/v1/chat/completions', {
+            method: 'POST', headers,
+            body: JSON.stringify({ ...baseBody, model: requestedModel }),
+            signal: AbortSignal.timeout(120000),
+          });
+          const text = await r.text();
+          if (r.ok) return res.status(r.status).set('Content-Type', 'text/plain; charset=utf-8').send(normalize(text));
+          genFailure = { status: r.status, text };
+          if (!classicModel) {
+            return res.status(r.status).set('Content-Type', r.headers.get('content-type') || 'text/plain; charset=utf-8').send(text);
+          }
+        } catch (e: any) {
+          genFailure = { status: 502, text: `Pollinations gen proxy hiba: ${e?.message || e}` };
+          if (!classicModel) return res.status(502).json({ error: genFailure.text });
+        }
       }
-      const r = await fetch('https://text.pollinations.ai/', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(120000), // nagy generálás is beleférjen
-      });
-      const text = await r.text();
-      res.status(r.status)
-        .set('Content-Type', r.headers.get('content-type') || 'text/plain; charset=utf-8')
-        .send(text);
+
+      if (classicModel) {
+        const r = await fetch('https://text.pollinations.ai/', {
+          method: 'POST', headers,
+          body: JSON.stringify({ ...baseBody, model: classicModel }),
+          signal: AbortSignal.timeout(120000),
+        });
+        const text = await r.text();
+        if (r.ok) return res.status(r.status).set('Content-Type', 'text/plain; charset=utf-8').send(normalize(text));
+        if (genFailure) {
+          return res.status(genFailure.status).set('Content-Type', 'text/plain; charset=utf-8').send(genFailure.text);
+        }
+        return res.status(r.status).set('Content-Type', r.headers.get('content-type') || 'text/plain; charset=utf-8').send(text);
+      }
+
+      return res.status(502).json({ error: 'Pollinations: nincs elérhető végpont ehhez a modellhez kulcs nélkül.' });
     } catch (e: any) {
-      // Időtúllépés / hálózati hiba — 502, a kliens a közvetlen útra esik vissza
       res.status(502).json({ error: `Pollinations proxy hiba: ${e?.message || e}` });
     }
   });
