@@ -61,9 +61,15 @@ class LoggerService {
   // diagnosztizálható legyen; az info/warn/debug/system zaj eldobjuk.
   private enabled: boolean = false;
   
-  // Deduplikációhoz
-  private lastLogTime: number = 0;
-  private lastLogSignature: string = "";
+  // Deduplikációhoz: üzenet-aláírás -> utolsó rögzítés időpontja.
+  // JAVÍTÁS (2026-12-15, Too many re-renders): korábban csak az UTOLSÓ
+  // üzenetet jegyeztük meg 100 ms-ra. Render közbeni naplózásnál (pl. a
+  // Beállítások 14 szolgáltató kulcs-hintje) a különböző üzenetek
+  // körbe-körbe megkerülték a dedupot, minden naplóbejegyzés értesítette
+  // a feliratkozott komponenst (setLogs), az újrarenderelt és újra
+  // naplózott — végtelen hurok. Most minden aláírást külön jegyzünk
+  // 2 másodpercig, így az interleaving sem indít hurkot.
+  private recentLogSignatures = new Map<string, number>();
   
   private originalConsole = {
       log: console.log.bind(console),
@@ -182,16 +188,24 @@ class LoggerService {
     // Alapból inaktív naplózás: KI állásban csak a hibák rögzülnek.
     if (!this.enabled && level !== 'error') return;
 
-    // DEDUPLIKÁCIÓ: Ha ugyanaz az üzenet jön 100ms-en belül, eldobjuk (React StrictMode fix)
+    // DEDUPLIKÁCIÓ: ugyanaz az üzenet 2 másodpercen belül csak egyszer
+    // rögzül — aláírásonként külön, hogy a váltakozó üzenetek se
+    // kerülhessék meg (render-hurok védelem, lásd fent).
     const now = Date.now();
     const signature = `${level}:${source}:${message}`;
-    
-    if (signature === this.lastLogSignature && (now - this.lastLogTime) < 100) {
+
+    const lastSeen = this.recentLogSignatures.get(signature);
+    if (lastSeen !== undefined && (now - lastSeen) < 2000) {
         return; // Skip duplicate
     }
-    
-    this.lastLogTime = now;
-    this.lastLogSignature = signature;
+
+    this.recentLogSignatures.set(signature, now);
+    // A térkép ne nőjön korlátlanul: ritkán takarítjuk a lejártakat.
+    if (this.recentLogSignatures.size > 500) {
+        for (const [sig, t] of this.recentLogSignatures) {
+            if (now - t >= 2000) this.recentLogSignatures.delete(sig);
+        }
+    }
 
     const truncatedMessage = this.truncateMessage(message);
 

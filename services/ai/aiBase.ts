@@ -446,6 +446,16 @@ export const getAvailableModels = (): ModelCapability[] => {
     });
 };
 
+// A „Kulcs használatban” naplóbejegyzés szolgáltatónként/forrásonként/
+// maszkolt kulcsonként csak EGYSZER menjen ki munkamenetenként.
+// JAVÍTÁS (2026-12-15, Too many re-renders): a getRawApiKey getter, amit a
+// Beállítások render közben is hív (maskedKeyHint, 14 szolgáltató). Ha minden
+// olvasás naplóz, a logger értesíti a feliratkozott SettingsModule-t
+// (setLogs), az újrarenderel, újra olvas, újra naplóz — végtelen hurok,
+// amit a logger 100 ms-os dedupja sem fogott meg, mert a 14 különböző
+// üzenet körbe-körbe megkerülte az „utolsó üzenet” emlékezetet.
+const loggedKeyUsage = new Set<string>();
+
 export const getRawApiKey = (providerId: string = 'google'): string | null => {
     // HELYI MODELLEK (Local LLM) nem igényelnek API kulcsot — a helyi
     // szerver (Ollama / LM Studio / GPT4All) a localhost-on fut, és
@@ -515,7 +525,11 @@ export const getRawApiKey = (providerId: string = 'google'): string | null => {
 
     if (key) {
         const maskedKey = key.length > 4 ? `…${key.slice(-4)}` : '[configured]';
-        logger.info(`[AIBase] Kulcs használatban: ${providerId} (Forrás: ${source}, Kód: ${maskedKey})`, "AIBase");
+        const signature = `${providerId}|${source}|${maskedKey}`;
+        if (!loggedKeyUsage.has(signature)) {
+            loggedKeyUsage.add(signature);
+            logger.info(`[AIBase] Kulcs használatban: ${providerId} (Forrás: ${source}, Kód: ${maskedKey})`, "AIBase");
+        }
     }
 
     return key;
