@@ -104,7 +104,15 @@ export const assertNonEmptyResponse = <T>(result: T, provider = 'unknown', model
 };
 
 const ABORT_PATTERN = /\bABORTED\b|AbortError/i;
-const REFUSAL_PATTERN = /\bAI_REFUSAL\b|I cannot|Nem áll módomban|As an AI language model|nem tudok (?:ebben )?segíteni|sajnálom, de nem/i;
+/** Detect an actual refusal only when it leads the response; quoted dialogue or an explanation may contain the same words. */
+export const isRefusalResponse = (value: unknown): boolean => {
+    const raw = value instanceof Error ? value.message : String(value ?? '');
+    const text = raw.trim()
+        .replace(/^```(?:text|markdown)?\s*/i, '')
+        .replace(/^[\s"'\`*_>#]+/, '');
+    const firstLine = text.slice(0, 600);
+    return /^(?:AI_REFUSAL\s*:|I\s+(?:cannot|can't|am unable to)\b|I'm sorry[, ]+(?:but\s+)?I\s+(?:cannot|can't|am unable)\b|Sorry[, ]+(?:but\s+)?I\s+(?:cannot|can't|am unable)\b|As an AI language model\b|I can't help with\b|Nem áll módomban\b|Sajnálom,\s+de\s+(?:nem|ezt)\b|Sajnos\s+(?:nem tudok|ezt nem)\b|Nem tudok\s+(?:ebben|segíteni)\b|Ezt a kérést nem tudom teljesíteni\b)/i.test(firstLine);
+};
 const EMPTY_PATTERN = /\bEMPTY_RESPONSE\b|üres választ adott|üres válasz|empty response|nem küldött szöveges választ|no text (?:was )?returned/i;
 const PERMANENT_PATTERN = /PUTER_AUTH_REQUIRED|invalid[ _-]?api[ _-]?key|invalid[ _-]?key|unauthorized|forbidden|api kulcs.*(?:lejárt|érvénytelen)|érvénytelen api kulcs|insufficient balance|insufficient credits|nincs (?:elég )?kredit|account (?:is )?suspended/i;
 const TRANSIENT_PATTERN = /rate[ _-]?limit|too many requests|quota|overloaded|temporarily unavailable|try again later|service unavailable|bad gateway|gateway timeout|network ?error|fetch failed|failed to fetch|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|connection reset|timeout|timed out|időtúllépés|időtúllépés|szerver hiba|5\d\d/i;
@@ -219,7 +227,7 @@ export const classifyProviderError = (error: unknown, fallbackProvider = 'unknow
     }
 
     // 2. Tartalom-megtagadás — külön kategória (stratégia / modellváltás).
-    if (REFUSAL_PATTERN.test(text)) {
+    if (isRefusalResponse(text)) {
         return new ProviderError(message, { ...base, kind: 'refusal', code: 'AI_REFUSAL' });
     }
 
