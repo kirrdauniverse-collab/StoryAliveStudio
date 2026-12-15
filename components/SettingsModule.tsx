@@ -684,6 +684,18 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                     </span>
                                 </label>
                             </div>
+                            <div className="mt-6 pt-6 border-t border-slate-100 dark:border-slate-700 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                                <div>
+                                    <h2 className="text-xl font-bold dark:text-white">Javaslat-ellenőrzés</h2>
+                                    <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm max-w-2xl">Automatikus: helyi modellnél engedékeny, online kiegyensúlyozott. A kézirat védelme (kép/jelölés elvesztése) mindig kemény marad; a minőségi eltérések figyelmeztetéssel kerülnek az elfogadó ablakba.</p>
+                                </div>
+                                <select value={providerSettings.suggestionValidationMode || 'auto'} onChange={(e) => handleChange('suggestionValidationMode', e.target.value)} className="bg-slate-100 dark:bg-slate-900 p-3 rounded-lg border dark:border-slate-700 font-bold">
+                                    <option value="auto">Automatikus (ajánlott)</option>
+                                    <option value="lenient">Engedékeny</option>
+                                    <option value="balanced">Kiegyensúlyozott</option>
+                                    <option value="strict">Szigorú</option>
+                                </select>
+                            </div>
                         </div>
 
                         {/* ════════════════════════════════════════════════════════════

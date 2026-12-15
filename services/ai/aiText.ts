@@ -50,7 +50,7 @@ import {
     createReasoningOnlyError
 } from './responseFinish';
 import { generateOpenRouterText } from '../externalAPIs';
-import { validateEditSuggestions, getEditSuggestionValidationReason, isExplicitEmptySuggestionArray, isLikelyForeignLanguageReplacement } from './suggestionValidation';
+import { validateEditSuggestions, getEditSuggestionValidationReason, isExplicitEmptySuggestionArray, isLikelyForeignLanguageReplacement, validateEditSuggestionsTiered, resolveValidationMode } from './suggestionValidation';
 
 /**
  * HIBA JAVÍTÁS (2026-10-04): Kombinált AbortSignal — egyesíti a külső
@@ -1321,15 +1321,21 @@ ${strictModeRules}
                     // JAVÍTÁS (2026-11-01, Gemini specifikáció): Technika artefaktum
                     // szűrés — ha a modell HTML tag-et vagy JSON szintaxist javasol
                     // (pl. <p>, </span>, "id": "fix-1"), automatikusan eldobja.
-                    const validationReason = getEditSuggestionValidationReason(item, chunk, mode);
-                    if (validationReason) {
-                        logger.warn(`[AIText] Javaslat eldobva (validáció: ${validationReason}) | Modell: ${targetModelId}`, "AIText");
+                    const vMode = resolveValidationMode(globalSettings.suggestionValidationMode, targetModelId.startsWith('local:'));
+                    const tiered = validateEditSuggestionsTiered([item], chunk, mode, vMode);
+                    if (tiered.accepted.length === 0) {
+                        const reason = tiered.rejected[0]?.reason || 'unknown';
+                        logger.warn(`[AIText] Javaslat elutasítva (validáció: ${reason}, mód: ${vMode}) | Modell: ${targetModelId}`, "AIText");
+                        try {
+                            const prev = JSON.parse(localStorage.getItem('sa_rejected_suggestions') || '[]');
+                            prev.push({ ...tiered.rejected[0]?.item, id: Math.random().toString(36).substr(2,9), validationWarning: reason, rejectedAt: Date.now() });
+                            localStorage.setItem('sa_rejected_suggestions', JSON.stringify(prev.slice(-200)));
+                        } catch {}
                         batchFailed++;
                         return;
                     }
-                    const validItems = validateEditSuggestions([item], chunk, mode);
-                    if (validItems.length === 0) { batchFailed++; return; }
-                    item = validItems[0];
+                    item = tiered.accepted[0];
+                    if (item.validationWarning) logger.warn(`[AIText] Javaslat figyelmeztetéssel átengedve (${item.validationWarning}, mód: ${vMode})`, "AIText");
                     const suggestedRaw = item.suggestedSnippet || "";
                     const originalRaw = item.originalSnippet || "";
 

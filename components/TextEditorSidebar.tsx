@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { t as translate } from '../services/i18n';
 import { Sparkles, CheckCircle, Trash2, X, Eye, Check } from './Icons';
 import { TOOLTIPS } from './tooltips';
@@ -25,7 +25,9 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
     scrollToSuggestion, rejectSuggestion, applySuggestion, saveSelection,
     dims, config
 }) => {
-    if (suggestions.length === 0) return null;
+    const [showRejected, setShowRejected] = useState(false);
+    const rejected: AIFixSuggestion[] = (() => { try { return JSON.parse(localStorage.getItem('sa_rejected_suggestions') || '[]'); } catch { return []; } })();
+    if (suggestions.length === 0 && rejected.length === 0) return null;
 
     // Helper to clean explanation text - keep some basic tags if present
     const cleanText = (text: string) => text.trim();
@@ -156,9 +158,27 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                                 <div className="text-xs font-bold text-zinc-900 dark:text-white mb-2 leading-snug editor-content pointer-events-none" dangerouslySetInnerHTML={{ __html: sanitizeSnippetHtml(s.suggestedSnippet) }}></div>
                             </>
                         )}
+                        {s.validationWarning && <p className="text-[9px] font-bold text-amber-600 bg-amber-50 dark:bg-amber-900/30 rounded px-2 py-1 mb-2">⚠ Ellenőrzési figyelmeztetés: {s.validationWarning} — te döntesz róla.</p>}
                         <p className="text-[9px] text-zinc-400 border-t dark:border-zinc-700 pt-2">{cleanText(s.explanation)}</p>
                     </div>
                 ))}
+                {rejected.length > 0 && (
+                    <div className="border-t dark:border-zinc-700 pt-3">
+                        <button onClick={() => setShowRejected(v => !v)} className="text-[10px] font-black uppercase tracking-widest text-red-500">Elutasított ({rejected.length}) {showRejected ? '▾' : '▸'}</button>
+                        {showRejected && rejected.map((r: any) => (
+                            <div key={r.id} className="mt-2 p-2 rounded border border-red-200 dark:border-red-900 bg-red-50/50 dark:bg-red-900/10">
+                                <p className="text-[9px] font-bold text-red-600">Ok: {r.validationWarning}</p>
+                                <p className="text-[10px] line-through opacity-60">{String(r.originalSnippet || '').slice(0, 120)}</p>
+                                <p className="text-[10px] font-bold">{String(r.suggestedSnippet || '').slice(0, 120)}</p>
+                                <button className="mt-1 text-[9px] font-black text-indigo-600 underline" onClick={() => {
+                                    const rest = rejected.filter((x: any) => x.id !== r.id);
+                                    try { localStorage.setItem('sa_rejected_suggestions', JSON.stringify(rest)); } catch {}
+                                    setSuggestions([...suggestions, { ...r, validationWarning: r.validationWarning }]);
+                                }}>Visszaállítás a javaslatok közé</button>
+                            </div>
+                        ))}
+                    </div>
+                )}
             </div>
         </div>
     );

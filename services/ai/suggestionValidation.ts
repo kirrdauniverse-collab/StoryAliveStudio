@@ -129,3 +129,46 @@ export function validateEditSuggestions(items: any[], source: string, mode: stri
  if (mode !== 'format' && mode !== 'fix' && mode !== 'proofread') return items;
  return items.filter((item: any) => getEditSuggestionValidationReason(item, source, mode) === null);
 }
+
+/** Lépcsős ellenőrzés (2026-12-15): L0 mentés, L1 kemény integritás,
+ *  L2 figyelmeztetés (felhasználó dönt), L3 szigorú (opcionális). */
+export type SuggestionValidationMode = 'lenient' | 'balanced' | 'strict' | 'auto';
+export function resolveValidationMode(setting: string | undefined, isLocal: boolean): 'lenient'|'balanced'|'strict' {
+ if (setting === 'lenient' || setting === 'balanced' || setting === 'strict') return setting;
+ return isLocal ? 'lenient' : 'balanced'; // auto (alap)
+}
+const HARD_REASONS = new Set(['invalid-item','unchanged-snippet','format-dropped-image','format-dropped-instruction-marker','format-changed-manuscript-words','html-parser-unavailable']);
+export function isHardValidationReason(reason: string | null): boolean { return !!reason && HARD_REASONS.has(reason); }
+
+/** L0 mentés: hiányzó indoklás pótlása, nem betűpontos idézet forrásra igazítása. */
+export function salvageSuggestion(item: any, source: string): any {
+ if (!item || typeof item !== 'object') return item;
+ const out = { ...item };
+ if (!String(out.explanation ?? '').trim()) out.explanation = 'AI javaslat (indoklás nélkül érkezett).';
+ const original = String(out.originalSnippet ?? '').trim();
+ const src = String(source ?? '');
+ if (original && !src.includes(original)) {
+  const words = original.split(/\s+/).filter(Boolean).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (words.length >= 2) {
+   const m = src.match(new RegExp(words.join('\\s+')));
+   if (m) out.originalSnippet = m[0];
+  }
+ }
+ return out;
+}
+
+export interface TieredValidationResult { accepted: any[]; rejected: { item: any; reason: string }[]; }
+export function validateEditSuggestionsTiered(items: any[], source: string, mode: string, validationMode: 'lenient'|'balanced'|'strict' = 'balanced'): TieredValidationResult {
+ const accepted: any[] = []; const rejected: { item: any; reason: string }[] = [];
+ if (!Array.isArray(items)) return { accepted, rejected };
+ for (const raw of items) {
+  const item = salvageSuggestion(raw, source); // L0
+  const reason = getEditSuggestionValidationReason(item, source, mode);
+  if (!reason) { accepted.push(item); continue; }
+  if (isHardValidationReason(reason)) { rejected.push({ item, reason }); continue; } // L1
+  // L2: minőségi eltérés
+  if (validationMode === 'strict') { rejected.push({ item, reason }); continue; } // L3
+  accepted.push({ ...item, validationWarning: reason });
+ }
+ return { accepted, rejected };
+}

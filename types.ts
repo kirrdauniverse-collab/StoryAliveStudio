@@ -79,6 +79,7 @@ export interface ProviderSettings {
   openRouterApiKey?: string;
   freeModelsOnly?: boolean;
   nightShiftEnabled?: boolean;
+  suggestionValidationMode?: 'lenient' | 'balanced' | 'strict' | 'auto';
   nightShiftHardRetry?: boolean;
   nightShiftFallbackThreshold?: number;
   nightShiftFallbackModels?: string;
@@ -740,6 +741,7 @@ export interface GameAsset {
   description: string;
   type: 'card' | 'token' | 'location' | 'character' | 'rule';
   imageUrl?: string;
+  validationWarning?: string;
 }
 
 // ════════════════════════════════════════════════════════════════════════
@@ -920,6 +922,7 @@ export interface AIFixSuggestion {
   explanation: string;
   type: 'Helyesírás' | 'Nyelgtan' | 'Stílus' | 'Ismétlés' | 'Logika' | 'Formázás' | 'Bővítés' | 'Folytatás' | 'Javítás' | 'Infó' | 'Korrektúra' | 'Formatálás' | 'Egyéb' | 'Kép' | 'LAYOUT_UPDATE';
   imageUrl?: string;
+  validationWarning?: string;
   layoutProps?: { margin?: string; pageSize?: string; orientation?: string; };
 }
 
