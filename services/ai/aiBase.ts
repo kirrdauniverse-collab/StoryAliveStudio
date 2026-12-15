@@ -18,7 +18,11 @@ import {
     requireFinalContent,
     createTruncatedResponseError,
     describeFinishReason,
-    isTruncatedFinishReason
+    isTruncatedFinishReason,
+    isLocalEndpointUrl,
+    withLocalNoThink,
+    localThinkingRequestFields,
+    resolveLocalMaxTokens
 } from './responseFinish';
 // TASK-5: Egyéni szolgáltatók (custom OpenAI-kompatibilis végpontok) támogatása.
 // A customProviders.ts modul tartalmazza a localStorage olvasást/írást és a
@@ -1401,9 +1405,13 @@ export async function getAIResponse(
                 }
             }
             
-            const messages = [];
-            if (systemPrompt) messages.push({ role: 'system', content: systemPrompt });
-            messages.push({ role: 'user', content: prompt });
+            const rawMessages: { role: 'system' | 'user' | 'assistant'; content: string }[] = [];
+            if (systemPrompt) rawMessages.push({ role: 'system', content: systemPrompt });
+            rawMessages.push({ role: 'user', content: prompt });
+            // Egyéni szolgáltatóként felvett helyi végpont (pl. Bionic
+            // localhost) ugyanazokat a szabályokat kapja, mint a local: út.
+            const isLocalEndpoint = isLocalEndpointUrl(baseUrl);
+            const messages = isLocalEndpoint ? withLocalNoThink(rawMessages, activeModelId) : rawMessages;
             
             const headers: Record<string, string> = { 'Content-Type': 'application/json' };
             const effectiveApiKey = getRawApiKey(effectiveProviderId);
@@ -1424,7 +1432,10 @@ export async function getAIResponse(
                     model: stripProviderPrefix(activeModelId),
                     messages,
                     temperature: temperature ?? 0.7,
-                    max_tokens: maxTokens ?? (isThinkingModelId(activeModelId) ? 16_384 : 4_096)
+                    max_tokens: isLocalEndpoint
+                        ? resolveLocalMaxTokens(maxTokens)
+                        : (maxTokens ?? (isThinkingModelId(activeModelId) ? 16_384 : 4_096)),
+                    ...(isLocalEndpoint ? localThinkingRequestFields(activeModelId) : {})
                 }),
                 signal
             });
@@ -2221,7 +2232,7 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                 model: targetModel,
                 messages: [{ role: 'user', content: 'Hello! Válaszolj egy rövid mondattal, hogy a kapcsolat működik.' }],
                 temperature: 0.3,
-                maxTokens: 64
+                maxTokens: 256
             });
             return {
                 success: true,
@@ -2856,6 +2867,10 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
             headers['HTTP-Referer'] = (typeof window !== 'undefined' && window.location?.origin) || 'https://storyalive.app';
             headers['X-Title'] = 'Story Alive Studio';
         }
+        // Egyéni szolgáltatóként felvett helyi végpont (Bionic localhost):
+        // tesztben is gondolkodás-kikapcsolás + kis token-keret, különben
+        // a teszt percekig generál (2026-12-15 élő próba).
+        const isLocalTestEndpoint = isLocalEndpointUrl(baseUrl);
 
         if (isAudioModel) {
             // JAVÍTÁS (2026-11-02, hang teszt nem működik): A korábbi kód a /audio/speech
@@ -2944,8 +2959,9 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                     headers,
                     body: JSON.stringify({
                         model: testModelId,
-                        messages: [{ role: 'user', content: testPrompt }],
-                        max_tokens: 8000
+                        messages: isLocalTestEndpoint ? withLocalNoThink([{ role: 'user', content: testPrompt }], testModelId) : [{ role: 'user', content: testPrompt }],
+                        max_tokens: isLocalTestEndpoint ? 2048 : 8000,
+                        ...(isLocalTestEndpoint ? localThinkingRequestFields(testModelId) : {})
                     })
                 });
                 if (res.ok) {
@@ -3027,10 +3043,11 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
             headers,
             body: JSON.stringify({
                 model: testModelId,
-                messages: [
+                messages: isLocalTestEndpoint ? withLocalNoThink([{ role: 'user', content: testPrompt }], testModelId) : [
                     { role: 'user', content: testPrompt }
                 ],
-                max_tokens: 4000
+                max_tokens: isLocalTestEndpoint ? 512 : 4000,
+                ...(isLocalTestEndpoint ? localThinkingRequestFields(testModelId) : {})
             })
         });
 
@@ -3851,11 +3868,16 @@ export async function callLocalLLM(opts: CallLocalLLMOptions): Promise<string> {
     if (!opts.model) throw new Error('Hiányzó modell ID a helyi modell híváshoz.');
 
     const url = `${baseUrl}/chat/completions`;
+    const cleanLocalModel = opts.model.replace(/^local:/, '');
     const body = {
-        model: opts.model.replace(/^local:/, ''),
-        messages: opts.messages,
+        model: cleanLocalModel,
+        // 2026-12-15: helyi gondolkodó modellnél (thinking/Qwen3) a belső
+        // gondolkodás kikapcsolása, különben percekig nincs content.
+        messages: withLocalNoThink(opts.messages, cleanLocalModel),
         temperature: opts.temperature ?? 0.7,
-        max_tokens: opts.maxTokens ?? 4096,
+        // Helyi plafon: 16384 token lassú gépen órákig tartana.
+        max_tokens: resolveLocalMaxTokens(opts.maxTokens),
+        ...localThinkingRequestFields(cleanLocalModel),
         // M19 (2026-11-14): STREAMING. Korábban stream:false volt — annál a
         // megszakításkor (Stop gomb) a helyi szerver a válasz VÉGÉIG tovább
         // generált a háttérben (a bontást csak az írásnál veszi észre), és

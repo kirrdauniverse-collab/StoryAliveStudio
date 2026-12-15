@@ -231,3 +231,82 @@ export const growTokenBudget = (
     const upper = cap > 0 ? cap : MAX_OUTPUT_TOKEN_CAP;
     return Math.min(Math.max(current * 2, current + 4_096), upper);
 };
+
+// ────────────────────────────────────────────────────────────────────────
+// Helyi modellek promptolása (2026-12-15, élő próba: Gemma/Qwen lógott)
+// ────────────────────────────────────────────────────────────────────────
+// Gyökérok: a helyi gondolkodó modellek (…-thinking_gguf, Qwen3/Qwen3.5
+// hibrid thinking) alapból hosszú belső gondolkodást generálnak, a
+// content csak utána jön — lassú gépen ez percekig „semmi" a felületen
+// (875 token generálás egyszerű kérésre). Ráadásul egyéni szolgáltatóként
+// felvett helyi végpontnál (Bionic localhost) több útvonalon max_tokens
+// sem ment ki, így a generálás gyakorlatilag korlátlan volt.
+// Javítás: helyi végponton (1) gondolkodás-kikapcsoló utasítás +
+// chat_template_kwargs, (2) ésszerű token-plafon feladatonként.
+
+/** Helyi (saját gépen futó) végpont-e az URL alapján. */
+export const isLocalEndpointUrl = (url?: string | null): boolean => {
+    const u = String(url || '').toLowerCase();
+    return /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?(\/|$)/.test(u);
+};
+
+/**
+ * Kell-e gondolkodás-kikapcsolás ehhez a modellhez helyi futtatásnál.
+ * Bővebb, mint isThinkingModelId: a Qwen3/Qwen3.5 család hibrid
+ * gondolkodó (alapból thinking módban indul), a nevében nincs „thinking".
+ */
+export const needsThinkingSuppression = (modelId: string): boolean => {
+    const id = String(modelId || '');
+    return isThinkingModelId(id)
+        || /(^|[/:_-])qwen3(\.\d+)?([/:_-]|$)/i.test(id)
+        || /thinking|reasoning/i.test(id);
+};
+
+/** Rendszerutasítás helyi gondolkodó modelleknek: közvetlen válasz. */
+export const LOCAL_NO_THINK_INSTRUCTION =
+    'IMPORTANT: Answer directly. Do NOT think aloud, do NOT produce internal reasoning, chain-of-thought, analysis or <think> blocks. Start with the final answer immediately and stop when the task is done. /no_think';
+
+export type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
+
+/**
+ * Hozzáfűzi a gondolkodás-kikapcsoló utasítást a rendszerüzenethez
+ * (vagy létrehozza), ha a modell igényli. Egyébként változatlan lista.
+ */
+export const withLocalNoThink = (messages: ChatMessage[], modelId: string): ChatMessage[] => {
+    if (!needsThinkingSuppression(modelId)) return messages;
+    const out = messages.map(m => ({ ...m }));
+    const sys = out.find(m => m.role === 'system');
+    if (sys) {
+        if (!sys.content.includes('/no_think')) sys.content = `${sys.content}\n${LOCAL_NO_THINK_INSTRUCTION}`;
+    } else {
+        out.unshift({ role: 'system', content: LOCAL_NO_THINK_INSTRUCTION });
+    }
+    return out;
+};
+
+/**
+ * Kiegészítő kérésmezők helyi gondolkodó modellhez. A
+ * chat_template_kwargs.enable_thinking=false a Qwen3-sablon valódi
+ * kapcsolója (LM Studio/Bionic); ahol a sablon nem ismeri, figyelmen
+ * kívül marad. Nem gondolkodó modellnél üres objektum.
+ */
+export const localThinkingRequestFields = (modelId: string): Record<string, unknown> =>
+    needsThinkingSuppression(modelId)
+        ? { chat_template_kwargs: { enable_thinking: false } }
+        : {};
+
+/** Helyi generálás abszolút token-plafonja (lassú gép, véges idő). */
+export const LOCAL_MAX_TOKENS_CAP = 8_192;
+
+/**
+ * Helyi modell token-kerete: a kért érték, de legfeljebb a plafon;
+ * hiányzó/érvénytelen kérésnél az alapértelmezés (szintén plafon alatt).
+ */
+export const resolveLocalMaxTokens = (
+    requested: number | undefined,
+    fallback: number = 4_096,
+    cap: number = LOCAL_MAX_TOKENS_CAP
+): number => {
+    const value = requested && requested > 0 ? requested : fallback;
+    return Math.max(64, Math.min(value, cap));
+};

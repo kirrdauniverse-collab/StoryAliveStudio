@@ -47,7 +47,11 @@ import {
     requireFinalContent,
     isTruncatedFinishReason,
     createTruncatedResponseError,
-    createReasoningOnlyError
+    createReasoningOnlyError,
+    isLocalEndpointUrl,
+    withLocalNoThink,
+    localThinkingRequestFields,
+    resolveLocalMaxTokens
 } from './responseFinish';
 import { generateOpenRouterText } from '../externalAPIs';
 import { startRun, recordRunChunk, finishRun, saveRunCheckpoint } from './runLog';
@@ -358,13 +362,22 @@ RULES:
                 }
             }
             const apiKey = getRawApiKey(genProviderId);
+            // 2026-12-15: egyéni helyi végpontnál (Bionic localhost) eddig
+            // max_tokens sem ment ki — a gondolkodó modell korlátlanul
+            // generált, percekig content nélkül. Helyi szabályok: no-think
+            // + token-plafon. Felhős útvonal változatlan.
+            const isLocalGenEndpoint = isLocalEndpointUrl(baseUrl);
+            const genMessages = isLocalGenEndpoint
+                ? withLocalNoThink([{ role: "system" as const, content: currentContext }, { role: "user" as const, content: userPromptBase }], modelId)
+                : [{ role: "system", content: currentContext }, { role: "user", content: userPromptBase }];
             const res = await fetch(`${baseUrl}/chat/completions`, {
                 method: "POST",
                 headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     model: stripProviderPrefix(modelId),
-                    messages: [{ role: "system", content: currentContext }, { role: "user", content: userPromptBase }],
-                    temperature: strategy.temperature
+                    messages: genMessages,
+                    temperature: strategy.temperature,
+                    ...(isLocalGenEndpoint ? { max_tokens: resolveLocalMaxTokens(undefined), ...localThinkingRequestFields(modelId) } : {})
                 }),
                 signal
             });
@@ -1125,15 +1138,20 @@ ${strictModeRules}
                         // HIBA JAVÍTÁS (2026-10-28): A `stop` paraméter `undefined` vagy
                         // üres tömb esetén 422-es (Mistral) vagy 404-es (OpenRouter) hibát
                         // okoz. Csak akkor küldjük, ha érvényes (nem undefined, nem üres).
+                        const isLocalEditEndpoint = isLocalEndpointUrl(baseUrl);
                         const buildRequestBody = (budget: number): any => {
+                            const editMessages = [
+                                    { role: 'system' as const, content: fullSystemInstruction },
+                                    { role: 'user' as const, content: `Return ONLY a valid JSON array (starting with "[" and ending with "]") matching the SCHEMA. NO markdown, NO prose. Process this INPUT TEXT:\n"""${chunk}"""` }
+                                ];
                             const body: any = {
                                 model: stripProviderPrefix(modelId),
-                                messages: [
-                                    { role: 'system', content: fullSystemInstruction },
-                                    { role: 'user', content: `Return ONLY a valid JSON array (starting with "[" and ending with "]") matching the SCHEMA. NO markdown, NO prose. Process this INPUT TEXT:\n"""${chunk}"""` }
-                                ],
+                                messages: isLocalEditEndpoint ? withLocalNoThink(editMessages, modelId) : editMessages,
                                 temperature: effectiveTemperature,
-                                max_tokens: budget
+                                // Helyi végponton a 16384-es gondolkodó-minimum lassú
+                                // gépen órákig tartana; plafon 8192 + no-think.
+                                max_tokens: isLocalEditEndpoint ? resolveLocalMaxTokens(budget) : budget,
+                                ...(isLocalEditEndpoint ? localThinkingRequestFields(modelId) : {})
                             };
                             if (modelConfig.stopSequences && Array.isArray(modelConfig.stopSequences) && modelConfig.stopSequences.length > 0) {
                                 body.stop = modelConfig.stopSequences;
@@ -1545,7 +1563,8 @@ export const generateBlurb = async (content: string): Promise<string> => {
                 baseUrl,
                 model: cleanModel,
                 messages: [{ role: 'user', content: prompt }],
-                temperature: 0.7
+                temperature: 0.7,
+                maxTokens: 512
             });
             const text = (localReply || '').trim();
             if (!text) throw createEmptyResponseError('local', modelId);

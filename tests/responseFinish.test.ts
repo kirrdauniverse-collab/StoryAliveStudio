@@ -29,7 +29,13 @@ import {
     isThinkingModelId,
     EDITING_TOKEN_MINIMUM,
     THINKING_TOKEN_MINIMUM,
-    MAX_OUTPUT_TOKEN_CAP
+    MAX_OUTPUT_TOKEN_CAP,
+    isLocalEndpointUrl,
+    needsThinkingSuppression,
+    withLocalNoThink,
+    localThinkingRequestFields,
+    resolveLocalMaxTokens,
+    LOCAL_MAX_TOKENS_CAP
 } from '../services/ai/responseFinish';
 import { ProviderError } from '../services/ai/providerError';
 
@@ -182,4 +188,53 @@ test('isThinkingModelId: felismeri a gondolkodó modelleket', () => {
     assert.equal(isThinkingModelId('local:llama3.1-thinking'), true);
     assert.equal(isThinkingModelId('gpt-4o'), false);
     assert.equal(isThinkingModelId('mistral-small'), false);
+});
+
+// ────────────────────────────────────────────────────────────────────────
+// Helyi modell promptolás (2026-12-15: Gemma/Qwen percekig generált)
+// ────────────────────────────────────────────────────────────────────────
+
+test('isLocalEndpointUrl: localhost/LAN helyi, felhő nem', () => {
+    assert.equal(isLocalEndpointUrl('http://localhost:1234/v1'), true);
+    assert.equal(isLocalEndpointUrl('http://127.0.0.1:11434/v1'), true);
+    assert.equal(isLocalEndpointUrl('http://192.168.1.50:8080/v1'), true);
+    assert.equal(isLocalEndpointUrl('https://openrouter.ai/api/v1'), false);
+    assert.equal(isLocalEndpointUrl('https://api.mistral.ai/v1'), false);
+    assert.equal(isLocalEndpointUrl(''), false);
+    assert.equal(isLocalEndpointUrl(undefined), false);
+});
+
+test('needsThinkingSuppression: thinking és Qwen3 család igen, sima nem', () => {
+    assert.equal(needsThinkingSuppression('gemma-3-1b-it-glm-4.7-flash-heretic-uncensored-thinking_gguf'), true);
+    assert.equal(needsThinkingSuppression('qwen/qwen3.5-4b'), true);
+    assert.equal(needsThinkingSuppression('qwen3-4b'), true);
+    assert.equal(needsThinkingSuppression('ggml-org/qwen3.5-4b'), true);
+    assert.equal(needsThinkingSuppression('llama-3-8b-lexi-uncensored'), false);
+    assert.equal(needsThinkingSuppression('mistral-catmacaroni-slerp-uncensored-7b'), false);
+    assert.equal(needsThinkingSuppression('taltos-27b'), false);
+});
+
+test('withLocalNoThink: gondolkodó modellnél utasítás, egyébként változatlan', () => {
+    const msgs = [{ role: 'user' as const, content: 'OK?' }];
+    const out = withLocalNoThink(msgs, 'qwen/qwen3.5-4b');
+    assert.equal(out[0].role, 'system');
+    assert.ok(out[0].content.includes('/no_think'));
+    assert.equal(out[1].content, 'OK?');
+    const sys = withLocalNoThink(
+        [{ role: 'system' as const, content: 'Író vagy.' }, { role: 'user' as const, content: 'x' }],
+        'gemma-3-1b-thinking_gguf'
+    );
+    assert.ok(sys[0].content.startsWith('Író vagy.'));
+    assert.ok(sys[0].content.includes('/no_think'));
+    const plain = withLocalNoThink(msgs, 'llama-3-8b');
+    assert.deepEqual(plain, msgs);
+});
+
+test('localThinkingRequestFields + resolveLocalMaxTokens: plafon és kapcsoló', () => {
+    assert.deepEqual(localThinkingRequestFields('qwen3-4b'), { chat_template_kwargs: { enable_thinking: false } });
+    assert.deepEqual(localThinkingRequestFields('llama-3-8b'), {});
+    assert.equal(resolveLocalMaxTokens(16_384), LOCAL_MAX_TOKENS_CAP);
+    assert.equal(resolveLocalMaxTokens(undefined), 4_096);
+    assert.equal(resolveLocalMaxTokens(512), 512);
+    assert.equal(resolveLocalMaxTokens(0), 4_096);
 });
