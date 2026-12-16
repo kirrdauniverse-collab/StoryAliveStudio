@@ -77,6 +77,10 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
         { id: 'huggingface', name: 'HuggingFace', status: 'unknown', detail: '' },
         { id: 'grok', name: 'xAI Grok', status: 'unknown', detail: '' },
         { id: 'together', name: 'Together AI', status: 'unknown', detail: '' },
+        { id: 'qwen', name: 'Qwen', status: 'unknown', detail: '' },
+        { id: 'glm', name: 'GLM', status: 'unknown', detail: '' },
+        { id: 'kimi', name: 'Kimi', status: 'unknown', detail: '' },
+        { id: 'puter', name: 'Puter', status: 'unknown', detail: '' },
     ]);
     const [healthChecking, setHealthChecking] = useState(false);
     const [healthCheckedAt, setHealthCheckedAt] = useState<number | null>(null);
@@ -161,6 +165,10 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
             { id: 'huggingface', name: 'HuggingFace' },
             { id: 'grok', name: 'xAI Grok' },
             { id: 'together', name: 'Together AI' },
+            { id: 'qwen', name: 'Qwen' },
+            { id: 'glm', name: 'GLM' },
+            { id: 'kimi', name: 'Kimi' },
+            { id: 'puter', name: 'Puter' },
             // TASK-5: egyéni szolgáltatók hozzáadása dinamikusan.
             ...customEntries
         ];
@@ -625,7 +633,7 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
         { id: 'qwen', name: 'Qwen' },
         { id: 'glm', name: 'GLM' },
         { id: 'kimi', name: 'Kimi' },
-        { id: 'ernie', name: 'Ernie' },
+        { id: 'ernie', name: 'Ernie (még nem támogatott)' },
         { id: 'puter', name: 'Puter' },
     ];
     const [apiKeyDrafts, setApiKeyDrafts] = useState<Record<string, string>>({});
@@ -833,7 +841,7 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                     <input
                                         type="checkbox"
                                         checked={providerSettings.localLLMEnabled ?? false}
-                                        onChange={(e) => handleChange('localLLMEnabled', e.target.checked)}
+                                        onChange={(e) => setProviderSettings({ ...providerSettings, localLLMEnabled: e.target.checked, ...(e.target.checked ? {} : { localLLMStatus: 'unknown' as const }) })}
                                         className="w-5 h-5 accent-emerald-500 rounded"
                                     />
                                     <span className={`text-sm font-bold uppercase ${providerSettings.localLLMEnabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`}>
@@ -850,7 +858,9 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                     'bg-slate-400'
                                 }`}></span>
                                 <span className="font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                                    {providerSettings.localLLMStatus === 'online'
+                                    {!providerSettings.localLLMEnabled
+                                        ? translate('common.disabled')
+                                        : providerSettings.localLLMStatus === 'online'
                                         ? translate('settings.localLLM.status.online')
                                         : providerSettings.localLLMStatus === 'offline'
                                             ? translate('settings.localLLM.status.offline')

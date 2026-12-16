@@ -2,7 +2,7 @@ import { logger } from '../loggerService';
 import { ensureNormalModeBudget, endNormalModeBudget, recordNormalModeAttempt, recordNormalModeError, getNormalModeBudgetSnapshot, raceWithNormalModeDeadline, NormalModeBudgetExceededError, isNormalModeBudgetExceeded, registerActiveGeneration, raceWithAbort, recordNightShiftAttempt, clearNightShiftStatus, resolveNightShiftEnabled } from './normalModeBudget';
 import {
     getProviderSettings, getAvailableModels,
-    getBestModelForTask, inferProviderFromModelId, getRawApiKey
+    getBestModelForTask, inferProviderFromModelId, getRawApiKey, findModelInfo
 } from './aiBase';
 import type { LocalLLMModel } from '../../types';
 import {
@@ -171,7 +171,7 @@ const runWithFallbackInternal = async <T>(
 
     /** Modell → provider feloldása a regisztrált listából, majd inferálással. */
     const resolveProvider = (modelId: string): string => {
-        const info = getAvailableModels().find(m => m.id === modelId);
+        const info = findModelInfo(modelId);
         return info?.providerId || inferProviderFromModelId(modelId);
     };
 

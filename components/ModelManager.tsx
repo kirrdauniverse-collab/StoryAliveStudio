@@ -1126,6 +1126,11 @@ useEffect(() => {
                                         className="w-full pl-10 pr-4 py-2 rounded-xl border border-[var(--ui-border)] bg-[var(--ui-bg)] text-[var(--text-color)] text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
                                     />
                                 </div>
+                                {freeOnly && effectiveModels.length > 0 && !effectiveModels.some(m => isModelFree(m)) && (
+                                    <div className="p-3 text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 rounded-xl border border-amber-200 dark:border-amber-800">
+                                        A „Csak ingyenes” szűrő minden modellt elrejt ennél a szolgáltatónál, mert egyik modellhez sincs ingyenes jelölés (az ár nem ismert). Kapcsold ki a szűrőt a modellek megjelenítéséhez.
+                                    </div>
+                                )}
                                 {effectiveModels
                                     .filter(m => m.displayName.toLowerCase().includes(searchQuery.toLowerCase()))
                                     .filter(m => {

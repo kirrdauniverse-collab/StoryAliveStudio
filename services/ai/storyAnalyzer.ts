@@ -1,4 +1,4 @@
-import { getAiClient, runWithFallback, extractJson, getProviderSettings, getRawApiKey, getAvailableModels, inferProviderFromModelId, PROVIDER_BASE_URLS, stripProviderPrefix } from './aiBase';
+import { getAiClient, runWithFallback, extractJson, getProviderSettings, getRawApiKey, getAvailableModels, inferProviderFromModelId, PROVIDER_BASE_URLS, stripProviderPrefix , findModelInfo } from './aiBase';
 import { StoryBible, MovieScene } from '../../types';
 import { logger } from '../loggerService';
 import { getPuter } from './puterLoader';
@@ -17,7 +17,7 @@ import { getCachedOutline, hashContent } from './aiOutline';
  * többi ágánál. JSON kimenethez is használható (parseJson=true esetén extractJson fut rajta).
  */
 async function callAIWithModel(modelId: string, prompt: string, signal?: AbortSignal, jsonMode?: boolean): Promise<string> {
-    const model = getAvailableModels().find(m => m.id === modelId);
+    const model = findModelInfo(modelId);
     const providerId = model?.providerId || inferProviderFromModelId(modelId);
 
     if (providerId === 'google') {

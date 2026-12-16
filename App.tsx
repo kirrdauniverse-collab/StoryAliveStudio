@@ -1927,7 +1927,7 @@ const App = () => {
                  - Színek enyhén átlátszóak (bg-emerald-600/90 stb.)
                  - Pulzáló pont indikátor a toast elején (animate-pulse) */}
             {toasts.map(t => (
-                <div key={t.id} className={`glass-panel pointer-events-auto min-w-[300px] p-4 rounded-xl shadow-2xl text-white font-bold text-sm flex items-center gap-3 animate-fade-in-up ${
+                <div key={t.id} className={`pointer-events-auto backdrop-blur-md min-w-[300px] p-4 rounded-xl shadow-2xl text-white font-bold text-sm flex items-center gap-3 animate-fade-in-up ${
                     t.type === 'success' ? 'bg-emerald-600/90 border border-emerald-400/30' : t.type === 'error' ? 'bg-red-600/90 border border-red-400/30' : 'bg-indigo-600/90 border border-indigo-400/30'
                 }`}>
                     <span className="inline-block w-2 h-2 rounded-full bg-white animate-pulse shrink-0" aria-hidden="true"></span>
@@ -1947,8 +1947,8 @@ const App = () => {
            <div>
              {/* Task 16: "Story Alive" cím — gradient text effekt (indigo → violet → pink) */}
              <h1 className="gradient-text font-black text-lg leading-none">Story Alive</h1>
-             <span className="text-[10px] font-bold uppercase text-indigo-500 tracking-wider" title={`Build: ${__GIT_HASH__} — a verzió automatikusan a GitHub main ágát követi`}>AI Studio v_{__APP_VERSION__}</span>
-                                        <div className="mt-1 text-[9px] font-bold text-emerald-600 dark:text-emerald-400 tracking-wider">Helyi modellek működnek</div>
+             <span className="text-[10px] font-bold uppercase text-indigo-500 tracking-wider" title={`Build: ${__GIT_HASH__}`}>AI Studio v_{__APP_VERSION__}</span>
+                                        {providerSettings?.localLLMEnabled && providerSettings?.localLLMStatus === 'online' && (<div className="mt-1 text-[9px] font-bold text-emerald-600 dark:text-emerald-400 tracking-wider">Helyi modellek működnek</div>)}
              <div className="mt-1 flex items-center gap-1 text-[9px] font-semibold text-slate-400 dark:text-slate-500 tracking-wider">
                <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true"></span>
                <span>Created by GLM · Super Z</span>

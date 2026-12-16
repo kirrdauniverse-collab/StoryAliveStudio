@@ -6,7 +6,7 @@ import React, { useState, useEffect } from 'react';
 // szükség ebben a modulban — eltávolítottuk az importból.
 import { ProviderSettings, ModelCapability } from '../types';
 import { Bot, X, ExternalLink, Shield, Moon, Check, Play, RefreshCw, Zap, Minus, Plus } from './Icons';
-import { getAvailableModels, fetchProviderModels, refreshAvailableModels, testConnection, getAIProcessingStatus } from '../services/ai/aiBase';
+import { getAvailableModels, fetchProviderModels, refreshAvailableModels, testConnection, getAIProcessingStatus, registerModelProvider } from '../services/ai/aiBase';
 import { CounterInput } from './CounterInput';
 import { SmartTooltip } from './SmartTooltip';
 import { logger } from '../services/loggerService';
@@ -610,7 +610,7 @@ export const GlobalAIMenu: React.FC<GlobalAIMenuProps> = ({ isOpen, onClose, pro
                                         return (
                                             <div
                                                 key={`${activeTab}:${cat.id}:${model.id}`}
-                                                onClick={() => handleModelChange(cat.id, model.id)}
+                                                onClick={() => { handleModelChange(cat.id, model.id); registerModelProvider(model.id, activeTab); }}
                                                             className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
                                                                 isSelected 
                                                                     ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/20 ring-1 ring-indigo-500' 

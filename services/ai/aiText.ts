@@ -9,7 +9,7 @@ import {
     getAiClient, getProviderSettings, getBestModelForTask,
     getAvailableModels, getRawApiKey, setAIProcessingStatus,
     getAIProcessingStatus, getAICurrentRequestId, getModelConfig,
-    inferProviderFromModelId, recordModelSuccess,
+    inferProviderFromModelId, recordModelSuccess, findModelInfo,
     // HIBA JAVÍTÁS (2026-10-21): A 'local' ág hiányzott a getAIEditSuggestions-ből.
     // Ez okozta a "POST /undefined/chat/completions 404" hibát, mert a local
     // provider az 'else' ágba esett, ahol PROVIDER_BASE_URLS['local'] undefined
@@ -227,7 +227,7 @@ RULES:
         const strategy = PROMPT_STRATEGIES[retryCount % PROMPT_STRATEGIES.length];
         const currentContext = `${systemPrompt}\n${isMatureAllowed ? strategy.context : defaultStrategy.context}`;
 
-        const model = getAvailableModels().find(m => m.id === modelId);
+        const model = findModelInfo(modelId);
         const providerId = model?.providerId || inferProviderFromModelId(modelId);
         let accumulatedContent = "";
 
@@ -727,7 +727,7 @@ export const getAIEditSuggestions = async (
                         // MOST: először a modell listában keressük (ott a providerId
                         // mindig pontos — ugyanaz a minta, mint a generateBlurb-ben),
                         // és csak utána fut az inferProviderFromModelId fallback.
-                        const modelInfo = getAvailableModels().find(m => m.id === modelId);
+                        const modelInfo = findModelInfo(modelId);
                         const providerId = modelInfo?.providerId || inferProviderFromModelId(modelId);
                         if (providerId === 'unknown') {
                             logger.warn(`[AIText] Ismeretlen provider a "${modelId}" modellhez! A modell nem található a listában és a minták sem illeszkednek. Próbáld meg frissíteni a modelllistát (Modell Kezelő → Frissítés).`, "AIText");
@@ -1523,7 +1523,7 @@ ${strictModeRules}
 export const generateBlurb = async (content: string): Promise<string> => {
     const targetModelId = getBestModelForTask('fast').id;
     return await runWithFallback(async (modelId) => {
-        const model = getAvailableModels().find(m => m.id === modelId);
+        const model = findModelInfo(modelId);
         const providerId = model?.providerId || inferProviderFromModelId(modelId);
         const prompt = `Generate a short blurb for: ${content.substring(0, 2000)}`;
 

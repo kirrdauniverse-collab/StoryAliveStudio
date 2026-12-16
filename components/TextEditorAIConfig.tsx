@@ -5,7 +5,7 @@ import { SmartInfo } from './SmartInfo';
 import { CounterInput } from './CounterInput';
 import { PROOFREAD_FORMATS } from './EditorConstants';
 import { AIEditSettings, ProviderSettings, Project } from '../types';
-import { getProviderSettings, getAvailableModels, refreshAvailableModels, saveProviderSettings, testConnection, getModelFetchStatus, resetSessionBlacklist, registerModelProvider } from '../services/ai/aiBase';
+import { getProviderSettings, getAvailableModels, refreshAvailableModels, saveProviderSettings, testConnection, getModelFetchStatus, resetSessionBlacklist, registerModelProvider, inferProviderFromModelId } from '../services/ai/aiBase';
 import { suggestLargeContextModel } from '../services/ai/providerMeta';
 import { t as translate } from '../services/i18n';
 
@@ -30,6 +30,7 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
 }) => {
     const [availableModels, setAvailableModels] = useState<any[]>([]);
     const [refreshing, setRefreshing] = useState(false);
+    const [testingConnection, setTestingConnection] = useState(false);
 
     const loadModels = () => {
         const models = getAvailableModels();
@@ -75,7 +76,7 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
     // helyett) — hosszú könyveknél jobb eredményt ad.
     const projectWordCount = (() => {
         try {
-            const text = (project.content || '').replace(/<[^>]*>/g, ' ');
+            const text = (project.content || '').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<!--[\s\S]*?-->/g, ' ').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/gi, ' ');
             return text.trim() ? text.trim().split(/\s+/).length : 0;
         } catch { return 0; }
     })();
@@ -139,9 +140,14 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                                 <Zap className="w-3 h-3" /> AI Modell
                             </label>
                             <div className="flex gap-2">
-                                <button onClick={async () => {
-                                    const success = await testConnection();
-                                    alert(success ? "Sikeres kapcsolat!" : "Sikertelen kapcsolódás!");
+                                <button disabled={testingConnection} onClick={async () => {
+                                    setTestingConnection(true);
+                                    try {
+                                        const modelId = aiSettings.forcedModel && aiSettings.forcedModel !== 'auto' ? aiSettings.forcedModel : undefined;
+                                        const providerId = selectedModel?.providerId || (modelId ? inferProviderFromModelId(modelId) : 'google');
+                                        const result = await testConnection(providerId, modelId);
+                                        alert(result.success ? `Sikeres kapcsolat! ${result.message || ''}` : `Sikertelen kapcsolódás! ${result.message || ''}`);
+                                    } finally { setTestingConnection(false); }
                                 }} className="text-[10px] text-emerald-500 hover:text-emerald-400 flex items-center gap-1" title={translate('ai.global.testConnection')}>
                                     <Wifi className="w-3 h-3" /> Teszt
                                 </button>
@@ -238,7 +244,7 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                                             <div className="flex-1">
                                                 <ModelManager 
                                                     selectedModelId={providerSettings.fallbackModel1 || ""} 
-                                                    onSelect={(m) => handleSettingChange('fallbackModel1', m.id)} 
+                                                    onSelect={(m) => { handleSettingChange('fallbackModel1', m.id); if (m.providerId) registerModelProvider(m.id, m.providerId); }} 
                                                     providerSettings={providerSettings} 
                                                     setProviderSettings={setProviderSettings} 
                                                     taskType="fallback"
@@ -251,7 +257,7 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                                             <div className="flex-1">
                                                 <ModelManager 
                                                     selectedModelId={providerSettings.fallbackModel2 || ""} 
-                                                    onSelect={(m) => handleSettingChange('fallbackModel2', m.id)} 
+                                                    onSelect={(m) => { handleSettingChange('fallbackModel2', m.id); if (m.providerId) registerModelProvider(m.id, m.providerId); }} 
                                                     providerSettings={providerSettings} 
                                                     setProviderSettings={setProviderSettings} 
                                                     taskType="fallback"
@@ -264,7 +270,7 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                                             <div className="flex-1">
                                                 <ModelManager 
                                                     selectedModelId={providerSettings.fallbackModel3 || ""} 
-                                                    onSelect={(m) => handleSettingChange('fallbackModel3', m.id)} 
+                                                    onSelect={(m) => { handleSettingChange('fallbackModel3', m.id); if (m.providerId) registerModelProvider(m.id, m.providerId); }} 
                                                     providerSettings={providerSettings} 
                                                     setProviderSettings={setProviderSettings} 
                                                     taskType="fallback"

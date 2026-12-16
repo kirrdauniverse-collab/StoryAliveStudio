@@ -1,7 +1,7 @@
 // TAKARÍTÁS (2026-11-07, kódelemzés): a "Modality" import (@google/genai)
 // halott kód volt — a fájlban sehol nem volt használatban. Az SDK így már
 // egyetlen aktív importtal sem húzódik a bundle-be.
-import { getAiClient, getProviderSettings, runWithFallback, extractJson, getUnsafeSettings, getRawApiKey, getAvailableModels, inferProviderFromModelId, PROVIDER_BASE_URLS, stripProviderPrefix } from "./aiBase";
+import { getAiClient, getProviderSettings, runWithFallback, extractJson, getUnsafeSettings, getRawApiKey, getAvailableModels, inferProviderFromModelId, PROVIDER_BASE_URLS, stripProviderPrefix , findModelInfo } from "./aiBase";
 import { AudioSegment, DigitalGenre, AnalogGenre, GameModel, VideoSettings } from "../../types";
 import { generateDeepseekCode } from '../externalAPIs';
 import { generateLocalComfyUIAsset, isLocalComfyUIEnabled } from '../comfyUiGeneration';
@@ -22,7 +22,7 @@ import { runDirectNormalModeOperation } from './normalModeBudget';
  * Ugyanazt az elágazási logikát alkalmazza mint az aiText/storyAnalyzer.
  */
 async function callAIText(modelId: string, prompt: string, signal?: AbortSignal, jsonMode?: boolean): Promise<string> {
-    const model = getAvailableModels().find(m => m.id === modelId);
+    const model = findModelInfo(modelId);
     const providerId = model?.providerId || inferProviderFromModelId(modelId);
 
     if (providerId === 'google') {

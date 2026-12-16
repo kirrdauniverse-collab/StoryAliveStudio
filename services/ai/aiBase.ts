@@ -39,6 +39,15 @@ export const inferProviderFromModelId = (modelId: string): string => {
     if (!modelId || modelId === 'auto') return 'google';
     if (modelId.startsWith('local:')) return 'local';
 
+    // 0. A felhasználó választásakor regisztrált szolgáltató minden mást
+    // megelőz: ugyanaz az azonosító több szolgáltatónál is létezhet
+    // (pl. Pollinations "openai/..." és OpenRouter), és a lista első
+    // egyezése determinisztikusan rossz szolgáltatót adna.
+    try {
+        const regMap = JSON.parse(localStorage.getItem('model_provider_map') || '{}');
+        if (regMap[modelId]) return regMap[modelId];
+    } catch { }
+
     // 1. Az ALL_STATIC_MODELS listából próbáljuk meghatározni
     const found = ALL_STATIC_MODELS.find(m => m.id === modelId);
     if (found?.providerId) return found.providerId;
@@ -215,9 +224,13 @@ export const stripProviderPrefix = (modelId: string): string => {
 };
 
 // Modell <-> provider összerendelést mentjük a localStorage-ba letöltött modelleknél
-export const registerModelProvider = (modelId: string, providerId: string) => {
+export const registerModelProvider = (modelId: string, providerId: string, options?: { onlyIfAbsent?: boolean }) => {
     try {
         const map = JSON.parse(localStorage.getItem('model_provider_map') || '{}');
+        // Lista-frissítés nem írhatja felül a felhasználó kifejezett
+        // választását (különben a Pollinations-választás OpenRouterre
+        // csúszna át a következő frissítéskor).
+        if (options?.onlyIfAbsent && map[modelId]) return;
         map[modelId] = providerId;
         localStorage.setItem('model_provider_map', JSON.stringify(map));
     } catch { }
@@ -455,6 +468,20 @@ export const getAvailableModels = (): ModelCapability[] => {
 // amit a logger 100 ms-os dedupja sem fogott meg, mert a 14 különböző
 // üzenet körbe-körbe megkerülte az „utolsó üzenet” emlékezetet.
 const loggedKeyUsage = new Set<string>();
+
+/** Modellkeresés a felhasználó által választott szolgáltató előnyben
+ * részesítésével: azonos azonosítónál nem az ábécé szerint első
+ * szolgáltató példánya nyer, hanem a választáskor regisztrált. */
+export const findModelInfo = (modelId: string): ModelCapability | undefined => {
+    const all = getAvailableModels().filter(m => m.id === modelId);
+    if (all.length <= 1) return all[0];
+    try {
+        const map = JSON.parse(localStorage.getItem('model_provider_map') || '{}');
+        const preferred = all.find(m => m.providerId === map[modelId]);
+        if (preferred) return preferred;
+    } catch { }
+    return all[0];
+};
 
 export const getRawApiKey = (providerId: string = 'google'): string | null => {
     // HELYI MODELLEK (Local LLM) nem igényelnek API kulcsot — a helyi
@@ -976,7 +1003,7 @@ export async function refreshAvailableModels(silent: boolean = false) {
                     continue;
                 }
                 const data = await res.json();
-                const rawModels = data.data || data.models || [];
+                const rawModels = Array.isArray(data) ? data : (data.data || data.models || []);
                 const seen = new Set<string>();
                 const fetchedModels: ModelCapability[] = rawModels
                     .map((m: any) => {
@@ -1000,7 +1027,7 @@ export async function refreshAvailableModels(silent: boolean = false) {
                 anySuccess = true;
                 // Mentjük a provider-map-be, hogy az inferProviderFromModelId
                 // később felismerje a modellt.
-                fetchedModels.forEach(m => registerModelProvider(m.id, providerId));
+                fetchedModels.forEach(m => registerModelProvider(m.id, providerId, { onlyIfAbsent: true }));
                 logger.info(`[Refresh] ${providerId}: ${fetchedModels.length} modell sikeresen lekérve.`, "GeminiBase");
             } else {
                 // Volt kulcs, de a hívás sikertelen
@@ -1055,7 +1082,7 @@ export async function refreshAvailableModels(silent: boolean = false) {
 
             collected.push(...polliModels);
             anySuccess = true;
-            polliModels.forEach(m => registerModelProvider(m.id, 'pollinations'));
+            polliModels.forEach(m => registerModelProvider(m.id, 'pollinations', { onlyIfAbsent: true }));
             logger.info(`[Refresh] Pollinations: ${polliModels.length} modell sikeresen lekérve.`, "GeminiBase");
         }
     } catch (e) {
@@ -1104,7 +1131,7 @@ export async function refreshAvailableModels(silent: boolean = false) {
             }
             if (imageModels.length > 0) {
                 collected.push(...imageModels);
-                imageModels.forEach(m => registerModelProvider(m.id, 'pollinations'));
+                imageModels.forEach(m => registerModelProvider(m.id, 'pollinations', { onlyIfAbsent: true }));
                 logger.info(`[Refresh] Pollinations képmodellek: ${imageModels.length} db sikeresen lekérve.`, "GeminiBase");
             }
         } else {
@@ -1288,7 +1315,7 @@ export async function getAIResponse(
         // HIBA JAVÍTÁS (2026-11-01): Először a modell listában keresünk (pontos
         // providerId), csak utána az inferProviderFromModelId fallback — ez
         // megelőzi a 'unknown' provider → "/undefined/chat/completions" hibát.
-        const modelInfo = getAvailableModels().find(m => m.id === activeModelId);
+        const modelInfo = findModelInfo(activeModelId);
         const providerId = modelInfo?.providerId || inferProviderFromModelId(activeModelId);
         const apiKey = getRawApiKey(providerId);
         
@@ -2238,7 +2265,7 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
         const baseUrl = (settings.localLLMUrl || 'http://localhost:11434/v1').replace(/\/+$/, '');
         const targetModel = normalizedModelId
             ? normalizedModelId.replace(/^local:/, '')
-            : (settings.localLLMCachedModels?.[0] || 'llama3.1');
+            : ((settings.localLLMCachedModels?.[0] || 'llama3.1').replace(/^local:/, ''));
 
         try {
             const reply = await callLocalLLM({
@@ -2248,6 +2275,12 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                 temperature: 0.3,
                 maxTokens: 256
             });
+            if (!reply || !reply.trim()) {
+                return {
+                    success: false,
+                    message: `[local:${targetModel}] A kapcsolat él, de a modell üres választ adott (valószínűleg csak gondolkodott). Próbálj másik modellt vagy nagyobb tokenkeretet.`
+                };
+            }
             return {
                 success: true,
                 message: `[local:${targetModel}] Válasz: "${reply.substring(0, 150)}"`
@@ -3358,7 +3391,7 @@ export const fetchProviderModels = async (providerId: string): Promise<ModelCapa
                 };
             }).filter((m: any) => m.id);
             // Registration
-            polliModels.forEach((m: any) => registerModelProvider(m.id, 'pollinations'));
+            polliModels.forEach((m: any) => registerModelProvider(m.id, 'pollinations', { onlyIfAbsent: true }));
             return polliModels;
         } catch (e) {
             logger.error("Hiba a Pollinations modellek lekérésekor", "GeminiBase");
@@ -3421,7 +3454,7 @@ export const fetchProviderModels = async (providerId: string): Promise<ModelCapa
                 return [];
             }
             const data = await res.json();
-            const rawModels = data.data || data.models || [];
+            const rawModels = Array.isArray(data) ? data : (data.data || data.models || []);
             const seen = new Set<string>();
 
             // HIBA JAVÍTÁS (2026-10-03): Az ingyenes modellek felismerésének
@@ -3498,7 +3531,7 @@ export const fetchProviderModels = async (providerId: string): Promise<ModelCapa
                 if (!existingIds.has(model.id)) {
                     dynamicModels.push(model);
                     // Mentjük a localStorage-ba is a perzisztencia érdekében
-                    registerModelProvider(model.id, providerId);
+                    registerModelProvider(model.id, providerId, { onlyIfAbsent: true });
                 }
             }
 

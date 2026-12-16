@@ -1,4 +1,4 @@
-import { getAiClient, getProviderSettings, runWithFallback, compressImage, getUnsafeSettings, getAvailableModels, getRawApiKey, PROVIDER_BASE_URLS, inferProviderFromModelId, stripProviderPrefix } from "./aiBase";
+import { getAiClient, getProviderSettings, runWithFallback, compressImage, getUnsafeSettings, getAvailableModels, getRawApiKey, PROVIDER_BASE_URLS, inferProviderFromModelId, stripProviderPrefix , findModelInfo } from "./aiBase";
 import { googleImageRoute, extractGoogleImageDataUrl, puterTxt2ImgModelCandidates, extractPuterImageUrl } from "./aiConstants";
 import { generateHuggingFaceImage, generateOpenAIImage } from '../externalAPIs';
 import { VideoAspectRatio } from "../../types";
@@ -50,7 +50,7 @@ export const generateImagePrompt = async (
     logger.debug(`[IMG PROMPT GEN INPUT]: ${instruction.substring(0, 200)}...`, "AIImage");
 
     const result = await runWithFallback(async (m, _rc) => {
-        const model = getAvailableModels().find(mod => mod.id === m);
+        const model = findModelInfo(m);
         // KRITIKUS FIX: Ha a modell nem szerepel a listában, inferProviderFromModelId-t használjuk
         const providerId = model?.providerId || inferProviderFromModelId(m);
         logger.debug(`[generateImagePrompt] Modell: ${m}, Provider: ${providerId}`, 'AIImage');
@@ -171,7 +171,7 @@ export const generateImage = async (prompt: string, aspectRatio: VideoAspectRati
 
     if (modelId !== 'auto') {
         return await runWithFallback(async (currentModelId, _rc) => {
-            const model = getAvailableModels().find(m => m.id === currentModelId);
+            const model = findModelInfo(currentModelId);
             const providerId = model?.providerId || inferProviderFromModelId(currentModelId);
             
             if (providerId === 'pollinations') {
