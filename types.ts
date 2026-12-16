@@ -916,6 +916,8 @@ export interface ToastMessage {
 }
 
 export interface AIFixSuggestion {
+    chunkIndex?: number;
+    chunkCount?: number;
   id: string;
   originalSnippet: string;
   suggestedSnippet: string;

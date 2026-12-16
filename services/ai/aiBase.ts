@@ -274,7 +274,7 @@ export const getModelConfig = (modelId: string) => {
     
     // Alapértelmezett értékek típus alapján
     const isOnePointFive = id.includes('1.5');
-    const isFlash = id.includes('flash') || id.includes('lite') || id.includes('mini');
+    const isFlash = id.includes('flash') || id.includes('lite') || /(^|[-_/])mini([-_/]|$)/.test(id); // ministral nem mini
     const isPro = id.includes('pro') || id.includes('large') || id.includes('o1') || id.includes('sonnet');
     
     let defaultChunkSize = 4000;

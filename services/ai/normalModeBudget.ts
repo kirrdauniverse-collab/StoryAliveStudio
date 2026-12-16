@@ -115,8 +115,20 @@ export function getActiveGenerationSnapshot(): ActiveGenerationSnapshot { return
 export function subscribeActiveGenerations(listener: ActiveGenerationListener): () => void {
  activeGenerationListeners.add(listener); listener(activeGenerationSnapshot()); return () => activeGenerationListeners.delete(listener);
 }
+let userAbortRequested = false;
+export function isUserAbortRequested(): boolean { return userAbortRequested; }
+export function clearUserAbortRequest(): void { userAbortRequested = false; }
 export function abortAllActiveGenerations(): number {
- const controllers = Array.from(activeGenerationControllers.keys()); controllers.forEach(c => { try { c.abort(); } catch {} }); return controllers.length;
+ // A felhasználó kifejezett megszakítása az egész munkára vonatkozik,
+ // nem csak az éppen regisztrált részfeladatokra: a jelzőt az ütemező
+ // és az éjjeli újrapróbálkozó ciklus is figyeli, így nem indul új
+ // köteg, és a várakozási sáv is eltűnik. Az éjjeli mód korlátlan
+ // újrapróbálkozása ettől változatlan marad — csak a felhasználó
+ // kifejezett leállítása hat.
+ userAbortRequested = true;
+ const controllers = Array.from(activeGenerationControllers.keys()); controllers.forEach(c => { try { c.abort(); } catch {} });
+ clearNightShiftStatus();
+ return controllers.length;
 }
 
 

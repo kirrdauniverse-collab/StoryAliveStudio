@@ -31,6 +31,14 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
 
     // Helper to clean explanation text - keep some basic tags if present
     const cleanText = (text: string) => text.trim();
+    const reasonText = (code?: string) => ({
+        'unchanged-snippet': 'változatlan szövegrész (a modell nem javított rajta)',
+        'source-quote-not-exact': 'a modell pontatlanul idézte a forrásszöveget',
+        'invented-quote': 'a modell nem létező szövegrészt idézett',
+        'empty-suggestion': 'üres javaslat',
+    } as Record<string, string>)[code || ''] || code || 'ismeretlen ok';
+    const chunkLabel = (s: AIFixSuggestion) => (s.chunkIndex !== undefined && s.chunkCount)
+        ? `${s.chunkIndex + 1}/${s.chunkCount}. csomag` : null;
 
     // Helper to translate/format type
     const formatType = (type: string) => {
@@ -158,7 +166,8 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                                 <div className="text-xs font-bold text-zinc-900 dark:text-white mb-2 leading-snug editor-content pointer-events-none" dangerouslySetInnerHTML={{ __html: sanitizeSnippetHtml(s.suggestedSnippet) }}></div>
                             </>
                         )}
-                        {s.validationWarning && <p className="text-[9px] font-bold text-amber-600 bg-amber-50 dark:bg-amber-900/30 rounded px-2 py-1 mb-2">⚠ Ellenőrzési figyelmeztetés: {s.validationWarning} — te döntesz róla.</p>}
+                        {chunkLabel(s) && <p className="text-[9px] font-bold text-zinc-400 mb-1">{chunkLabel(s)}</p>}
+                        {s.validationWarning && <p className="text-[9px] font-bold text-amber-600 bg-amber-50 dark:bg-amber-900/30 rounded px-2 py-1 mb-2">⚠ Ellenőrzési figyelmeztetés: {reasonText(s.validationWarning)} — te döntesz róla.</p>}
                         <p className="text-[9px] text-zinc-400 border-t dark:border-zinc-700 pt-2">{cleanText(s.explanation)}</p>
                     </div>
                 ))}
@@ -167,9 +176,10 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                         <button onClick={() => setShowRejected(v => !v)} className="text-[10px] font-black uppercase tracking-widest text-red-500">Elutasított ({rejected.length}) {showRejected ? '▾' : '▸'}</button>
                         {showRejected && rejected.map((r: any) => (
                             <div key={r.id} className="mt-2 p-2 rounded border border-red-200 dark:border-red-900 bg-red-50/50 dark:bg-red-900/10">
-                                <p className="text-[9px] font-bold text-red-600">Ok: {r.validationWarning}</p>
+                                <p className="text-[9px] font-bold text-red-600">Ok: {reasonText(r.validationWarning)}{chunkLabel(r) ? ` · ${chunkLabel(r)}` : ''}</p>
                                 <p className="text-[10px] line-through opacity-60">{String(r.originalSnippet || '').slice(0, 120)}</p>
                                 <p className="text-[10px] font-bold">{String(r.suggestedSnippet || '').slice(0, 120)}</p>
+                                <button className="mt-1 mr-2 text-[9px] font-black text-blue-600 underline" onClick={() => scrollToSuggestion(r)}>Mutasd a helyét</button>
                                 <button className="mt-1 text-[9px] font-black text-indigo-600 underline" onClick={() => {
                                     const rest = rejected.filter((x: any) => x.id !== r.id);
                                     try { localStorage.setItem('sa_rejected_suggestions', JSON.stringify(rest)); } catch {}

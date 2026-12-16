@@ -102,6 +102,7 @@ class LoggerService {
         window.addEventListener('error', (event) => {
             this.internalAdd(`UNCAUGHT: ${event.message} at ${event.filename}:${event.lineno}`, 'error', 'Window');
         });
+        window.addEventListener('beforeunload', () => { this.saveToStorage(); });
         window.addEventListener('unhandledrejection', (event) => {
             this.internalAdd(`UNHANDLED PROMISE: ${safeStringify(event.reason)}`, 'error', 'Window');
         });
@@ -152,7 +153,7 @@ class LoggerService {
           const saved = localStorage.getItem(this.storageKey);
           if (saved) {
               const loaded = JSON.parse(saved);
-              this.logs = Array.isArray(loaded) ? loaded.slice(0, 50) : [];
+              this.logs = Array.isArray(loaded) ? loaded.slice(0, 200) : [];
           }
       } catch (e) {
           this.originalConsole.warn("Failed to load logs", e);

@@ -1,5 +1,5 @@
 import { logger } from '../loggerService';
-import { ensureNormalModeBudget, endNormalModeBudget, recordNormalModeAttempt, recordNormalModeError, getNormalModeBudgetSnapshot, raceWithNormalModeDeadline, NormalModeBudgetExceededError, isNormalModeBudgetExceeded, registerActiveGeneration, raceWithAbort, recordNightShiftAttempt, clearNightShiftStatus, resolveNightShiftEnabled } from './normalModeBudget';
+import { ensureNormalModeBudget, endNormalModeBudget, recordNormalModeAttempt, recordNormalModeError, getNormalModeBudgetSnapshot, raceWithNormalModeDeadline, NormalModeBudgetExceededError, isNormalModeBudgetExceeded, registerActiveGeneration, raceWithAbort, recordNightShiftAttempt, clearNightShiftStatus, resolveNightShiftEnabled, isUserAbortRequested } from './normalModeBudget';
 import {
     getProviderSettings, getAvailableModels,
     getBestModelForTask, inferProviderFromModelId, getRawApiKey, findModelInfo
@@ -131,12 +131,16 @@ const interruptibleSleep = (ms: number, signal?: AbortSignal): Promise<void> => 
             cleanup();
             resolve();
         }, Math.max(0, ms));
+        const poll = setInterval(() => {
+            if (isUserAbortRequested()) { cleanup(); reject(createAbortError()); }
+        }, 250);
         const onAbort = () => {
             cleanup();
             reject(createAbortError());
         };
         const cleanup = () => {
             clearTimeout(timer);
+            clearInterval(poll);
             signal?.removeEventListener('abort', onAbort);
         };
         signal?.addEventListener('abort', onAbort, { once: true });
@@ -365,7 +369,7 @@ const runWithFallbackInternal = async <T>(
         while (totalAttempts < effectiveMaxAttempts) {
             totalAttempts++;
 
-            if (signal?.aborted) throw createAbortError();
+            if (signal?.aborted || isUserAbortRequested()) { clearNightShiftStatus(); throw createAbortError(); }
 
             try {
                 if (onProgress) onProgress({
@@ -382,7 +386,8 @@ const runWithFallbackInternal = async <T>(
                 clearNightShiftStatus();
                 return validated;
             } catch (rawError: any) {
-                if (signal?.aborted || (rawError as any)?.name === 'AbortError') {
+                if (signal?.aborted || isUserAbortRequested() || (rawError as any)?.name === 'AbortError') {
+                    clearNightShiftStatus();
                     throw createAbortError();
                 }
 
@@ -474,6 +479,7 @@ const runWithFallbackInternal = async <T>(
         // Ha ide érünk, a felhasználó által beállított max próbálkozás elfogyott.
         const maxLabel = maxRetriesSetting > 0 ? String(maxRetriesSetting) : '∞';
         const lastMessage = lastError ? classifyProviderError(lastError).message : 'ismeretlen';
+        clearNightShiftStatus();
         logger.error(`[NIGHT SHIFT] Elértük a beállított maximum próbálkozást (${maxLabel}). Leállás. Utolsó hiba: ${lastMessage}`, 'Fallback');
         throw lastError || new ProviderError(`[NIGHT SHIFT] Maximum próbálkozások (${maxLabel}) elérve.`, {
             kind: 'transient'

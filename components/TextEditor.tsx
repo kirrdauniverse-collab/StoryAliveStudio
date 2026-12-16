@@ -1985,10 +1985,13 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
 
     const acceptAllSuggestions = async () => {
         if (!contentRef.current || suggestions.length === 0) return;
+        const warned = suggestions.filter(x => x.validationWarning);
+        const includeWarned = warned.length === 0 || window.confirm(`${warned.length} javaslat ellenőrzési figyelmeztetéssel érkezett. Ezeket is elfogadod? (Mégse = csak a figyelmeztetés nélkülieket fogadom el.)`);
+        takeSnapshot(true);
         setLoading(true);
         setLoadingMessage("Minden javaslat elfogadása...");
         let appliedCount = 0;
-        const queue = [...suggestions].reverse(); 
+        const queue = suggestions.filter(x => includeWarned || !x.validationWarning).reverse();
         const remaining = [...suggestions];
 
         for (const s of queue) {
@@ -2042,7 +2045,15 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
             return;
         }
         const searchTarget = plainText.substring(0, 50);
-        if (executeSearch(contentRef.current, searchTarget, false) > 0) {
+        const marker = contentRef.current.querySelector(`[data-suggestion-id="${s.id}"]`);
+        if (marker) {
+            marker.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            setTimeout(() => { isProgrammaticUpdate.current = false; }, 5000);
+            return;
+        }
+        const ratio = (s.chunkIndex !== undefined && s.chunkCount)
+            ? (s.chunkIndex + 0.5) / s.chunkCount : undefined;
+        if (executeSearch(contentRef.current, searchTarget, false, ratio) > 0) {
             // HIBA JAVÍTÁS (2026-10-03): A highlight 5 másodpercig maradjon,
             // ne csak 2-ig — a felhasználó több időt akar az olvasásra.
             // ÉS: ne állítsuk vissza az isProgrammaticUpdate flag-et azonnal,
@@ -2054,6 +2065,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
             }, 5000);
         } else {
             isProgrammaticUpdate.current = false;
+            showToast("A javaslat helyét nem találtam a szövegben (a modell pontatlanul idézett).", "error");
         }
     };
 
@@ -3785,7 +3797,11 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
             nextPageNumber: number;
         }
 
-        const tocOffset = tocPageOffset(placement, headings.length, tocFontSize || 14, dims.pageHeightPx - dims.mTop - dims.mBottom);
+        // Ha már van tartalomjegyzék a dokumentum elején, annak oldala
+        // benne van a mért offsetTop értékekben — még egyszer hozzáadni
+        // egyoldalas elcsúszást okozna újrageneráláskor.
+        const hasExistingTocAtStart = !!contentRef.current?.querySelector(':scope > .story-toc-container, :scope > .story-toc');
+        const tocOffset = hasExistingTocAtStart ? 0 : tocPageOffset(placement, headings.length, tocFontSize || 14, dims.pageHeightPx - dims.mTop - dims.mBottom);
         const tocEntries: TocEntry[] = dedupeTocEntries(headings.map((h, idx) => {
             const offsetTop = h.offsetTop || 0;
             const pageIndex = Math.floor(offsetTop / cycleHeight);
@@ -3825,7 +3841,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         const firstPage = tocEntries.length > 0 ? tocEntries[0].pageNumber : 1;
         const lastEntry = tocEntries.length > 0 ? tocEntries[tocEntries.length - 1] : null;
         const lastPage = lastEntry ? lastEntry.nextPageNumber : 1;
-        const summaryLine = showInfo ? `<div style="text-align: right !important; font-size: ${Math.round(entryFontSize * 0.7)}px !important; color: #999 !important; margin: ${infoPlacement === 'top' ? '0 0 1em' : '1em 0 0'} !important; font-style: italic !important;">${totalEntries} fejezet/alcím · ${firstPage}.–${lastPage}. oldal</div>\n` : '';
+        const summaryLine = showInfo ? `<div style="text-align: right !important; font-size: ${Math.round(entryFontSize * 0.7)}px !important; color: #999 !important; margin: ${infoPlacement === 'top' ? '0 0 1em' : '1em 0 0'} !important; font-style: italic !important;">${totalEntries} fejezet/alcím · fejezetek: ${firstPage}.–${lastPage}. oldal</div>\n` : '';
 
         const entryStylesNormal = `display: flex !important; justify-content: space-between !important; align-items: baseline !important; font-size: ${entryFontSize}px !important; margin-bottom: 0.6em !important; padding: 0 !important; text-indent: 0 !important; min-height: 0 !important;`;
         const firstEntry = tocEntries.length > 0 ? tocEntries[0] : null;

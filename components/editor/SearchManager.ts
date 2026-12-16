@@ -327,7 +327,7 @@ export const persistSearchHighlightStyles = (container: HTMLElement): number => 
     return persistedCount;
 };
 
-export const executeSearch = (container: HTMLElement, text: string, isCaseSensitive: boolean): number => {
+export const executeSearch = (container: HTMLElement, text: string, isCaseSensitive: boolean, occurrenceRatio?: number): number => {
     if (!text || !container) return 0;
     clearSearchHighlights(container);
 
@@ -484,8 +484,11 @@ export const executeSearch = (container: HTMLElement, text: string, isCaseSensit
 
     if (foundCount > 0) {
         setTimeout(() => {
-            const firstMatch = container.querySelector('.search-highlight');
-            if (firstMatch) firstMatch.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            const matches = Array.from(container.querySelectorAll('.search-highlight:not(.search-highlight-seg)'));
+            const target = occurrenceRatio !== undefined && matches.length > 1
+                ? matches[Math.min(matches.length - 1, Math.max(0, Math.floor(occurrenceRatio * matches.length)))]
+                : matches[0];
+            if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }, 100);
     }
     return foundCount;
