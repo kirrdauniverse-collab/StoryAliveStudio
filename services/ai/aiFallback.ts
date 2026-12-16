@@ -156,8 +156,16 @@ export interface AIProgressCallback {
     }): void;
 }
 
+/** Próbálkozási környezet: a stratégia-váltás CSAK valódi megtagadás után
+ * jár (2026-12-16). Érvénytelen JSON / üres válasz / átmeneti hiba után a
+ * refusalCount nem nő, így a hívó ugyanazt a stratégiát tartja. */
+export interface FallbackAttemptInfo {
+    refusalCount: number;
+    lastErrorWasRefusal: boolean;
+}
+
 const runWithFallbackInternal = async <T>(
-    operation: (modelId: string, retryCount: number, signal?: AbortSignal) => Promise<T>,
+    operation: (modelId: string, retryCount: number, signal?: AbortSignal, attemptInfo?: FallbackAttemptInfo) => Promise<T>,
     requestedModelId: string = 'auto',
     signal?: AbortSignal,
     onProgress?: AIProgressCallback
@@ -380,7 +388,7 @@ const runWithFallbackInternal = async <T>(
                 });
 
                 recordNightShiftAttempt(activeModelId);
-                const result = await operation(activeModelId, retryCount, signal);
+                const result = await operation(activeModelId, retryCount, signal, { refusalCount, lastErrorWasRefusal: refusalCount > 0 });
                 const validated = assertNonEmptyResponse(result, resolveProvider(activeModelId), activeModelId);
                 lastSuccessfulModelId = activeModelId;
                 clearNightShiftStatus();
@@ -513,6 +521,7 @@ const runWithFallbackInternal = async <T>(
         // modellel maxRetries alkalommal próbálkozunk, stratégia váltással.
         // Ha minden retry sikertelen, akkor váltunk a következő modellre.
         let modelRetryCount = 0;
+        let modelRefusalCount = 0;
         const modelMaxRetries = maxRetries; // pl. 5
         let modelFailed = false;
 
@@ -531,7 +540,7 @@ const runWithFallbackInternal = async <T>(
                     retryCount: modelRetryCount,
                     isNightShift: false
                 });
-                const result = await raceWithNormalModeDeadline(operation(modelId, modelRetryCount, attemptController.signal))
+                const result = await raceWithNormalModeDeadline(operation(modelId, modelRetryCount, attemptController.signal, { refusalCount: modelRefusalCount, lastErrorWasRefusal: modelRefusalCount > 0 }))
                     .catch((e:any)=>{ if (isNormalModeBudgetExceeded(e)) attemptController.abort(); throw e; });
                 const validated = assertNonEmptyResponse(result, provider, modelId);
                 lastSuccessfulModelId = modelId;
@@ -549,6 +558,7 @@ const runWithFallbackInternal = async <T>(
                 const err = classifyProviderError(rawError, provider);
                 if (err.kind === 'aborted') { finishNormalBudget(); throw createAbortError(); }
                 lastError = err;
+                if (err.kind === 'refusal') modelRefusalCount++;
                 recordNormalModeError(err.message);
 
                 const decision = decideFallbackAction(err, {
@@ -612,7 +622,7 @@ const runWithFallbackInternal = async <T>(
 
 /** Public wrapper: all fallback-backed generation routes share one global stop control. */
 export const runWithFallback = async <T>(
- operation: (modelId: string, retryCount: number, signal?: AbortSignal) => Promise<T>,
+ operation: (modelId: string, retryCount: number, signal?: AbortSignal, attemptInfo?: FallbackAttemptInfo) => Promise<T>,
  requestedModelId: string = 'auto',
  externalSignal?: AbortSignal,
  onProgress?: AIProgressCallback

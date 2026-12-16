@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { validateEditSuggestions, isExplicitEmptySuggestionArray, isLikelyForeignLanguageReplacement } from './suggestionValidation';
+import { validateEditSuggestions, validateEditSuggestionsTiered, safeSuggestionText, isExplicitEmptySuggestionArray, isLikelyForeignLanguageReplacement } from './suggestionValidation';
 describe('validateEditSuggestions',()=>{
  test('keeps exact-source genuine correction',()=>{expect(validateEditSuggestions([{originalSnippet:'Ez egy hibás mondat.',suggestedSnippet:'Ez egy helyes mondat.',explanation:'Nyelvtani hiba javítása.'}],'Ez egy hibás mondat.','proofread').length).toBe(1);});
  test('rejects unchanged and invented quote',()=>{expect(validateEditSuggestions([{originalSnippet:'A szöveg jó.',suggestedSnippet:'A szöveg jó.',explanation:'Minden rendben.'},{originalSnippet:'Nem található.',suggestedSnippet:'Nem található!',explanation:'Javítás.'}],'A szöveg jó.','proofread').length).toBe(0);});
@@ -28,4 +28,36 @@ describe('validateEditSuggestions',()=>{
   )).toBe(true);
  });
  test('does not enforce proofread guard on other modes',()=>{const item={originalSnippet:'not in source',suggestedSnippet:'new passage',explanation:'x'};expect(validateEditSuggestions([item],'unrelated','expand')).toEqual([item]);});
+});
+describe('non-text suggestion fields (2026-12-16 local model log)',()=>{
+ const source='Ez egy hibás mondat.';
+ test('object explanation does not crash and is accepted with warning',()=>{
+  const r=validateEditSuggestionsTiered([{originalSnippet:source,suggestedSnippet:'Ez egy helyes mondat.',explanation:{reason:'grammar'}}],source,'fix','lenient');
+  expect(r.accepted.length).toBe(1);
+  expect(typeof r.accepted[0].explanation).toBe('string');
+  expect(r.accepted[0].explanation.length).toBeGreaterThan(0);
+  expect(r.accepted[0].validationWarning).toBe('non-text-field-normalized');
+  // A korábbi összeomlási pont: .replace szövegen hívható.
+  expect(() => r.accepted[0].explanation.replace(/<[^>]*>/g,'')).not.toThrow();
+ });
+ test('numeric and array explanations become text',()=>{
+  expect(safeSuggestionText(42)).toBe('42');
+  expect(safeSuggestionText(['Nyelvtani','hiba'])).toBe('Nyelvtani hiba');
+  expect(safeSuggestionText({x:1},'AI Suggestion')).toBe('AI Suggestion');
+  expect(safeSuggestionText(null,'AI Suggestion')).toBe('AI Suggestion');
+ });
+ test('object snippets are normalized, never crash validation',()=>{
+  const r=validateEditSuggestionsTiered([{originalSnippet:{a:1},suggestedSnippet:['x'],explanation:7}],source,'fix','lenient');
+  expect(typeof r.accepted[0]?.originalSnippet ?? '').toBe('string');
+ });
+ test('one malformed item does not block the valid ones',()=>{
+  const r=validateEditSuggestionsTiered([
+   {originalSnippet:source,suggestedSnippet:'Ez egy helyes mondat.',explanation:{bad:true}},
+   'not-an-object',
+   null,
+   {originalSnippet:source,suggestedSnippet:'Ez egy javított mondat.',explanation:'Javítás.'},
+  ],source,'fix','lenient');
+  expect(r.accepted.length).toBe(2);
+  expect(r.rejected.length).toBe(2);
+ });
 });

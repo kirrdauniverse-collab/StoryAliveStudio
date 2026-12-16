@@ -39,7 +39,7 @@ import {
     replaceNonTextWithPlaceholders, htmlToCleanText,
     raceWithTimeout, extractPuterText, normalizePuterError
 } from "./aiUtils";
-import { createEmptyResponseError, isRefusalResponse } from './providerError';
+import { createEmptyResponseError, createInvalidJsonResponseError, isRefusalResponse } from './providerError';
 import {
     isThinkingModelId,
     readAssistantParts,
@@ -56,7 +56,7 @@ import {
 } from './responseFinish';
 import { generateOpenRouterText } from '../externalAPIs';
 import { startRun, recordRunChunk, finishRun, saveRunCheckpoint } from './runLog';
-import { validateEditSuggestions, getEditSuggestionValidationReason, isExplicitEmptySuggestionArray, isLikelyForeignLanguageReplacement, validateEditSuggestionsTiered, resolveValidationMode } from './suggestionValidation';
+import { validateEditSuggestions, getEditSuggestionValidationReason, isExplicitEmptySuggestionArray, isLikelyForeignLanguageReplacement, validateEditSuggestionsTiered, resolveValidationMode, safeSuggestionText } from './suggestionValidation';
 
 /**
  * HIBA JAVÍTÁS (2026-10-04): Kombinált AbortSignal — egyesíti a külső
@@ -222,10 +222,12 @@ RULES:
     }
 
     const outerSignal = signal;
-    return await runWithFallback(async (modelId, retryCount, opSignal) => {
+    return await runWithFallback(async (modelId, retryCount, opSignal, attemptInfo) => {
         const signal = opSignal || outerSignal;
         if (signal?.aborted) throw new Error("ABORTED");
-        const strategy = PROMPT_STRATEGIES[retryCount % PROMPT_STRATEGIES.length];
+        // Stratégia-váltás csak valódi megtagadás után (2026-12-16): érvénytelen
+        // JSON / üres válasz / átmeneti hiba nem forgatja a stratégiát.
+        const strategy = PROMPT_STRATEGIES[(attemptInfo?.refusalCount ?? 0) % PROMPT_STRATEGIES.length];
         const currentContext = `${systemPrompt}\n${isMatureAllowed ? strategy.context : defaultStrategy.context}`;
 
         const model = findModelInfo(modelId);
@@ -715,7 +717,7 @@ export const getAIEditSuggestions = async (
                 }
 
                 try {
-                    const result = await runWithFallback(async (modelId, rc) => {
+                    const result = await runWithFallback(async (modelId, rc, _opSignal, attemptInfo) => {
                         if (signal?.aborted) throw new Error("ABORTED");
                         // HIBA JAVÍTÁS (2026-11-01, PROVIDER FELISMERÉS): A korábbi
                         // kód CSAK az inferProviderFromModelId-t használta, ami a
@@ -762,7 +764,7 @@ export const getAIEditSuggestions = async (
                         logger.debug(`[AIText] Feldolgozás indítva: ${globalIdx + 1}/${finalChunks.length} (Modell: ${modelId}, Provider: ${providerId})`, "AIText");
 
                         const isMature = globalSettings.allowMatureContent;
-                        const strategy = isMature ? PROMPT_STRATEGIES[rc % PROMPT_STRATEGIES.length] : PROMPT_STRATEGIES[0];
+                        const strategy = isMature ? PROMPT_STRATEGIES[(attemptInfo?.refusalCount ?? 0) % PROMPT_STRATEGIES.length] : PROMPT_STRATEGIES[0];
 
                         // HIBA JAVÍTÁS (2026-10-03): A stratégia nevét is mutatjuk
                         // a progress callback-ben — DE a strategy deklarációja UTÁN,
@@ -803,8 +805,8 @@ export const getAIEditSuggestions = async (
                         lastStrategyName = strategy.name;
                         lastErrorWasRefusal = false;
 
-                        if (isMature && rc > 0) {
-                            logger.system(`[18+ ROTATION] Új stratégia alkalmazása: ${strategy.name}`, "AIText");
+                        if (isMature && (attemptInfo?.refusalCount ?? 0) > 0) {
+                            logger.system(`[18+ ROTATION] Új stratégia alkalmazása megtagadás után: ${strategy.name}`, "AIText");
                         }
 
                     // JAVÍTÁS (2026-11-01, Gemini változat specifikációja): A korábbi
@@ -1076,7 +1078,7 @@ ${strictModeRules}
                         }
                         resultJson = extractJson(localReply);
                         if (resultJson.length === 0 && !isExplicitEmptySuggestionArray(localReply)) {
-                            throw new Error('A helyi modell nem érvényes JSON javaslatlistát adott (nem explicit üres tömb).');
+                            throw createInvalidJsonResponseError('local', modelId);
                         }
                     } else {
                         // HIBA JAVÍTÁS (2026-11-01, /undefined URL): Ha a providerId
@@ -1217,10 +1219,8 @@ ${strictModeRules}
                         if ((mode === 'proofread' || mode === 'fix') && isExplicitEmptySuggestionArray(rawModelResponse)) {
                             return [];
                         }
-                        throw new Error(
-                            `A modell nem adott érvényes javaslatlistát a ${chunk.length} karakteres csomagra. ` +
-                            `Válaszkezdet: ${String(rawModelResponse || '').substring(0, 180)}`
-                        );
+                        throw createInvalidJsonResponseError(providerId, modelId,
+                            `Csomag: ${chunk.length} karakter. Válaszkezdet: ${String(rawModelResponse || '').substring(0, 180)}`);
                     } else if (resultJson.length > 0) {
                         logger.info(`[AIText] SIKER: ${globalIdx + 1}. csomag kész (${resultJson.length} javaslat). Típusok: ${[...new Set(resultJson.map((r: any) => r.type))].join(', ')}`, "AIText");
                     }
@@ -1347,8 +1347,8 @@ ${strictModeRules}
                                 id: Math.random().toString(36).substr(2, 9),
                                 suggestedSnippet: restoreImages(applySafiRule(fallback.suggestedSnippet || ""), imageMap),
                                 originalSnippet: restoreImages(fallback.originalSnippet || "", imageMap),
-                                explanation: (fallback.explanation || "AI Suggestion").replace(/<[^>]*>/g, ""),
-                                type: (fallback.type || mode) as AIFixSuggestion['type']
+                                explanation: safeSuggestionText(fallback.explanation, "AI Suggestion").replace(/<[^>]*>/g, ""),
+                                type: (safeSuggestionText(fallback.type) || mode) as AIFixSuggestion['type']
                             };
                             allSuggestions.push(suggestion);
                             batchSuggestions.push(suggestion);
@@ -1358,7 +1358,12 @@ ${strictModeRules}
                     return;
                 }
 
-                chunkRes.forEach((item: any) => {
+                chunkRes.forEach((rawItem: any) => {
+                  // Egyetlen hibás javaslat SOHA nem állíthatja meg a futást
+                  // (2026-12-16: a 6. csomag összeomlása miatt a 7–12. csomag
+                  // el sem indult). Hibás elem: naplósor + kihagyás, folytatás.
+                  try {
+                    let item: any = rawItem;
                     // JAVÍTÁS (2026-11-01, Gemini specifikáció): Technika artefaktum
                     // szűrés — ha a modell HTML tag-et vagy JSON szintaxist javasol
                     // (pl. <p>, </span>, "id": "fix-1"), automatikusan eldobja.
@@ -1376,8 +1381,8 @@ ${strictModeRules}
                     }
                     item = tiered.accepted[0];
                     if (item.validationWarning) logger.warn(`[AIText] Javaslat figyelmeztetéssel átengedve (${item.validationWarning}, mód: ${vMode})`, "AIText");
-                    const suggestedRaw = item.suggestedSnippet || "";
-                    const originalRaw = item.originalSnippet || "";
+                    const suggestedRaw = safeSuggestionText(item.suggestedSnippet);
+                    const originalRaw = safeSuggestionText(item.originalSnippet);
 
                     // Csak a suggestedSnippet-en ellenőrizzük, mert az originalSnippet
                     // tartalmazhat HTML-t (pl. format mód).
@@ -1426,11 +1431,14 @@ ${strictModeRules}
                         id: Math.random().toString(36).substr(2, 9),
                         suggestedSnippet: restoreImages(applySafiRule(cleanedSuggested || ""), imageMap),
                         originalSnippet: restoreImages(cleanedOriginal || "", imageMap),
-                        explanation: cleanRawTextSnippet((item.explanation || "AI Suggestion").replace(/<[^>]*>/g, "")),
-                        type: item.type || mode
+                        explanation: cleanRawTextSnippet(safeSuggestionText(item.explanation, "AI Suggestion").replace(/<[^>]*>/g, "")),
+                        type: safeSuggestionText(item.type) || mode
                     };
                     allSuggestions.push(suggestion);
                     batchSuggestions.push(suggestion);
+                  } catch (itemError: any) {
+                    logger.warn(`[AIText] Hibás javaslat kihagyva (a futás folytatódik): ${itemError?.message || String(itemError)}`, "AIText");
+                  }
                 });
             });
 

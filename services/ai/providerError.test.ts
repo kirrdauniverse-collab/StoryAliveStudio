@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { isRefusalResponse, classifyProviderError } from './providerError';
+import { isRefusalResponse, classifyProviderError, createInvalidJsonResponseError } from './providerError';
 
 describe('isRefusalResponse', () => {
  test('recognizes a refusal at the beginning of a model response', () => {
@@ -19,5 +19,15 @@ describe('isRefusalResponse', () => {
  test('provider error classification uses the same anchored detection', () => {
   expect(classifyProviderError(new Error('The character says: I cannot leave.')).kind).not.toBe('refusal');
   expect(classifyProviderError(new Error('I cannot comply with this request.')).kind).toBe('refusal');
+ });
+});
+
+describe('invalid JSON response error (2026-12-16)',()=>{
+ test('is typed, not a refusal, and keeps its code through classification',()=>{
+  const err=createInvalidJsonResponseError('local','local:uncensored-tinydolphin-2.8.1-1.1b');
+  const classified=classifyProviderError(err,'local');
+  expect(classified.code).toBe('INVALID_JSON_RESPONSE');
+  expect(classified.kind).not.toBe('refusal');
+  expect(isRefusalResponse(err.message)).toBe(false);
  });
 });

@@ -92,6 +92,17 @@ export const createEmptyResponseError = (provider = 'unknown', modelId?: string)
     });
 };
 
+/** Érvénytelen JSON javaslatlista — NEM megtagadás és NEM üres válasz.
+ * A kis helyi modell formátumhibája: ugyanazzal a stratégiával újrapróbálható,
+ * stratégiát váltani miatta értelmetlen (2026-12-16 napló). */
+export const createInvalidJsonResponseError = (provider = 'unknown', modelId?: string, detail?: string): ProviderError => {
+    const where = modelId ? ` (${provider}/${modelId})` : ` (${provider})`;
+    return new ProviderError(
+        `A modell nem érvényes JSON javaslatlistát adott${where} (nem explicit üres tömb, nem megtagadás).${detail ? ` ${detail}` : ''}`,
+        { provider, kind: 'unknown', code: 'INVALID_JSON_RESPONSE' }
+    );
+};
+
 /** Üres (vagy csak whitespace) szöveges eredmény hibává alakítása. */
 export const assertNonEmptyResponse = <T>(result: T, provider = 'unknown', modelId?: string): T => {
     if (typeof result === 'string' && result.trim().length === 0) {
@@ -203,8 +214,9 @@ export const isAbortError = (error: unknown): boolean => {
  */
 export const classifyProviderError = (error: unknown, fallbackProvider = 'unknown'): ProviderError => {
     if (error instanceof ProviderError) {
-        // Ha már konkrét besorolása van, nem írjuk felül.
-        if (error.kind !== 'unknown') return error;
+        // Ha már konkrét besorolása van, nem írjuk felül. A típusos kód
+        // (pl. INVALID_JSON_RESPONSE) 'unknown' kind mellett is megmarad.
+        if (error.kind !== 'unknown' || error.code !== 'UNKNOWN_ERROR') return error;
     }
 
     const anyErr = error as any;
