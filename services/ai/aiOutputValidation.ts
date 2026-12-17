@@ -19,7 +19,9 @@ export function isExplicitEmptySuggestionArray(raw: string): boolean {
     if (parsed && typeof parsed === 'object') {
       const record = parsed as Record<string, unknown>;
       for (const key of ['suggestions', 'results', 'items', 'data', 'changes', 'edits', 'output']) {
-        if (Array.isArray(record[key])) return (record[key] as unknown[]).length === 0;
+        if (Object.prototype.hasOwnProperty.call(record, key)) {
+          return Array.isArray(record[key]) && (record[key] as unknown[]).length === 0;
+        }
       }
     }
   } catch {
