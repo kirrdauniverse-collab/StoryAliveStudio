@@ -31,5 +31,5 @@ export function isExplicitEmptySuggestionArray(raw: string): boolean {
 /** True only for invalid/empty model output, not rate limits or network errors. */
 export function isInvalidAIOutputError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error ?? '');
-  return /\bINVALID_AI_OUTPUT\b|\bEMPTY_RESPONSE\b/i.test(message);
+  return /\bINVALID_AI_OUTPUT\b|\bEMPTY_RESPONSE\b|üres választ adott|empty response/i.test(message);
 }
