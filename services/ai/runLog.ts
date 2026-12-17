@@ -73,3 +73,7 @@ export function loadRunCheckpoint(): { suggestions: any[]; completedCount: numbe
     return raw ? JSON.parse(raw) : null;
   } catch { return null; }
 }
+
+export function clearRunCheckpoint(): void {
+  try { localStorage.removeItem('sa_run_checkpoint'); } catch { /* nem blokkol */ }
+}

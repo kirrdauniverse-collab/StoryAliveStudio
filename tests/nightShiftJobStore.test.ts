@@ -26,16 +26,26 @@ describe('nightShiftJobStore', () => {
         expect(isPendingWorkExpired(old as any, now)).toBe(true);
     });
 
-    test('STOP flag blocks restore and auto-resume', () => {
+    // 2026-12-17 (Sanyi kérése): a javaslatok böngésző bezárása és
+    // újranyitása után is megmaradnak elfogadásig/elutasításig. A STOP és
+    // a completed ezért CSAK az automatikus generálás-folytatást tiltja,
+    // a javaslatok áttekintésre való visszatöltését nem.
+    test('STOP flag: javaslatok visszatöltődnek áttekintésre, auto-folytatás nincs', () => {
         const data = buildPendingWorkPayload('p1', '<p>x</p>', [{ id: 'a' }], 'fix', { nightShiftEnabled: true }, 1, false, 5);
-        expect(shouldRestoreSuggestions(data, '1')).toBe(false);
+        expect(shouldRestoreSuggestions(data, '1')).toBe(true);
         expect(shouldAutoResumeGeneration(data, '1')).toBe(false);
     });
 
-    test('completed blocks restore and auto-resume', () => {
+    test('completed (befejezett futás): javaslatok visszatöltődnek, auto-folytatás nincs', () => {
         const data = buildPendingWorkPayload('p1', '<p>x</p>', [{ id: 'a' }], 'fix', { nightShiftEnabled: true }, 5, true, 5);
-        expect(shouldRestoreSuggestions(data, null)).toBe(false);
+        expect(shouldRestoreSuggestions(data, null)).toBe(true);
         expect(shouldAutoResumeGeneration(data, null)).toBe(false);
+    });
+
+    test('üres javaslatlista nem töltődik vissza', () => {
+        const data = buildPendingWorkPayload('p1', '<p>x</p>', [], 'fix', { nightShiftEnabled: true }, 5, true, 5);
+        expect(shouldRestoreSuggestions(data, null)).toBe(false);
+        expect(shouldRestoreSuggestions(null, null)).toBe(false);
     });
 
     test('night shift incomplete work auto-resumes', () => {

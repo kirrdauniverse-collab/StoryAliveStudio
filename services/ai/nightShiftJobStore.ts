@@ -6,7 +6,9 @@
  * useTextEditorAI-ban marad — itt a döntési logika él, hogy unit teszttel
  * igazolható legyen:
  *   - mikor tekinthető lejártnak a mentett munka
- *   - STOP flag / completed → nincs auto-resume
+ *   - STOP flag / completed → nincs auto-resume, de a javaslatok
+ *     áttekintésre visszatöltődnek (2026-12-17: megőrzés elfogadásig/
+ *     elutasításig, böngésző bezárása és újranyitása után is)
  *   - éjjeli mód + incomplete → automatikus folytatás
  *   - normál mód + incomplete → javaslatok visszatöltése, de NINCS auto-restart
  */
@@ -79,15 +81,21 @@ export function shouldAutoResumeGeneration(
     return fromSettings || fromSnapshot || fromUi;
 }
 
-/** Javaslatok visszatöltése (áttekintés) — STOP / completed esetén sem. */
+/**
+ * Javaslatok visszatöltése áttekintésre.
+ *
+ * 2026-12-17 (Sanyi kérése): a javaslatok a böngészőablak bezárása és
+ * újranyitása után is megőrződnek egészen addig, amíg el nem fogadja vagy
+ * el nem utasítja őket. Ezért a STOP jelző és a completed=true NEM
+ * akadályozza a visszatöltést — azok kizárólag az automatikus
+ * generálás-folytatást tiltják (shouldAutoResumeGeneration). A két
+ * szabály szétválasztása a lényeg: áttekintés igen, auto-folytatás nem.
+ */
 export function shouldRestoreSuggestions(
     data: PendingAiWork | null | undefined,
-    stoppedFlag: boolean | string | null | undefined
+    _stoppedFlag?: boolean | string | null | undefined
 ): boolean {
-    if (!hasResumableSuggestions(data)) return false;
-    if (stoppedFlag) return false;
-    if (data!.completed === true) return false;
-    return true;
+    return hasResumableSuggestions(data);
 }
 
 export function buildPendingWorkPayload(

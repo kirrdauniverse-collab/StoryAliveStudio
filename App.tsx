@@ -246,8 +246,9 @@ const App = () => {
                 // MOST: ha a munka „completed=true" VAGY a
                 // `storyalive_stopped_<projectId>` localStorage flag be van
                 // állítva (a stopAI szinkron állítja be), akkor NE mutassuk a
-                // „félbeszakadt munka" folytatás UI-t. A stopAI / useTextEditorAI
-                // loadState majd törli a pending work-ot és a flag-et.
+                // „félbeszakadt munka" folytatás UI-t. 2026-12-17 óta ilyenkor
+                // a pending work és a flag MEGMARAD: a javaslatok áttekintésre
+                // visszatöltődnek, csak a generálás nem folytatódik magától.
                 //
                 // Csak az IGAZI crash (amikor a stopAI nem fut le) esetén
                 // jelenik meg a folytatás UI — ez az Éjjeli műszak feladata.
@@ -258,16 +259,17 @@ const App = () => {
                 const wasStopped = !!stoppedFlag || data.completed === true;
 
                 if (wasStopped) {
-                    console.log('[Story Alive] A várakozó AI munkát a felhasználó STOP gombbal szakította meg (vagy már completed). Nincs automatikus folytatás — nincs „Félbeszakadt munka" UI.');
-                    // Takarítás: a useTextEditorAI loadState is elvégzi, de itt
-                    // is töröljük, hogy a checkPending retry (3mp) ne találja meg újra.
-                    try {
-                        if (stoppedFlag) localStorage.removeItem(stoppedKey);
-                    } catch {}
-                    try { await localforage.removeItem(pendingKeys[0]); } catch {}
-                    // NE: setHasInterruptedWork(true); NE: showToast(folytatás); NE: EDITOR váltás.
-                    // Egyértelmű tájékoztatás a felhasználónak:
-                    showToast("A korábbi AI munkát leállítottad (STOP). Automatikus folytatás nincs.", "info");
+                    // 2026-12-17 (Sanyi kérése): STOP / completed esetén sincs
+                    // automatikus folytatás, DE a javaslatokat NEM töröljük —
+                    // áttekintésre megmaradnak elfogadásig/elutasításig, a
+                    // szerkesztő (useTextEditorAI loadState) tölti vissza őket.
+                    // A stopped flag-et is meghagyjuk, különben a loadState
+                    // éjjeli módban tévesen folytatná a generálást.
+                    console.log('[Story Alive] Korábbi AI munka STOP/completed állapotban — automatikus folytatás nincs, a javaslatok áttekintésre megmaradnak.');
+                    foundOnceRef.current = true; // retry ne ismételje a jelzést
+                    showToast(stoppedFlag
+                        ? "A korábbi AI munkát leállítottad (STOP). Automatikus folytatás nincs, a részeredmények áttekintésre megmaradtak."
+                        : "Korábbi AI-javaslatok megmaradtak áttekintésre — elfogadásig vagy elutasításig nem vesznek el.", "info");
                     clearTimeout(timeoutSafety);
                     // Folytatjuk a normál „van mentett projekt?" ággal ( lent ), ne return.
                 } else {
