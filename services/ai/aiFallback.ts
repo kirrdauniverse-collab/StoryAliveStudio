@@ -4,6 +4,7 @@ import {
     getBestModelForTask, inferProviderFromModelId, getRawApiKey
 } from './aiBase';
 import { isPollinationsFreeLimit402, isPollinationsTokenLimit400 } from './aiConstants';
+import { isInvalidAIOutputError } from './aiOutputValidation';
 import type { LocalLLMModel } from '../../types';
 
 // --- Session-szintű feketelista TTL-lel (Map alapú, 5 perc) ---------------------
@@ -242,6 +243,9 @@ export const runWithFallback = async <T>(
 
         let totalAttempts = 0;
         let refusalCount = 0; // AI_REFUSAL számláló (külön a normál hibáktól)
+        // Ha egy modell hibás/üres kimenetet ad, ne ragadjunk nála: váltsunk
+        // tartalékra, és ha nincs több használható modell, álljunk le őszinte hibával.
+        let lastInvalidOutputError: any = null;
 
         while (totalAttempts < effectiveMaxRetries) {
             totalAttempts++;
@@ -312,6 +316,7 @@ export const runWithFallback = async <T>(
                     && isPollinationsFreeLimit402(errorMsg);
                 const isPollinationsTokenLimitNS = errorMsg.includes("400")
                     && isPollinationsTokenLimit400(errorMsg);
+                const isInvalidOutput = isInvalidAIOutputError(error);
                 const isFatal = (
                     errorMsg.includes("401")
                     || (errorMsg.includes("402") && !isPollinationsRateLimit402NS)
@@ -330,6 +335,14 @@ export const runWithFallback = async <T>(
                     logger.warn(`[NIGHT SHIFT] Pollinations rate limit (${activeModelId}): ${errorMsg.substring(0, 100)}. Modell váltás.`, "Fallback");
                     consecutiveErrorCount = nsFallbackThreshold; // Modell váltás
                     sessionFailedModels.add(activeModelId);
+                } else if (isInvalidOutput) {
+                    // Hibás JSON / üres modellválasz nem kvótahiba és nem hálózati
+                    // hiba: ugyanazzal a modellel való ismétlés nem javítja meg.
+                    lastInvalidOutputError = error;
+                    sessionFailedModels.add(activeModelId);
+                    consecutiveErrorCount = nsFallbackThreshold;
+                    retryCount++;
+                    logger.warn(`[NIGHT SHIFT] Hibás vagy üres modellkimenet: ${activeModelId} — azonnali modellváltás.`, "Fallback");
                 } else {
                     consecutiveErrorCount++;
                     retryCount++;
@@ -355,7 +368,22 @@ export const runWithFallback = async <T>(
                 if (consecutiveErrorCount >= nsFallbackThreshold) {
                     // 1. Próbáljuk a fallbackModelList-ből
                     let nextModel: string | null = null;
-                    if (fallbackModelList.length > 0) {
+                    if (isInvalidOutput) {
+                        // A hibás kimenetet adó modelleket kihagyjuk; először a
+                        // felhasználó tartalékait, majd a feladatokra alkalmas
+                        // regisztrált szövegmodelleket próbáljuk.
+                        const candidates = Array.from(new Set([
+                            ...fallbackModelList,
+                            ...modelsToTry,
+                            ...getAvailableModels()
+                                .filter(m => !m.isVeo && !m.isImagen && !m.isTTS)
+                                .map(m => m.id)
+                        ]));
+                        nextModel = candidates.find(id =>
+                            id !== activeModelId && !sessionFailedModels.has(id)
+                        ) || null;
+                    }
+                    if (!isInvalidOutput && fallbackModelList.length > 0) {
                         const currentIndex = fallbackModelList.indexOf(activeModelId);
                         const nextIndex = (currentIndex + 1) % fallbackModelList.length;
                         nextModel = fallbackModelList[nextIndex];
@@ -363,7 +391,7 @@ export const runWithFallback = async <T>(
                     }
                     // 2. Ha a fallbackModelList nem adott új modellt (üres
                     //    vagy egyezik), próbáljuk a modelsToTry listából.
-                    if (!nextModel || nextModel === activeModelId) {
+                    if (!isInvalidOutput && (!nextModel || nextModel === activeModelId)) {
                         const currentIndex2 = modelsToTry.indexOf(activeModelId);
                         const nextIndex2 = (currentIndex2 + 1) % modelsToTry.length;
                         nextModel = modelsToTry[nextIndex2];
@@ -373,7 +401,7 @@ export const runWithFallback = async <T>(
                     }
                     // 3. Ha az is egyezik, keressünk bármilyen másik
                     //    elérhető modellt (getAvailableModels).
-                    if (!nextModel || nextModel === activeModelId) {
+                    if (!isInvalidOutput && (!nextModel || nextModel === activeModelId)) {
                         const allModels = getAvailableModels();
                         // HIBA JAVÍTÁS (2026-10-04): ugyanazon provider
                         // modellek preferálva (az API kulcs valószínűleg
@@ -417,6 +445,13 @@ export const runWithFallback = async <T>(
                         // sessionFailedModels listán nem szereplő modell,
                         // azt próbáljuk. Ha minden modell feketelistán van,
                         // töröljük a listát és kezdjük elölről.
+                        if (lastInvalidOutputError) {
+                            logger.error(
+                                `[NIGHT SHIFT] Nincs több használható tartalékmodell. Leállás, hogy ne ismételje végtelenül a hibás kimenetet.`,
+                                "Fallback"
+                            );
+                            throw lastInvalidOutputError;
+                        }
                         if (sessionFailedModels.size > 0) {
                             logger.warn(`[NIGHT SHIFT] Minden fallback modell kimerült. Session feketelista törlése, újrakezdés.`, "Fallback");
                             sessionFailedModels.clear();
