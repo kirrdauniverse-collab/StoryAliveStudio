@@ -70,3 +70,13 @@ StoryAliveAI: 8 kijelölt feladat elvégzése — biztonsági mentés, kijelöl�
 - `components/TextEditor.tsx:1495` — cursor-style osztály + caret szín
 - `components/TextEditorSettings.tsx:263-290` — Kurzor és Kijelölés szekció
 - `index.css:259-330` — neon/classic/text kurzor osztályok
+
+## 2026-12-17-i rendezés — kötelező olvasmány
+
+Mielőtt ebben a repóban dolgoznál, olvasd el a
+[`docs/VALTOZASOK-2026-12-17.md`](docs/VALTOZASOK-2026-12-17.md) fájlt.
+Az írja le, melyik 11 repó aktív és melyik 8 archivált, hogyan állítható
+vissza egy archivált ág, és hogy a `fix/kulcs-szivargas-2026-12-17`
+biztonsági ágak még nincsenek összefésülve. Archivált repóban vagy ágon ne
+kezdj új munkát Sanyi kifejezett kérése nélkül, API-kulcsot pedig soha ne
+írj fájlba, repóba, commitba, issue-ba vagy chatbe.
