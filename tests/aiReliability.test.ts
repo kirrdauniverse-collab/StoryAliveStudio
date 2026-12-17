@@ -13,6 +13,7 @@ describe('AI output validation', () => {
     expect(isExplicitEmptySuggestionArray('  []  ')).toBe(true);
     expect(isExplicitEmptySuggestionArray('```json\n[]\n```')).toBe(true);
     expect(isExplicitEmptySuggestionArray('{"suggestions":[]}')).toBe(true);
+    expect(isExplicitEmptySuggestionArray('{"suggestions":[{"id":"x"}],"data":[]}')).toBe(false);
     expect(isExplicitEmptySuggestionArray('')).toBe(false);
     expect(isExplicitEmptySuggestionArray('A szöveg rendben van.')).toBe(false);
     expect(isExplicitEmptySuggestionArray('[{bad json]')).toBe(false);
@@ -22,6 +23,7 @@ describe('AI output validation', () => {
   test('identifies invalid model output without classifying rate limits', () => {
     expect(isInvalidAIOutputError(new Error('INVALID_AI_OUTPUT: bad JSON'))).toBe(true);
     expect(isInvalidAIOutputError(new Error('EMPTY_RESPONSE'))).toBe(true);
+    expect(isInvalidAIOutputError(new Error('A modell üres választ adott.'))).toBe(true);
     expect(isInvalidAIOutputError(new Error('429 rate limit'))).toBe(false);
     expect(isInvalidAIOutputError(new Error('fetch failed'))).toBe(false);
   });
