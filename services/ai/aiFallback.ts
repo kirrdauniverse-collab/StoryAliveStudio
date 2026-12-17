@@ -568,6 +568,15 @@ export const runWithFallback = async <T>(
                 //
                 // 2. ÉRVÉNYTELEN kulcs / auth hiba (401/403/404/Unauthorized):
                 //    Ezek ténylegesen fatálisak — a konfiguráció hibás.
+                if (isInvalidAIOutputError(error)) {
+                    // A hibás JSON / üres modellválasz nem javul meg ugyanazzal a
+                    // modellel történő újrapróbálással. Lépjünk tovább a következőre.
+                    logger.warn(`[Normal] Hibás vagy üres modellkimenet (${modelId}); modell kihagyása és váltás.`, "Fallback");
+                    sessionFailedModels.add(modelId);
+                    modelFailed = true;
+                    break;
+                }
+
                 const errLower = errStr.toLowerCase();
                 const isBalanceError = errLower.includes("insufficient balance")
                     || errLower.includes("insufficient_balance");
