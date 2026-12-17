@@ -591,6 +591,7 @@ export const getAIEditSuggestions = async (
         let totalSuccessful = 0;
         let totalFailed = 0;
         let totalRefused = 0;
+        let lastChunkError = '';
         // A `lastStrategyName` és `lastModelId` azért vannak a cikluson KÍVÜL,
         // hogy a batch-ek között is megőrizzük az állapotot — így észleljük,
         // ha a runWithFallback egy modellváltás után új stratégiára vált.
@@ -1131,13 +1132,9 @@ ${strictModeRules}
                             const reasoningText = choice?.message?.reasoning || "";
                             if (!responseText && reasoningText) {
                                 logger.warn(`[AIText] ${globalIdx + 1}. csomag: content üres, reasoning mezőből kinyerés (finish_reason: ${choice?.finish_reason})`, "AIText");
-                                responseText = reasoningText;
-                                // HIBA JAVÍTÁS (2026-11-01): Ha a finish_reason "length",
-                                // a modell kifogyott a tokenekből — a reasoning mező a
-                                // gondolkodási szöveget tartalmazza, nem a választ.
-                                if (choice?.finish_reason === 'length') {
-                                    reasoningExhausted = true;
-                                }
+                                // A reasoning belső gondolatmenet, nem végső JSON-válasz.
+                                // Ha nincs content, hagyjuk üresen és engedjük a fallbacket.
+                                reasoningExhausted = true;
                             }
                             rawModelResponse = responseText || '';
                             resultJson = extractJson(rawModelResponse);
@@ -1222,7 +1219,9 @@ ${strictModeRules}
                     }
 
                     // HIBA 3 JAVÍTÁS: Sikeres/sikertelen csomag számlálás a batch-en belül.
-                    if (result && Array.isArray(result) && result.length > 0) {
+                    if (result && Array.isArray(result)) {
+                        // A valódi [] a korrektúra/fix érvényes "nincs javítanivaló"
+                        // eredménye, nem sikertelen modellhívás.
                         batchSuccessful++;
                         totalSuccessful++;
                     } else {
@@ -1236,6 +1235,7 @@ ${strictModeRules}
                     // propagálta a Promise.all-on keresztül, és a useTextEditorAI
                     // ebből ismeri fel a megszakítást. Ne nyeljük le!
                     const errMsg = e?.message || String(e);
+                    lastChunkError = errMsg;
                     if (errMsg.includes("ABORTED")) {
                         throw e;
                     }
@@ -1494,6 +1494,15 @@ ${strictModeRules}
         // (< 30%), külön figyelmeztetést adunk a felhasználónak.
         if (totalProcessed > 3 && successRate < 30) {
             logger.warn(`[AIText] ALACSONY SIKERESSÉG: ${successRate}% (/${totalProcessed} csomag). A modellek gyakran megtagadták a választ vagy hibát adtak. Próbálj másik modellt, vagy növeld a csomagméretet.`, "AIText");
+        }
+
+        // Ha minden csomag hibával végződött, az AI nem "nem talált hibát":
+        // a művelet nem sikerült. A valódi [] válaszokat fent sikeresnek számoljuk.
+        if (!signal?.aborted && totalProcessed > 0 && totalSuccessful === 0 && allSuggestions.length === 0) {
+            throw new Error(
+                `AI_EDIT_ALL_CHUNKS_FAILED: Az AI-segéd egyik szövegcsomagot sem tudta feldolgozni. ` +
+                `Modell: ${targetModelId}. Utolsó hiba: ${lastChunkError || 'ismeretlen hiba'}`
+            );
         }
 
         setAIProcessingStatus(false);
