@@ -138,6 +138,7 @@ export async function createFullBackup(): Promise<FullBackup> {
     // 4. Ellenőrizzük, vannak-e API kulcsok
     const hasApiKeys = Object.keys(localStorageData).some(k =>
         k.includes('ApiKey') || k.includes('api_key') || k.includes('Token')
+        || k === 'custom_providers' || k === 'provider_settings' || k === 'user_gemini_key'
     );
 
     const backup: FullBackup = {
@@ -168,12 +169,21 @@ export async function createFullBackup(): Promise<FullBackup> {
 export async function downloadFullBackup(filename?: string): Promise<void> {
     try {
         const backup = await createFullBackup();
+        // 2026-12-17: a teljes mentés nyílt API-kulcsokat tartalmazhat.
+        // Letöltés előtt kifejezett megerősítést kérünk, és a fájlnév is
+        // jelzi a tartalmat, hogy a mentés ne kerüljön véletlenül
+        // megosztásra/feltöltésre.
+        if (backup.meta.includesApiKeys && typeof window !== 'undefined'
+            && !window.confirm('Ez a teljes mentés a beállított API-kulcsokat is NYÍLTAN tartalmazza. Csak saját, biztonságos helyre mentsd, és ne oszd meg senkivel. Folytatod a letöltést?')) {
+            logger.info('Teljes mentés letöltése megszakítva a felhasználó által (kulcs-figyelmeztetés).', 'BackupService');
+            return;
+        }
         const json = JSON.stringify(backup, null, 2);
         const blob = new Blob([json], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
 
         const dateStr = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-        const fname = filename || `storyalive-backup-${dateStr}.json`;
+        const fname = filename || `storyalive-backup-${dateStr}${backup.meta.includesApiKeys ? '-API-KULCSOKKAL' : ''}.json`;
 
         const a = document.createElement('a');
         a.href = url;

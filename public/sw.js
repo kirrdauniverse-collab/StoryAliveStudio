@@ -16,7 +16,7 @@
 // porton futó appok (pl. a :3000-es Next.js preview) kéréseihez NYÚLHATATLAN.
 // ============================================================================
 
-const CACHE_NAME = 'storyalive-shell-v1';
+const CACHE_NAME = 'storyalive-shell-v2'; // v2 (2026-12-17): régi cache törlése, szűkebb cache-szabályok
 const APP_QUERY = 'XTransformPort=3001';
 
 // M19-javítás (élő tesztben talált): localhoston (közvetlen :3001 elérés,
@@ -64,6 +64,15 @@ self.addEventListener('fetch', (event) => {
 
   // Saját API: mindig hálózat (semmilyen cache)
   if (url.origin === self.location.origin && url.pathname.startsWith('/api/')) return;
+
+  // 2026-12-17 (kulcsszivárgási kör): kulcsot hordozó URL-t SOHA nem
+  // cache-elünk, és kereszt-eredetű választ is csak betűtípusra
+  // (Google Fonts). Korábban minden GET válasz cache-elődött, így egy
+  // szolgáltatói API-válasz vagy tokenes kép-URL is a Cache Storage-ba
+  // kerülhetett.
+  if (/[?&](key|api_key|apikey|token|auth|access_token)=/i.test(url.search)) return;
+  const isFontHost = url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com';
+  if (url.origin !== self.location.origin && !isFontHost) return;
 
   // Navigáció (az app HTML-je): HÁLÓZAT-ELŐSZÖR, offline → cache-tartalék.
   if (req.mode === 'navigate') {

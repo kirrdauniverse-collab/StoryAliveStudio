@@ -386,8 +386,19 @@ internal sealed class SetupForm : Form
             {
                 var name = Path.GetFileName(file);
                 var extension = Path.GetExtension(file);
+                // 2026-12-17: mentés/backup és kulcsfájl sem kerülhet a
+                // telepítőbe, még ha a projektmappában fekszik is.
                 if (applyProjectExclusions && (name.Equals(".env", StringComparison.OrdinalIgnoreCase)
                     || name.StartsWith(".env.", StringComparison.OrdinalIgnoreCase)
+                    || name.StartsWith("ai_config", StringComparison.OrdinalIgnoreCase)
+                    || name.StartsWith("credentials", StringComparison.OrdinalIgnoreCase)
+                    || (name.IndexOf("backup", StringComparison.OrdinalIgnoreCase) >= 0
+                        && (extension.Equals(".json", StringComparison.OrdinalIgnoreCase)
+                            || extension.Equals(".zip", StringComparison.OrdinalIgnoreCase)
+                            || extension.Equals(".txt", StringComparison.OrdinalIgnoreCase)))
+                    || extension.Equals(".pem", StringComparison.OrdinalIgnoreCase)
+                    || extension.Equals(".key", StringComparison.OrdinalIgnoreCase)
+                    || extension.Equals(".log", StringComparison.OrdinalIgnoreCase)
                     || extension.Equals(".user", StringComparison.OrdinalIgnoreCase)
                     || extension.Equals(".story", StringComparison.OrdinalIgnoreCase))) continue;
                 File.Copy(file, Path.Combine(to, name), true);

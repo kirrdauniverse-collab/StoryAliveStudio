@@ -45,7 +45,9 @@ describe('Promptolás és képi útvonal (2026-12-15)', () => {
     const start = src.indexOf("if (providerId === 'pollinations') {", src.indexOf('export const testConnection'));
     const branch = src.slice(start, start + 4000);
     expect(branch).toContain('/api/image-gen?prompt=');
-    expect(branch).toContain('tokenParam');
+    // 2026-12-17: a token fejlécben utazik, nem URL query-ben.
+    expect(branch).toContain('x-pollinations-token');
+    expect(branch).not.toContain('&token=${');
     expect(branch).not.toContain('image.pollinations.ai/prompt/${encodeURIComponent(testPrompt)}');
   });
 

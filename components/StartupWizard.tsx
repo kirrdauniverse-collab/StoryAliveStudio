@@ -3,7 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { t as translate } from '../services/i18n';
 import { Wand2, Link, CheckCircle, Zap, FileText, Video, ImagePlus, ArrowRight } from './Icons';
 import { ProviderSettings } from '../types';
-import { refreshAvailableModels } from '../services/ai/aiBase';
+import { refreshAvailableModels, getRawApiKey, saveApiKey } from '../services/ai/aiBase';
 
 interface StartupWizardProps {
     isOpen: boolean;
@@ -26,12 +26,17 @@ export const StartupWizard: React.FC<StartupWizardProps> = ({ isOpen, onClose, p
 
     // Alapértelmezett kulcs betöltése
     const getDefaultKey = () => {
-        const stored = localStorage.getItem('user_gemini_key');
+        // 2026-12-17: a kulcs egyetlen helye a helyi kulcstár
+        // (api_key_google). A régi user_gemini_key másolatot átvesszük,
+        // majd töröljük, hogy ne maradjon duplikált kulcs a tárhelyen.
+        const stored = getRawApiKey('google');
         if (stored) return stored;
-        try {
-            const envKey = (typeof process !== 'undefined' && process.env) ? process.env.API_KEY : '';
-            return envKey || '';
-        } catch { }
+        const legacy = localStorage.getItem('user_gemini_key');
+        if (legacy) {
+            saveApiKey('google', legacy);
+            localStorage.removeItem('user_gemini_key');
+            return legacy;
+        }
         return '';
     };
 
@@ -57,7 +62,8 @@ export const StartupWizard: React.FC<StartupWizardProps> = ({ isOpen, onClose, p
     const handleFinish = async () => {
         // MINDENT mentünk, ellenőrzés nélkül
         if (googleKey && googleKey.trim().length > 0) {
-            localStorage.setItem('user_gemini_key', googleKey.trim());
+            saveApiKey('google', googleKey.trim());
+            localStorage.removeItem('user_gemini_key');
         }
 
         setProviderSettings({
@@ -73,7 +79,7 @@ export const StartupWizard: React.FC<StartupWizardProps> = ({ isOpen, onClose, p
     };
 
     const handleSkip = () => {
-        if (googleKey) localStorage.setItem('user_gemini_key', googleKey.trim());
+        if (googleKey && googleKey.trim()) { saveApiKey('google', googleKey.trim()); localStorage.removeItem('user_gemini_key'); }
         refreshAvailableModels(true).catch(console.error);
         onClose(dontShowAgain);
     };

@@ -1,7 +1,7 @@
 import path from 'path';
 import fs from 'fs';
 import { execSync } from 'child_process';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 // M19: Tailwind 4 vite plugin — a utility-osztályok BUILDKOR fordulnak
 // (eddigi hiánya miatt az app a cdn.tailwindcss.com JIT-jától függött).
@@ -143,8 +143,7 @@ function gatewayProxyPlugin() {
   };
 }
 
-export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, '.', '');
+export default defineConfig(() => {
   return {
     // A `base` üres string, hogy a Vite root-relatív URL-eket generáljon.
     // (A Vite alapértelmezett base-je is '/', de explicitbe tesszük.)
@@ -152,8 +151,9 @@ export default defineConfig(({ mode }) => {
 
     server: {
       port: 3000,
-      host: '0.0.0.0',
-      allowedHosts: true,
+      // 2026-12-17: dev szerver csak loopbackre kössön, és ne engedjen
+      // tetszőleges Hostot (DNS-rebinding) vagy kereszt-eredetű elérést.
+      host: '127.0.0.1',
       hmr: false,
       watch: {
         usePolling: false,
@@ -161,7 +161,7 @@ export default defineConfig(({ mode }) => {
         binary: false,
       },
       ws: false,
-      cors: true,
+      cors: false,
     },
 
     // M19 (2026-11-14): @tailwindcss/vite plugin — a Tailwind osztályok
@@ -173,7 +173,10 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), tailwindcss(), gatewayProxyPlugin()],
 
     define: {
-      'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY),
+      // 2026-12-17: API-kulcs SOHA nem kerülhet a bundle-be. Korábban a
+      // GEMINI_API_KEY környezeti változó define-nal beégett a dist JS-be,
+      // ahonnan bárki kiolvashatta. A kulcsok egyetlen helye a felhasználó
+      // helyi kulcstára (localStorage + config/ai_config.json).
       '__APP_VERSION__': JSON.stringify(APP_VERSION),
       '__GIT_HASH__': JSON.stringify(GIT_SHORT_HASH)
     },

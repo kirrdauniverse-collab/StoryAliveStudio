@@ -10,8 +10,38 @@ tool-results/
 
 # ─── Helyi konfiguráció és felhasználói adatok (1. biztonsági kör, 2026-12-11) ───
 # Az API-kulcsok és a felhasználó projektjei NEM kerülhetnek a repóba.
-config/ai_config.json
-config/projects/
+# 2026-12-17 (kulcsszivárgási kör): a teljes config/ mappa helyi adat —
+# nemcsak az ai_config.json, hanem minden ottani mentés/backup is.
+config/
+!config/.gitkeep
+
+# ─── Kulcsok és titkok semmilyen formában (2026-12-17) ───
+.env
+.env.*
+!.env.example
+**/ai_config.json
+**/ai_config*.json
+credentials*
+secrets.json
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+
+# ─── Felhasználói mentések/exportok: kulcsokat tartalmazhatnak ───
+# A teljes mentés és az AI-konfig export szándékosan tartalmazhat kulcsot;
+# ezek a fájlok ezért soha nem kerülhetnek verziókövetésbe, akkor sem, ha
+# a felhasználó a projektmappába tölti le őket.
+storyalive-backup*.json
+storyalive_ai_backup*.json
+*backup*.json
+*backup*.zip
+STORY_ALIVE_TELJES_MENTES*.txt
+FORRAS_MENTES*.txt
+StoryAlive_Source_*.txt
+*.story
 
 # Build kimenet (a `npm run build` állítja elő, nem verziókövetett)
 dist/

@@ -7,6 +7,7 @@ import crypto from "crypto";
 import archiver from "archiver";
 import { fileURLToPath } from "url";
 import { spawn, execSync } from "child_process";
+import { redactSecrets, isMaskedKeyValue, isSensitiveExportPath, PROVIDER_SETTINGS_KEY_FIELDS } from "./services/secretRedaction";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -21,6 +22,37 @@ async function startServer() {
   const APP_ROOT = path.resolve(process.env.STORYALIVE_ROOT_DIR || process.cwd());
   const DATA_ROOT = path.resolve(process.env.STORYALIVE_DATA_DIR || APP_ROOT);
   const DIST_ROOT = path.resolve(process.env.STORYALIVE_DIST_DIR || path.join(APP_ROOT, 'dist'));
+
+  // Biztonsági fejlécek minden válaszra (2026-12-17, kulcsszivárgási kör):
+  // a Referrer-Policy megakadályozza, hogy az app URL-je (esetleges query
+  // paraméterekkel) külső szolgáltatókhoz szivárogjon; a nosniff a
+  // tartalomtípus-találgatást tiltja. CSP-t itt szándékosan nem erőltetünk,
+  // mert az inline scriptek/CDN/fontok miatt törné az appot — az Electron
+  // Report-Only CSP-je marad a mérési alap.
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    next();
+  });
+
+  // Érzékeny útvonalak statikus kiszolgálása tilos. Fejlesztői (SA_DEV=1)
+  // módban a Vite middleware a projektgyökérből is tud fájlt adni, így a
+  // /config/ai_config.json vagy /.env közvetlenül letölthető lenne a
+  // session-cookie birtokában. Ez a kapu minden üzemmódban 404-et ad rájuk.
+  app.use((req, res, next) => {
+    let p = '';
+    try { p = decodeURIComponent(req.path || '').toLowerCase(); } catch { p = (req.path || '').toLowerCase(); }
+    if (
+      p.startsWith('/config/') || p === '/config' ||
+      p.startsWith('/.git/') || p === '/.git' ||
+      p === '/.env' || p.startsWith('/.env.') ||
+      p.includes('ai_config') ||
+      p.startsWith('/@fs/')
+    ) {
+      return res.status(404).json({ success: false, message: 'Nem található.' });
+    }
+    next();
+  });
 
   app.get('/api/desktop-health', (_req, res) => res.json({ app: 'StoryAliveStudio', status: 'ok' }));
 
@@ -60,7 +92,7 @@ async function startServer() {
     pruneExpiredSessions();
     const token = crypto.randomBytes(32).toString('hex');
     apiSessions.set(token, Date.now() + API_SESSION_TTL_MS);
-    res.setHeader('Set-Cookie', `${API_SESSION_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/`);
+    res.setHeader('Set-Cookie', `${API_SESSION_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.floor(API_SESSION_TTL_MS / 1000)}`);
     return token;
   };
 
@@ -91,11 +123,36 @@ async function startServer() {
     if (originHost === 'localhost' || originHost === '127.0.0.1' || originHost === '::1') return true;
     const stripPort = (value: string) => String(value || '').split(',')[0].trim().replace(/:\d+$/, '').toLowerCase();
     const reqHost = stripPort(req.headers.host || '');
-    const forwardedHost = stripPort(String(req.headers['x-forwarded-host'] || ''));
-    return !!originHost && (originHost === reqHost || (!!forwardedHost && originHost === forwardedHost));
+    // 2026-12-17: az X-Forwarded-Host fejlécet NEM hisszük el — azt bármely
+    // kliens hamisíthatja, és az Origin-ellenőrzést megkerülhetővé tette.
+    return !!originHost && originHost === reqHost;
+  };
+
+  // DNS-rebinding védelem (2026-12-17): alapértelmezett (loopback) kötésnél
+  // csak loopback Host fejlécet fogadunk el az API-n. Egy rosszindulatú
+  // weboldal, amelynek domainje 127.0.0.1-re oldódik, így nem tud a
+  // böngészőn keresztül kulcsot lekérni vagy beállítást írni, hiába egyezik
+  // az Origin és a Host. Aki tudatosan hálózatra köt (HOST=0.0.0.0) vagy
+  // gateway mögött futtatja az appot, SA_ALLOW_REMOTE_HOST=1-gyel oldhatja
+  // fel — ilyenkor a session-cookie és az Origin-ellenőrzés marad a védelem,
+  // a teljes kulcsok visszaadása pedig továbbra is csak loopbackről megy.
+  const allowRemoteHost = () => {
+    const host = (process.env.HOST || '').trim().toLowerCase();
+    if (process.env.SA_ALLOW_REMOTE_HOST === '1') return true;
+    return !!host && host !== '127.0.0.1' && host !== '::1' && host !== 'localhost';
+  };
+  const isLoopbackHostHeader = (req: ExpressRequest): boolean => {
+    const raw = String(req.headers.host || '').trim().toLowerCase();
+    const host = raw.startsWith('[')
+      ? raw.slice(1, raw.indexOf(']'))
+      : raw.replace(/:\d+$/, '');
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1';
   };
 
   app.use('/api', (req, res, next) => {
+    if (!allowRemoteHost() && !isLoopbackHostHeader(req)) {
+      return res.status(403).json({ success: false, message: 'Érvénytelen Host — a kérés elutasítva.' });
+    }
     if (!isTrustedOrigin(req.get('origin') || undefined, req)) {
       return res.status(403).json({ success: false, message: 'Érvénytelen Origin — a kérés elutasítva.' });
     }
@@ -147,20 +204,28 @@ async function startServer() {
   const SETTINGS_DIR = path.join(DATA_ROOT, 'config');
   const SETTINGS_FILE = path.join(SETTINGS_DIR, 'ai_config.json');
 
-  /** Ensure the config directory exists */
+  /** Ensure the config directory exists.
+   *  2026-12-17: a config mappa csak a tulajdonos számára legyen elérhető
+   *  (0700), mert API-kulcsokat és kéziratokat tartalmaz. Windowson a mód
+   *  kevésbé érvényesül, ott a felhasználói profil ACL-je véd. */
   function ensureConfigDir() {
     if (!fs.existsSync(SETTINGS_DIR)) {
-      fs.mkdirSync(SETTINGS_DIR, { recursive: true });
+      fs.mkdirSync(SETTINGS_DIR, { recursive: true, mode: 0o700 });
     }
+    try { fs.chmodSync(SETTINGS_DIR, 0o700); } catch { /* best effort */ }
   }
 
   /** Atomic file write — megelőzi a corrupt adatvesztést, ha a folyamat
-   *  leáll írás közben. Először .tmp fájlba ír, majd atomosan átnevezi. */
+   *  leáll írás közben. Először .tmp fájlba ír, majd atomosan átnevezi.
+   *  2026-12-17: a fájl 0600 móddal készül (csak tulajdonos olvashatja),
+   *  hogy más helyi felhasználó/folyamat ne olvassa ki a kulcsokat. */
   function atomicWriteFile(filePath: string, content: string): void {
     const tmpPath = `${filePath}.tmp.${process.pid}`;
-    fs.writeFileSync(tmpPath, content, 'utf-8');
+    fs.writeFileSync(tmpPath, content, { encoding: 'utf-8', mode: 0o600 });
+    try { fs.chmodSync(tmpPath, 0o600); } catch { /* best effort */ }
     // fs.renameSync atomikus operáció ugyanazon a filesystemen belül
     fs.renameSync(tmpPath, filePath);
+    try { fs.chmodSync(filePath, 0o600); } catch { /* best effort */ }
   }
 
   /** Save all AI settings to the config file */
@@ -194,7 +259,26 @@ async function startServer() {
           stored = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf-8'));
         }
       } catch { /* sérült tárolt fájl — nincs minta, sima mentés */ }
-      const apiKeysToSave: Record<string, string> = { ...(apiKeys || {}) };
+      // 2026-12-17: maszkolt kulcs (••••ab12) soha nem írhatja felül a valódi
+      // kulcsot. Ha egy kliens a maszkolt load-ai-config választ küldi vissza
+      // mentéskor, a maszkolt bejegyzéseket eldobjuk, és a wipe-védelem
+      // alább a tárolt valódi kulcsokat őrzi meg.
+      const apiKeysToSave: Record<string, string> = {};
+      for (const [provider, value] of Object.entries(apiKeys || {})) {
+        if (typeof value !== 'string') continue;
+        const trimmed = value.trim();
+        if (!trimmed || trimmed.length > 4096) continue;
+        if (isMaskedKeyValue(trimmed)) {
+          // Maszkolt vissza-küldés: a tárolt valódi kulcs marad érvényben,
+          // vegyes (részben valódi) mentésnél sem törlődhet a kulcs.
+          const storedValue = stored?.apiKeys?.[provider];
+          if (typeof storedValue === 'string' && storedValue.trim()) {
+            apiKeysToSave[provider] = storedValue;
+          }
+          continue;
+        }
+        apiKeysToSave[provider] = trimmed;
+      }
       const incomingNonEmptyKeys = Object.values(apiKeysToSave)
         .filter((v: any) => typeof v === 'string' && v.trim().length > 0).length;
       if (incomingNonEmptyKeys === 0 && stored?.apiKeys) {
@@ -214,11 +298,23 @@ async function startServer() {
         }
       }
       const providerSettingsToSave: Record<string, any> = { ...(providerSettings || {}) };
+      // 2026-12-17: kulcsmezők a providerSettings-ben sem tárolódnak nyíltan
+      // a szerveren — a kulcsok egyetlen helye az apiKeys térkép. A helyi
+      // LLM kulcsát átmentjük az apiKeys.localLLM alá, hogy ne vesszen el.
+      for (const field of PROVIDER_SETTINGS_KEY_FIELDS) {
+        const value = providerSettingsToSave[field];
+        if (field === 'localLLMApiKey' && typeof value === 'string' && value.trim()
+          && !isMaskedKeyValue(value) && !apiKeysToSave['localLLM']
+          && !(Array.isArray(deletedApiKeys) && deletedApiKeys.includes('localLLM'))) {
+          apiKeysToSave['localLLM'] = value.trim();
+        }
+        delete providerSettingsToSave[field];
+      }
       const incomingHasLocalLLM = Object.keys(providerSettingsToSave)
         .some(k => k.startsWith('localLLM'));
       if (!incomingHasLocalLLM && stored?.providerSettings) {
         const storedLLMFields = Object.entries(stored.providerSettings as Record<string, any>)
-          .filter(([k]) => k.startsWith('localLLM'));
+          .filter(([k]) => k.startsWith('localLLM') && k !== 'localLLMApiKey');
         if (storedLLMFields.length > 0) {
           console.log(`[save-ai-config] VÉDELEM: a bejövő providerSettings localLLM* mezők nélkül — ${storedLLMFields.length} tárolt mező átemelve (localLLMUrl/localLLMType/...).`);
           for (const [k, v] of storedLLMFields) providerSettingsToSave[k] = v;
@@ -246,10 +342,11 @@ async function startServer() {
       };
       // ATOMIC WRITE — megelőzi az adatvesztést, ha a szerver leáll írás közben
       atomicWriteFile(SETTINGS_FILE, JSON.stringify(payload, null, 2));
-      res.json({ success: true, path: SETTINGS_FILE });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ success: true });
     } catch (e: any) {
-      console.error("Settings save error:", e);
-      res.status(500).json({ success: false, error: e.message });
+      console.error("Settings save error:", redactSecrets(e?.message || e));
+      res.status(500).json({ success: false, error: redactSecrets(e?.message || 'Mentési hiba') });
     }
   });
 
@@ -274,7 +371,11 @@ async function startServer() {
       // kulcsot kizárólag a hitelesített (session-cookie-s) same-origin
       // kliens kaphatja meg, explicit `?revealKeys=1` kéréssel (ezt a
       // loadFromBackend használja a helyi kulcstár visszaállításához).
-      const revealKeys = req.query.revealKeys === '1';
+      // 2026-12-17: a reveal-jelzés fejlécben utazik (x-sa-reveal-keys),
+      // nem URL query-ben, hogy proxy/napló ne rögzítse. A query-alakot a
+      // régi, cache-elt kliens miatt még elfogadjuk.
+      const revealKeys = req.get('x-sa-reveal-keys') === '1' || req.query.revealKeys === '1';
+      res.setHeader('Cache-Control', 'no-store');
       // 4. kör (3. rész): a nyílt kulcsok CSAK a helyi (loopback) kliensnek
       // adhatók vissza. A szerver beállítható hálózati interfészre is, ezért
       // LAN-ról jövő `?revealKeys=1` kérés nem kaphatja meg a kulcsokat.
@@ -288,6 +389,12 @@ async function startServer() {
           });
         }
       }
+      // Régi konfigfájlban a providerSettings még tartalmazhat nyílt
+      // kulcsmezőket — válaszban ezeket mindig kivesszük (a kulcsok
+      // egyetlen visszaadási útja a maszkolt/reveal apiKeys térkép).
+      if (data && typeof data === 'object' && data.providerSettings && typeof data.providerSettings === 'object') {
+        for (const field of PROVIDER_SETTINGS_KEY_FIELDS) delete data.providerSettings[field];
+      }
       if (data && typeof data === 'object' && data.apiKeys && typeof data.apiKeys === 'object') {
         if (!revealKeys) {
           const masked: Record<string, string> = {};
@@ -300,10 +407,10 @@ async function startServer() {
       }
       res.json({ success: true, exists: true, data });
     } catch (e: any) {
-      console.error("Settings load error:", e);
+      console.error("Settings load error:", redactSecrets(e?.message || e));
       // Ha a fájl corrupt, ne omoljon össze a szerver — adjon vissza null-t
       // és a felhasználó újra megadhatja az adatokat
-      res.json({ success: true, exists: false, data: null, error: e.message });
+      res.json({ success: true, exists: false, data: null, error: redactSecrets(e?.message || 'Betöltési hiba') });
     }
   });
 
@@ -325,22 +432,42 @@ async function startServer() {
 
       archive.pipe(res);
 
-      // Add project files, excluding node_modules and dist
+      // BIZTONSÁG (2026-12-17, kulcsszivárgási kör): korábban a ZIP a teljes
+      // projektmappát csomagolta, benne a config/ mappával és az
+      // ai_config.json-nal (nyílt API-kulcsokkal). Mostantól fájlonként
+      // járjuk be a fát: érzékeny útvonal (config/, .env*, mentések,
+      // naplók, kulcsfájlok) soha nem kerül be, symlinket nem követünk,
+      // a szövegfájlok tartalmát pedig kulcs-redaktálással tesszük be,
+      // hogy egy forrásba véletlenül bemásolt kulcs se szivárogjon ki.
       const rootDir = APP_ROOT;
-      const files = fs.readdirSync(rootDir);
-
-      for (const file of files) {
-        if (file === 'node_modules' || file === 'dist' || file === '.git' || file === '.next' || file === 'nextjs-integration') continue;
-
-        const filePath = path.join(rootDir, file);
-        const stats = fs.statSync(filePath);
-
-        if (stats.isDirectory()) {
-          archive.directory(filePath, `storyalive/${file}`);
+      const TEXT_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.cjs', '.mjs', '.json', '.css', '.html', '.md', '.py', '.txt', '.yml', '.yaml', '.toml', '.ps1', '.cs', '.prisma']);
+      const addToArchive = (fullPath: string, archiveName: string, relForCheck: string) => {
+        const ext = path.extname(fullPath).toLowerCase();
+        if (TEXT_EXTENSIONS.has(ext) || path.basename(fullPath) === 'Caddyfile') {
+          const content = fs.readFileSync(fullPath, 'utf-8');
+          archive.append(redactSecrets(content), { name: archiveName });
         } else {
-          archive.file(filePath, { name: `storyalive/${file}` });
+          archive.file(fullPath, { name: archiveName });
         }
-      }
+        void relForCheck;
+      };
+      const walkForZip = (dir: string, relBase: string) => {
+        let entries: fs.Dirent[] = [];
+        try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+        for (const entry of entries) {
+          const relPath = relBase ? `${relBase}/${entry.name}` : entry.name;
+          if (entry.isSymbolicLink()) continue;
+          if (isSensitiveExportPath(entry.isDirectory() ? `${relPath}/x` : relPath)) continue;
+          if (entry.name === 'nextjs-integration') continue;
+          const fullPath = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            walkForZip(fullPath, relPath);
+          } else if (entry.isFile()) {
+            try { addToArchive(fullPath, `storyalive/${relPath}`, relPath); } catch { /* olvashatatlan fájl kihagyása */ }
+          }
+        }
+      };
+      walkForZip(rootDir, '');
 
       // HIBA JAVÍTÁS (2026-10-29): Next.js wrapper fájlok hozzáadása a ZIP-hez.
       // A korábbi export csak a storyalive/ mappát tartalmazta, nem a Next.js
@@ -357,8 +484,8 @@ async function startServer() {
         if (!nextjsBase) break; // Windows — skip
         const fullPath = path.join(nextjsBase, relPath);
         try {
-          if (fs.existsSync(fullPath)) {
-            archive.file(fullPath, { name: `nextjs-wrapper/${relPath}` });
+          if (fs.existsSync(fullPath) && !isSensitiveExportPath(relPath)) {
+            archive.append(redactSecrets(fs.readFileSync(fullPath, 'utf-8')), { name: `nextjs-wrapper/${relPath}` });
           }
         } catch { /* skip */ }
       }
@@ -390,8 +517,8 @@ async function startServer() {
       archive.append(readmeContent, { name: 'README.md' });
 
       await archive.finalize();
-    } catch (error) {
-      console.error("Export error:", error);
+    } catch (error: any) {
+      console.error("Export error:", redactSecrets(error?.message || error));
       try { res.status(500).send("Export failed"); } catch {}
     }
   });
@@ -430,7 +557,7 @@ async function startServer() {
       parts.push(separator);
       try {
         const pkg = fs.readFileSync(path.join(APP_ROOT, 'package.json'), 'utf-8');
-        parts.push(pkg);
+        parts.push(redactSecrets(pkg));
       } catch { parts.push('[package.json nem olvasható]'); }
       parts.push('');
 
@@ -440,7 +567,7 @@ async function startServer() {
       parts.push(separator);
       try {
         const tsconfig = fs.readFileSync(path.join(APP_ROOT, 'tsconfig.json'), 'utf-8');
-        parts.push(tsconfig);
+        parts.push(redactSecrets(tsconfig));
       } catch { parts.push('[tsconfig.json nem olvasható]'); }
       parts.push('');
 
@@ -450,7 +577,7 @@ async function startServer() {
       parts.push(separator);
       try {
         const viteConfig = fs.readFileSync(path.join(APP_ROOT, 'vite.config.ts'), 'utf-8');
-        parts.push(viteConfig);
+        parts.push(redactSecrets(viteConfig));
       } catch { parts.push('[vite.config.ts nem olvasható]'); }
       parts.push('');
 
@@ -480,7 +607,7 @@ async function startServer() {
           parts.push(separator);
           parts.push(`=== FÁJL: /home/z/my-project/${relPath} ===`);
           parts.push(separator);
-          parts.push(content);
+          parts.push(redactSecrets(content));
           parts.push('');
         } catch { /* fájl nem létezik, átugorjuk */ }
       }
@@ -502,8 +629,11 @@ async function startServer() {
           for (const entry of entries) {
             if (excludedDirs.has(entry.name)) continue;
             if (entry.name.startsWith('.')) continue;
+            if (entry.isSymbolicLink()) continue;
             const fullPath = path.join(dir, entry.name);
             const relPath = basePath ? `${basePath}/${entry.name}` : entry.name;
+            // 2026-12-17: mentés/backup/kulcsfájl a TXT-exportba sem kerülhet.
+            if (isSensitiveExportPath(entry.isDirectory() ? `${relPath}/x` : relPath)) continue;
             if (entry.isDirectory()) {
               result.push(...collectFiles(fullPath, relPath));
             } else if (entry.isFile()) {
@@ -538,7 +668,7 @@ async function startServer() {
           parts.push(separator);
           parts.push(`=== FÁJL: /home/z/my-project/storyalive/${relPath} ===`);
           parts.push(separator);
-          parts.push(content);
+          parts.push(redactSecrets(content));
           parts.push('');
         } catch { /* skip */ }
       }
@@ -560,11 +690,11 @@ async function startServer() {
       parts.push('EXPORT VÉGE');
       parts.push(separator);
 
-      const fullText = parts.join('\n');
+      const fullText = redactSecrets(parts.join('\n'));
       res.send(fullText);
-    } catch (error) {
-      console.error("TXT export error:", error);
-      try { res.status(500).send("Export failed: " + error); } catch {}
+    } catch (error: any) {
+      console.error("TXT export error:", redactSecrets(error?.message || error));
+      try { res.status(500).send("Export failed"); } catch {}
     }
   });
 
@@ -585,8 +715,10 @@ async function startServer() {
       for (const entry of entries) {
         if (EXCLUDED_DIRS.has(entry.name)) continue;
         if (entry.name.startsWith('.')) continue;
+        if (entry.isSymbolicLink()) continue;
         const fullPath = path.join(dir, entry.name);
         const relativePath = basePath ? `${basePath}/${entry.name}` : `/${entry.name}`;
+        if (isSensitiveExportPath(relativePath.replace(/^\//, ''))) continue;
         if (entry.isDirectory()) {
           result.push(...listSourceFilesRecursive(fullPath, relativePath));
         } else if (entry.isFile()) {
@@ -624,8 +756,9 @@ async function startServer() {
 
   function ensureProjectsDir() {
     if (!fs.existsSync(PROJECTS_DIR)) {
-      fs.mkdirSync(PROJECTS_DIR, { recursive: true });
+      fs.mkdirSync(PROJECTS_DIR, { recursive: true, mode: 0o700 });
     }
+    try { fs.chmodSync(PROJECTS_DIR, 0o700); } catch { /* best effort */ }
   }
 
   /** Projekt mentése a szerverre (atomic write). */
@@ -640,7 +773,7 @@ async function startServer() {
       const safeId = String(project.id).replace(/[^a-zA-Z0-9_-]/g, '_');
       const filePath = path.join(PROJECTS_DIR, `${safeId}.json`);
       atomicWriteFile(filePath, JSON.stringify(project, null, 2));
-      res.json({ success: true, path: filePath });
+      res.json({ success: true });
     } catch (e: any) {
       console.error("Project save error:", e);
       res.status(500).json({ success: false, error: e.message });
@@ -859,7 +992,7 @@ async function startServer() {
       try {
         parsedUrl = new URL(targetUrl);
       } catch {
-        return res.status(400).json({ error: `Érvénytelen URL: ${targetUrl}` });
+        return res.status(400).json({ error: 'Érvénytelen URL.' });
       }
       if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
         return res.status(400).json({ error: `Nem támogatott protokoll: ${parsedUrl.protocol}` });
@@ -903,10 +1036,14 @@ async function startServer() {
         'Content-Type': 'application/json',
         ...(headers || {})
       };
-      // Ha Authorization header van a query-ben (a kliens küldi), adjuk hozzá
-      const authHeader = req.query.auth as string | undefined;
-      if (authHeader) {
-        fetchHeaders['Authorization'] = authHeader;
+      // 2026-12-17: Authorization fejléc URL query-ben (?auth=) TILOS —
+      // az URL naplókba és előzményekbe kerül. A kliens a kérés törzsében
+      // (headers mező) küldi a helyi LLM kulcsát, az továbbra is működik.
+      // Csak ismert, ártalmatlan fejléceket továbbítunk a loopback célra.
+      for (const name of Object.keys(fetchHeaders)) {
+        if (!['content-type', 'authorization', 'accept'].includes(name.toLowerCase())) {
+          delete fetchHeaders[name];
+        }
       }
 
       // M19 (2026-11-14): timeout a KLIENS ÁLTAL kért érték (timeoutMs).
@@ -968,7 +1105,7 @@ async function startServer() {
         fetchOptions.body = typeof body === 'string' ? body : JSON.stringify(body);
       }
 
-      console.log(`[LocalLLM Proxy] ${fetchMethod} ${targetUrl} (timeout ${timeoutMs}ms)`);
+      console.log(`[LocalLLM Proxy] ${fetchMethod} ${parsedUrl.origin}${parsedUrl.pathname} (timeout ${timeoutMs}ms)`);
       const response = await fetch(targetUrl, fetchOptions);
 
       // M19: STREAMING áteresztés — ha az upstream SSE-t (text/event-stream)
@@ -1054,7 +1191,7 @@ async function startServer() {
       cleanupGen();
     } catch (e: any) {
       cleanupGen();
-      console.error(`[LocalLLM Proxy] Hiba: ${e?.message || e}`);
+      console.error(`[LocalLLM Proxy] Hiba: ${redactSecrets(e?.message || e)}`);
       // Egyértelmű hibaüzenet — segít a felhasználónak diagnosztizálni
       const errMsg = e?.cause?.code || e?.code || e?.message || String(e);
       let helpfulMsg = errMsg;
@@ -1137,7 +1274,10 @@ async function startServer() {
       // 6. Pollinations API token (opcionális) — ha a kliens megadja,
       //    hitelesített kérésként megy, elkerülve a 402 "Payment Required"
       //    hibát és a rate-limit-et.
-      const token = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+      // 2026-12-17: a token fejlécben érkezik (x-pollinations-token), nem
+      // URL query-ben, hogy napló/előzmény ne rögzítse. A query-alakot a
+      // régi kliens miatt még elfogadjuk, de tovább már nem query-ben megy.
+      const token = (req.get('x-pollinations-token') || (typeof req.query.token === 'string' ? req.query.token : '')).trim();
 
       // 7. Pollinations URL építése — szerver oldalról hívjuk (nincs CORS)
       //    nofeed=true: a generált kép ne kerüljön a Pollinations nyilvános
@@ -1146,10 +1286,7 @@ async function startServer() {
       //    már előkészített, stílusosan bővített promptot küld).
       let targetUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}`
         + `?width=${width}&height=${height}&model=${encodeURIComponent(model)}&seed=${seed}&nologo=true&nofeed=true&enhance=false`;
-      if (token) {
-        targetUrl += `&token=${encodeURIComponent(token)}`;
-      }
-      console.log(`[Image Proxy] Képgenerálás: ${targetUrl.substring(0, 120)}...`);
+      console.log(`[Image Proxy] Képgenerálás: modell=${model}, méret=${width}x${height}, token=${token ? 'igen' : 'nem'}`);
 
       // 8. Letöltés — böngészőszerű fejlécekkel és okos újrapróbálkozással
       //    (Kiro-minta „okosan beépítve”, F1b — 2026-11-08):
@@ -1174,6 +1311,8 @@ async function startServer() {
         'Accept': 'image/*, */*',
         'Referer': 'https://image.pollinations.ai/'
       };
+      // A token Authorization fejlécben megy tovább, nem URL query-ben.
+      if (token) POLLINATIONS_HEADERS['Authorization'] = `Bearer ${token}`;
 
       const MAX_ATTEMPTS = 3;
       let lastError = '';
@@ -1329,7 +1468,7 @@ async function startServer() {
   // az eredményt. A kliens a health check Pollinations ágában ezt hívatja.
   app.get("/api/provider-health/pollinations", async (req, res) => {
     try {
-      const token = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+      const token = (req.get('x-pollinations-token') || (typeof req.query.token === 'string' ? req.query.token : '')).trim();
       const start = Date.now();
       // GET /openai/v1/models — ugyanaz, mint a curl tesztben (200-at adott)
       const pollinationsUrl = 'https://text.pollinations.ai/openai/v1/models';
@@ -1353,7 +1492,7 @@ async function startServer() {
           status: 'error',
           latencyMs: latency,
           httpStatus: response.status,
-          error: errText.substring(0, 200)
+          error: redactSecrets(errText).substring(0, 200)
         });
       }
     } catch (e: any) {
@@ -1534,9 +1673,9 @@ async function startServer() {
           });
           const text = await r.text();
           if (r.ok) return res.status(r.status).set('Content-Type', 'text/plain; charset=utf-8').send(normalize(text));
-          genFailure = { status: r.status, text };
+          genFailure = { status: r.status, text: redactSecrets(text) };
           if (!classicModel) {
-            return res.status(r.status).set('Content-Type', r.headers.get('content-type') || 'text/plain; charset=utf-8').send(text);
+            return res.status(r.status).set('Content-Type', r.headers.get('content-type') || 'text/plain; charset=utf-8').send(redactSecrets(text));
           }
         } catch (e: any) {
           genFailure = { status: 502, text: `Pollinations gen proxy hiba: ${e?.message || e}` };
@@ -1555,12 +1694,12 @@ async function startServer() {
         if (genFailure) {
           return res.status(genFailure.status).set('Content-Type', 'text/plain; charset=utf-8').send(genFailure.text);
         }
-        return res.status(r.status).set('Content-Type', r.headers.get('content-type') || 'text/plain; charset=utf-8').send(text);
+        return res.status(r.status).set('Content-Type', r.headers.get('content-type') || 'text/plain; charset=utf-8').send(redactSecrets(text));
       }
 
       return res.status(502).json({ error: 'Pollinations: nincs elérhető végpont ehhez a modellhez kulcs nélkül.' });
     } catch (e: any) {
-      res.status(502).json({ error: `Pollinations proxy hiba: ${e?.message || e}` });
+      res.status(502).json({ error: `Pollinations proxy hiba: ${redactSecrets(e?.message || e)}` });
     }
   });
 
@@ -1586,7 +1725,7 @@ async function startServer() {
   };
   const comfyError = async (response: Response) => {
     const body = await response.text().catch(() => '');
-    return body.slice(0, 1200) || `ComfyUI HTTP ${response.status}`;
+    return redactSecrets(body).slice(0, 1200) || `ComfyUI HTTP ${response.status}`;
   };
 
   app.post('/api/comfyui/browse', async (req, res) => {

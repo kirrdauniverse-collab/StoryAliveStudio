@@ -19,6 +19,7 @@ app.use(
   })
 );
 
-app.listen(PORT, "0.0.0.0", () => {
+// 2026-12-17: csak loopback — a proxy az app API-ját is továbbítja.
+app.listen(PORT, "127.0.0.1", () => {
   console.log(`Reverse proxy: http://localhost:${PORT} → ${TARGET}`);
 });

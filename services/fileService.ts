@@ -6,6 +6,7 @@ import { stripHtml } from './geminiService';
 import { cleanContentForExport } from '../components/editor/ContentSanitizer';
 import { sanitizeEditorHtml } from '../components/editor/HtmlSanitizer';
 import { logger } from './loggerService';
+import { loadCdnLibrary, PDF_WORKER_URL } from './cdnLoader';
 // M14: új import-formátumok (RTF richtext, ODT, EPUB, régi .doc/.wps)
 import { rtfToHtml, looksLikeRtf } from './import/rtfParser';
 import { importOdt } from './import/odtImport';
@@ -27,30 +28,17 @@ declare global {
 // ellenőrzi a globált (alap: max 15mp), és a worker forrását is beállítja,
 // ha még nem történt meg (az index.html-beli inline próbálkozás mellett).
 // ────────────────────────────────────────────────────────────────────────
-const waitForPdfJs = (timeoutMs = 15000): Promise<any | null> => {
-    return new Promise((resolve) => {
-        const started = Date.now();
-        const poll = () => {
-            if (window.pdfjsLib) {
-                // Biztosítjuk a worker beállítást (ha az index.html-beli timer
-                // még nem futott le — idempotens, újra beállítás ártalmatlan)
-                try {
-                    if (!window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
-                        window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-                            'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.11.338/pdf.worker.min.js';
-                    }
-                } catch (e) { /* worker beállítási hiba nem halálos */ }
-                resolve(window.pdfjsLib);
-                return;
-            }
-            if (Date.now() - started > timeoutMs) {
-                resolve(null);
-                return;
-            }
-            setTimeout(poll, 100);
-        };
-        poll();
-    });
+const waitForPdfJs = async (timeoutMs = 15000): Promise<any | null> => {
+    // 2026-12-17: a pdf.js igény szerint töltődik (cdnLoader), nem
+    // oldalletöltéskor.
+    const ok = await loadCdnLibrary('pdfjs', timeoutMs);
+    if (!ok || !window.pdfjsLib) return null;
+    try {
+        if (!window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
+            window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDF_WORKER_URL;
+        }
+    } catch (e) { /* worker beállítási hiba nem halálos */ }
+    return window.pdfjsLib;
 };
 
 /**

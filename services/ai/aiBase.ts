@@ -6,6 +6,8 @@
 import { ALL_STATIC_MODELS } from './staticRegistry';
 import { ProviderSettings, ModelCapability, LocalLLMType, LocalLLMModel, LocalLLMTestResult } from "../../types";
 import { logger } from '../loggerService';
+import { isMaskedKeyValue, PROVIDER_SETTINGS_KEY_FIELDS } from '../secretRedaction';
+import { saveCustomProviders } from './customProviders.ts';
 import { PROVIDER_BASE_URLS, formatModelName, isPollinationsRateLimitText, isPollinationsRateLimitStrict, callPollinations, fetchPollinationsModels, inferModelTask, googleImageRoute, extractGoogleImageDataUrl, puterTxt2ImgModelCandidates, extractPuterImageUrl } from './aiConstants.ts';
 import { getPuter } from './puterLoader.ts';
 import { runWithFallback, sessionFailedModels, providerCircuitBreaker } from './aiFallback.ts';
@@ -540,15 +542,9 @@ export const getRawApiKey = (providerId: string = 'google'): string | null => {
         }
     }
 
-    if (!key && typeof process !== 'undefined' && process.env) {
-        if (providerId === 'google' && (process.env.GEMINI_API_KEY || (process.env as any).VITE_GEMINI_API_KEY)) {
-            key = (process.env.GEMINI_API_KEY || (process.env as any).VITE_GEMINI_API_KEY).trim();
-            source = "process.env (Gemini)";
-        } else if (process.env.API_KEY) {
-            key = process.env.API_KEY.trim();
-            source = "process.env (Global)";
-        }
-    }
+    // 2026-12-17: környezeti változóból (process.env) NEM olvasunk kulcsot
+    // a böngészőben — az build-időben a bundle-be égne és kiszivárogna.
+    // A kulcsot a felhasználó adja meg a Beállításokban, és helyben tárolódik.
 
     if (key) {
         const maskedKey = key.length > 4 ? `…${key.slice(-4)}` : '[configured]';
@@ -1229,8 +1225,18 @@ export const exportAIConfigToFile = async (options?: {
         const data: any = {
             version: "2.0",
             timestamp: new Date().toISOString(),
-            settings: includeAllSettings ? settings : stripSensitiveSettings(settings),
+            // 2026-12-17: a providerSettings kulcsmezői SOHA nem mennek
+            // exportba nyíltan — korábban a "kulcsok nélküli" export is
+            // tartalmazta őket, mert includeAllSettings esetén nem volt
+            // strip. A kulcsok egyetlen export-útja az apiKeys térkép,
+            // és csak explicit includeApiKeys kérésre.
+            settings: (() => {
+                const clean: Record<string, any> = { ...(settings as any) };
+                for (const field of PROVIDER_SETTINGS_KEY_FIELDS) delete clean[field];
+                return clean;
+            })(),
             apiKeys,
+            customProviders: includeApiKeys ? getCustomProviders() : [],
             modelMap: includeAllSettings ? JSON.parse(localStorage.getItem('model_provider_map') || '{}') : {},
             modelSettings,
             selectedModelId,
@@ -1259,7 +1265,7 @@ export const exportAIConfigToFile = async (options?: {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        const suffix = includeApiKeys ? '_full' : includeAllSettings ? '_settings' : includeProjectContent ? '_with_content' : '';
+        const suffix = includeApiKeys ? '_full_API-KULCSOKKAL' : includeAllSettings ? '_settings' : includeProjectContent ? '_with_content' : '';
         a.download = `storyalive_ai_backup_${new Date().toISOString().slice(0, 10)}${suffix}.json`;
         document.body.appendChild(a);
         a.click();
@@ -1281,8 +1287,14 @@ export const importAIConfigFromFile = async (file: File): Promise<boolean> => {
                 if (data.settings) localStorage.setItem('provider_settings', JSON.stringify(data.settings));
                 if (data.apiKeys) {
                     Object.entries(data.apiKeys).forEach(([p, key]) => {
-                        if (key) localStorage.setItem(`api_key_${p}`, key as string);
+                        // Maszkolt kulcs importja nem írhatja felül a valódit.
+                        if (typeof key === 'string' && key.trim() && !isMaskedKeyValue(key)) {
+                            localStorage.setItem(`api_key_${p}`, key.trim());
+                        }
                     });
+                }
+                if (Array.isArray(data.customProviders) && data.customProviders.length > 0) {
+                    saveCustomProviders(data.customProviders);
                 }
                 if (data.modelMap) localStorage.setItem('model_provider_map', JSON.stringify(data.modelMap));
                 if (data.modelSettings) localStorage.setItem('ai_model_settings', JSON.stringify(data.modelSettings));
@@ -1787,7 +1799,7 @@ export const loadFromBackend = async (): Promise<boolean> => {
     try {
         // BIZTONSÁG (2026-12-11): a nyílt kulcsokat alapból maszkolva adja a
         // szerver; a helyi kulcstár visszaállításához explicit kérés kell.
-        const res = await fetch('/api/load-ai-config?revealKeys=1');
+        const res = await fetch('/api/load-ai-config', { headers: { 'x-sa-reveal-keys': '1' }, cache: 'no-store' });
         if (!res.ok) return false;
 
         const result = await res.json();
@@ -1840,13 +1852,17 @@ export const loadFromBackend = async (): Promise<boolean> => {
         }
         if (apiKeys && Object.keys(apiKeys).length > 0) {
             for (const [provider, key] of Object.entries(apiKeys)) {
-                if (key) localStorage.setItem(`api_key_${provider}`, key as string);
+                // Maszkolt érték (ha a szerver mégsem adott teljes kulcsot)
+                // soha nem írhatja felül a helyi valódi kulcsot.
+                if (typeof key === 'string' && key.trim() && !isMaskedKeyValue(key)) {
+                    localStorage.setItem(`api_key_${provider}`, key.trim());
+                }
             }
             // M22 (LM Playground Android): a szerverre mentett localLLM kulcs
             // visszatöltése a provider_settings.localLLMApiKey mezőbe — DE CSAK
             // akkor, ha helyileg nincs beállítva (a helyi beállítás elsőbbséget élvez).
             const localKey = (apiKeys as any)['localLLM'];
-            if (localKey && typeof localKey === 'string' && localKey.trim()) {
+            if (localKey && typeof localKey === 'string' && localKey.trim() && !isMaskedKeyValue(localKey)) {
                 try {
                     const ps = JSON.parse(localStorage.getItem('provider_settings') || '{}');
                     if (!ps.localLLMApiKey) {
@@ -2503,7 +2519,7 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                         const uri = op.response.generatedVideos[0].video.uri;
                         const key = getRawApiKey('google') || "";
                         try {
-                            const videoRes = await fetch(`${uri}&key=${key}`);
+                            const videoRes = await fetch(uri, { headers: key ? { 'x-goog-api-key': key } : undefined });
                             if (videoRes.ok) {
                                 const blob = await videoRes.blob();
                                 const videoUrl = URL.createObjectURL(blob);
@@ -2523,7 +2539,7 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                         const uri = operation.response.generatedVideos[0].video.uri;
                         const key = getRawApiKey('google') || "";
                         try {
-                            const videoRes = await fetch(`${uri}&key=${key}`);
+                            const videoRes = await fetch(uri, { headers: key ? { 'x-goog-api-key': key } : undefined });
                             if (videoRes.ok) {
                                 const blob = await videoRes.blob();
                                 const videoUrl = URL.createObjectURL(blob);
@@ -2791,12 +2807,13 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                     const lowerId = targetModel.toLowerCase();
                     const modelName = lowerId.includes('turbo') ? 'turbo' : 'flux';
                     const polliKey = getRawApiKey('pollinations');
-                    const tokenParam = polliKey ? `&token=${encodeURIComponent(polliKey)}` : '';
                     const proxyUrl = `/api/image-gen?prompt=${encodeURIComponent(testPrompt)}`
                         + `&width=1024&height=1024&model=${encodeURIComponent(modelName)}&seed=${seed}`
-                        + tokenParam + `&XTransformPort=3001`;
+                        + `&XTransformPort=3001`;
                     try {
-                        const response = await fetch(proxyUrl);
+                        const response = await fetch(proxyUrl, {
+                            headers: polliKey ? { 'x-pollinations-token': polliKey } : undefined
+                        });
                         const data = await response.json().catch(() => null);
                         if (response.ok && data?.success === true && typeof data.dataUrl === 'string' && data.dataUrl.startsWith('data:image/')) {
                             return { success: true, message: `Sikeres Pollinations képgenerálás [${modelName}].`, imageUrl: data.dataUrl, testPrompt, testTask: 'image' };

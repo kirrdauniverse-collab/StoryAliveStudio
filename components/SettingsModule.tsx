@@ -213,8 +213,11 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                     // Pollinations direct kérése 403-at ad. HELYETTE a saját
                     // szerveroldali /api/provider-health/pollinations végpontot
                     // hívjuk, ami a szerverről pingeli a Pollinations-t (nincs CORS).
-                    const proxyUrl = `/api/provider-health/pollinations?XTransformPort=3001${key ? `&token=${encodeURIComponent(key)}` : ''}`;
-                    const proxyRes = await fetch(proxyUrl, { signal: AbortSignal.timeout(15000) });
+                    const proxyUrl = `/api/provider-health/pollinations?XTransformPort=3001`;
+                    const proxyRes = await fetch(proxyUrl, {
+                        signal: AbortSignal.timeout(15000),
+                        headers: key ? { 'x-pollinations-token': key } : undefined
+                    });
                     const proxyData = await proxyRes.json();
                     const latency = Date.now() - start;
                     if (proxyData?.status === 'ok') {
@@ -299,8 +302,11 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                     // (flux, turbo) a sana backendre map-el — a teszt az ingyenes
                     // alapút ellenőrzi; a 402-es sebességkorlátot (1 kép / 45 mp)
                     // a szerverproxy ki is várja és újrapróbálja (F1, 2026-11-08).
-                    const url = `/api/image-gen?prompt=test&width=64&height=64&model=flux${pollinationsKey ? `&token=${encodeURIComponent(pollinationsKey)}` : ''}&XTransformPort=3001`;
-                    const res = await fetch(url, { signal: AbortSignal.timeout(45000) });
+                    const url = `/api/image-gen?prompt=test&width=64&height=64&model=flux&XTransformPort=3001`;
+                    const res = await fetch(url, {
+                        signal: AbortSignal.timeout(45000),
+                        headers: pollinationsKey ? { 'x-pollinations-token': pollinationsKey } : undefined
+                    });
                     const data = await res.json();
                     const latency = Date.now() - start;
                     if (data?.success === true && data?.dataUrl) {

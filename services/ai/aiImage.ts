@@ -252,14 +252,15 @@ export const generateImage = async (prompt: string, aspectRatio: VideoAspectRati
                         // a /api/image-gen végpontnak. Ez elkerüli a 402 "Payment Required"
                         // hibát és a rate-limit-et (a Pollinations hitelesített kéréseket
                         // előnyben részesíti).
-                        const tokenParam = polliKey ? `&token=${encodeURIComponent(polliKey)}` : '';
                         const proxyUrl = `/api/image-gen?prompt=${encodeURIComponent(safePrompt)}`
                             + `&width=${imgWidth}&height=${imgHeight}`
                             + `&model=${encodeURIComponent(tryModel)}&seed=${randomSeed}`
-                            + tokenParam
                             + `&XTransformPort=3001`;
                         logger.debug(`[Kép 1. szint] /api/image-gen proxy hívás (${tryModel}): ${proxyUrl.substring(0, 100)}...`, "AIImage");
-                        const response = await fetch(proxyUrl, { signal });
+                        const response = await fetch(proxyUrl, {
+                            signal,
+                            headers: polliKey ? { 'x-pollinations-token': polliKey } : undefined
+                        });
                         if (response.ok) {
                             const data = await response.json();
                             if (data?.success === true && typeof data.dataUrl === 'string' && data.dataUrl.startsWith('data:image/')) {

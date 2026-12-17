@@ -1,4 +1,5 @@
 import * as FileSaver from 'file-saver';
+import { redactSecrets } from './secretRedaction';
 
 export type LogLevel = 'info' | 'warn' | 'error' | 'debug' | 'system';
 
@@ -31,7 +32,7 @@ const saveAs = (blob: Blob, filename: string) => {
 const safeStringify = (obj: any): string => {
     const seen = new WeakSet();
     try {
-        return JSON.stringify(obj, (key, value) => {
+        return redactSecrets(JSON.stringify(obj, (key, value) => {
             if (typeof value === "object" && value !== null) {
                 if (seen.has(value)) {
                     return "[Circular]";
@@ -39,7 +40,7 @@ const safeStringify = (obj: any): string => {
                 seen.add(value);
             }
             return value;
-        });
+        }));
     } catch (e) {
         return String(obj);
     }
@@ -124,25 +125,25 @@ class LoggerService {
       };
 
       console.log = (...args) => {
-          this.originalConsole.log(...args); 
+          this.originalConsole.log(...args.map(a => typeof a === 'string' ? redactSecrets(a) : a)); 
           if (args.length > 0 && typeof args[0] === 'string' && args[0].startsWith('%c[')) return; 
           this.internalAdd(formatArgs(args), 'debug', 'Console');
       };
 
       console.warn = (...args) => {
-          this.originalConsole.warn(...args);
+          this.originalConsole.warn(...args.map(a => typeof a === 'string' ? redactSecrets(a) : a));
           if (args.length > 0 && typeof args[0] === 'string' && args[0].startsWith('%c[')) return;
           this.internalAdd(formatArgs(args), 'warn', 'Console');
       };
 
       console.error = (...args) => {
-          this.originalConsole.error(...args);
+          this.originalConsole.error(...args.map(a => typeof a === 'string' ? redactSecrets(a) : a));
           if (args.length > 0 && typeof args[0] === 'string' && args[0].startsWith('%c[')) return;
           this.internalAdd(formatArgs(args), 'error', 'Console');
       };
       
       console.info = (...args) => {
-          this.originalConsole.info(...args);
+          this.originalConsole.info(...args.map(a => typeof a === 'string' ? redactSecrets(a) : a));
           if (args.length > 0 && typeof args[0] === 'string' && args[0].startsWith('%c[')) return;
           this.internalAdd(formatArgs(args), 'info', 'Console');
       };
@@ -153,7 +154,9 @@ class LoggerService {
           const saved = localStorage.getItem(this.storageKey);
           if (saved) {
               const loaded = JSON.parse(saved);
-              this.logs = Array.isArray(loaded) ? loaded.slice(0, 200) : [];
+              this.logs = Array.isArray(loaded)
+                  ? loaded.slice(0, 200).map((l: any) => ({ ...l, message: redactSecrets(String(l?.message || '')) }))
+                  : [];
           }
       } catch (e) {
           this.originalConsole.warn("Failed to load logs", e);
@@ -208,7 +211,7 @@ class LoggerService {
         }
     }
 
-    const truncatedMessage = this.truncateMessage(message);
+    const truncatedMessage = this.truncateMessage(redactSecrets(message));
 
     const entry: LogEntry = {
       id: Math.random().toString(36).substr(2, 9),
@@ -242,14 +245,14 @@ class LoggerService {
       
       this.internalAdd(logMsg, 'debug', source);
       // A konzolra azért kiírjuk a teljeset, hogy a fejlesztői eszközökben látható legyen
-      this.originalConsole.debug(`%c[${source}] ${title} (FULL):`, 'color: #8b5cf6', content, metadata || '');
+      this.originalConsole.debug(`%c[${source}] ${title} (FULL):`, 'color: #8b5cf6', redactSecrets(content), metadata ? redactSecrets(safeStringify(metadata)) : '');
   }
 
   // Új metódus kritikus állapotok naplózására (újraindulások diagnosztizálásához)
   public logState(title: string, state: any, source: string = 'App-State') {
       const stateString = safeStringify(state);
       this.internalAdd(`⚙️ ${title}: ${stateString}`, 'debug', source);
-      this.originalConsole.debug(`%c[${source}] ${title}:`, 'color: #10b981', state);
+      this.originalConsole.debug(`%c[${source}] ${title}:`, 'color: #10b981', redactSecrets(stateString));
   }
 
   private addWithStyle(message: string, level: LogLevel, source?: string) {
@@ -262,7 +265,7 @@ class LoggerService {
       else if (level === 'system') style = 'color: #06b6d4; font-weight: bold; background: #222; padding: 2px 4px; border-radius: 2px;';
       else if (level === 'info') style = 'color: #3b82f6';
 
-      this.originalConsole.log(`%c[${src}] ${message}`, style);
+      this.originalConsole.log(`%c[${src}] ${redactSecrets(message)}`, style);
   }
 
   getLogs() { return this.logs; }

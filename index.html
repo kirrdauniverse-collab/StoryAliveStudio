@@ -444,7 +444,7 @@
             var a = document.createElement('a');
             var dateStr = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
             a.href = url;
-            a.download = 'storyalive-backup-' + dateStr + '.json';
+            a.download = 'storyalive-backup-' + dateStr + '-API-KULCSOKKAL.json';
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
@@ -718,45 +718,11 @@
          és az app a "lassú betöltés" vészfigyelőnél ragadt. Mindhárom könyvtár
          csak igény használatkor kell (videó export, PDF export, PDF import),
          a hívó oldalak futásidejű jelenlét-ellenőrzést kaptak (waitForGlobal). -->
-    <script src="https://unpkg.com/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js" async></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" async></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.11.338/pdf.min.js" async></script>
-    <script>
-      // PDF.js worker beállítása — M2: async betöltés miatt KÉSŐBB is beállható.
-      // Ha a pdf.js még nem érhető el, 100ms-onként újrapróbáljuk (max 30s), és
-      // a worker forrását akkor állítjuk be, amikor a globál megérkezik.
-      (function () {
-        var PDF_WORKER_SRC = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.11.338/pdf.worker.min.js';
-        var attempts = 0;
-        var timer = setInterval(function () {
-          attempts++;
-          if (typeof pdfjsLib !== 'undefined' && pdfjsLib.GlobalWorkerOptions) {
-            pdfjsLib.GlobalWorkerOptions.workerSrc = PDF_WORKER_SRC;
-            clearInterval(timer);
-          } else if (attempts > 300) { // 30 mp után feladjuk (az app eközben normálisan fut)
-            clearInterval(timer);
-          }
-        }, 100);
-      })();
-    </script>
-  
-  <!-- Import Map - FIX: Consistent React 19 versions -->
-  <script type="importmap">
-{
-  "imports": {
-    "react": "https://esm.sh/react@19.2.3",
-    "react/jsx-runtime": "https://esm.sh/react@19.2.3/jsx-runtime",
-    "react-dom/client": "https://esm.sh/react-dom@19.2.3/client",
-    "react-dom": "https://esm.sh/react-dom@19.2.3",
-    "@google/genai": "https://esm.sh/@google/genai@^1.36.0",
-    "file-saver": "https://esm.sh/file-saver@^2.0.5",
-    "docx": "https://esm.sh/docx@^9.5.1",
-    "mammoth": "https://esm.sh/mammoth@^1.11.0",
-    "lamejs": "https://esm.sh/lamejs@^1.2.1",
-    "localforage": "https://esm.sh/localforage@^1.10.0"
-  }
-}
-</script>
+    <!-- 2026-12-17: jsPDF/pdf.js/FFmpeg NEM töltődik oldalletöltéskor;
+         igény szerint, a services/cdnLoader.ts tölti be őket export/importkor,
+         hogy kompromittált CDN ne férjen hozzá a helyi kulcstárhoz. -->
+  <!-- 2026-12-17: az esm.sh importmap eltávolítva — a Vite bundle önálló,
+       külső CDN-kódnak nem szabad az app originjében futnia (kulcstár). -->
 <link rel="stylesheet" href="/index.css">
 </head>
   <body class="bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 transition-colors duration-300">

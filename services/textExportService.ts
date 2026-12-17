@@ -1,3 +1,4 @@
+import { redactSecrets } from './secretRedaction';
 /**
  * Text-based export service.
  * Exports all source files of the app into a single readable .txt file,
@@ -8,14 +9,15 @@
 const PRIVATE_PROVIDER_KEYS = [
   'googleApiKey', 'openaiApiKey', 'deepseekApiKey', 'grokApiKey',
   'mistralApiKey', 'qwenApiKey', 'glmApiKey', 'kimiApiKey', 'ernieApiKey',
-  'puterApiKey', 'openRouterApiKey', 'huggingFaceToken'
+  'puterApiKey', 'openRouterApiKey', 'huggingFaceToken',
+  'togetherApiKey', 'localLLMApiKey', 'apiKey', 'custom_providers'
 ];
 
 const PRIVATE_LOCALSTORAGE_KEYS = [
   'api_key_google', 'api_key_openai', 'api_key_deepseek', 'api_key_grok',
   'api_key_mistral', 'api_key_qwen', 'api_key_glm', 'api_key_kimi',
   'api_key_ernie', 'api_key_puter', 'api_key_openrouter', 'api_key_huggingface',
-  'api_key_pollinations'
+  'api_key_pollinations', 'api_key_together', 'custom_providers', 'user_gemini_key'
 ];
 
 /** Deeply strip private keys from an object */
@@ -23,7 +25,7 @@ function stripPrivateData(obj: any): any {
   if (!obj || typeof obj !== 'object') return obj;
   const result: any = Array.isArray(obj) ? [] : {};
   for (const key of Object.keys(obj)) {
-    if (PRIVATE_PROVIDER_KEYS.includes(key)) {
+    if (PRIVATE_PROVIDER_KEYS.includes(key) || /(api[_-]?key|token|secret|password)/i.test(key)) {
       result[key] = key.toLowerCase().includes('token') ? '[HF TOKEN STRIPPED]' : '[API KEY STRIPPED]';
       continue;
     }
@@ -59,7 +61,7 @@ function getSanitizedProviderSettings(): string {
 /** Format a single file with its path header */
 function formatFile(path: string, content: string): string {
   const separator = '='.repeat(80);
-  return `\n${separator}\nFILE: ${path}\n${separator}\n${content}\n`;
+  return `\n${separator}\nFILE: ${path}\n${separator}\n${redactSecrets(content)}\n`;
 }
 
 /** Read a file from the server or locally (fallback for known paths) */
@@ -185,8 +187,8 @@ const SOURCE_PATHS = [
   { path: '/services/ai/staticRegistry.ts', label: 'Static model registry' },
   { path: '/services/ai/storyAnalyzer.ts', label: 'Story analyzer' },
   { path: '/services/ai/useTextEditorAI.ts', label: 'Text editor AI hook' },
-  // Config & docs
-  { path: '/config/ai_config.json', label: 'AI config file (server-side)' },
+  // Config & docs — 2026-12-17: a config/ai_config.json SZÁNDÉKOSAN nincs
+  // itt: nyílt API-kulcsokat tartalmaz, forrás-exportba soha nem kerülhet.
   { path: '/README.md', label: 'Project README documentation' },
   { path: '/FUNCTIONAL_REGISTRY.md', label: 'Functional registry documentation' },
   { path: '/VERIFICATION_CHECKLIST.md', label: 'Verification checklist' },

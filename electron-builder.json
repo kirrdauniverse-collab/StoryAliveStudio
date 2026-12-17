@@ -12,7 +12,6 @@
     "types.ts",
     "components/**/*",
     "services/**/*",
-    "config/**/*",
     "public/**/*",
     "electron-main.cjs",
     "package.json",
@@ -34,7 +33,12 @@
         "http-proxy-middleware/**/*",
         "file-saver/**/*"
       ]
-    }
+    },
+    "!**/.env*",
+    "!**/ai_config*.json",
+    "!**/*backup*.json",
+    "!**/*backup*.zip",
+    "!config/**"
   ],
   "extraResources": [
     {

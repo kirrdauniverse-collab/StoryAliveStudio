@@ -23,11 +23,11 @@ import re
 from datetime import datetime
 
 # A storyalive projekt gyökere
-SA_DIR = '/home/z/my-project/storyalive'
+SA_DIR = os.environ.get('SA_BACKUP_ROOT', '/home/z/my-project/storyalive')
 # A Next.js projekt gyökere (a preview iframe és a SA szerver indító route)
-NX_DIR = '/home/z/my-project'
+NX_DIR = os.environ.get('SA_BACKUP_NX_ROOT', '/home/z/my-project')
 # A kimeneti fájl
-OUTPUT = '/home/z/my-project/download/storyalive_backup_no_user_data.txt'
+OUTPUT = os.environ.get('SA_BACKUP_OUTPUT', '/home/z/my-project/download/storyalive_backup_no_user_data.txt')
 
 # Kizárt fájlok/könyvtárak (felhasználói tartalom, építési termékek, naplók)
 EXCLUDED_DIRS = {
@@ -74,7 +74,62 @@ NX_FILES = [
 ]
 
 
+# ─── Kulcsszivárgás elleni védelem (2026-12-17) ──────────────────────────
+# Tükrözi a services/secretRedaction.ts szabályait: érzékeny útvonal
+# (config/, .env*, mentés/backup, kulcsfájl) soha nem kerül a mentésbe,
+# a bekerülő szövegből pedig a felismerhető kulcsértékeket kivesszük.
+import re as _re
+
+_SECRET_PATTERNS = [
+    _re.compile(r'AIza[0-9A-Za-z_\-]{30,}'),
+    _re.compile(r'sk-or-v1-[A-Za-z0-9]{20,}'),
+    _re.compile(r'sk-ant-[A-Za-z0-9_\-]{20,}'),
+    _re.compile(r'sk-(?:proj-)?[A-Za-z0-9_\-]{20,}'),
+    _re.compile(r'(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}'),
+    _re.compile(r'github_pat_[A-Za-z0-9_]{20,}'),
+    _re.compile(r'AKIA[0-9A-Z]{16}'),
+    _re.compile(r'xox[baprs]-[A-Za-z0-9\-]{10,}'),
+    _re.compile(r'hf_[A-Za-z0-9]{20,}'),
+    _re.compile(r'eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}'),
+]
+_QUERY_SECRET = _re.compile(r'([?&](?:key|api_key|apikey|api-key|token|auth|access_token|password|secret)=)[^&\s<>]+', _re.I)
+_HEADER_SECRET = _re.compile(r'((?:authorization|x-goog-api-key|x-api-key|api-key)\s*[:=]\s*(?:bearer\s+)?)[^\s,;<>]+', _re.I)
+_FIELD_SECRET = _re.compile(r'((?:["\x27])?(?:[A-Za-z0-9_]*?(?:api[_-]?key|apikey|access[_-]?token|auth[_-]?token|secret|password|passwd|huggingFaceToken|localLLMApiKey))(?:["\x27])?\s*[:=]\s*(?:["\x27]))[^\s]{8,}?((?:["\x27]))', _re.I)
+_PEM_BLOCK = _re.compile(r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----')
+
+def redact_secrets(text):
+    out = _PEM_BLOCK.sub('[API-KULCS ELREJTVE]', text)
+    out = _QUERY_SECRET.sub(r'\1[API-KULCS ELREJTVE]', out)
+    out = _HEADER_SECRET.sub(r'\1[API-KULCS ELREJTVE]', out)
+    out = _FIELD_SECRET.sub(r'\1[API-KULCS ELREJTVE]\2', out)
+    for pat in _SECRET_PATTERNS:
+        out = pat.sub('[API-KULCS ELREJTVE]', out)
+    return out
+
+def is_sensitive_path(rel_path, filename):
+    rel = rel_path.replace('\\', '/').lower()
+    base = filename.lower()
+    parts = rel.split('/')
+    if 'config' in parts[:-1] or rel.startswith('config/'):
+        return True
+    if any(p.startswith('backup_') or p.startswith('backup-') for p in parts[:-1]):
+        return True
+    if base == '.env' or base.startswith('.env.'):
+        return True
+    if base.startswith('ai_config') and base.endswith('.json'):
+        return True
+    if base.startswith(('credentials', 'secret')):
+        return True
+    if base.endswith(('.pem', '.key', '.p12', '.pfx', '.log', '.story', '.bak')):
+        return True
+    if 'backup' in base and base.endswith(('.json', '.txt', '.zip')):
+        return True
+    return False
+
+
 def should_exclude(rel_path, filename):
+    if is_sensitive_path(rel_path, filename):
+        return True
     """Igaz, ha a fájlt ki kell hagyni."""
     if filename in EXCLUDED_FILES:
         return True
@@ -100,6 +155,8 @@ def collect_sa_files():
             if ext not in INCLUDE_EXTENSIONS:
                 continue
             full_path = os.path.join(root, fname)
+            if os.path.islink(full_path):
+                continue
             rel_path = os.path.relpath(full_path, SA_DIR)
             rel_path = rel_path.replace(os.sep, '/')
             if should_exclude(rel_path, fname):
@@ -428,6 +485,7 @@ def build_header(sa_files, nx_files, templates):
 
 def write_file_block(out, rel_path, content):
     """Egy fájl blokkot ír a kimenetre."""
+    content = redact_secrets(content)
     size = len(content)
     lines = content.count('\n') + (0 if content.endswith('\n') else 1)
     out.write('=' * 80 + '\n')

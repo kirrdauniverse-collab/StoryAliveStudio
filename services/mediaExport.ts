@@ -4,6 +4,7 @@ import { logger } from './loggerService';
 import { buildPageNode, captureNode, collectHeadingPages, buildTocPageNode, collectHyphenationPoints } from './captureService';
 import { saveFile } from './fileService';
 import { requireCapturedPage, requireSavedExport } from './exportSafety';
+import { loadCdnLibrary } from './cdnLoader';
 import { executeLayout, roundLayoutDimensions, LayoutDimensions } from '../components/editor/EditorLayoutEngine';
 import { GAP_SIZE } from '../components/BookBinderConstants';
 import { cleanContentForExport } from '../components/editor/ContentSanitizer';
@@ -27,24 +28,6 @@ declare const jspdf: any;
 // türelmesen vár — ha a CDN hálózati okból nem érkezik meg a határidőre,
 // egyértelmű, magyar nyelvű hibaüzenetet ad (nincs nyers ReferenceError).
 // ────────────────────────────────────────────────────────────────────────
-const waitForGlobal = (name: string, timeoutMs = 10000): Promise<boolean> => {
-    return new Promise((resolve) => {
-        const started = Date.now();
-        const poll = () => {
-            const w = window as any;
-            if ((typeof (w as any)[name] !== 'undefined') || (typeof (globalThis as any)[name] !== 'undefined')) {
-                resolve(true);
-                return;
-            }
-            if (Date.now() - started > timeoutMs) {
-                resolve(false);
-                return;
-            }
-            setTimeout(poll, 100);
-        };
-        poll();
-    });
-};
 
 export type ExportFormat = 'wav' | 'mp3';
 
@@ -173,7 +156,7 @@ export const generateBookPDF = async (project: Project, options?: Partial<PrintE
     const config = project.bookSettings || ({} as BookConfiguration);
 
     // M2: async CDN betöltés miatt várjunk a jsPDF globálra (max 15mp)
-    const jspdfReady = await waitForGlobal('jspdf', 15000);
+    const jspdfReady = await loadCdnLibrary('jspdf', 15000);
     if (!jspdfReady || !(window as any).jspdf?.jsPDF) {
         logger.error('jsPDF könyvtár nem elérhető (cdnjs.cloudflare.com CDN nem töltődött be).', 'MediaExport');
         throw new Error("A PDF-export nem elérhető: a jsPDF könyvtár (cdnjs.cloudflare.com) nem töltődött be. Ellenőrizze az internetkapcsolatot, és próbálja újra.");
@@ -1035,7 +1018,7 @@ const loadFFmpeg = async () => {
     if (ffmpeg) return ffmpeg;
 
     // M2: async CDN betöltés miatt várjunk a FFmpeg globálra (max 15mp)
-    const ffmpegReady = await waitForGlobal('FFmpeg', 15000);
+    const ffmpegReady = await loadCdnLibrary('ffmpeg', 15000);
     if (!ffmpegReady || typeof FFmpeg === 'undefined') {
         logger.error('FFmpeg könyvtár nem elérhető (unpkg.com CDN nem töltődött be).', 'FFmpeg');
         throw new Error("A videógenerálás nem elérhető: az FFmpeg könyvtár (unpkg.com) nem töltődött be. Ellenőrizze az internetkapcsolatot, és próbálja újra.");

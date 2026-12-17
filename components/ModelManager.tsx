@@ -2009,10 +2009,18 @@ useEffect(() => {
                                                                                         <div className="flex gap-1">
                                                                                             <button
                                                                                                 onClick={() => {
+                                                                                                    // 2026-12-17: AI-generált kód SOHA nem futhat az app
+                                                                                                    // originjében (olvashatná a kulcstárat). Új fülön is
+                                                                                                    // sandboxolt iframe-ben nyílik, allow-same-origin nélkül.
                                                                                                     const win = window.open('', '_blank');
                                                                                                     if (win) {
-                                                                                                        win.document.write(result.code!);
-                                                                                                        win.document.close();
+                                                                                                        win.opener = null;
+                                                                                                        const frame = win.document.createElement('iframe');
+                                                                                                        frame.setAttribute('sandbox', 'allow-scripts');
+                                                                                                        frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0';
+                                                                                                        frame.srcdoc = result.code!;
+                                                                                                        win.document.body.style.margin = '0';
+                                                                                                        win.document.body.appendChild(frame);
                                                                                                     }
                                                                                                 }}
                                                                                                 className="px-2 py-0.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-[9px] font-bold transition-all"
@@ -2035,7 +2043,7 @@ useEffect(() => {
                                                                                             srcDoc={result.code}
                                                                                             title="Code Preview"
                                                                                             className="w-full h-full border-0"
-                                                                                            sandbox="allow-scripts allow-popups allow-forms"
+                                                                                            sandbox="allow-scripts allow-forms"
                                                                                         />
                                                                                     </div>
                                                                                     <div className="text-[10px] text-slate-500 dark:text-slate-400 italic px-2 py-1 bg-slate-50 dark:bg-slate-900/50 rounded">

@@ -4,6 +4,7 @@ import { generateComicScript, generateImage } from '../services/geminiService';
 // Új AI-segítők importálása (a meglévő generateComicScript/generateImage NEM lettek módosítva)
 import { getAiClient, runWithFallback, extractJson, getProviderSettings } from '../services/geminiService';
 import { logger } from '../services/loggerService';
+import { loadCdnLibrary } from '../services/cdnLoader';
 import { buildStoryBibleContext } from '../services/storyBibleService';
 import { 
     Comic, Wand2, Loader2, Trash2, ArrowRight, Play, RefreshCw, 
@@ -581,15 +582,8 @@ const ComicCreator: React.FC<ComicCreatorProps> = ({ project, updateProject, sho
       setExportInProgress('pdf');
       try {
           const w = window as any;
-          // M2: a jsPDF mostantól async CDN script — várjunk rá (max 15mp)
-          let jspdfReady = !!(w.jspdf && w.jspdf.jsPDF);
-          if (!jspdfReady) {
-              const started = Date.now();
-              while (!jspdfReady && Date.now() - started < 15000) {
-                  await new Promise(r => setTimeout(r, 100));
-                  jspdfReady = !!(w.jspdf && w.jspdf.jsPDF);
-              }
-          }
+          // 2026-12-17: a jsPDF igény szerint töltődik (cdnLoader).
+          const jspdfReady = await loadCdnLibrary('jspdf', 15000) && !!(w.jspdf && w.jspdf.jsPDF);
           if (!jspdfReady) throw new Error('A jsPDF könyvtár (cdnjs.cloudflare.com) nem töltődött be. Ellenőrizze az internetkapcsolatot, és próbálja újra.');
           const { jsPDF } = w.jspdf;
           const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
