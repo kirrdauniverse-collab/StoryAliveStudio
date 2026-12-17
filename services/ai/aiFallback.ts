@@ -445,7 +445,7 @@ export const runWithFallback = async <T>(
                         // sessionFailedModels listán nem szereplő modell,
                         // azt próbáljuk. Ha minden modell feketelistán van,
                         // töröljük a listát és kezdjük elölről.
-                        if (lastInvalidOutputError) {
+                        if (isInvalidOutput && lastInvalidOutputError) {
                             logger.error(
                                 `[NIGHT SHIFT] Nincs több használható tartalékmodell. Leállás, hogy ne ismételje végtelenül a hibás kimenetet.`,
                                 "Fallback"
