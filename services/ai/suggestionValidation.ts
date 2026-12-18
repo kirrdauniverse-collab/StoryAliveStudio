@@ -178,8 +178,10 @@ export function getEditSuggestionValidationReason(item: any, source: string, mod
  if (mode === 'fix') {
   // A correction may add a missing article or grammatical connector, but
   // several new content words usually indicate paraphrasing or invented detail.
-  const wordTokens = (value: string) =>
-   (value.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []);
+  const wordTokens = (value: string): string[] => {
+   const matches = value.toLowerCase().match(/[\p{L}\p{N}]+/gu);
+   return matches ? Array.from(matches) : [];
+  };
   const remainingOriginalWords = wordTokens(original);
   let addedWords = 0;
   for (const token of wordTokens(suggested)) {
