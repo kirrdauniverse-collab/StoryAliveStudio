@@ -3,7 +3,8 @@ import {
     getEditSuggestionValidationReason,
     isLikelyForeignLanguageReplacement,
     resolveValidationMode,
-    validateEditSuggestionsTiered
+    validateEditSuggestionsTiered,
+    localizeSuggestionExplanation
 } from '../services/ai/suggestionValidation';
 
 const hungarianChunk =
@@ -97,5 +98,26 @@ describe('AI editor language and source-integrity guardrails', () => {
         expect(resolveValidationMode('auto', true)).toBe('balanced');
         expect(resolveValidationMode(undefined, false)).toBe('balanced');
         expect(resolveValidationMode('lenient', true)).toBe('lenient');
+    });
+
+    test('replaces clearly English explanations with a Hungarian UI-language notice', () => {
+        const result = localizeSuggestionExplanation('Removed unnecessary whitespace characters.', 'hu');
+        expect(result.warning).toBe('explanation-language-mismatch');
+        expect(result.text).toContain('nem magyar nyelven');
+        expect(result.original).toBe('Removed unnecessary whitespace characters.');
+    });
+
+    test('keeps Hungarian explanations unchanged in a Hungarian UI', () => {
+        const explanation = 'A mondat végéről hiányzó kérdőjel javítása.';
+        const result = localizeSuggestionExplanation(explanation, 'hu');
+        expect(result.text).toBe(explanation);
+        expect(result.warning).toBeUndefined();
+    });
+
+    test('replaces clearly Hungarian explanations with an English UI-language notice', () => {
+        const result = localizeSuggestionExplanation('A helyesírási hiba javítása.', 'en');
+        expect(result.warning).toBe('explanation-language-mismatch');
+        expect(result.text).toContain('not provided in English');
+        expect(result.original).toBe('A helyesírási hiba javítása.');
     });
 });
