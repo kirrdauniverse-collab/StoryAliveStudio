@@ -325,6 +325,28 @@ export const useTextEditorAI = (
     }, [showToast, clearPendingWork, savePendingWork]);
 
     const handleAIAction = async (mode: 'fix' | 'expand' | 'continue' | 'proofread' | 'format', settings: AIEditSettings, resumeState?: any) => {
+        // A kijelölést az esemény pillanatában rögzítjük, még bármilyen await,
+        // állapotfrissítés vagy fókuszváltás előtt. A régi kód később olvasta ki,
+        // amikor a toolbar kattintása miatt a böngésző már elveszíthette.
+        let selectedHtmlAtStart: string | null = null;
+        if (!resumeState && contentRef.current) {
+            const selectionAtStart = window.getSelection();
+            const selectedRange = selectionAtStart && selectionAtStart.rangeCount > 0
+                ? selectionAtStart.getRangeAt(0)
+                : null;
+            const editorRoot = contentRef.current;
+            if (selectionAtStart && !selectionAtStart.isCollapsed && selectedRange
+                && editorRoot.contains(selectedRange.startContainer)
+                && editorRoot.contains(selectedRange.endContainer)) {
+                const selectedContainer = document.createElement('div');
+                selectedContainer.appendChild(selectedRange.cloneContents());
+                if (selectedContainer.innerHTML.trim()) selectedHtmlAtStart = selectedContainer.innerHTML;
+            }
+        }
+        const scopeLabel = resumeState ? 'Folytatott munka'
+            : selectedHtmlAtStart ? 'Kijelölt szövegrész'
+            : 'Teljes dokumentum';
+
         // Ha manuálisan indítunk újat, állítsuk le a korábbi (pl. auto-resume) folyamatot
         if (!resumeState && loading) {
             logger.info("Új munka indítása: korábbi folyamat leállítása...", "useTextEditorAI");
@@ -382,14 +404,11 @@ export const useTextEditorAI = (
                 setSuggestions([]); // Régi eredmények törlése
                 await clearPendingWork(); // Régi mentett állapot törlése
                 
-                const selection = window.getSelection();
-                if (selection && !selection.isCollapsed && contentRef.current?.contains(selection.anchorNode)) {
-                    const container = document.createElement("div");
-                    container.appendChild(selection.getRangeAt(0).cloneContents());
-                    if (container.innerHTML.trim().length > 0) {
-                        html = container.innerHTML;
-                        logger.info("AI futtatása csak a kijelölt szövegre.", "useTextEditorAI");
-                    }
+                if (selectedHtmlAtStart) {
+                    html = selectedHtmlAtStart;
+                    logger.info(`AI futtatása csak a kijelölt szövegrészre (${html.length} HTML karakter).`, "useTextEditorAI");
+                } else {
+                    logger.info(`AI futtatása a teljes dokumentumon (${html.length} HTML karakter).`, "useTextEditorAI");
                 }
             } else {
                 logger.info(`[RESUME] Munka folytatása: ${mode} a ${resumeState.completedCount}. csomagtól`, "useTextEditorAI");
@@ -403,7 +422,7 @@ export const useTextEditorAI = (
                 // totalCount-ból vesszük, hogy a folytatás ablak a HELYES
                 // értéket mutassa (pl. "5/13" ne "4/0").
                 total: resumeState?.totalCount || 0,
-                status: resumeState ? "Folytatás..." : "Indítás..."
+                status: `${scopeLabel} · ${resumeState ? "Folytatás előkészítése..." : "Feldolgozás előkészítése..."}`
             });
 
             const results = await getAIEditSuggestions(
@@ -414,8 +433,9 @@ export const useTextEditorAI = (
                     // HIBA 3 JAVÍTÁS: A progress callback-ben kapott státusz
                     // (amely most már tartalmazza a sikeres/sikertelen/megtagadva
                     // számlálókat is) továbbítjuk a UI-nak, ÉS naplózzuk.
-                    setProgress({ current: cur, total: tot, status: stat || "Feldolgozás..." });
-                    logger.info(`[AI Haladás] ${cur}/${tot} — ${stat || "Feldolgozás..."}`, "useTextEditorAI");
+                    const scopedStatus = `${scopeLabel} · ${stat || "Feldolgozás..."}`;
+                    setProgress({ current: cur, total: tot, status: scopedStatus });
+                    logger.info(`[AI Haladás] ${scopedStatus}`, "useTextEditorAI");
                     // HIBA JAVÍTÁS (2026-10-03): Frissítjük a ref-eket, hogy a
                     // stopAI a HELYES completedCount és totalCount értékeket
                     // mentse el. Korábban a stopAI mindig 0-t mentett, ami
