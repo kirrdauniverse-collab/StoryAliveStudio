@@ -97,7 +97,7 @@ export function isLikelyForeignLanguageReplacement(
   return raw.replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;/gi, ' ');
  };
  const words = (value: string): string[] =>
-  (toPlainText(value).toLowerCase().match(/[\\p{L}]+/gu) || []);
+  (toPlainText(value).toLowerCase().match(/[\p{L}]+/gu) || []);
  const sourceWords = words(sourceContext);
  const originalWords = words(original);
  const replacementWords = words(suggested);
@@ -106,7 +106,7 @@ export function isLikelyForeignLanguageReplacement(
  const huMarkers = new Set([
   'és','hogy','nem','volt','van','lesz','most','itt','igen','vagy','még','csak','meg','az','egy','de','mint',
   'aki','ami','ezt','azt','én','te','ő','mi','ti','ők','majd','mert','már','közben','miközben','neki','hozzá',
-  'felé','ezek','azok','ilyen','olyan','amit','ahogy','sem','sinсs','lett','kell','lehet','tud','tudta','mondta',
+  'felé','ezek','azok','ilyen','olyan','amit','ahogy','sem','sincs','lett','kell','lehet','tud','tudta','mondta',
   'suttogta','kérdezte','felelte','ordította','nyomta','nézte','lépett','kezdte','végén','után','előtt'
  ]);
  const enMarkers = new Set([
@@ -139,15 +139,20 @@ export function isLikelyForeignLanguageReplacement(
 
 /** Returns null when a suggestion is safe to keep; otherwise a diagnostic reason. */
 export function getEditSuggestionValidationReason(item: any, source: string, mode: string): string | null {
- if (mode !== 'format' && mode !== 'fix' && mode !== 'proofread') return null;
  if (!item || typeof item !== 'object') return 'invalid-item';
  const original = String(item.originalSnippet ?? '').trim();
  const suggested = String(item.suggestedSnippet ?? '').trim();
  const explanation = String(item.explanation ?? '').trim();
  if (!original || !suggested || !explanation) return 'missing-required-field';
- if (original === suggested || normalize(original) === normalize(suggested)) return 'unchanged-snippet';
- // Keep exact source matching: suggestions must be directly applicable to the source chunk.
+
+ // Every editing mode must point to a real source passage. This is especially
+ // important for expand/continue, where a fabricated anchor could otherwise
+ // make an unrelated insertion look applicable.
  if (!String(source ?? '').includes(original)) return 'source-quote-not-exact';
+
+ // All non-format editor operations must preserve the document language.
+ // Use the entire chunk as language evidence so short Hungarian sentences
+ // are not mistaken for English simply because they have few stopwords.
  if (mode !== 'format' && isLikelyForeignLanguageReplacement(original, suggested, source)) {
   return 'foreign-language-replacement';
  }
@@ -162,12 +167,17 @@ export function getEditSuggestionValidationReason(item: any, source: string, mod
   if (!preservesAll(instructionKeys(original), instructionKeys(suggested))) return 'format-dropped-instruction-marker';
   return null;
  }
+
+ // Creative operations are not constrained by proofreading change ratios,
+ // but they still must keep the original-language source anchor.
+ if (mode === 'expand' || mode === 'continue') return null;
  if (mode !== 'fix' && mode !== 'proofread') return null;
+ if (original === suggested || normalize(original) === normalize(suggested)) return 'unchanged-snippet';
+
  // Explanation wording is not evidence that the suggested text is unchanged.
- // For example, "A helyesírási hiba javítva" is a valid explanation.
  if (mode === 'fix') {
   const ratio = suggested.length / Math.max(original.length, 1);
-  if (ratio < 0.7 || ratio > 1.35) return 'fix-change-too-large';
+  if (original.length >= 24 && (ratio < 0.7 || ratio > 1.35)) return 'fix-change-too-large';
  }
  if (mode === 'proofread') {
   const ratio = suggested.length / Math.max(original.length, 1);
@@ -175,7 +185,6 @@ export function getEditSuggestionValidationReason(item: any, source: string, mod
  }
  return null;
 }
-
 export function validateEditSuggestions(items: any[], source: string, mode: string): any[] {
  if (!Array.isArray(items)) return [];
  if (mode !== 'format' && mode !== 'fix' && mode !== 'proofread') return items;
