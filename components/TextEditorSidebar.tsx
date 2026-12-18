@@ -70,6 +70,7 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
         'proofread-change-too-large': 'a módosítás túl nagy az egyszerű korrektúrához',
         'fix-added-content': 'a javítás több új tartalmi szót adott hozzá',
         'fix-change-too-large': 'a javítás túl nagy, valószínűleg új tartalmat adott hozzá',
+        'explanation-language-mismatch': 'a modell indoklása nem a felület nyelvén érkezett',
         'format-changed-manuscript-words': 'a formázás közben a kézirat szövege is megváltozott',
         'format-dropped-image': 'a javaslat kihagyott egy képet',
         'format-dropped-instruction-marker': 'a javaslat kihagyott egy utasításjelölőt',
@@ -86,7 +87,12 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
             'Style': 'Stílus',
             'Formatting': 'Formázás',
             'Repetition': 'Ismétlés',
-            'Formatálás': 'Formázás'
+            'Formatálás': 'Formázás',
+            'fix': 'Javítás',
+            'proofread': 'Korrektúra',
+            'format': 'Formázás',
+            'expand': 'Bővítés',
+            'continue': 'Folytatás'
         };
         return map[type] || type;
     };
@@ -207,6 +213,12 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                         {chunkLabel(s) && <p className="text-[9px] font-bold text-zinc-400 mb-1">{chunkLabel(s)}</p>}
                         {s.validationWarning && <p className="text-[9px] font-bold text-amber-600 bg-amber-50 dark:bg-amber-900/30 rounded px-2 py-1 mb-2">⚠ Ellenőrzési figyelmeztetés: {reasonText(s.validationWarning)} — te döntesz róla.</p>}
                         <p className="text-[9px] text-zinc-400 border-t dark:border-zinc-700 pt-2">{cleanText(s.explanation)}</p>
+                        {s.modelExplanationOriginal && (
+                            <details className="mt-2 text-[9px] text-zinc-500">
+                                <summary className="cursor-pointer underline">Eredeti modell-indoklás megtekintése</summary>
+                                <p className="mt-1 whitespace-pre-wrap">{s.modelExplanationOriginal}</p>
+                            </details>
+                        )}
                     </div>
                 ))}
                 {rejected.length > 0 && (
@@ -259,6 +271,12 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                                     <pre className="text-[9px] whitespace-pre-wrap break-words max-h-40 overflow-y-auto custom-scrollbar">{String(r.rawOutput)}</pre>
                                 ) : null}
                                 {r.explanation ? <p className="text-[9px] text-zinc-500 border-t border-amber-200/70 pt-2">{String(r.explanation)}</p> : null}
+                                {r.modelExplanationOriginal ? (
+                                    <details className="text-[9px] text-zinc-500">
+                                        <summary className="cursor-pointer underline">Eredeti modell-indoklás megtekintése</summary>
+                                        <p className="mt-1 whitespace-pre-wrap">{String(r.modelExplanationOriginal)}</p>
+                                    </details>
+                                ) : null}
                                 <div className="flex flex-wrap gap-3 pt-1">
                                     <button className="text-[9px] font-black text-blue-600 underline" onClick={() => scrollToSuggestion(r)}>Mutasd a helyét</button>
                                     <button className="text-[9px] font-black text-indigo-600 underline" onClick={() => {
