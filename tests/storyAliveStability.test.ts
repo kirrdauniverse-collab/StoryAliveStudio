@@ -31,24 +31,27 @@ describe('Kör A stabilitás', () => {
 
 import { validateEditSuggestionsTiered, resolveValidationMode, salvageSuggestion } from '../services/ai/suggestionValidation';
 describe('Kör B lépcsős validáció', () => {
-  test('auto: helyi engedékeny, online kiegyensúlyozott', () => {
-    expect(resolveValidationMode('auto', true)).toBe('lenient');
+  test('auto: minden szolgáltatónál kiegyensúlyozott alapvalidáció', () => {
+    expect(resolveValidationMode('auto', true)).toBe('balanced');
     expect(resolveValidationMode('auto', false)).toBe('balanced');
     expect(resolveValidationMode('strict', true)).toBe('strict');
-    expect(resolveValidationMode(undefined, true)).toBe('lenient');
+    expect(resolveValidationMode(undefined, true)).toBe('balanced');
   });
   test('hiányzó indoklás L0 mentéssel átmegy', () => {
     const r = validateEditSuggestionsTiered([{originalSnippet:'A robot megálot.',suggestedSnippet:'A robot megállt.'}], 'A robot megálot.', 'fix', 'balanced');
     expect(r.accepted.length).toBe(1);
     expect(r.accepted[0].explanation.length).toBeGreaterThan(0);
   });
-  test('nem betűpontos idézet menthető, kitalált idézet L2 figyelmeztetés, szigorúban elutasítva', () => {
+  test('az eltérő forrásidézet mindig elutasítandó, még lenient és balanced módban is', () => {
     const item = {originalSnippet:'A robot   megálot.',suggestedSnippet:'A robot megállt.',explanation:'Javítás.'};
     expect(salvageSuggestion(item, 'A robot megálot.').originalSnippet).toBe('A robot megálot.');
     const invented = {originalSnippet:'Nem található mondat.',suggestedSnippet:'Nem található mondat!',explanation:'Javítás.'};
-    const bal = validateEditSuggestionsTiered([invented], 'Más szöveg.', 'proofread', 'balanced');
-    expect(bal.accepted.length).toBe(1);
-    expect(bal.accepted[0].validationWarning).toBe('source-quote-not-exact');
+    const balanced = validateEditSuggestionsTiered([invented], 'Más szöveg.', 'proofread', 'balanced');
+    expect(balanced.accepted.length).toBe(0);
+    expect(balanced.rejected[0].reason).toBe('source-quote-not-exact');
+    const lenient = validateEditSuggestionsTiered([invented], 'Más szöveg.', 'proofread', 'lenient');
+    expect(lenient.accepted.length).toBe(0);
+    expect(lenient.rejected[0].reason).toBe('source-quote-not-exact');
     const strict = validateEditSuggestionsTiered([invented], 'Más szöveg.', 'proofread', 'strict');
     expect(strict.accepted.length).toBe(0);
     expect(strict.rejected[0].reason).toBe('source-quote-not-exact');
