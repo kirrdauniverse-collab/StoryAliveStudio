@@ -249,6 +249,49 @@ export function safeSuggestionText(value: unknown, fallback = ''): string {
  return fallback;
 }
 
+export interface LocalizedSuggestionExplanation {
+ text: string;
+ warning?: 'explanation-language-mismatch';
+ original?: string;
+}
+
+/**
+ * Models sometimes ignore the requested UI language for explanations.
+ * Keep the actual edit, but replace a clearly wrong-language explanation with
+ * a truthful UI-language notice and retain the original in an optional field.
+ * The detector is intentionally limited to Hungarian/English to avoid
+ * guessing at unsupported languages.
+ */
+export function localizeSuggestionExplanation(
+ value: unknown,
+ uiLanguage: string
+): LocalizedSuggestionExplanation {
+ const original = safeSuggestionText(value).trim();
+ if (!original) return { text: 'AI-javaslat (a modell nem adott indoklást).' };
+
+ const language = String(uiLanguage || 'hu').toLowerCase();
+ const englishMarkers = /\\b(corrected|correct|fixed|removed|added|unnecessary|whitespace|characters|line break|typo|grammar|punctuation|formatting|source text|translated|translation|clarity|sentence|word|original|because|therefore|the|of|for)\\b/i;
+ const hungarianMarkers = /\\b(javított|javítása|helyes|helyesírás|nyelvtan|vessző|szóköz|felesleges|karakter|sortörés|eltávolít|hozzáad|eredeti|mondat|szöveg|fordítás|megfogalmazás|hiba|írásjel|kifejezés|szavak|szó)\\b/i;
+ const looksEnglish = englishMarkers.test(original) && !hungarianMarkers.test(original);
+ const looksHungarian = hungarianMarkers.test(original) && !englishMarkers.test(original);
+
+ if (language.startsWith('hu') && looksEnglish) {
+  return {
+   text: 'A modell indoklása nem magyar nyelven érkezett; a javaslatot ezért kézzel ellenőrizd.',
+   warning: 'explanation-language-mismatch',
+   original
+  };
+ }
+ if (language.startsWith('en') && looksHungarian) {
+  return {
+   text: 'The model explanation was not provided in English; please review the suggestion.',
+   warning: 'explanation-language-mismatch',
+   original
+  };
+ }
+ return { text: original };
+}
+
 /** Igaz, ha a mező jelen van, de nem szöveg (figyelmeztetést érdemel). */
 export function isNonTextSuggestionField(value: unknown): boolean {
  return value !== undefined && value !== null && typeof value !== 'string';
