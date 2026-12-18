@@ -57,7 +57,7 @@ import {
 import { generateOpenRouterText } from '../externalAPIs';
 import { startRun, recordRunChunk, finishRun, saveRunCheckpoint } from './runLog';
 import { validateEditSuggestions, getEditSuggestionValidationReason, isExplicitEmptySuggestionArray, isLikelyForeignLanguageReplacement, validateEditSuggestionsTiered, resolveValidationMode, safeSuggestionText } from './suggestionValidation';
-import { advanceContiguousCompletedPrefix, isChunkBeforeResumeCheckpoint, normalizeResumeCheckpoint } from './chunkProgress';
+import { isChunkBeforeResumeCheckpoint, normalizeResumeCheckpoint, recordChunkOutcome } from './chunkProgress';
 
 /**
  * HIBA JAVÍTÁS (2026-10-04): Kombinált AbortSignal — egyesíti a külső
@@ -1397,14 +1397,14 @@ ${strictModeRules}
                     // de csak a SIKERES csomag növelheti a folytatási pontot.
                     // Sikertelen csomag ezért soha nem ugorható át folytatáskor.
                     if (!signal?.aborted && !isUserAbortRequested()) {
-                        processedChunkIndexes.add(globalIdx);
-                        if (chunkSucceeded) {
-                            completedCount = advanceContiguousCompletedPrefix(
-                                completedCount,
-                                completedChunkIndexes,
-                                globalIdx
-                            );
-                        }
+                        const outcome = recordChunkOutcome(
+                            processedChunkIndexes,
+                            completedChunkIndexes,
+                            completedCount,
+                            globalIdx,
+                            chunkSucceeded
+                        );
+                        completedCount = outcome.resumeCheckpoint;
                         reportProgress('Következő csomag előkészítése');
                     }
                 }
