@@ -57,7 +57,7 @@ import {
 import { generateOpenRouterText } from '../externalAPIs';
 import { startRun, recordRunChunk, finishRun, saveRunCheckpoint } from './runLog';
 import { validateEditSuggestions, getEditSuggestionValidationReason, isExplicitEmptySuggestionArray, isLikelyForeignLanguageReplacement, validateEditSuggestionsTiered, resolveValidationMode, safeSuggestionText } from './suggestionValidation';
-import { isChunkBeforeResumeCheckpoint, normalizeResumeCheckpoint, recordChunkOutcome } from './chunkProgress';
+import { getTrustedResumeCheckpoint, isChunkBeforeResumeCheckpoint, recordChunkOutcome } from './chunkProgress';
 
 /**
  * HIBA JAVÍTÁS (2026-10-04): Kombinált AbortSignal — egyesíti a külső
@@ -699,9 +699,9 @@ export const getAIEditSuggestions = async (
         // jelölhették. Csak az új, 2-es verziójú checkpoint tekinthető
         // bizonyítottan sikeres folytatási pontnak; régi mentésnél újra
         // ellenőrizzük a teljes bemenetet, és megtartjuk a korábbi javaslatokat.
-        const hasTrustedResumeCheckpoint = Number(resumeState?.checkpointVersion) >= 2;
-        const resumeCompletedCount = normalizeResumeCheckpoint(
-            hasTrustedResumeCheckpoint ? resumeState?.completedCount : 0,
+        const resumeCompletedCount = getTrustedResumeCheckpoint(
+            resumeState?.completedCount,
+            resumeState?.checkpointVersion,
             finalChunks.length
         );
         // Csak az új futásban készre jelentett, de még nem folytonos
