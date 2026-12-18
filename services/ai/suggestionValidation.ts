@@ -270,8 +270,8 @@ export function localizeSuggestionExplanation(
  if (!original) return { text: 'AI-javaslat (a modell nem adott indoklást).' };
 
  const language = String(uiLanguage || 'hu').toLowerCase();
- const englishMarkers = /\\b(corrected|correct|fixed|removed|added|unnecessary|whitespace|characters|line break|typo|grammar|punctuation|formatting|source text|translated|translation|clarity|sentence|word|original|because|therefore|the|of|for)\\b/i;
- const hungarianMarkers = /\\b(javított|javítása|helyes|helyesírás|nyelvtan|vessző|szóköz|felesleges|karakter|sortörés|eltávolít|hozzáad|eredeti|mondat|szöveg|fordítás|megfogalmazás|hiba|írásjel|kifejezés|szavak|szó)\\b/i;
+ const englishMarkers = /\b(corrected|correct|fixed|removed|added|unnecessary|whitespace|characters|line break|typo|grammar|punctuation|formatting|source text|translated|translation|clarity|sentence|word|original|because|therefore|the|of|for)\b/i;
+ const hungarianMarkers = /\b(javított|javítása|helyes|helyesírás|nyelvtan|vessző|szóköz|felesleges|karakter|sortörés|eltávolít|hozzáad|eredeti|mondat|szöveg|fordítás|megfogalmazás|hiba|írásjel|kifejezés|szavak|szó)\b/i;
  const looksEnglish = englishMarkers.test(original) && !hungarianMarkers.test(original);
  const looksHungarian = hungarianMarkers.test(original) && !englishMarkers.test(original);
 
