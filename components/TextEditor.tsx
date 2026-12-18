@@ -83,6 +83,7 @@ const TextEditor: React.FC<TextEditorProps> = ({
     
     // 1. Refs and Basic State
     const contentRef = useRef<HTMLDivElement>(null);
+    const [showLiveSuggestions, setShowLiveSuggestions] = useState(false);
     const workspaceRef = useRef<HTMLDivElement>(null);
     const layoutTimeout = useRef<any>(null);
     const isProgrammaticUpdate = useRef(false);
@@ -683,6 +684,17 @@ const TextEditor: React.FC<TextEditorProps> = ({
     const scaledPageWidth = dims.pageWidthPx * scale;
     const totalVisualHeight = (pageCount * (dims.pageHeightPx + GAP_HEIGHT)) * scale;
     const isWorkActive = loading || !!progress;
+    const progressPercent = progress && progress.total > 0
+        ? Math.min(100, Math.max(0, Math.round((progress.current / progress.total) * 100)))
+        : 0;
+    const previewPlainText = (value: unknown): string => String(value ?? '')
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/\s+/g, ' ')
+        .trim();
 
     // 6. Helper Functions (Snapshot, Selection, etc.)
     // ROBOSZTUS KIJELÖLÉS-MENTÉS:
@@ -4236,21 +4248,67 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
             )}
 
             {loading && (
-                <div className="absolute inset-0 z-[10000] bg-white/70 dark:bg-black/70 backdrop-blur-sm flex flex-col items-center justify-center animate-fade-in">
-                    <Loader2 className="w-12 h-12 text-indigo-600 animate-spin mb-4" />
-                    <h3 className="text-xl font-bold text-zinc-800 dark:text-white">
+                <div className="absolute inset-0 z-[10000] bg-white/75 dark:bg-black/75 backdrop-blur-sm flex flex-col items-center justify-center overflow-y-auto p-4 animate-fade-in">
+                    <Loader2 className="w-10 h-10 text-indigo-600 animate-spin mb-3 shrink-0" />
+                    <h3 className="text-lg font-bold text-zinc-800 dark:text-white">
                         {activeAiMode === 'fix' ? 'Javítás...' : activeAiMode === 'format' ? 'Formázás...' : loadingMessage}
                     </h3>
                     {progress && (
-                        <div className="mt-4 text-center max-w-sm w-full px-4">
-                            <div className="bg-white/80 dark:bg-zinc-900/50 px-4 py-3 rounded-xl border border-zinc-200 shadow-sm">
-                                <div className="text-[10px] text-zinc-400 mb-1 font-bold">STATUS</div>
-                                <div className="text-zinc-800 dark:text-zinc-200 text-xs font-medium animate-pulse">{progress.status}</div>
-                                <div className="mt-2 text-lg font-black text-indigo-600">{progress.current} / {progress.total}</div>
+                        <div className="mt-3 text-center max-w-2xl w-full">
+                            <div className="bg-white/90 dark:bg-zinc-900/80 px-4 py-3 rounded-xl border border-zinc-200 dark:border-zinc-700 shadow-sm">
+                                <div className="flex items-center justify-between gap-3 text-[10px] text-zinc-500 mb-1 font-bold">
+                                    <span>AI FELDOLGOZÁS</span>
+                                    <span>{progress.total > 0 ? `${progressPercent}%` : 'Előkészítés'}</span>
+                                </div>
+                                <div className="h-2 w-full bg-zinc-200 dark:bg-zinc-700 rounded-full overflow-hidden">
+                                    <div className="h-full bg-indigo-600 rounded-full transition-all duration-300" style={{ width: `${progressPercent}%` }} />
+                                </div>
+                                <div className="mt-2 text-lg font-black text-indigo-600 tabular-nums">
+                                    {progress.current} / {progress.total} csomag
+                                </div>
+                                <div className="mt-1 text-left text-zinc-800 dark:text-zinc-200 text-xs font-medium max-h-20 overflow-y-auto custom-scrollbar">
+                                    {progress.status}
+                                </div>
                             </div>
                         </div>
                     )}
-                    <button onClick={stopAI} className="mt-8 px-6 py-2 bg-red-600 text-white rounded-full font-bold">Stop</button>
+                    {suggestions.length > 0 && (
+                        <div className="mt-3 max-w-2xl w-full">
+                            <button
+                                type="button"
+                                onClick={() => setShowLiveSuggestions(value => !value)}
+                                aria-expanded={showLiveSuggestions}
+                                className="w-full flex items-center justify-between gap-3 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-white/95 dark:bg-zinc-900/90 px-4 py-3 text-left text-sm font-bold text-indigo-700 dark:text-indigo-300 shadow-sm"
+                            >
+                                <span>Elkészült javaslatok megtekintése ({suggestions.length})</span>
+                                <span>{showLiveSuggestions ? '▾' : '▸'}</span>
+                            </button>
+                            {showLiveSuggestions && (
+                                <div className="mt-2 max-h-64 overflow-y-auto custom-scrollbar rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white/95 dark:bg-zinc-900/95 p-3 space-y-3 text-left">
+                                    {suggestions.map((suggestion, index) => (
+                                        <div key={suggestion.id || index} className="border-b border-zinc-200 dark:border-zinc-700 pb-2 last:border-b-0">
+                                            <div className="flex items-center justify-between gap-2 text-[10px] font-bold text-indigo-600 dark:text-indigo-300">
+                                                <span>{suggestion.type || 'Javaslat'}</span>
+                                                <span>{suggestion.chunkIndex !== undefined && suggestion.chunkCount ? `${suggestion.chunkIndex + 1}/${suggestion.chunkCount}. csomag` : ''}</span>
+                                            </div>
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-1">
+                                                <div>
+                                                    <div className="text-[9px] uppercase font-bold text-zinc-400">Eredeti</div>
+                                                    <p className="text-[10px] text-zinc-500 line-through break-words">{previewPlainText(suggestion.originalSnippet).slice(0, 320)}</p>
+                                                </div>
+                                                <div>
+                                                    <div className="text-[9px] uppercase font-bold text-zinc-400">Javaslat</div>
+                                                    <p className="text-[10px] text-zinc-800 dark:text-zinc-100 break-words">{previewPlainText(suggestion.suggestedSnippet).slice(0, 320)}</p>
+                                                </div>
+                                            </div>
+                                            {suggestion.explanation && <p className="mt-1 text-[9px] text-zinc-500">{suggestion.explanation}</p>}
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    )}
+                    <button onClick={stopAI} className="mt-4 shrink-0 px-6 py-2 bg-red-600 text-white rounded-full font-bold">Stop</button>
                 </div>
             )}
 
