@@ -176,15 +176,20 @@ export const useTextEditorAI = (
                     // tartós pending mentéssé alakítjuk, és a checkpointot
                     // töröljük, hogy ne éledjen fel újra döntés után.
                     const checkpoint = loadRunCheckpoint()!;
+                    const trustedCheckpointCount = getTrustedResumeCheckpoint(
+                        checkpoint.completedCount,
+                        checkpoint.checkpointVersion,
+                        checkpoint.totalChunks
+                    );
                     reviewMetaRef.current = {
                         mode: '', settings: {},
-                        completedCount: checkpoint.completedCount || 0,
+                        completedCount: trustedCheckpointCount,
                         totalCount: checkpoint.totalChunks || 0
                     };
                     reviewPersistRef.current = true;
                     await localforage.setItem(
                         pendingWorkKey(project.id),
-                        buildPendingWorkPayload(project.id, project.content || '', checkpoint.suggestions, '', {}, checkpoint.completedCount || 0, true, checkpoint.totalChunks || 0)
+                        buildPendingWorkPayload(project.id, project.content || '', checkpoint.suggestions, '', {}, trustedCheckpointCount, true, checkpoint.totalChunks || 0)
                     );
                     clearRunCheckpoint();
                     logger.info(`[RESUME] ${checkpoint.suggestions.length} javaslat visszanyerve a futás-checkpointból — áttekintésre vár, elfogadásig/elutasításig megmarad.`, "useTextEditorAI");
