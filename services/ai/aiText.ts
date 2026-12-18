@@ -1576,7 +1576,7 @@ ${strictModeRules}
         const successRate = totalProcessed > 0 ? Math.round((totalSuccessful / totalProcessed) * 100) : 0;
         const finishedRun = finishRun();
         if (finishedRun?.summary) logger.info(`[AIText] Futásösszegzés: ${finishedRun.summary}`, "AIText");
-        logger.info(`[AIText] ÖSSZEGZÉS — ${finalChunks.length} csomag | ${totalSuccessful} sikeres, ${totalFailed} sikertelen, ${totalRefused} megtagadva | Sikerességi arány: ${successRate}% | ${allSuggestions.length} javaslat összesen.`, "AIText");
+        logger.info(`[AIText] ÖSSZEGZÉS — ${finalChunks.length} csomag | ${totalSuccessful} sikeres, ${totalFailed} sikertelen, ${totalRefused} megtagadva | Sikerességi arány: ${successRate}% | ${allSuggestions.length} elfogadott és ${totalRejectedSuggestions} ellenőrzésre félretett javaslat.`, "AIText");
 
         // HIBA JAVÍTÁS (2026-10-22): Ha a sikerességi arány nagyon alacsony
         // (< 30%), külön figyelmeztetést adunk a felhasználónak.
