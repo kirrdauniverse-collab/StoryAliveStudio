@@ -57,7 +57,7 @@ import {
 import { generateOpenRouterText } from '../externalAPIs';
 import { startRun, recordRunChunk, finishRun, saveRunCheckpoint } from './runLog';
 import { validateEditSuggestions, getEditSuggestionValidationReason, isExplicitEmptySuggestionArray, isLikelyForeignLanguageReplacement, validateEditSuggestionsTiered, resolveValidationMode, safeSuggestionText } from './suggestionValidation';
-import { isChunkBeforeResumeCheckpoint, normalizeResumeCheckpoint } from './chunkProgress';
+import { advanceContiguousCompletedPrefix, isChunkBeforeResumeCheckpoint, normalizeResumeCheckpoint } from './chunkProgress';
 
 /**
  * HIBA JAVÍTÁS (2026-10-04): Kombinált AbortSignal — egyesíti a külső
@@ -696,9 +696,10 @@ export const getAIEditSuggestions = async (
         // első kihagyott batch után a következő, még feldolgozatlan csomagokat
         // is kihagyja a régi ciklusfeltétel.
         const resumeCompletedCount = normalizeResumeCheckpoint(resumeState?.completedCount, finalChunks.length);
-        const completedChunkIndexes = new Set<number>(
-            Array.from({ length: resumeCompletedCount }, (_, index) => index)
-        );
+        // Csak az új futásban készre jelentett, de még nem folytonos
+        // indexeket tároljuk itt. A completedCount mindig a dokumentum elejétől
+        // megszakítás nélkül befejezett csomagok száma marad.
+        const completedChunkIndexes = new Set<number>();
         let completedCount = resumeCompletedCount;
 
         // HIBA 3 JAVÍTÁS: Részletesebb naplózás — követjük a sikeres,
@@ -1378,8 +1379,11 @@ ${strictModeRules}
                     // siker/hiba külön számlálóban látszik. Megszakított
                     // csomagot viszont nem jelölünk késznek.
                     if (!signal?.aborted && !isUserAbortRequested()) {
-                        completedChunkIndexes.add(globalIdx);
-                        completedCount = completedChunkIndexes.size;
+                        completedCount = advanceContiguousCompletedPrefix(
+                            completedCount,
+                            completedChunkIndexes,
+                            globalIdx
+                        );
                     }
                     if (onProgress && !signal?.aborted && !isUserAbortRequested()) {
                         onProgress(completedCount, finalChunks.length, describeProgress('Következő csomag előkészítése'), requestId);
@@ -1516,7 +1520,8 @@ ${strictModeRules}
                 });
             });
 
-            completedCount = completedChunkIndexes.size;
+            // completedCount már a Promise-végi checkpoint frissítésével
+            // a folytonos kész előtagot tükrözi.
             // HIBA 1 JAVÍTÁS: A callback az ÖSSZES eddigi (akkumulált) javaslatot kapja meg,
             // nem csak a jelenlegi batch-ét. Korábban a useTextEditorAI-ban a setSuggestions
             // felülírta az állapotot a legutóbbi batch-tel, ami miatt a korábbi javaslatok
