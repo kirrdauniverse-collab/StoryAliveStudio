@@ -63,11 +63,11 @@ export function exportRunLogJson(): string {
 export function saveRunCheckpoint(suggestions: unknown[], completedCount: number, totalChunks: number): void {
   try {
     localStorage.setItem('sa_run_checkpoint', JSON.stringify({
-      suggestions, completedCount, totalChunks, savedAt: Date.now()
+      suggestions, completedCount, totalChunks, checkpointVersion: 2, savedAt: Date.now()
     }));
   } catch { /* kvótahiba esetén a futás folytatódik */ }
 }
-export function loadRunCheckpoint(): { suggestions: any[]; completedCount: number; totalChunks: number; savedAt: number } | null {
+export function loadRunCheckpoint(): { suggestions: any[]; completedCount: number; totalChunks: number; checkpointVersion?: number; savedAt: number } | null {
   try {
     const raw = localStorage.getItem('sa_run_checkpoint');
     return raw ? JSON.parse(raw) : null;
