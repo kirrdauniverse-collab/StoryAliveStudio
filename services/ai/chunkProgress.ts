@@ -32,3 +32,30 @@ export const advanceContiguousCompletedPrefix = (
     while (completedIndexes.delete(next)) next++;
     return next;
 };
+
+
+/**
+ * Records a terminal attempt separately from a successful chunk completion.
+ * Failed attempts count toward visible progress, but never advance the resume
+ * checkpoint. This prevents a resumed job from silently skipping failed text.
+ */
+export const recordChunkOutcome = (
+    processedIndexes: Set<number>,
+    successfulIndexes: Set<number>,
+    resumeCheckpoint: number,
+    chunkIndex: number,
+    succeeded: boolean
+): { processedCount: number; resumeCheckpoint: number } => {
+    if (!Number.isFinite(chunkIndex) || Math.floor(chunkIndex) < 0) {
+        return { processedCount: processedIndexes.size, resumeCheckpoint };
+    }
+    const index = Math.floor(chunkIndex);
+    processedIndexes.add(index);
+    if (!succeeded) {
+        return { processedCount: processedIndexes.size, resumeCheckpoint };
+    }
+    return {
+        processedCount: processedIndexes.size,
+        resumeCheckpoint: advanceContiguousCompletedPrefix(resumeCheckpoint, successfulIndexes, index)
+    };
+};
