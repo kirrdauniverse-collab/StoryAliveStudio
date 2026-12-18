@@ -18,8 +18,8 @@ describe('validateEditSuggestions',()=>{
   expect(isExplicitEmptySuggestionArray('The text is correct.')).toBe(false);
   expect(isExplicitEmptySuggestionArray('')).toBe(false);
  });
- test('does not flag short mixed-language corrections as translations',()=>{
-  expect(isLikelyForeignLanguageReplacement('A robot megállt a kapunál.', 'A robot stopped at the gate.')).toBe(false);
+ test('flags even short complete Hungarian-to-English translations',()=>{
+  expect(isLikelyForeignLanguageReplacement('A robot megállt a kapunál.', 'A robot stopped at the gate.')).toBe(true);
  });
  test('flags only a clearly English replacement of a Hungarian passage',()=>{
   expect(isLikelyForeignLanguageReplacement(
