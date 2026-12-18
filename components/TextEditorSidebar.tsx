@@ -209,14 +209,33 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                 ))}
                 {rejected.length > 0 && (
                     <div className="border-t dark:border-zinc-700 pt-3">
-                        <button
-                            onClick={() => setShowRejected(v => !v)}
-                            aria-expanded={showRejected}
-                            className="w-full flex items-center justify-between text-left text-[10px] font-black uppercase tracking-widest text-amber-600 dark:text-amber-400"
-                        >
-                            <span>Automatikusan kiszűrt · ellenőrzésre félretéve ({rejected.length})</span>
-                            <span>{showRejected ? '▾' : '▸'}</span>
-                        </button>
+                        <div className="flex items-center gap-2">
+                            <button
+                                onClick={() => setShowRejected(v => !v)}
+                                aria-expanded={showRejected}
+                                className="min-w-0 flex-1 flex items-center justify-between text-left text-[10px] font-black uppercase tracking-widest text-amber-600 dark:text-amber-400"
+                            >
+                                <span>Automatikusan kiszűrt · ellenőrzésre félretéve ({rejected.length})</span>
+                                <span>{showRejected ? '▾' : '▸'}</span>
+                            </button>
+                            <button
+                                type="button"
+                                title="Az összes félretett javaslat törlése"
+                                aria-label="Az összes félretett javaslat törlése"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    e.preventDefault();
+                                    if (window.confirm('Biztosan törlöd az összes félretett javaslatot? Ez a művelet nem vonható vissza.')) {
+                                        updateRejected([]);
+                                        logger.info('SIDEBAR: Az összes félretett AI-javaslat törölve.', 'UI');
+                                    }
+                                }}
+                                className="shrink-0 inline-flex items-center gap-1 rounded px-2 py-1 text-[9px] font-bold text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                            >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Összes törlése
+                            </button>
+                        </div>
                         {showRejected && rejected.map((r: any) => (
                             <div key={r.id} className="mt-3 p-3 rounded border border-amber-200 dark:border-amber-900 bg-amber-50/50 dark:bg-amber-900/10 space-y-2">
                                 <p className="text-[9px] font-bold text-amber-700 dark:text-amber-300">
@@ -244,6 +263,12 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                                         updateRejected(rejected.filter((x: any) => x.id !== r.id));
                                         setSuggestions([...suggestions, { ...r, validationWarning: r.validationWarning }]);
                                     }}>Visszaállítás a javaslatok közé</button>
+                                    <button
+                                        type="button"
+                                        className="text-[9px] font-black text-red-600 underline"
+                                        onClick={() => updateRejected(rejected.filter((x: any) => x.id !== r.id))}
+                                        title="Félretett javaslat törlése"
+                                    >Törlés</button>
                                 </div>
                             </div>
                         ))}
