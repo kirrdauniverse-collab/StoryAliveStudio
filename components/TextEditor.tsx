@@ -3591,6 +3591,10 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
     };
 
     const handleAIAction = (mode: any) => {
+        // A toolbarról megnyitott AI-beállító ablak elveszi a fókuszt a
+        // szerkesztőtől. A toolbar megnyitásakor mentett kijelölést most
+        // visszaállítjuk, hogy a hook még az AI indítása előtt kiolvashassa.
+        restoreSelection();
         setAiConfigMode(null);
         // HIBA JAVÍTÁS (2026-10-04): Korábban az activeModelId-t használtuk,
         // amikor a forcedModel='auto' volt. De a felhasználó a textModel-t
@@ -4348,7 +4352,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                 setZoom={setZoom} 
                 openImageModalWithPrompt={() => { setShowImageModal(true); }} 
                 setShowSearchModal={setShowSearchModal} 
-                initiateAIAction={(m) => setAiConfigMode(m as any)} 
+                initiateAIAction={(m) => { saveSelection(); setAiConfigMode(m as any); }} 
                 handleClearContent={() => setShowClearConfirmModal(true)} 
                 handleImportClick={() => fileInputImportRef.current?.click()} 
                 handleExport={(f) => {
