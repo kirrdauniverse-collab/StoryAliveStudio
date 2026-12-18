@@ -695,7 +695,15 @@ export const getAIEditSuggestions = async (
         // Ezt a számot a folytatás alatt soha nem módosítjuk: különben az
         // első kihagyott batch után a következő, még feldolgozatlan csomagokat
         // is kihagyja a régi ciklusfeltétel.
-        const resumeCompletedCount = normalizeResumeCheckpoint(resumeState?.completedCount, finalChunks.length);
+        // A 0.197-es és korábbi mentések a sikertelen csomagokat is késznek
+        // jelölhették. Csak az új, 2-es verziójú checkpoint tekinthető
+        // bizonyítottan sikeres folytatási pontnak; régi mentésnél újra
+        // ellenőrizzük a teljes bemenetet, és megtartjuk a korábbi javaslatokat.
+        const hasTrustedResumeCheckpoint = Number(resumeState?.checkpointVersion) >= 2;
+        const resumeCompletedCount = normalizeResumeCheckpoint(
+            hasTrustedResumeCheckpoint ? resumeState?.completedCount : 0,
+            finalChunks.length
+        );
         // Csak az új futásban készre jelentett, de még nem folytonos
         // indexeket tároljuk itt. A completedCount mindig a dokumentum elejétől
         // megszakítás nélkül befejezett csomagok száma marad.
@@ -1530,8 +1538,18 @@ ${strictModeRules}
                         explanation: cleanRawTextSnippet(safeSuggestionText(item.explanation, "AI Suggestion").replace(/<[^>]*>/g, "")),
                         type: safeSuggestionText(item.type) || mode
                     };
-                    allSuggestions.push(suggestion);
-                    batchSuggestions.push(suggestion);
+                    const duplicateFromResume = Number.isInteger(suggestion.chunkIndex) && allSuggestions.some(existing =>
+                        Number.isInteger(existing.chunkIndex) &&
+                        existing.chunkIndex === suggestion.chunkIndex &&
+                        String(existing.originalSnippet || '').replace(/\\s+/g, ' ').trim() ===
+                            String(suggestion.originalSnippet || '').replace(/\\s+/g, ' ').trim() &&
+                        String(existing.suggestedSnippet || '').replace(/\\s+/g, ' ').trim() ===
+                            String(suggestion.suggestedSnippet || '').replace(/\\s+/g, ' ').trim()
+                    );
+                    if (!duplicateFromResume) {
+                        allSuggestions.push(suggestion);
+                        batchSuggestions.push(suggestion);
+                    }
                   } catch (itemError: any) {
                     if (persistRejectedEditSuggestion(rawItem, 'invalid-suggestion', i + resIdx, finalChunks.length, mode)) totalRejectedSuggestions++;
                     logger.warn(`[AIText] Hibás javaslat félretéve ellenőrzésre (a futás folytatódik): ${itemError?.message || String(itemError)}`, "AIText");
