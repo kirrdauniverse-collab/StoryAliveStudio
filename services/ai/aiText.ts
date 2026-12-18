@@ -1304,8 +1304,12 @@ ${strictModeRules}
 
                     return resultJson;
                 }, targetModelId, signal, (nsProgress) => {
-                    // Forward night shift progress to UI
-                    if (onProgress) onProgress(completedCount, finalChunks.length, nsProgress.message, requestId);
+                    // Az éjjeli műszak részletes üzenetét is a közös státuszba
+                    // fűzzük, hogy ne tüntesse el az aktív csomagokat,
+                    // siker/hiba számlálókat és a már elkészült javaslatokat.
+                    if (onProgress) {
+                        onProgress(completedCount, finalChunks.length, describeProgress(nsProgress.message || 'Éjjeli feldolgozás'), requestId);
+                    }
                 });
 
                     // HIBA JAVÍTÁS (2026-10-03): Sikeres válasz után töröljük az
