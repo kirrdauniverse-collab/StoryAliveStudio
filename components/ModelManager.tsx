@@ -171,7 +171,6 @@ const isModelFree = (m: ModelCapability): boolean => {
 
 export const ModelManager: React.FC<ModelManagerProps> = ({ selectedModelId, onSelect, providerSettings, setProviderSettings, taskType }) => {
     const [isOpen, setIsOpen] = useState(false);
-    const [configuringProvider, setConfiguringProvider] = useState<typeof PROVIDERS[0] | null>(null);
     const [googleModels, setGoogleModels] = useState<ModelCapability[]>([]);
     const [activeProvider, setActiveProvider] = useState(() => localStorage.getItem('ai_last_provider') || 'google');
 
@@ -215,6 +214,7 @@ export const ModelManager: React.FC<ModelManagerProps> = ({ selectedModelId, onS
     // jelennek meg. A felhasználó kikapcsolhatja, ha fizetős modelleket
     // is látni akar.
     const [freeOnly, setFreeOnly] = useState(true);
+    const [configuringProvider, setConfiguringProvider] = useState<typeof PROVIDERS[0] | null>(null);
     const [confirmBlacklist, setConfirmBlacklist] = useState<ModelCapability | null>(null);
     const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
     const [tempKey, setTempKey] = useState('');
