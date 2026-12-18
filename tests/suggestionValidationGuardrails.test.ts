@@ -55,6 +55,31 @@ describe('AI editor language and source-integrity guardrails', () => {
         expect(result.rejected[0]?.reason).toBe('source-quote-not-exact');
     });
 
+    test('rejects several invented content words in fix mode before applying length heuristics', () => {
+        const original = '– Istenem, te gépállat! – nyögte a nő, miközben a körmeit a robot fémvállába vájta.';
+        const source = original + ' A férfi még nem válaszolt.';
+        const reason = getEditSuggestionValidationReason({
+            originalSnippet: original,
+            suggestedSnippet: original.replace('.', ', és a szemei fennakadtak.'),
+            explanation: 'A leírás kibővítése.',
+            type: 'fix'
+        }, source, 'fix');
+
+        expect(reason).toBe('fix-added-content');
+    });
+
+    test('allows a minimal missing-word grammar correction in fix mode', () => {
+        const source = 'A férfi próbált válaszolni. A nő közben figyelte az utcát.';
+        const reason = getEditSuggestionValidationReason({
+            originalSnippet: 'A férfi próbált válaszolni.',
+            suggestedSnippet: 'A férfi megpróbált válaszolni.',
+            explanation: 'Az igekötős alak javítása.',
+            type: 'fix'
+        }, source, 'fix');
+
+        expect(reason).toBeNull();
+    });
+
     test('rejects excessive content expansion in fix mode', () => {
         const original = 'Vera bólintott, majd apró adatkristályt nyomott a robot kezébe.';
         const source = original + ' A férfi még nem tudta, hogy mit tegyen.';
@@ -65,7 +90,7 @@ describe('AI editor language and source-integrity guardrails', () => {
             type: 'fix'
         }, source, 'fix');
 
-        expect(reason).toBe('fix-change-too-large');
+        expect(['fix-added-content', 'fix-change-too-large']).toContain(reason);
     });
 
     test('uses the balanced baseline for automatic validation, including local models', () => {
