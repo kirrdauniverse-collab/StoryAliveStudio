@@ -23,6 +23,8 @@ export interface PendingAiWork {
     mode?: string;
     settings?: any;
     completedCount?: number;
+    /** 2 = checkpoint counts only contiguous successful chunks. Missing/older versions are legacy and unsafe to trust. */
+    checkpointVersion?: number;
     totalCount?: number;
     completed?: boolean;
     timestamp?: number;
@@ -114,6 +116,7 @@ export function buildPendingWorkPayload(
         mode,
         settings,
         completedCount,
+        checkpointVersion: 2,
         totalCount,
         completed,
         timestamp: Date.now(),
