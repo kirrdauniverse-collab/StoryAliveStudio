@@ -759,7 +759,9 @@ export const getAIEditSuggestions = async (
             const activity = active.length
                 ? `Folyamatban: ${active.map(number => `${number}.`).join(', ')} csomag`
                 : detail;
-            return `${completedCount}/${finalChunks.length} csomag kész · ${activity} · ${totalSuccessful} sikeres, ${totalFailed} sikertelen, ${totalRefused} megtagadva · ${allSuggestions.length} javaslat · ${totalRejectedSuggestions} félretett`;
+            const waitingForPrefix = completedChunkIndexes.size;
+            const waitingLabel = waitingForPrefix > 0 ? ` · ${waitingForPrefix} kész, sorrendre vár` : '';
+            return `${completedCount}/${finalChunks.length} csomag kész${waitingLabel} · ${activity} · ${totalSuccessful} sikeres, ${totalFailed} sikertelen, ${totalRefused} megtagadva · ${allSuggestions.length} javaslat · ${totalRejectedSuggestions} félretett`;
         };
         if (onProgress) {
             onProgress(completedCount, finalChunks.length, describeProgress(resumeCompletedCount > 0 ? 'Folytatás előkészítve' : 'Feldolgozás előkészítve'), requestId);
