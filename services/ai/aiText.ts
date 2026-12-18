@@ -504,7 +504,7 @@ export const getAIEditSuggestions = async (
     textOrHtml: string,
     mode: 'fix' | 'expand' | 'continue' | 'proofread' | 'format',
     settings?: AIEditSettings,
-    onProgress?: (current: number, total: number, message?: string, requestId?: number) => void,
+    onProgress?: (current: number, total: number, message?: string, requestId?: number, resumeCheckpoint?: number) => void,
     onBatchComplete?: (suggestions: AIFixSuggestion[], completedCount: number) => void,
     signal?: AbortSignal,
     resumeState?: any,
@@ -700,6 +700,12 @@ export const getAIEditSuggestions = async (
         // indexeket tároljuk itt. A completedCount mindig a dokumentum elejétől
         // megszakítás nélkül befejezett csomagok száma marad.
         const completedChunkIndexes = new Set<number>();
+        // Minden csomag egyedi lezárását számoljuk a folyamatjelzőhöz,
+        // a folytatási checkpoint viszont kizárólag a sikeres, folytonos
+        // előtagot tartalmazhatja. A két szám nem keverhető össze.
+        const processedChunkIndexes = new Set<number>(
+            Array.from({ length: resumeCompletedCount }, (_, index) => index)
+        );
         let completedCount = resumeCompletedCount;
 
         // HIBA 3 JAVÍTÁS: Részletesebb naplózás — követjük a sikeres,
@@ -760,12 +766,15 @@ export const getAIEditSuggestions = async (
                 ? `Folyamatban: ${active.map(number => `${number}.`).join(', ')} csomag`
                 : detail;
             const waitingForPrefix = completedChunkIndexes.size;
-            const waitingLabel = waitingForPrefix > 0 ? ` · ${waitingForPrefix} kész, sorrendre vár` : '';
-            return `${completedCount}/${finalChunks.length} csomag kész${waitingLabel} · ${activity} · ${totalSuccessful} sikeres, ${totalFailed} sikertelen, ${totalRefused} megtagadva · ${allSuggestions.length} javaslat · ${totalRejectedSuggestions} félretett`;
+            const waitingLabel = waitingForPrefix > 0 ? ` · ${waitingForPrefix} sikeres csomag vár a sorrendre` : '';
+            return `${processedChunkIndexes.size}/${finalChunks.length} feldolgozási kísérlet lezárult · biztonságos folytatási pont: ${completedCount}/${finalChunks.length}${waitingLabel} · ${activity} · ${totalSuccessful} sikeres, ${totalFailed} sikertelen, ${totalRefused} megtagadva · ${allSuggestions.length} javaslat · ${totalRejectedSuggestions} félretett`;
         };
-        if (onProgress) {
-            onProgress(completedCount, finalChunks.length, describeProgress(resumeCompletedCount > 0 ? 'Folytatás előkészítve' : 'Feldolgozás előkészítve'), requestId);
-        }
+        const reportProgress = (detail: string = 'Következő csomag előkészítése') => {
+            if (onProgress) {
+                onProgress(processedChunkIndexes.size, finalChunks.length, describeProgress(detail), requestId, completedCount);
+            }
+        };
+        reportProgress(resumeCompletedCount > 0 ? 'Folytatás előkészítve' : 'Feldolgozás előkészítve');
 
         for (let i = 0; i < finalChunks.length; i += concurrencyLimit) {
             if (signal?.aborted || isUserAbortRequested()) break;
@@ -785,10 +794,9 @@ export const getAIEditSuggestions = async (
                 }
 
                 activeChunkNumbers.add(globalIdx + 1);
-                if (onProgress) {
-                    onProgress(completedCount, finalChunks.length, describeProgress(`${globalIdx + 1}. csomag indítása`), requestId);
-                }
+                reportProgress(`${globalIdx + 1}. csomag indítása`);
 
+                let chunkSucceeded = false;
                 try {
                     const result = await runWithFallback(async (modelId, rc, _opSignal, attemptInfo) => {
                         if (signal?.aborted) throw new Error("ABORTED");
@@ -1324,6 +1332,7 @@ ${strictModeRules}
                         sessionFailedModels.delete(targetModelId);
                     }
 
+                    chunkSucceeded = true;
                     // HIBA 3 JAVÍTÁS: Sikeres/sikertelen csomag számlálás a batch-en belül.
                     // JAVÍTÁS (2026-12-15): az explicit üres lista ([]) is
                     // SIKERES csomag (a modell szerint nincs javítani való),
@@ -1381,18 +1390,19 @@ ${strictModeRules}
                     return null;
                 } finally {
                     activeChunkNumbers.delete(globalIdx + 1);
-                    // A sikertelen próbálkozás is befejezettnek számít; a
-                    // siker/hiba külön számlálóban látszik. Megszakított
-                    // csomagot viszont nem jelölünk késznek.
+                    // A lezárt próbálkozás a folyamatjelzőbe beleszámít,
+                    // de csak a SIKERES csomag növelheti a folytatási pontot.
+                    // Sikertelen csomag ezért soha nem ugorható át folytatáskor.
                     if (!signal?.aborted && !isUserAbortRequested()) {
-                        completedCount = advanceContiguousCompletedPrefix(
-                            completedCount,
-                            completedChunkIndexes,
-                            globalIdx
-                        );
-                    }
-                    if (onProgress && !signal?.aborted && !isUserAbortRequested()) {
-                        onProgress(completedCount, finalChunks.length, describeProgress('Következő csomag előkészítése'), requestId);
+                        processedChunkIndexes.add(globalIdx);
+                        if (chunkSucceeded) {
+                            completedCount = advanceContiguousCompletedPrefix(
+                                completedCount,
+                                completedChunkIndexes,
+                                globalIdx
+                            );
+                        }
+                        reportProgress('Következő csomag előkészítése');
                     }
                 }
             }));
@@ -1532,7 +1542,7 @@ ${strictModeRules}
             // nem csak a jelenlegi batch-ét. Korábban a useTextEditorAI-ban a setSuggestions
             // felülírta az állapotot a legutóbbi batch-tel, ami miatt a korábbi javaslatok
             // "eltűntek" a UI-ról, és úgy tűnt, csak a szöveg egy részéről jöttek javaslatok.
-            if (onProgress) onProgress(completedCount, finalChunks.length, describeProgress('Következő batch előkészítése'), requestId);
+            reportProgress('Következő batch előkészítése');
             saveRunCheckpoint(allSuggestions, completedCount, finalChunks.length);
             if (onBatchComplete) onBatchComplete(allSuggestions, completedCount);
 
