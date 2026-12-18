@@ -68,6 +68,7 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
         'unchanged-after-cleanup': 'tisztítás után sem változott a szöveg',
         'invalid-suggestion': 'a javaslat szerkezete hibás vagy hiányos',
         'proofread-change-too-large': 'a módosítás túl nagy az egyszerű korrektúrához',
+        'fix-added-content': 'a javítás több új tartalmi szót adott hozzá',
         'fix-change-too-large': 'a javítás túl nagy, valószínűleg új tartalmat adott hozzá',
         'format-changed-manuscript-words': 'a formázás közben a kézirat szövege is megváltozott',
         'format-dropped-image': 'a javaslat kihagyott egy képet',
