@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { advanceContiguousCompletedPrefix, isChunkBeforeResumeCheckpoint, normalizeResumeCheckpoint, recordChunkOutcome } from '../services/ai/chunkProgress';
+import { advanceContiguousCompletedPrefix, getTrustedResumeCheckpoint, isChunkBeforeResumeCheckpoint, normalizeResumeCheckpoint, recordChunkOutcome } from '../services/ai/chunkProgress';
 
 describe('AI chunk resume progress', () => {
     test('clamps a valid resume checkpoint to the available chunk count', () => {
@@ -87,6 +87,13 @@ describe('AI chunk resume progress', () => {
         expect(retriedFirst.processedCount).toBe(2);
         expect(retriedFirst.resumeCheckpoint).toBe(2);
         expect(processed.size).toBe(2);
+    });
+
+    test('trusts only version-2 successful resume checkpoints', () => {
+        expect(getTrustedResumeCheckpoint(4, 2, 10)).toBe(4);
+        expect(getTrustedResumeCheckpoint(4, 1, 10)).toBe(0);
+        expect(getTrustedResumeCheckpoint(4, undefined, 10)).toBe(0);
+        expect(getTrustedResumeCheckpoint(14, 2, 10)).toBe(10);
     });
 
 });
