@@ -859,7 +859,6 @@ export const getAIEditSuggestions = async (
                         // a stratégia nevével, hogy a felhasználó lássa.
                         if (onProgress) {
                             const strategyName = strategy.name || 'Alapértelmezett';
-                            const statusMsgWithStrategy = describeProgress(`[${providerId.toUpperCase()}] Modell: ${modelId} · Stratégia: ${strategyName}`);
                             reportProgress(`[${providerId.toUpperCase()}] Modell: ${modelId} · Stratégia: ${strategyName}`);
                         }
 
