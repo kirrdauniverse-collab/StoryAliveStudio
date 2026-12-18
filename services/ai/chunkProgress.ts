@@ -59,3 +59,16 @@ export const recordChunkOutcome = (
         resumeCheckpoint: advanceContiguousCompletedPrefix(resumeCheckpoint, successfulIndexes, index)
     };
 };
+
+
+/**
+ * Legacy 0.197 checkpoints did not distinguish successful chunks from failed
+ * attempts. Missing/older versions are therefore not safe resume positions.
+ */
+export const getTrustedResumeCheckpoint = (
+    value: unknown,
+    version: unknown,
+    totalChunks: number
+): number => Number(version) >= 2
+    ? normalizeResumeCheckpoint(value, totalChunks)
+    : 0;
