@@ -747,7 +747,6 @@ export const getAIEditSuggestions = async (
         // váltás önmagában lehet üres-válasz retry is).
         let lastErrorWasRefusal = false;
         let lastModelId: string | null = null;
-        const totalBatches = Math.ceil(finalChunks.length / (modelConfig.concurrency || 1));
 
         // Resume logikája: betöltjük a korábbi javaslatokat, ha vannak
         if (resumeState && resumeState.suggestions) {
@@ -783,6 +782,8 @@ export const getAIEditSuggestions = async (
             concurrencyLimit = 1;
         }
 
+        // A kötegösszesítőnek a ténylegesen érvényes szálkorlátot kell tükröznie.
+        const totalBatches = Math.ceil(finalChunks.length / concurrencyLimit);
         const activeChunkNumbers = new Set<number>();
         const describeProgress = (detail: string = 'Következő csomag előkészítése') => {
             const active = [...activeChunkNumbers].sort((a, b) => a - b);
