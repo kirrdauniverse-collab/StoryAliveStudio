@@ -57,6 +57,7 @@ import {
 import { generateOpenRouterText } from '../externalAPIs';
 import { startRun, recordRunChunk, finishRun, saveRunCheckpoint } from './runLog';
 import { validateEditSuggestions, getEditSuggestionValidationReason, isExplicitEmptySuggestionArray, isLikelyForeignLanguageReplacement, validateEditSuggestionsTiered, resolveValidationMode, safeSuggestionText } from './suggestionValidation';
+import { isChunkBeforeResumeCheckpoint, normalizeResumeCheckpoint } from './chunkProgress';
 
 /**
  * HIBA JAVÍTÁS (2026-10-04): Kombinált AbortSignal — egyesíti a külső
@@ -457,6 +458,48 @@ RULES:
     }, params.modelId || (typeof localStorage !== 'undefined' ? (localStorage.getItem('selected_model_id') || 'auto') : 'auto'), signal);
 };
 
+/**
+ * Persist every automatically rejected editor candidate for manual review.
+ * Keep only review fields (never provider credentials or request metadata).
+ */
+const persistRejectedEditSuggestion = (
+    item: any,
+    reason: string,
+    chunkIndex: number,
+    chunkCount: number,
+    fallbackType: string
+): boolean => {
+    if (typeof window === 'undefined') return false;
+    const source = item && typeof item === 'object' ? item : {};
+    let rawOutput = '';
+    try {
+        rawOutput = typeof item === 'string' ? item : JSON.stringify(item ?? '');
+    } catch { rawOutput = String(item ?? ''); }
+    const entry = {
+        id: `rejected-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        originalSnippet: safeSuggestionText(source.originalSnippet).slice(0, 6000),
+        suggestedSnippet: safeSuggestionText(source.suggestedSnippet).slice(0, 6000),
+        explanation: safeSuggestionText(source.explanation).slice(0, 1200),
+        type: safeSuggestionText(source.type, fallbackType).slice(0, 80),
+        rawOutput: rawOutput.slice(0, 5000),
+        validationWarning: reason,
+        rejectedAt: Date.now(),
+        chunkIndex,
+        chunkCount
+    };
+    try {
+        const previousRaw = window.localStorage.getItem('sa_rejected_suggestions') || '[]';
+        const parsed = JSON.parse(previousRaw);
+        const previous = Array.isArray(parsed) ? parsed : [];
+        window.localStorage.setItem('sa_rejected_suggestions', JSON.stringify([...previous, entry].slice(-200)));
+        window.dispatchEvent(new CustomEvent('sa-rejected-suggestions-updated'));
+        return true;
+    } catch (error) {
+        logger.warn(`[AIText] A kiszűrt javaslat nem menthető a böngészőtárba: ${String(error)}`, "AIText");
+        return false;
+    }
+};
+
 export const getAIEditSuggestions = async (
     textOrHtml: string,
     mode: 'fix' | 'expand' | 'continue' | 'proofread' | 'format',
@@ -648,7 +691,15 @@ export const getAIEditSuggestions = async (
         startRun(mode, targetModelId, finalChunks.length);
 
         let allSuggestions: AIFixSuggestion[] = [];
-        let completedCount = 0;
+        // A checkpoint a KORÁBBI futásban már befejezett csomagok száma.
+        // Ezt a számot a folytatás alatt soha nem módosítjuk: különben az
+        // első kihagyott batch után a következő, még feldolgozatlan csomagokat
+        // is kihagyja a régi ciklusfeltétel.
+        const resumeCompletedCount = normalizeResumeCheckpoint(resumeState?.completedCount, finalChunks.length);
+        const completedChunkIndexes = new Set<number>(
+            Array.from({ length: resumeCompletedCount }, (_, index) => index)
+        );
+        let completedCount = resumeCompletedCount;
 
         // HIBA 3 JAVÍTÁS: Részletesebb naplózás — követjük a sikeres,
         // sikertelen és megtagadott csomagokat, valamint a stratégia- és
@@ -656,6 +707,7 @@ export const getAIEditSuggestions = async (
         let totalSuccessful = 0;
         let totalFailed = 0;
         let totalRefused = 0;
+        let totalRejectedSuggestions = 0;
         // JAVÍTÁS (2026-12-15, segéd-ellenőrzés): csomagszintű siker/hiba
         // külön számlálva. Korábban ha MINDEN csomag elbukott (pl. 429
         // rate-limit a Mistralon), a függvény üres listát adott vissza, amit
@@ -679,8 +731,7 @@ export const getAIEditSuggestions = async (
         // Resume logikája: betöltjük a korábbi javaslatokat, ha vannak
         if (resumeState && resumeState.suggestions) {
             allSuggestions = [...resumeState.suggestions];
-            completedCount = resumeState.completedCount || 0;
-            logger.info(`[RESUME] Folytatás a ${completedCount}. csomagtól...`, "AIText");
+            logger.info(`[RESUME] Folytatás: ${resumeCompletedCount}/${finalChunks.length} korábban befejezett csomag; a következő feldolgozandó csomag: ${resumeCompletedCount + 1}.`, "AIText");
         }
 
         let concurrencyLimit = (isPollinationsProvider || targetProviderId === 'openrouter') ? 1 : (modelConfig.concurrency || 1); // OpenRouter ingyenes modellek párhuzamosan azonnal 429-et kapnak
@@ -701,6 +752,18 @@ export const getAIEditSuggestions = async (
             concurrencyLimit = 1;
         }
 
+        const activeChunkNumbers = new Set<number>();
+        const describeProgress = (detail: string = 'Következő csomag előkészítése') => {
+            const active = [...activeChunkNumbers].sort((a, b) => a - b);
+            const activity = active.length
+                ? `Folyamatban: ${active.map(number => `${number}.`).join(', ')} csomag`
+                : detail;
+            return `${completedCount}/${finalChunks.length} csomag kész · ${activity} · ${totalSuccessful} sikeres, ${totalFailed} sikertelen, ${totalRefused} megtagadva · ${allSuggestions.length} javaslat · ${totalRejectedSuggestions} félretett`;
+        };
+        if (onProgress) {
+            onProgress(completedCount, finalChunks.length, describeProgress(resumeCompletedCount > 0 ? 'Folytatás előkészítve' : 'Feldolgozás előkészítve'), requestId);
+        }
+
         for (let i = 0; i < finalChunks.length; i += concurrencyLimit) {
             if (signal?.aborted || isUserAbortRequested()) break;
 
@@ -711,9 +774,16 @@ export const getAIEditSuggestions = async (
             const batchResults = await Promise.all(batch.map(async (chunk, batchIdx) => {
                 const globalIdx = i + batchIdx;
 
-                // Ha folytatjuk, ugorjuk át a már kész csomagokat egyénileg
-                if (resumeState && globalIdx < completedCount) {
+                // Csak az ELŐZŐ futásban kész csomagokat ugorjuk át.
+                // A completedCount futás közben növekszik, ezért nem lehet
+                // dinamikusan változó resume-küszöb.
+                if (isChunkBeforeResumeCheckpoint(globalIdx, resumeCompletedCount)) {
                     return null;
+                }
+
+                activeChunkNumbers.add(globalIdx + 1);
+                if (onProgress) {
+                    onProgress(completedCount, finalChunks.length, describeProgress(`${globalIdx + 1}. csomag indítása`), requestId);
                 }
 
                 try {
@@ -751,13 +821,8 @@ export const getAIEditSuggestions = async (
                             // "X/Y csomag kész (Z sikeres, W sikertelen, V megtagadva)"
                             // HIBA JAVÍTÁS (2026-10-03): Most már a STRATÉGIA nevét is
                             // mutatja, hogy a felhasználó lássa, melyik stratégia aktív.
-                            const statusMsg = `${completedCount}/${finalChunks.length} csomag kész, ${globalIdx + 1}. feldolgozás alatt (${totalSuccessful} sikeres, ${totalFailed} sikertelen, ${totalRefused} megtagadva) — [${providerId.toUpperCase()}] Modell: ${modelId}`;
-                            onProgress(
-                                completedCount,
-                                finalChunks.length,
-                                statusMsg,
-                                requestId
-                            );
+                            const statusMsg = describeProgress(`[${providerId.toUpperCase()}] Modell: ${modelId}`);
+                            onProgress(completedCount, finalChunks.length, statusMsg, requestId);
                             logger.info(`AI Haladás: ${statusMsg}`, "AIText");
                         }
 
@@ -772,13 +837,8 @@ export const getAIEditSuggestions = async (
                         // a stratégia nevével, hogy a felhasználó lássa.
                         if (onProgress) {
                             const strategyName = strategy.name || 'Alapértelmezett';
-                            const statusMsgWithStrategy = `${completedCount}/${finalChunks.length} csomag kész, ${globalIdx + 1}. feldolgozás alatt (${totalSuccessful} sikeres, ${totalFailed} sikertelen, ${totalRefused} megtagadva) — [${providerId.toUpperCase()}] Modell: ${modelId} | Stratégia: ${strategyName}`;
-                            onProgress(
-                                completedCount,
-                                finalChunks.length,
-                                statusMsgWithStrategy,
-                                requestId
-                            );
+                            const statusMsgWithStrategy = describeProgress(`[${providerId.toUpperCase()}] Modell: ${modelId} · Stratégia: ${strategyName}`);
+                            onProgress(completedCount, finalChunks.length, statusMsgWithStrategy, requestId);
                         }
 
                         // HIBA 3 JAVÍTÁS: AI_REFUSAL / kapu-váltás naplózása.
@@ -1312,6 +1372,18 @@ ${strictModeRules}
                         logger.warn(`[AIText] ${globalIdx + 1}. csomag SIKERTELEN (EGYÉB) | Modell: ${targetModelId} | Ok: ${errMsg.substring(0, 200)}`, "AIText");
                     }
                     return null;
+                } finally {
+                    activeChunkNumbers.delete(globalIdx + 1);
+                    // A sikertelen próbálkozás is befejezettnek számít; a
+                    // siker/hiba külön számlálóban látszik. Megszakított
+                    // csomagot viszont nem jelölünk késznek.
+                    if (!signal?.aborted && !isUserAbortRequested()) {
+                        completedChunkIndexes.add(globalIdx);
+                        completedCount = completedChunkIndexes.size;
+                    }
+                    if (onProgress && !signal?.aborted && !isUserAbortRequested()) {
+                        onProgress(completedCount, finalChunks.length, describeProgress('Következő csomag előkészítése'), requestId);
+                    }
                 }
             }));
 
@@ -1372,11 +1444,9 @@ ${strictModeRules}
                     if (tiered.accepted.length === 0) {
                         const reason = tiered.rejected[0]?.reason || 'unknown';
                         logger.warn(`[AIText] Javaslat elutasítva (validáció: ${reason}, mód: ${vMode}) | Modell: ${targetModelId}`, "AIText");
-                        try {
-                            const prev = JSON.parse(localStorage.getItem('sa_rejected_suggestions') || '[]');
-                            prev.push({ ...tiered.rejected[0]?.item, id: Math.random().toString(36).substr(2,9), validationWarning: reason, rejectedAt: Date.now(), chunkIndex: i + resIdx, chunkCount: finalChunks.length });
-                            localStorage.setItem('sa_rejected_suggestions', JSON.stringify(prev.slice(-200)));
-                        } catch {}
+                        if (persistRejectedEditSuggestion(tiered.rejected[0]?.item || item, reason, i + resIdx, finalChunks.length, mode)) {
+                            totalRejectedSuggestions++;
+                        }
                         return;
                     }
                     item = tiered.accepted[0];
@@ -1387,7 +1457,8 @@ ${strictModeRules}
                     // Csak a suggestedSnippet-en ellenőrizzük, mert az originalSnippet
                     // tartalmazhat HTML-t (pl. format mód).
                     if (isTechnicalArtifact(suggestedRaw) && mode !== 'format' && mode !== 'proofread') {
-                        logger.warn(`[AIText] Technika artefaktum eldobva: "${suggestedRaw.substring(0, 80)}"`, "AIText");
+                        logger.warn(`[AIText] Technika artefaktum félretéve ellenőrzésre: "${suggestedRaw.substring(0, 80)}"`, "AIText");
+                        if (persistRejectedEditSuggestion({ ...item, originalSnippet: originalRaw, suggestedSnippet: suggestedRaw }, 'technical-artifact', i + resIdx, finalChunks.length, mode)) totalRejectedSuggestions++;
                         return;
                     }
 
@@ -1402,7 +1473,8 @@ ${strictModeRules}
                     // Strongly detected full-language translations are still rejected, but
                     // short/mixed-language technical snippets are intentionally retained.
                     if (mode !== 'format' && isLikelyForeignLanguageReplacement(cleanedOriginal, cleanedSuggested)) {
-                        logger.warn(`[AIText] Valószínű teljes angol fordítás eldobva: original="${cleanedOriginal.substring(0, 50)}..." → suggested="${cleanedSuggested.substring(0, 50)}..."`, "AIText");
+                        logger.warn(`[AIText] Valószínű teljes angol fordítás félretéve ellenőrzésre: original="${cleanedOriginal.substring(0, 50)}..." → suggested="${cleanedSuggested.substring(0, 50)}..."`, "AIText");
+                        if (persistRejectedEditSuggestion({ ...item, originalSnippet: cleanedOriginal, suggestedSnippet: cleanedSuggested }, 'foreign-language-replacement', i + resIdx, finalChunks.length, mode)) totalRejectedSuggestions++;
                         return;
                     }
 
@@ -1419,7 +1491,8 @@ ${strictModeRules}
                             .trim()
                             .toLowerCase();
                         if (normalizeForCompare(cleanedSuggested) === normalizeForCompare(cleanedOriginal)) {
-                            logger.debug(`[AIText] Felesleges javaslat eldobva (nincs tényleges változás): original="${cleanedOriginal.substring(0, 60)}..."`, "AIText");
+                            logger.debug(`[AIText] Változatlan javaslat félretéve ellenőrzésre: original="${cleanedOriginal.substring(0, 60)}..."`, "AIText");
+                            if (persistRejectedEditSuggestion({ ...item, originalSnippet: cleanedOriginal, suggestedSnippet: cleanedSuggested }, 'unchanged-after-cleanup', i + resIdx, finalChunks.length, mode)) totalRejectedSuggestions++;
                             return;
                         }
                     }
@@ -1437,17 +1510,18 @@ ${strictModeRules}
                     allSuggestions.push(suggestion);
                     batchSuggestions.push(suggestion);
                   } catch (itemError: any) {
-                    logger.warn(`[AIText] Hibás javaslat kihagyva (a futás folytatódik): ${itemError?.message || String(itemError)}`, "AIText");
+                    if (persistRejectedEditSuggestion(rawItem, 'invalid-suggestion', i + resIdx, finalChunks.length, mode)) totalRejectedSuggestions++;
+                    logger.warn(`[AIText] Hibás javaslat félretéve ellenőrzésre (a futás folytatódik): ${itemError?.message || String(itemError)}`, "AIText");
                   }
                 });
             });
 
-            completedCount += batch.length;
+            completedCount = completedChunkIndexes.size;
             // HIBA 1 JAVÍTÁS: A callback az ÖSSZES eddigi (akkumulált) javaslatot kapja meg,
             // nem csak a jelenlegi batch-ét. Korábban a useTextEditorAI-ban a setSuggestions
             // felülírta az állapotot a legutóbbi batch-tel, ami miatt a korábbi javaslatok
             // "eltűntek" a UI-ról, és úgy tűnt, csak a szöveg egy részéről jöttek javaslatok.
-            if (onProgress) onProgress(completedCount, finalChunks.length, `${completedCount}/${finalChunks.length} csomag kész (${totalSuccessful} sikeres, ${totalFailed} sikertelen)`, requestId);
+            if (onProgress) onProgress(completedCount, finalChunks.length, describeProgress('Következő batch előkészítése'), requestId);
             saveRunCheckpoint(allSuggestions, completedCount, finalChunks.length);
             if (onBatchComplete) onBatchComplete(allSuggestions, completedCount);
 
