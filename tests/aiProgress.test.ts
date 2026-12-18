@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { advanceContiguousCompletedPrefix, isChunkBeforeResumeCheckpoint, normalizeResumeCheckpoint } from '../services/ai/chunkProgress';
+import { advanceContiguousCompletedPrefix, isChunkBeforeResumeCheckpoint, normalizeResumeCheckpoint, recordChunkOutcome } from '../services/ai/chunkProgress';
 
 describe('AI chunk resume progress', () => {
     test('clamps a valid resume checkpoint to the available chunk count', () => {
@@ -56,6 +56,37 @@ describe('AI chunk resume progress', () => {
         expect(completed).toBe(3);
         completed = advanceContiguousCompletedPrefix(completed, pending, 2);
         expect(completed).toBe(3);
+    });
+
+    test('failed chunk is visible as processed but does not advance the resume checkpoint', () => {
+        const processed = new Set<number>();
+        const successful = new Set<number>();
+        const failed = recordChunkOutcome(processed, successful, 0, 0, false);
+        expect(failed.processedCount).toBe(1);
+        expect(failed.resumeCheckpoint).toBe(0);
+        expect(isChunkBeforeResumeCheckpoint(0, failed.resumeCheckpoint)).toBe(false);
+    });
+
+    test('a later successful chunk cannot make the resume checkpoint skip an earlier failure', () => {
+        const processed = new Set<number>();
+        const successful = new Set<number>();
+        const failedFirst = recordChunkOutcome(processed, successful, 0, 0, false);
+        const succeededSecond = recordChunkOutcome(processed, successful, failedFirst.resumeCheckpoint, 1, true);
+        expect(succeededSecond.processedCount).toBe(2);
+        expect(succeededSecond.resumeCheckpoint).toBe(0);
+        expect(isChunkBeforeResumeCheckpoint(0, succeededSecond.resumeCheckpoint)).toBe(false);
+        expect(isChunkBeforeResumeCheckpoint(1, succeededSecond.resumeCheckpoint)).toBe(false);
+    });
+
+    test('retrying the failed first chunk advances across already successful later chunks', () => {
+        const processed = new Set<number>();
+        const successful = new Set<number>();
+        const failedFirst = recordChunkOutcome(processed, successful, 0, 0, false);
+        const succeededSecond = recordChunkOutcome(processed, successful, failedFirst.resumeCheckpoint, 1, true);
+        const retriedFirst = recordChunkOutcome(processed, successful, succeededSecond.resumeCheckpoint, 0, true);
+        expect(retriedFirst.processedCount).toBe(2);
+        expect(retriedFirst.resumeCheckpoint).toBe(2);
+        expect(processed.size).toBe(2);
     });
 
 });
