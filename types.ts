@@ -925,6 +925,8 @@ export interface AIFixSuggestion {
   type: 'Helyesírás' | 'Nyelgtan' | 'Stílus' | 'Ismétlés' | 'Logika' | 'Formázás' | 'Bővítés' | 'Folytatás' | 'Javítás' | 'Infó' | 'Korrektúra' | 'Formatálás' | 'Egyéb' | 'Kép' | 'LAYOUT_UPDATE';
   imageUrl?: string;
   validationWarning?: string;
+  /** Original model explanation kept only when it ignored the StoryAlive UI language. */
+  modelExplanationOriginal?: string;
   layoutProps?: { margin?: string; pageSize?: string; orientation?: string; };
 }
 
