@@ -13,3 +13,22 @@ export const normalizeResumeCheckpoint = (value: unknown, totalChunks: number): 
 export const isChunkBeforeResumeCheckpoint = (chunkIndex: number, checkpoint: number): boolean =>
     Number.isFinite(chunkIndex) && Math.floor(chunkIndex) >= 0
     && Math.floor(chunkIndex) < Math.max(0, Math.floor(checkpoint));
+
+
+/**
+ * Advance only the contiguous completed prefix. Out-of-order completions are
+ * held in the set until every preceding chunk has also completed.
+ */
+export const advanceContiguousCompletedPrefix = (
+    completedPrefix: number,
+    completedIndexes: Set<number>,
+    completedIndex: number
+): number => {
+    let next = Number.isFinite(completedPrefix) ? Math.max(0, Math.floor(completedPrefix)) : 0;
+    if (!Number.isFinite(completedIndex)) return next;
+    const index = Math.floor(completedIndex);
+    if (index < next) return next;
+    completedIndexes.add(index);
+    while (completedIndexes.delete(next)) next++;
+    return next;
+};
