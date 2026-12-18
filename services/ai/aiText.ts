@@ -765,9 +765,12 @@ export const getAIEditSuggestions = async (
             const activity = active.length
                 ? `Folyamatban: ${active.map(number => `${number}.`).join(', ')} csomag`
                 : detail;
+            const detailSuffix = active.length && detail !== 'Következő csomag előkészítése'
+                ? ` · ${detail}`
+                : '';
             const waitingForPrefix = completedChunkIndexes.size;
             const waitingLabel = waitingForPrefix > 0 ? ` · ${waitingForPrefix} sikeres csomag vár a sorrendre` : '';
-            return `${processedChunkIndexes.size}/${finalChunks.length} feldolgozási kísérlet lezárult · biztonságos folytatási pont: ${completedCount}/${finalChunks.length}${waitingLabel} · ${activity} · ${totalSuccessful} sikeres, ${totalFailed} sikertelen, ${totalRefused} megtagadva · ${allSuggestions.length} javaslat · ${totalRejectedSuggestions} félretett`;
+            return `${processedChunkIndexes.size}/${finalChunks.length} feldolgozási kísérlet lezárult · biztonságos folytatási pont: ${completedCount}/${finalChunks.length}${waitingLabel} · ${activity}${detailSuffix} · ${totalSuccessful} sikeres, ${totalFailed} sikertelen, ${totalRefused} megtagadva · ${allSuggestions.length} javaslat · ${totalRejectedSuggestions} félretett`;
         };
         const reportProgress = (detail: string = 'Következő csomag előkészítése') => {
             if (onProgress) {
@@ -833,7 +836,7 @@ export const getAIEditSuggestions = async (
                             // HIBA JAVÍTÁS (2026-10-03): Most már a STRATÉGIA nevét is
                             // mutatja, hogy a felhasználó lássa, melyik stratégia aktív.
                             const statusMsg = describeProgress(`[${providerId.toUpperCase()}] Modell: ${modelId}`);
-                            onProgress(completedCount, finalChunks.length, statusMsg, requestId);
+                            reportProgress(`[${providerId.toUpperCase()}] Modell: ${modelId}`);
                             logger.info(`AI Haladás: ${statusMsg}`, "AIText");
                         }
 
@@ -849,7 +852,7 @@ export const getAIEditSuggestions = async (
                         if (onProgress) {
                             const strategyName = strategy.name || 'Alapértelmezett';
                             const statusMsgWithStrategy = describeProgress(`[${providerId.toUpperCase()}] Modell: ${modelId} · Stratégia: ${strategyName}`);
-                            onProgress(completedCount, finalChunks.length, statusMsgWithStrategy, requestId);
+                            reportProgress(`[${providerId.toUpperCase()}] Modell: ${modelId} · Stratégia: ${strategyName}`);
                         }
 
                         // HIBA 3 JAVÍTÁS: AI_REFUSAL / kapu-váltás naplózása.
@@ -1318,7 +1321,7 @@ ${strictModeRules}
                     // fűzzük, hogy ne tüntesse el az aktív csomagokat,
                     // siker/hiba számlálókat és a már elkészült javaslatokat.
                     if (onProgress) {
-                        onProgress(completedCount, finalChunks.length, describeProgress(nsProgress.message || 'Éjjeli feldolgozás'), requestId);
+                        reportProgress(nsProgress.message || 'Éjjeli feldolgozás');
                     }
                 });
 
