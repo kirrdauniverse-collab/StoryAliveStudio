@@ -4352,7 +4352,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                 setZoom={setZoom} 
                 openImageModalWithPrompt={() => { setShowImageModal(true); }} 
                 setShowSearchModal={setShowSearchModal} 
-                initiateAIAction={(m) => { saveSelection(); setAiConfigMode(m as any); }} 
+                initiateAIAction={(m) => setAiConfigMode(m as any)} 
                 handleClearContent={() => setShowClearConfirmModal(true)} 
                 handleImportClick={() => fileInputImportRef.current?.click()} 
                 handleExport={(f) => {
