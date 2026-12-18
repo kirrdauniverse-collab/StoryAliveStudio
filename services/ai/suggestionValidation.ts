@@ -176,6 +176,19 @@ export function getEditSuggestionValidationReason(item: any, source: string, mod
 
  // Explanation wording is not evidence that the suggested text is unchanged.
  if (mode === 'fix') {
+  // A correction may add a missing article or grammatical connector, but
+  // several new content words usually indicate paraphrasing or invented detail.
+  const wordTokens = (value: string) =>
+   (value.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []);
+  const remainingOriginalWords = wordTokens(original);
+  let addedWords = 0;
+  for (const token of wordTokens(suggested)) {
+   const existingIndex = remainingOriginalWords.indexOf(token);
+   if (existingIndex >= 0) remainingOriginalWords.splice(existingIndex, 1);
+   else addedWords++;
+  }
+  if (addedWords > 2) return 'fix-added-content';
+
   const ratio = suggested.length / Math.max(original.length, 1);
   if (original.length >= 24 && (ratio < 0.7 || ratio > 1.35)) return 'fix-change-too-large';
  }
@@ -205,6 +218,7 @@ const HARD_REASONS = new Set([
  'unchanged-snippet',
  'source-quote-not-exact',
  'foreign-language-replacement',
+ 'fix-added-content',
  'fix-change-too-large',
  'format-dropped-image',
  'format-dropped-instruction-marker',
