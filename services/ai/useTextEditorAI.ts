@@ -128,13 +128,18 @@ export const useTextEditorAI = (
                     // generálás-folytatást tiltja (lentebb).
                     logger.info(`[RESUME] Várakozó AI munka detektálva a(z) ${project.id} projekthez: ${data.suggestions.length} javaslat. (completed=${data.completed}, age=${Math.round(dataAge / 1000)}mp, stopped=${!!stoppedFlag})`, "useTextEditorAI");
                     lastSettingsRef.current = data.settings || null;
-                    lastCompletedCountRef.current = data.completedCount || 0;
+                    const restoredCheckpointCount = getTrustedResumeCheckpoint(
+                        data.completedCount,
+                        data.checkpointVersion,
+                        Number(data.totalCount) || 0
+                    );
+                    lastCompletedCountRef.current = restoredCheckpointCount;
                     lastTotalCountRef.current = data.totalCount || 0;
                     currentModeRef.current = data.mode || null;
                     reviewMetaRef.current = {
                         mode: data.mode || '',
                         settings: data.settings || {},
-                        completedCount: data.completedCount || 0,
+                        completedCount: restoredCheckpointCount,
                         totalCount: data.totalCount || 0
                     };
                     // Ha nem indul automatikus folytatás (befejezett, STOP-olt
