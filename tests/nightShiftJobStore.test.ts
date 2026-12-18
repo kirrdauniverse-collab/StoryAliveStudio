@@ -67,4 +67,16 @@ describe('nightShiftJobStore', () => {
         expect(shouldAutoResumeGeneration(data, null, true)).toBe(true);
         expect(shouldAutoResumeGeneration(data, null, false)).toBe(false);
     });
+    test('new pending work stores a versioned successful-chunk checkpoint', () => {
+        const data = buildPendingWorkPayload('p1', '<p>x</p>', [{ id: 'a' }], 'fix', { nightShiftEnabled: true }, 2, false, 5);
+        expect(data.checkpointVersion).toBe(2);
+        expect(data.completedCount).toBe(2);
+    });
+
+    test('legacy pending work without checkpoint version remains identifiable as legacy', () => {
+        const legacy = { completedCount: 4, totalCount: 5, suggestions: [{ id: 'old' }] };
+        expect((legacy as any).checkpointVersion).toBeUndefined();
+        expect(hasResumableSuggestions(legacy as any)).toBe(true);
+    });
+
 });
