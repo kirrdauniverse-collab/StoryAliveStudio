@@ -429,7 +429,7 @@ export const useTextEditorAI = (
                 html,
                 mode as any,
                 settings,
-                (cur, tot, stat) => {
+                (cur, tot, stat, _requestId, resumeCheckpoint) => {
                     // HIBA 3 JAVÍTÁS: A progress callback-ben kapott státusz
                     // (amely most már tartalmazza a sikeres/sikertelen/megtagadva
                     // számlálókat is) továbbítjuk a UI-nak, ÉS naplózzuk.
@@ -440,7 +440,12 @@ export const useTextEditorAI = (
                     // stopAI a HELYES completedCount és totalCount értékeket
                     // mentse el. Korábban a stopAI mindig 0-t mentett, ami
                     // miatt a folytatás ablak "4/0"-t mutatott "5/13" helyett.
-                    lastCompletedCountRef.current = cur;
+                    // A látható feldolgozási kísérletszám nem folytatási
+                    // checkpoint: sikertelen csomag is lezárhat egy próbálkozást,
+                    // de azt folytatáskor újra kell küldeni a modellnek.
+                    lastCompletedCountRef.current = Number.isFinite(resumeCheckpoint)
+                        ? Number(resumeCheckpoint)
+                        : cur;
                     lastTotalCountRef.current = tot;
                 },
                 async (partialSuggestions, count) => {
