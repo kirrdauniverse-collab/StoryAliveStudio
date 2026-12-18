@@ -1541,9 +1541,9 @@ ${strictModeRules}
                     const duplicateFromResume = Number.isInteger(suggestion.chunkIndex) && allSuggestions.some(existing =>
                         Number.isInteger(existing.chunkIndex) &&
                         existing.chunkIndex === suggestion.chunkIndex &&
-                        String(existing.originalSnippet || '').replace(/\\s+/g, ' ').trim() ===
+                        String(existing.originalSnippet || '').replace(/\s+/g, ' ').trim() ===
                             String(suggestion.originalSnippet || '').replace(/\\s+/g, ' ').trim() &&
-                        String(existing.suggestedSnippet || '').replace(/\\s+/g, ' ').trim() ===
+                        String(existing.suggestedSnippet || '').replace(/\s+/g, ' ').trim() ===
                             String(suggestion.suggestedSnippet || '').replace(/\\s+/g, ' ').trim()
                     );
                     if (!duplicateFromResume) {
