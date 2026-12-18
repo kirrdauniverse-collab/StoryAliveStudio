@@ -14,6 +14,7 @@ import {
     buildPendingWorkPayload
 } from './nightShiftJobStore.ts';
 import { loadRunCheckpoint, clearRunCheckpoint } from './runLog.ts';
+import { getTrustedResumeCheckpoint } from './chunkProgress.ts';
 
 export interface AIProgress {
     current: number;
@@ -371,9 +372,11 @@ export const useTextEditorAI = (
         // `settings: {}`-t mentett, ami miatt újraindítás után az auto-resume
         // üres settings-szel indult és a default modellt használta.
         lastSettingsRef.current = settings;
-        const trustedResumeCount = Number(resumeState?.checkpointVersion) >= 2
-            ? Math.max(0, Number(resumeState?.completedCount) || 0)
-            : 0;
+        const trustedResumeCount = getTrustedResumeCheckpoint(
+            resumeState?.completedCount,
+            resumeState?.checkpointVersion,
+            Number(resumeState?.totalCount) || 0
+        );
         lastCompletedCountRef.current = trustedResumeCount;
         lastTotalCountRef.current = 0;
 
