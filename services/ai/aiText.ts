@@ -56,7 +56,7 @@ import {
 } from './responseFinish';
 import { generateOpenRouterText } from '../externalAPIs';
 import { startRun, recordRunChunk, finishRun, saveRunCheckpoint } from './runLog';
-import { validateEditSuggestions, getEditSuggestionValidationReason, isExplicitEmptySuggestionArray, isLikelyForeignLanguageReplacement, validateEditSuggestionsTiered, resolveValidationMode, safeSuggestionText } from './suggestionValidation';
+import { validateEditSuggestions, getEditSuggestionValidationReason, isExplicitEmptySuggestionArray, isLikelyForeignLanguageReplacement, validateEditSuggestionsTiered, resolveValidationMode, safeSuggestionText, localizeSuggestionExplanation } from './suggestionValidation';
 import { getTrustedResumeCheckpoint, isChunkBeforeResumeCheckpoint, recordChunkOutcome } from './chunkProgress';
 
 /**
@@ -475,11 +475,16 @@ const persistRejectedEditSuggestion = (
     try {
         rawOutput = typeof item === 'string' ? item : JSON.stringify(item ?? '');
     } catch { rawOutput = String(item ?? ''); }
+    const localizedExplanation = localizeSuggestionExplanation(
+        source.explanation,
+        getProviderSettings().uiLanguage || 'hu'
+    );
     const entry = {
         id: `rejected-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         originalSnippet: safeSuggestionText(source.originalSnippet).slice(0, 6000),
         suggestedSnippet: safeSuggestionText(source.suggestedSnippet).slice(0, 6000),
-        explanation: safeSuggestionText(source.explanation).slice(0, 1200),
+        explanation: localizedExplanation.text.slice(0, 1200),
+        modelExplanationOriginal: localizedExplanation.original?.slice(0, 1200),
         type: safeSuggestionText(source.type, fallbackType).slice(0, 80),
         rawOutput: rawOutput.slice(0, 5000),
         validationWarning: reason,
@@ -1550,6 +1555,7 @@ ${strictModeRules}
                         }
                     }
 
+                    const localizedExplanation = localizeSuggestionExplanation(item.explanation, uiLang);
                     const suggestion: AIFixSuggestion = {
                         ...item,
                         chunkIndex: i + resIdx,
@@ -1557,7 +1563,9 @@ ${strictModeRules}
                         id: Math.random().toString(36).substr(2, 9),
                         suggestedSnippet: restoreImages(applySafiRule(cleanedSuggested || ""), imageMap),
                         originalSnippet: restoreImages(cleanedOriginal || "", imageMap),
-                        explanation: cleanRawTextSnippet(safeSuggestionText(item.explanation, "AI Suggestion").replace(/<[^>]*>/g, "")),
+                        explanation: cleanRawTextSnippet(localizedExplanation.text.replace(/<[^>]*>/g, "")),
+                        modelExplanationOriginal: localizedExplanation.original,
+                        validationWarning: item.validationWarning || localizedExplanation.warning,
                         type: safeSuggestionText(item.type) || mode
                     };
                     const duplicateFromResume = Number.isInteger(suggestion.chunkIndex) && allSuggestions.some(existing =>
