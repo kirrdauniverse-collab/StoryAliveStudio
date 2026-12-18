@@ -371,7 +371,10 @@ export const useTextEditorAI = (
         // `settings: {}`-t mentett, ami miatt újraindítás után az auto-resume
         // üres settings-szel indult és a default modellt használta.
         lastSettingsRef.current = settings;
-        lastCompletedCountRef.current = resumeState?.completedCount || 0;
+        const trustedResumeCount = Number(resumeState?.checkpointVersion) >= 2
+            ? Math.max(0, Number(resumeState?.completedCount) || 0)
+            : 0;
+        lastCompletedCountRef.current = trustedResumeCount;
         lastTotalCountRef.current = 0;
 
         // A try blokkon KÍVÜL deklaráljuk, hogy a finally is lássa (ha a try korán hibázik).
@@ -411,13 +414,13 @@ export const useTextEditorAI = (
                     logger.info(`AI futtatása a teljes dokumentumon (${html.length} HTML karakter).`, "useTextEditorAI");
                 }
             } else {
-                logger.info(`[RESUME] Munka folytatása: ${mode} a ${resumeState.completedCount}. csomagtól`, "useTextEditorAI");
+                logger.info(`[RESUME] Munka folytatása: ${mode} a ${trustedResumeCount}. megbízhatóan kész csomagtól${trustedResumeCount === 0 && Number(resumeState?.completedCount) > 0 ? ' (régi, nem hitelesített számláló miatt teljes újraellenőrzéssel)' : ''}`, "useTextEditorAI");
             }
 
             setLoading(true);
             setActiveAiMode(mode as any);
             setProgress({
-                current: resumeState?.completedCount || 0,
+                current: trustedResumeCount,
                 // HIBA JAVÍTÁS (2026-10-03): A total értéket a mentett
                 // totalCount-ból vesszük, hogy a folytatás ablak a HELYES
                 // értéket mutassa (pl. "5/13" ne "4/0").
