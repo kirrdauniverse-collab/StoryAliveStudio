@@ -217,6 +217,7 @@ export function resolveValidationMode(setting: string | undefined, _isLocal: boo
 }
 const HARD_REASONS = new Set([
  'invalid-item',
+ 'missing-required-field',
  'unchanged-snippet',
  'source-quote-not-exact',
  'foreign-language-replacement',
