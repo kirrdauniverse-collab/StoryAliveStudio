@@ -4,14 +4,14 @@ import { ModelManager } from './ModelManager';
 import { SmartInfo } from './SmartInfo';
 import { CounterInput } from './CounterInput';
 import { PROOFREAD_FORMATS } from './EditorConstants';
-import { AIEditSettings, ProviderSettings, Project } from '../types';
+import { AIEditSettings, ProviderSettings, Project, ProjectUpdate } from '../types';
 import { getProviderSettings, getAvailableModels, refreshAvailableModels, saveProviderSettings, testConnection, getModelFetchStatus, resetSessionBlacklist, registerModelProvider } from '../services/ai/aiBase';
 import { suggestLargeContextModel } from '../services/ai/providerMeta';
 import { t as translate } from '../services/i18n';
 
 interface TextEditorAIConfigProps {
     project: Project;
-    updateProject: (p: Project) => void;
+    updateProject: ProjectUpdate;
     aiConfigMode: 'fix' | 'expand' | 'continue' | 'proofread' | 'format' | null;
     setAiConfigMode: (mode: 'fix' | 'expand' | 'continue' | 'proofread' | 'format' | null) => void;
     aiSettings: AIEditSettings;
@@ -182,8 +182,14 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                                 // 3. A választás projekt-specifikus — másik projektben más modell
                                 //    lehet az alapértelmezett
                                 if (aiConfigMode) {
-                                    const newAiModels = { ...(project.aiModels || {}), [aiConfigMode]: m.id };
-                                    updateProject({ ...project, aiModels: newAiModels, lastModified: Date.now() });
+                                    // Funkcionális frissítés: a legfrissebb projektállapotból
+                                    // készítjük az új aiModels objektumot, így egy párhuzamos
+                                    // szerkesztőfrissítés nem írhatja vissza a régi modellválasztást.
+                                    updateProject(prev => ({
+                                        ...prev,
+                                        aiModels: { ...(prev.aiModels || {}), [aiConfigMode]: m.id },
+                                        lastModified: Date.now()
+                                    }));
                                 }
                                 // A forcedModel-t is frissítjük, hogy a useTextEditorAI azonnal
                                 // használja az új modellt (a resolveModel a settings.forcedModel-t
