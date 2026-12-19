@@ -76,6 +76,7 @@ describe('Local model response simulations (offline)', () => {
         const result = validateEditSuggestionsTiered(simulatedLocalResponse, manuscript, 'fix', 'balanced');
         expect(result.accepted).toHaveLength(0);
         expect(result.rejected).toHaveLength(1);
+        expect(result.rejected[0]?.reason).toBe('missing-required-field');
         expect(safeSuggestionText({ unexpected: true }, '')).toBe('');
     });
 
