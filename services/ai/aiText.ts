@@ -689,7 +689,7 @@ export const getAIEditSuggestions = async (
                         // mindig pontos — ugyanaz a minta, mint a generateBlurb-ben),
                         // és csak utána fut az inferProviderFromModelId fallback.
                         const modelInfo = getAvailableModels().find(m => m.id === modelId);
-                        const providerId = modelInfo?.providerId || inferProviderFromModelId(modelId);
+                        const providerId = modelInfo?.providerId || modelConfig.providerId || inferProviderFromModelId(modelId);
                         if (providerId === 'unknown') {
                             logger.warn(`[AIText] Ismeretlen provider a "${modelId}" modellhez! A modell nem található a listában és a minták sem illeszkednek. Próbáld meg frissíteni a modelllistát (Modell Kezelő → Frissítés).`, "AIText");
                         }
