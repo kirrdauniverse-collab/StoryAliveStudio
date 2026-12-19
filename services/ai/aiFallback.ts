@@ -595,7 +595,7 @@ export const runWithFallback = async <T>(
                 // model loading" miatt a modell betöltése időbe telik. A 404
                 // azt jelenti, hogy "még nincs betöltve, próbáld újra". A kód
                 // ezért retry-t csinál, nem leáll.
-                const isLocalModel = modelId.startsWith('local:');
+                const isLocalModel = modelId.startsWith('local:') || inferProviderFromModelId(modelId) === 'local';
                 // JAVÍTÁS (2026-11-02, Pollinations 402-es paradoxon): A Pollinations
                 // az ingyenes tier rate limitet (1 kérés / 45 másodperc IP-alapon)
                 // HTTP 402-es státusszal jelzi: "Free limit reached: 1 reply every
