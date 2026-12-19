@@ -9,11 +9,11 @@ import { markSuggestionsInDom } from '../../components/editor/SearchManager.ts';
 import {
     pendingWorkKey,
     stoppedFlagKey,
-    isPendingWorkExpired,
     shouldAutoResumeGeneration,
     shouldRestoreSuggestions,
     buildPendingWorkPayload
 } from './nightShiftJobStore.ts';
+import { loadRunCheckpoint, clearRunCheckpoint } from './runLog.ts';
 
 export interface AIProgress {
     current: number;
@@ -71,6 +71,17 @@ export const useTextEditorAI = (
         currentSuggestionsRef.current = suggestions;
     }, [suggestions]);
 
+    // 2026-12-17 (Sanyi kérése): a kész javaslatok böngésző bezárása és
+    // újranyitása után is megőrződnek, amíg el nem fogadja/el nem utasítja
+    // őket. Amíg ez a jelző aktív és nem fut generálás, minden
+    // javaslatlista-változás (elfogadás/elutasítás) tartósan mentődik
+    // completed=true (áttekintésre vár, NEM auto-folytatás) állapotban;
+    // üres lista esetén a mentés törlődik.
+    const reviewPersistRef = useRef(false);
+    const reviewMetaRef = useRef<{ mode: string; settings: any; completedCount: number; totalCount: number }>(
+        { mode: '', settings: {}, completedCount: 0, totalCount: 0 }
+    );
+
     useEffect(() => {
         const loadState = async () => {
             if (hasAutoResumed.current) return;
@@ -108,47 +119,30 @@ export const useTextEditorAI = (
 
                 // Szigorúan projekt-specifikus tárolás
                 const data: any = await localforage.getItem(pendingWorkKey(project.id));
-                if (data && data.suggestions && data.suggestions.length > 0) {
-                    // HIBA JAVÍTÁS (2026-10-05): Biztonsági védelem — ha a mentett
-                    // munka nagyon régi (több mint 24 órája), automatikusan töröljük.
-                    // Ez megakadályozza, hogy egy régi, elfelejtett munka mindig
-                    // betöltődjön és blokkolja a felhasználót.
+                if (data && data.suggestions && data.suggestions.length > 0 && shouldRestoreSuggestions(data, stoppedFlag)) {
                     const dataAge = Date.now() - (data.timestamp || 0);
-                    if (isPendingWorkExpired(data)) {
-                        logger.warn(`[RESUME] A mentett munka túl régi (${Math.round(dataAge / 1000 / 60)} perce). Törlés.`, "useTextEditorAI");
-                        await localforage.removeItem(pendingWorkKey(project.id));
-                        try { localStorage.removeItem(stoppedFlagKey(project.id)); } catch {}
-                        setSuggestions([]);
-                        return;
-                    }
-
+                    // 2026-12-17: nincs 24 órás lejárat és nincs STOP/completed
+                    // miatti eldobás — a javaslatok elfogadásig/elutasításig
+                    // megőrződnek. A STOP/completed csak az automatikus
+                    // generálás-folytatást tiltja (lentebb).
                     logger.info(`[RESUME] Várakozó AI munka detektálva a(z) ${project.id} projekthez: ${data.suggestions.length} javaslat. (completed=${data.completed}, age=${Math.round(dataAge / 1000)}mp, stopped=${!!stoppedFlag})`, "useTextEditorAI");
-
-                    // ─────────────────────────────────────────────────────────
-                    // HIBA JAVÍTÁS (2026-10-05, STOP vs Éjjeli műszak):
-                    // Ha a felhasználó a STOP gombbal szakította meg a munkát,
-                    // a `storyalive_stopped_<projectId>` flag be van állítva.
-                    // Ilyenkor a részeredményeket NE töltsük be, és NE
-                    // indítsuk újra a munkát — a felhasználó egyértelműen
-                    // leállította. Töröljük a flag-et és a pending work-ot,
-                    // hogy tiszta lappal induljon.
-                    //
-                    // Ugyanez vonatkozik a `data.completed === true` esetre is
-                    // (a régi, megbízhatatlan útvonal — hátha a localforage
-                    // mégis sikerült kiírni a completed=true-t).
-                    // ─────────────────────────────────────────────────────────
-                    if (!shouldRestoreSuggestions(data, stoppedFlag)) {
-                        logger.info(
-                            `[RESUME] A munkát a felhasználó STOP gombbal szakította meg (stopped=${!!stoppedFlag}) vagy már "completed" státuszú (completed=${data.completed === true}). ` +
-                            `Nincs automatikus folytatás — a rendszer nem erőlteti. Tiszta lappal indulás.`,
-                            "useTextEditorAI"
-                        );
-                        // Flag és pending work törlése — tiszta állapot
-                        try { localStorage.removeItem(stoppedFlagKey(project.id)); } catch {}
-                        await localforage.removeItem(pendingWorkKey(project.id));
-                        setSuggestions([]);
-                        return;
-                    }
+                    lastSettingsRef.current = data.settings || null;
+                    lastCompletedCountRef.current = data.completedCount || 0;
+                    lastTotalCountRef.current = data.totalCount || 0;
+                    currentModeRef.current = data.mode || null;
+                    reviewMetaRef.current = {
+                        mode: data.mode || '',
+                        settings: data.settings || {},
+                        completedCount: data.completedCount || 0,
+                        totalCount: data.totalCount || 0
+                    };
+                    // Ha nem indul automatikus folytatás (befejezett, STOP-olt
+                    // vagy normál módú munka), a lista áttekintésre vár:
+                    // minden elfogadás/elutasítás után a maradék mentődik.
+                    // Éjjeli, félbeszakadt munkánál a folytatás dönt — addig
+                    // nem írjuk completed=true-ra, különben megölnénk a
+                    // korlátlan újrapróbálkozású éjjeli folytatást.
+                    reviewPersistRef.current = !shouldAutoResumeGeneration(data, stoppedFlag);
 
                     setSuggestions(data.suggestions);
 
@@ -156,13 +150,12 @@ export const useTextEditorAI = (
                         setTimeout(() => markSuggestionsInDom(contentRef.current!, data.suggestions), 500);
                     }
 
-                    // HIBA 3 JAVÍTÁS: Ha a mentett munka "completed=true" (megszakított vagy
-                    // befejezett), NE indítsuk újra automatikusan — a felhasználó már áttekintette.
-                    // HIBA 4 JAVÍTÁS: Ugyanez vonatkozik az elfogadott/elutasított munkára is.
-                    // (Megjegyzés: a stoppedFlag / completed=true ágat fent már kezeltük és
-                    //  return-öltünk, így ide csak `completed !== true` esetén jutunk el.)
-                    if (data.completed === true) {
-                        logger.info(`[RESUME] A munka már "completed" státuszú — nincs automatikus újraindítás.`, "useTextEditorAI");
+                    // Befejezett vagy STOP-olt munka: javaslatok áttekintésre
+                    // visszatöltve, automatikus generálás-folytatás NINCS.
+                    // Éjjeli, félbeszakadt munka (STOP nélkül): folytatás,
+                    // változatlan korlátlan újrapróbálkozással.
+                    if (data.completed === true || stoppedFlag) {
+                        logger.info(`[RESUME] ${data.suggestions.length} javaslat áttekintésre visszatöltve — automatikus újraindítás nincs, a javaslatok elfogadásig/elutasításig megmaradnak.`, "useTextEditorAI");
                     } else if (shouldAutoResumeGeneration(data, stoppedFlag) && !loading && !getAIProcessingStatus()) {
                         logger.info(`[RESUME] Művelet újraindítása (${data.mode})...`, "useTextEditorAI");
                         setTimeout(() => {
@@ -170,9 +163,33 @@ export const useTextEditorAI = (
                         }, 1500);
                     }
                 } else if (project.suggestions && project.suggestions.length > 0) {
+                    reviewPersistRef.current = true;
                     setSuggestions(project.suggestions);
                     if (contentRef.current) {
                         setTimeout(() => markSuggestionsInDom(contentRef.current!, project.suggestions!), 500);
+                    }
+                } else if (loadRunCheckpoint()?.suggestions?.length) {
+                    // Vészhelyzeti visszanyerés: a csomag-checkpoint eddig
+                    // sehol nem töltődött vissza, ezért a befejezett futás
+                    // javaslatai újraindítás után elvesztek. Most visszatöltjük,
+                    // tartós pending mentéssé alakítjuk, és a checkpointot
+                    // töröljük, hogy ne éledjen fel újra döntés után.
+                    const checkpoint = loadRunCheckpoint()!;
+                    reviewMetaRef.current = {
+                        mode: '', settings: {},
+                        completedCount: checkpoint.completedCount || 0,
+                        totalCount: checkpoint.totalChunks || 0
+                    };
+                    reviewPersistRef.current = true;
+                    await localforage.setItem(
+                        pendingWorkKey(project.id),
+                        buildPendingWorkPayload(project.id, project.content || '', checkpoint.suggestions, '', {}, checkpoint.completedCount || 0, true, checkpoint.totalChunks || 0)
+                    );
+                    clearRunCheckpoint();
+                    logger.info(`[RESUME] ${checkpoint.suggestions.length} javaslat visszanyerve a futás-checkpointból — áttekintésre vár, elfogadásig/elutasításig megmarad.`, "useTextEditorAI");
+                    setSuggestions(checkpoint.suggestions);
+                    if (contentRef.current) {
+                        setTimeout(() => markSuggestionsInDom(contentRef.current!, checkpoint.suggestions), 500);
                     }
                 } else {
                     // Ha nincs semmi, ürítsük a lokális state-et is (biztonsági játék)
@@ -199,9 +216,13 @@ export const useTextEditorAI = (
     }, [project.id]);
 
     const clearPendingWork = useCallback(async () => {
+        reviewPersistRef.current = false;
         await localforage.removeItem(pendingWorkKey(project.id));
         // Biztonság kedvéért a régi globális kulcsot is töröljük egyszer, ha létezik
         await localforage.removeItem('pending_ai_work');
+        // A vészhelyzeti checkpoint sem élhet tovább döntés/új munka után,
+        // különben az elutasított javaslatok feltámadnának.
+        clearRunCheckpoint();
         logger.debug(`Várakozó AI munka törölve (${project.id}).`, "useTextEditorAI");
     }, [project.id]);
 
@@ -283,8 +304,13 @@ export const useTextEditorAI = (
                 true, // completed=TRUE — auto-resume kikapcsolva
                 currentTotalCount
             ).catch(() => {}); // Csendes hiba — nem blokkoljuk a UI-t
+            reviewMetaRef.current = {
+                mode: currentMode, settings: currentSettings || {},
+                completedCount: currentCompletedCount, totalCount: currentTotalCount
+            };
+            reviewPersistRef.current = true;
             logger.info(
-                `[STOP] ${currentSuggestions.length} részeredmény mentve "completed=true" státuszsal — manuális stop, NEM folytatódik újraindítás után. ` +
+                `[STOP] ${currentSuggestions.length} részeredmény mentve "completed=true" státuszsal — manuális stop, NEM folytatódik újraindítás után, de áttekintésre megmarad elfogadásig/elutasításig. ` +
                 `completedCount=${currentCompletedCount}/${currentTotalCount}`,
                 "useTextEditorAI"
             );
@@ -315,6 +341,7 @@ export const useTextEditorAI = (
         // HIBA 4 JAVÍTÁS: Jelöljük, hogy új feladat indul, így a setSuggestions([])
         // NE váltsa ki a "munka befejezve" takarítást (ami loading=false-t állítana).
         isStartingNewTaskRef.current = true;
+        reviewPersistRef.current = false;
         // HIBA 3: az aktuális mód ref-je — később az abort-nál mentjük vele
         currentModeRef.current = mode;
         // HIBA JAVÍTÁS (2026-10-03): A settings-et is elmentjük ref-be, hogy
@@ -356,7 +383,7 @@ export const useTextEditorAI = (
                 await clearPendingWork(); // Régi mentett állapot törlése
                 
                 const captured = (settings as any).capturedSelectionHtml as string | undefined;
-                if (captured && captured.trim().length > 0) { html = captured; logger.info('AI futtatása a rögzített kijelölt szövegre.', 'useTextEditorAI'); }
+                if (captured && captured.trim().length > 0) { html = captured; }
                 const selection = window.getSelection();
                 if (selection && !selection.isCollapsed && contentRef.current?.contains(selection.anchorNode)) {
                     const container = document.createElement("div");
@@ -449,8 +476,24 @@ export const useTextEditorAI = (
                 showToast("Az AI nem talált javítani valót ebben a részben.", "info");
             }
             
-            // Csak akkor töröljük a várakozó munkát, ha sikeresen VÉGIGÉRT
-            await clearPendingWork();
+            // 2026-12-17: sikeres befejezés után a javaslatok tartósan
+            // mentődnek completed=true állapotban (áttekintésre vár,
+            // auto-folytatás nélkül), hogy böngésző bezárása/újraindítás
+            // után is megmaradjanak elfogadásig/elutasításig. Korábban itt
+            // clearPendingWork() törölte a mentést, és a javaslatok csak
+            // az oldal memóriájában éltek — újraindításkor elvesztek.
+            if (results.length > 0) {
+                reviewMetaRef.current = {
+                    mode, settings,
+                    completedCount: lastCompletedCountRef.current,
+                    totalCount: lastTotalCountRef.current
+                };
+                reviewPersistRef.current = true;
+                await savePendingWork(html, results, mode, settings, lastCompletedCountRef.current, true, lastTotalCountRef.current);
+                logger.info(`[DONE] ${results.length} javaslat tartósan mentve áttekintésre — újraindítás után is megmarad elfogadásig/elutasításig.`, "useTextEditorAI");
+            } else {
+                await clearPendingWork();
+            }
             
         } catch (err: any) {
             const errorMsg = String(err);
@@ -528,6 +571,30 @@ export const useTextEditorAI = (
             clearPendingWork();
         }
     }, [suggestions, clearPendingWork]);
+
+    // 2026-12-17: áttekintésre váró javaslatok tartós szinkronja. Minden
+    // elfogadás/elutasítás után a MARADÉK lista mentődik (így a már
+    // eldöntött javaslat nem támad fel újraindításkor, a még eldöntetlen
+    // viszont megmarad); üres listánál a mentés törlődik. Generálás
+    // közben nem fut — akkor a csomagonkénti completed=false mentés él,
+    // az éjjeli folytatás változatlan.
+    useEffect(() => {
+        if (!reviewPersistRef.current || loading || isStartingNewTaskRef.current) return;
+        if (suggestions.length === 0) {
+            clearPendingWork().catch(() => {});
+            return;
+        }
+        const meta = reviewMetaRef.current;
+        savePendingWork(
+            contentRef.current?.innerHTML || project.content || '',
+            suggestions,
+            meta.mode,
+            meta.settings,
+            meta.completedCount,
+            true,
+            meta.totalCount
+        ).catch(() => {});
+    }, [suggestions, loading, clearPendingWork, savePendingWork]);
 
     return {
         loading, setLoading,

@@ -96,14 +96,13 @@ export function isLikelyForeignLanguageReplacement(original: string, suggested: 
 export function getEditSuggestionValidationReason(item: any, source: string, mode: string): string | null {
  if (mode !== 'format' && mode !== 'fix' && mode !== 'proofread' && mode !== 'expand') return null;
  if (!item || typeof item !== 'object') return 'invalid-item';
- if (typeof item.originalSnippet !== 'string' || typeof item.suggestedSnippet !== 'string') return 'missing-required-field';
  const original = String(item.originalSnippet ?? '').trim();
  const suggested = String(item.suggestedSnippet ?? '').trim();
  const explanation = String(item.explanation ?? '').trim();
  if (!original || !suggested || !explanation) return 'missing-required-field';
  if (original === suggested || normalize(original) === normalize(suggested)) return 'unchanged-snippet';
  // Keep exact source matching: suggestions must be directly applicable to the source chunk.
- if (mode !== 'expand' && !String(source ?? '').includes(original)) return 'source-quote-not-exact';
+ if (!String(source ?? '').includes(original)) return 'source-quote-not-exact';
 
  if (mode === 'format') {
   const sourceWords = wordSequence(original);
@@ -115,7 +114,6 @@ export function getEditSuggestionValidationReason(item: any, source: string, mod
   if (!preservesAll(instructionKeys(original), instructionKeys(suggested))) return 'format-dropped-instruction-marker';
   return null;
  }
- if (mode === 'expand') return null;
  if (mode !== 'fix' && mode !== 'proofread') return null;
  // Explanation wording is not evidence that the suggested text is unchanged.
  // For example, "A helyesírási hiba javítva" is a valid explanation.
@@ -129,7 +127,9 @@ export function getEditSuggestionValidationReason(item: any, source: string, mod
 export function validateEditSuggestions(items: any[], source: string, mode: string): any[] {
  if (!Array.isArray(items)) return [];
  if (mode !== 'format' && mode !== 'fix' && mode !== 'proofread' && mode !== 'expand') return items;
- return items.filter((item: any) => getEditSuggestionValidationReason(item, source, mode) === null);
+ return items
+  .map((item: any) => salvageSuggestion(item, source))
+  .filter((item: any) => getEditSuggestionValidationReason(item, source, mode) === null);
 }
 
 /** Lépcsős ellenőrzés (2026-12-15): L0 mentés, L1 kemény integritás,
@@ -142,12 +142,41 @@ export function resolveValidationMode(setting: string | undefined, isLocal: bool
 const HARD_REASONS = new Set(['invalid-item','missing-required-field','unchanged-snippet','format-dropped-image','format-dropped-instruction-marker','format-changed-manuscript-words','html-parser-unavailable']);
 export function isHardValidationReason(reason: string | null): boolean { return !!reason && HARD_REASONS.has(reason); }
 
+/** Biztonságos szöveggé alakítás (2026-12-16, helyi modell naplója): a kis
+ * helyi modell az explanation/originalSnippet/suggestedSnippet mezőben nem
+ * szöveget adott (számot, listát, objektumot), a lenient validáció átengedte,
+ * majd a `.replace(...)` hívás összeomlasztotta az egész futást, és a maradék
+ * csomagok el sem indultak. Szöveg marad, szám/logikai érték szöveggé válik,
+ * skalár lista összefűződik, minden más (objektum, null) a tartalékot kapja. */
+export function safeSuggestionText(value: unknown, fallback = ''): string {
+ if (typeof value === 'string') return value;
+ if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+ if (typeof value === 'boolean') return String(value);
+ if (Array.isArray(value)) {
+  const parts = value
+   .filter(v => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')
+   .map(v => String(v).trim())
+   .filter(Boolean);
+  return parts.length > 0 ? parts.join(' ') : fallback;
+ }
+ return fallback;
+}
+
+/** Igaz, ha a mező jelen van, de nem szöveg (figyelmeztetést érdemel). */
+export function isNonTextSuggestionField(value: unknown): boolean {
+ return value !== undefined && value !== null && typeof value !== 'string';
+}
+
 /** L0 mentés: hiányzó indoklás pótlása, nem betűpontos idézet forrásra igazítása. */
 export function salvageSuggestion(item: any, source: string): any {
  if (!item || typeof item !== 'object') return item;
  const out = { ...item };
- if (!String(out.explanation ?? '').trim()) out.explanation = 'AI javaslat (indoklás nélkül érkezett).';
- const original = String(out.originalSnippet ?? '').trim();
+ out.originalSnippet = safeSuggestionText(out.originalSnippet);
+ out.suggestedSnippet = safeSuggestionText(out.suggestedSnippet);
+ out.explanation = safeSuggestionText(out.explanation);
+ if (out.type !== undefined) out.type = safeSuggestionText(out.type);
+ if (!out.explanation.trim()) out.explanation = 'AI javaslat (indoklás nélkül érkezett).';
+ const original = out.originalSnippet.trim();
  const src = String(source ?? '');
  if (original && !src.includes(original)) {
   const words = original.split(/\s+/).filter(Boolean).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
@@ -165,8 +194,18 @@ export function validateEditSuggestionsTiered(items: any[], source: string, mode
  if (!Array.isArray(items)) return { accepted, rejected };
  for (const raw of items) {
   const item = salvageSuggestion(raw, source); // L0
+  // Nem-szöveges mező (pl. objektum az explanation-ben): nem összeomlás és
+  // nem néma átengedés — a javaslat figyelmeztetéssel megy tovább.
+  const fieldWarning = raw && typeof raw === 'object' &&
+   (isNonTextSuggestionField((raw as any).explanation) ||
+    isNonTextSuggestionField((raw as any).originalSnippet) ||
+    isNonTextSuggestionField((raw as any).suggestedSnippet))
+   ? 'non-text-field-normalized' : null;
   const reason = getEditSuggestionValidationReason(item, source, mode);
-  if (!reason) { accepted.push(item); continue; }
+  if (!reason) {
+   accepted.push(fieldWarning ? { ...item, validationWarning: fieldWarning } : item);
+   continue;
+  }
   if (isHardValidationReason(reason)) { rejected.push({ item, reason }); continue; } // L1
   // L2: minőségi eltérés
   if (validationMode === 'strict') { rejected.push({ item, reason }); continue; } // L3
