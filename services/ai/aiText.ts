@@ -101,6 +101,36 @@ const EDIT_SUGGESTION_SCHEMA = {
     }
 };
 
+/** Validate formatting output without confusing HTML markup with manuscript words. */
+const getFormatWordSequence = (value: string): string[] =>
+    htmlToCleanText(String(value || '')).normalize('NFC').match(/[\p{L}\p{N}]+(?:[’'][\p{L}\p{N}]+)*/gu) || [];
+
+const getImagePlaceholderSequence = (value: string): string[] =>
+    String(value || '').match(/\[IMAGE:[^\]]*\]/gi) || [];
+
+const validateFormatSuggestions = (items: any[], source: string): any[] => {
+    if (!Array.isArray(items)) return [];
+    const expectedWords = getFormatWordSequence(source);
+    const expectedImages = getImagePlaceholderSequence(source);
+    const sameSequence = (a: string[], b: string[]) =>
+        a.length === b.length && a.every((word, index) => word === b[index]);
+
+    return items.filter((item: any) => {
+        if (!item || typeof item !== 'object') return false;
+        const original = typeof item.originalSnippet === 'string' ? item.originalSnippet : '';
+        const suggested = typeof item.suggestedSnippet === 'string' ? item.suggestedSnippet : '';
+        const explanation = typeof item.explanation === 'string' ? item.explanation : '';
+        if (!original.trim() || !suggested.trim() || !explanation.trim()) return false;
+        if (original.trim() === suggested.trim()) return false;
+        if (!sameSequence(getFormatWordSequence(original), expectedWords)) return false;
+        if (!sameSequence(getFormatWordSequence(suggested), expectedWords)) return false;
+        if (!sameSequence(getImagePlaceholderSequence(original), expectedImages)) return false;
+        if (!sameSequence(getImagePlaceholderSequence(suggested), expectedImages)) return false;
+        return true;
+    });
+};
+
+
 const resolveModel = (requestedId: string | undefined, taskComplexity: 'simple' | 'complex'): string => {
     const settings = getProviderSettings();
     // JAVÍTÁS (felhasználói kérés): a localStorage 'selected_model_id'
@@ -1193,7 +1223,9 @@ ${strictModeRules}
                     // a runWithFallback belsejében, hogy ilyen esetben másik modell
                     // is próbálkozhasson, ne csak a későbbi UI-szűrés dobja el.
                     if (Array.isArray(resultJson) && resultJson.length > 0) {
-                        const checkedSuggestions = validateEditSuggestions(resultJson, chunk, mode);
+                        const checkedSuggestions = mode === 'format'
+                            ? validateFormatSuggestions(resultJson, chunk)
+                            : validateEditSuggestions(resultJson, chunk, mode);
                         if (checkedSuggestions.length === 0) {
                             throw new Error(`INVALID_AI_OUTPUT: A modell (${modelId}) választ adott, de egyetlen használható ${mode} javaslat sem maradt a validálás után.`);
                         }
