@@ -10,6 +10,7 @@ import { PROVIDER_BASE_URLS, formatModelName, isPollinationsRateLimitText, isPol
 import { puter } from '@heyputer/puter.js';
 import { runWithFallback, sessionFailedModels } from './aiFallback.ts';
 import { normalizeModelText } from './responseNormalization';
+import { prepareLocalMessages, localThinkingRequestFields, resolveLocalMaxTokens } from './localModelGuard';
 // TASK-5: Egyéni szolgáltatók (custom OpenAI-kompatibilis végpontok) támogatása.
 // A customProviders.ts modul tartalmazza a localStorage olvasást/írást és a
 // baseUrl / apiKey / models kikeresését egy custom-<id> alapján.
@@ -3670,9 +3671,13 @@ export async function callLocalLLM(opts: CallLocalLLMOptions): Promise<string> {
     const url = `${baseUrl}/chat/completions`;
     const body = {
         model: opts.model.replace(/^local:/, ''),
-        messages: opts.messages,
+        // Helyi thinking modelleknél közvetlen választ kérünk, és a Qwen3
+        // kompatibilis szervereknek külön kapcsolóval is letiltjuk a gondolkodást.
+        messages: prepareLocalMessages(opts.messages, opts.model.replace(/^local:/, '')),
         temperature: opts.temperature ?? 0.7,
-        max_tokens: opts.maxTokens ?? 4096,
+        // Lassabb gépeken ne engedjünk korlátlan / órákig tartó helyi kimenetet.
+        max_tokens: resolveLocalMaxTokens(opts.maxTokens),
+        ...localThinkingRequestFields(opts.model.replace(/^local:/, '')),
         // M19 (2026-11-14): STREAMING. Korábban stream:false volt — annál a
         // megszakításkor (Stop gomb) a helyi szerver a válasz VÉGÉIG tovább
         // generált a háttérben (a bontást csak az írásnál veszi észre), és
@@ -4071,8 +4076,13 @@ function finalizeLocalStreamResult(full: string, reasoning: string, signal?: Abo
     const cleanedFull = stripThinkBlocks(full);
     if (cleanedFull) return cleanedFull;
     if (reasoning.trim()) {
-        logger.info(`[LocalLLM] A tartalom üres volt — ${reasoning.length} karakter reasoning-eredmény átadva`, 'LocalLLM');
-        return reasoning.trim();
+        // A külön reasoning-csatorna belső gondolatmenet, nem végső válasz.
+        // Továbbadása korábban hibás JSON-javaslatnak vagy üres korrektúrának
+        // látszott; inkább jelöljük üres modellválaszként, hogy fallback fusson.
+        logger.warn(
+            `[LocalLLM] Csak reasoning érkezett (${reasoning.length} karakter); végső tartalom nincs, a fallback próbálkozhat.`,
+            'LocalLLM'
+        );
     }
     return '';
 }

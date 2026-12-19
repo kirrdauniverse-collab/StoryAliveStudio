@@ -39,6 +39,7 @@ import {
 } from "./aiUtils";
 import { generateOpenRouterText } from '../externalAPIs';
 import { validateEditSuggestions } from './suggestionValidation';
+import { isExplicitEmptySuggestionArray } from './aiOutputValidation';
 
 /**
  * HIBA JAVÍTÁS (2026-10-04): Kombinált AbortSignal — egyesíti a külső
@@ -590,6 +591,7 @@ export const getAIEditSuggestions = async (
         let totalSuccessful = 0;
         let totalFailed = 0;
         let totalRefused = 0;
+        let lastChunkError = '';
         // A `lastStrategyName` és `lastModelId` azért vannak a cikluson KÍVÜL,
         // hogy a batch-ek között is megőrizzük az állapotot — így észleljük,
         // ha a runWithFallback egy modellváltás után új stratégiára vált.
@@ -874,6 +876,7 @@ ${strictModeRules}
 
                     const fullPrompt = `${fullSystemInstruction}\n\n${strategy.context}${continuityContext}${outlineContext}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""${chunk}"""`;
                     let resultJson: any[] = [];
+                    let rawModelResponse = '';
                     // HIBA JAVÍTÁS (2026-11-01): reasoningExhausted flag — akkor
                     // igaz, ha a modell kifogyott a tokenekből (finish_reason: length)
                     // és a content üres volt (a gondolkodás minden tokent elhasznált).
@@ -890,7 +893,8 @@ ${strictModeRules}
                                 temperature: effectiveTemperature
                             }
                         });
-                        resultJson = extractJson(response.text || "[]");
+                        rawModelResponse = response.text || '';
+                        resultJson = extractJson(rawModelResponse);
                     }
  else if (providerId === 'puter') {
                         // Puter API call with explicit model and options
@@ -919,7 +923,8 @@ ${strictModeRules}
                                 try { puterContent = JSON.stringify(resp); } catch { puterContent = String(resp); }
                             }
                         }
-                        resultJson = extractJson(puterContent || '[]');
+                        rawModelResponse = puterContent || '';
+                        resultJson = extractJson(rawModelResponse);
                     } else if (providerId === 'pollinations') {
                         // JAVÍTÁS (2026-11-01, Pollinations nem működik): A korábbi kód a
                         // gen.pollinations.ai/v1/chat/completions végpontot használta, ami
@@ -961,7 +966,7 @@ ${strictModeRules}
                                 if (contentText) {
                                     responseText = contentText;
                                 } else if (reasoningText) {
-                                    responseText = reasoningText;
+                                    responseText = ''; // a reasoning nem végső válasz
                                 }
                             } catch { /* nem JSON — nyers szövegként hagyjuk */ }
                         }
@@ -970,7 +975,8 @@ ${strictModeRules}
                         if (isPollinationsRateLimitStrict(responseText) || isPollinationsRateLimitText(responseText)) {
                             throw new Error(`429 Pollinations rate limit (soft, HTTP 200 content): ${(responseText || '').substring(0, 120)}`);
                         }
-                        resultJson = extractJson(responseText || "[]");
+                        rawModelResponse = responseText || '';
+                        resultJson = extractJson(rawModelResponse);
                     } else if (providerId === 'local') {
                         // ─── HELYI MODELL (Local LLM — Ollama / LM Studio / GPT4All) ───
                         // HIBA JAVÍTÁS (2026-10-21): EZ AZ ÁG HIÁNYZOTT!
@@ -1021,7 +1027,8 @@ ${strictModeRules}
                             signal,
                             timeoutMs: localTimeout * 1000
                         });
-                        resultJson = extractJson(localReply || '[]');
+                        rawModelResponse = localReply || '';
+                        resultJson = extractJson(rawModelResponse);
                     } else {
                         // HIBA JAVÍTÁS (2026-11-01, /undefined URL): Ha a providerId
                         // 'unknown' (nem regisztrált modell), a PROVIDER_BASE_URLS
@@ -1125,20 +1132,21 @@ ${strictModeRules}
                             const reasoningText = choice?.message?.reasoning || "";
                             if (!responseText && reasoningText) {
                                 logger.warn(`[AIText] ${globalIdx + 1}. csomag: content üres, reasoning mezőből kinyerés (finish_reason: ${choice?.finish_reason})`, "AIText");
-                                responseText = reasoningText;
-                                // HIBA JAVÍTÁS (2026-11-01): Ha a finish_reason "length",
-                                // a modell kifogyott a tokenekből — a reasoning mező a
-                                // gondolkodási szöveget tartalmazza, nem a választ.
-                                if (choice?.finish_reason === 'length') {
-                                    reasoningExhausted = true;
-                                }
+                                // A reasoning belső gondolatmenet, nem végső JSON-válasz.
+                                // Ha nincs content, hagyjuk üresen és engedjük a fallbacket.
+                                reasoningExhausted = true;
                             }
-                            resultJson = extractJson(responseText || "[]");
+                            rawModelResponse = responseText || '';
+                            resultJson = extractJson(rawModelResponse);
                         } else {
                             throw new Error(`API error: ${res.status}`);
                         }
                     }
-                    if (Array.isArray(resultJson) && resultJson.length === 0 && (mode === 'proofread' || mode === 'fix')) { return []; } else if (resultJson.length > 0) {
+                    if (Array.isArray(resultJson) && resultJson.length === 0 &&
+                        (mode === 'proofread' || mode === 'fix') &&
+                        isExplicitEmptySuggestionArray(rawModelResponse)) {
+                        return []; // csak a valódi JSON [] jelent „nincs javítanivalót”
+                    } else if (Array.isArray(resultJson) && resultJson.length > 0) {
                         logger.info(`[AIText] SIKER: ${globalIdx + 1}. csomag kész (${resultJson.length} javaslat). Típusok: ${[...new Set(resultJson.map((r: any) => r.type))].join(', ')}`, "AIText");
                     } else {
                         // HIBA JAVÍTÁS (2026-11-01): Ha a modell kifogyott a
@@ -1148,7 +1156,7 @@ ${strictModeRules}
                         // állítja be, amikor a reasoning mező a gondolkodási
                         // szöveget tartalmazza (nem a JSON választ).
                         if (reasoningExhausted) {
-                            throw new Error(`A modell kifogyott a tokenekből (reasoning modell): a gondolkodás minden tokent elhasznált, a JSON válasz nem készült el. Megoldás: (1) kisebb csomagméret, (2) nem-reasoning modell, (3) nagyobb max_tokens a modell beállításokban.`);
+                            throw new Error(`INVALID_AI_OUTPUT: A modell kifogyott a tokenekből (reasoning modell): a gondolkodás minden tokent elhasznált, a JSON válasz nem készült el. Megoldás: (1) kisebb csomagméret, (2) nem-reasoning modell, (3) nagyobb max_tokens a modell beállításokban.`);
                         }
                         // JAVÍTÁS (2026-11-02, "nem végzett semmit pedig a teszt
                         // sikeres volt"): Korábban a kód CSAK logolta, hogy "Nem
@@ -1169,7 +1177,7 @@ ${strictModeRules}
                         const responseEmpty = !resultJson || resultJson.length === 0;
                         logger.warn(`[AIText] ${globalIdx + 1}. csomag: Nem érkezett javaslat (modell: ${modelId}, csomagméret: ${inputLen} kar.). Hibát dobunk a runWithFallback-nek.`, "AIText");
                         throw new Error(
-                            `A modell (${modelId}) nem adott javaslatot a ${inputLen} karakteres csomagra. ` +
+                            `INVALID_AI_OUTPUT: A modell (${modelId}) nem adott érvényes javaslatlistát a ${inputLen} karakteres csomagra. ` +
                             `Lehetséges okok: (1) a csomag túl nagy a modell számára (${inputLen} kar.), ` +
                             `(2) a modell nem értette a JSON formátum utasítást, ` +
                             `(3) a modell üres tömbbel ([] ) válaszolt (nincs javítanivaló). ` +
@@ -1211,7 +1219,9 @@ ${strictModeRules}
                     }
 
                     // HIBA 3 JAVÍTÁS: Sikeres/sikertelen csomag számlálás a batch-en belül.
-                    if (result && Array.isArray(result) && result.length > 0) {
+                    if (result && Array.isArray(result)) {
+                        // A valódi [] a korrektúra/fix érvényes "nincs javítanivaló"
+                        // eredménye, nem sikertelen modellhívás.
                         batchSuccessful++;
                         totalSuccessful++;
                     } else {
@@ -1225,6 +1235,7 @@ ${strictModeRules}
                     // propagálta a Promise.all-on keresztül, és a useTextEditorAI
                     // ebből ismeri fel a megszakítást. Ne nyeljük le!
                     const errMsg = e?.message || String(e);
+                    lastChunkError = errMsg;
                     if (errMsg.includes("ABORTED")) {
                         throw e;
                     }
@@ -1483,6 +1494,15 @@ ${strictModeRules}
         // (< 30%), külön figyelmeztetést adunk a felhasználónak.
         if (totalProcessed > 3 && successRate < 30) {
             logger.warn(`[AIText] ALACSONY SIKERESSÉG: ${successRate}% (/${totalProcessed} csomag). A modellek gyakran megtagadták a választ vagy hibát adtak. Próbálj másik modellt, vagy növeld a csomagméretet.`, "AIText");
+        }
+
+        // Ha minden csomag hibával végződött, az AI nem "nem talált hibát":
+        // a művelet nem sikerült. A valódi [] válaszokat fent sikeresnek számoljuk.
+        if (!signal?.aborted && totalProcessed > 0 && totalSuccessful === 0 && allSuggestions.length === 0) {
+            throw new Error(
+                `AI_EDIT_ALL_CHUNKS_FAILED: Az AI-segéd egyik szövegcsomagot sem tudta feldolgozni. ` +
+                `Modell: ${targetModelId}. Utolsó hiba: ${lastChunkError || 'ismeretlen hiba'}`
+            );
         }
 
         setAIProcessingStatus(false);
