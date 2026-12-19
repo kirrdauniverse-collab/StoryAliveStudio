@@ -3594,9 +3594,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
             || 'auto';
         const effectiveSettings: AIEditSettings = {
             ...aiSettings,
-            forcedModel: (!aiSettings.forcedModel || aiSettings.forcedModel === 'auto') 
-                ? mainTextModel 
-                : aiSettings.forcedModel
+            forcedModel: (project.aiModels && project.aiModels[mode]) || ((!aiSettings.forcedModel || aiSettings.forcedModel === 'auto') ? mainTextModel : aiSettings.forcedModel)
         };
         executeAIAction(mode, { ...effectiveSettings, capturedSelectionHtml: capturedSelection } as any);
     };
