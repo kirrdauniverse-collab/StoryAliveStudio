@@ -870,10 +870,10 @@ ${strictModeRules}
                         } catch { /* a kontextus hiánya nem állíthatja le a munkát */ }
                     }
 
-                    const fullPrompt = `${fullSystemInstruction}\n\n\${strategy.context}\${continuityContext}\${outlineContext}\n\nSCHEMA: \${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""\${chunk}"""`;
+                    const fullPrompt = `${fullSystemInstruction}\n\n${strategy.context}${continuityContext}${outlineContext}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""${chunk}"""`;
                     // A helyi modellek külön system/user üzenetet kapnak, ezért a
                     // system utasítást nem ismételjük meg a user üzenetben.
-                    const localUserPrompt = `\${strategy.context}\${continuityContext}\${outlineContext}\n\nSCHEMA: \${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""\${chunk}"""`;
+                    const localUserPrompt = `${strategy.context}${continuityContext}${outlineContext}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""${chunk}"""`;
                     let resultJson: any[] = [];
                     let rawModelResponse = '';
                     // HIBA JAVÍTÁS (2026-11-01): reasoningExhausted flag — akkor
@@ -1195,7 +1195,7 @@ ${strictModeRules}
                     if (Array.isArray(resultJson) && resultJson.length > 0) {
                         const checkedSuggestions = validateEditSuggestions(resultJson, chunk, mode);
                         if (checkedSuggestions.length === 0) {
-                            throw new Error(`INVALID_AI_OUTPUT: A modell (\${modelId}) választ adott, de egyetlen használható \${mode} javaslat sem maradt a validálás után.`);
+                            throw new Error(`INVALID_AI_OUTPUT: A modell (${modelId}) választ adott, de egyetlen használható ${mode} javaslat sem maradt a validálás után.`);
                         }
                         resultJson = checkedSuggestions;
                     }
