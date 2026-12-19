@@ -36,12 +36,12 @@ import { executeLayout, applyBlockMirrorMargin, roundLayoutDimensions, emergency
 import { sanitizeContent, cleanPasteHtml, wrapRangeWithInstruction } from './editor/ContentSanitizer.ts';
 import { sanitizeEditorHtml } from './editor/HtmlSanitizer.ts';
 import { executeSearch, executeReplace, clearSearchHighlights, persistSearchHighlightStyles, getSearchMatches, scrollToMatch, smartReplace, markSuggestionsInDom, replaceByMarker, SearchMatchInfo } from './editor/SearchManager.ts';
-import { ProviderSettings, BookConfiguration, Project, AIFixSuggestion } from '../types.ts';
+import { ProviderSettings, BookConfiguration, Project, ProjectUpdate, AIFixSuggestion } from '../types.ts';
 import { t as translate } from '../services/i18n';
 
 interface TextEditorProps {
     project: Project;
-    updateProject: (p: Project) => void;
+    updateProject: ProjectUpdate;
     showToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
     pendingInsertion?: string | null;
     onInsertionComplete?: () => void;
