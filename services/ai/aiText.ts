@@ -795,17 +795,13 @@ KÖVETELMÉNYEK:
 - NE változtasd a meglévő szöveget — CSAK új tartalmat adj hozzá utána!
 - NE tegyél bevezető szöveget ("Íme a folytatás:") vagy záró megjegyzést ("Remélem tetszett!")!`;
                     } else if (mode === 'format') {
-                        taskDescription = `FORMÁZÁS (Format). Tipográfia, H1/H2 címek, bekezdéstördelés, párbeszéd gondolatjelek (–) rendezése. NE változtass SEMMILYEN szót, helyesírást vagy nyelvtant! VISZONT a felhasználó egyedi utasításában kérhet színezést, képek beillesztését, vagy más HTML formázást — ezeket VÉGRE KELL HAJTANI.`;
-                        strictModeRules = `- FORMÁZÁSI mód. Ez TIPOGRÁFIAI feladat, nem írási feladat.
-- TILOS: bármilyen szó változtatása, helyesírás javítása, nyelvtan javítása, szókincs változtatása, stílus változtatása (kivéve ha az egyedi utasítás kéri).
-- ENGEDELYEZETT: bekezdés törések, H1/H2/H3 cím tagek, párbeszéd gondolatjelek (–), idézőjelek ("" "), em-dash-ek, bekezdésbehúzás, üres bekezdések jelenetváltásoknál.
-- SZÍNEZÉS ÉS KÉPEK (ha a felhasználó egyedi utasításában kéri):
-  - Színezett szöveg: <span style="color: #RRGGBB">szöveg</span> vagy <span style="background-color: #RRGGBB">szöveg</span>
-  - Kép beillesztése: <img alt="leírás" src="[IMAGE: fájlnév]"> vagy [IMAGE: fájlnév] helyőrző
-  - Egyéb HTML formázás: <b>, <i>, <strong>, <em>, <u>, <mark>, <blockquote> stb.
-  - Ezeket az elemeket a suggestedSnippet-ben VÉGRE KELL HAJTANI, ha az egyedi utasítás kéri!
-- MINDEN [IMAGE: ...] helyőrzőt PONTOSAN úgy őrzünk meg, ahogy a bemenetben szerepel (nem módosítjuk, mozgatjuk vagy töröljük) — KIVÉVE ha az egyedi utasítás kéri.
-- PONTOSAN EGY javaslat objektumot adj vissza, aminek 'originalSnippet'-je a TELJES bemeneti szöveg és 'suggestedSnippet'-je a teljesen formázott verzió UGYANAZOKKAL a szavakkal (kivéve az egyedi utasítás által kért formázást).`;
+                        taskDescription = \`FORMATTING TASK: Apply typography and HTML structure only: paragraph breaks, heading levels, dialogue dashes, quotation marks, indentation and scene spacing. Never change, correct, translate, remove or reorder any words. Follow a user-requested styling instruction only when it is explicit.\`;
+                        strictModeRules = \`- This is a formatting task, not a writing or proofreading task.
+- Preserve every word, its spelling, punctuation meaning and order exactly. Do not paraphrase, translate, correct grammar or substitute synonyms.
+- Allowed changes: HTML paragraph/heading structure, dialogue dash typography, quotation-mark typography, indentation and scene spacing.
+- Preserve all existing HTML elements and attributes unless an explicit user instruction requests a specific formatting change.
+- Preserve every image and every [IMAGE: ...] placeholder exactly, including its position and filename.
+- Return one suggestion for the complete input chunk. originalSnippet must be an exact copy of the complete input chunk; suggestedSnippet contains the formatted HTML with the same words in the same order.\`;
                     }
 
                     // HIBA 2 JAVÍTÁS: A hőmérséklet a feladat típusához igazodik.
@@ -874,7 +870,10 @@ ${strictModeRules}
                         } catch { /* a kontextus hiánya nem állíthatja le a munkát */ }
                     }
 
-                    const fullPrompt = `${fullSystemInstruction}\n\n${strategy.context}${continuityContext}${outlineContext}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""${chunk}"""`;
+                    const fullPrompt = \`${fullSystemInstruction}\n\n\${strategy.context}\${continuityContext}\${outlineContext}\n\nSCHEMA: \${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""\${chunk}"""\`;
+                    // A helyi modellek külön system/user üzenetet kapnak, ezért a
+                    // system utasítást nem ismételjük meg a user üzenetben.
+                    const localUserPrompt = \`\${strategy.context}\${continuityContext}\${outlineContext}\n\nSCHEMA: \${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""\${chunk}"""\`;
                     let resultJson: any[] = [];
                     let rawModelResponse = '';
                     // HIBA JAVÍTÁS (2026-11-01): reasoningExhausted flag — akkor
@@ -1007,7 +1006,11 @@ ${strictModeRules}
                         // idő) — ha a felhasználó nem állított be kifejezetten
                         // timeoutot, thinking jelű modellnél az alap 900 mp.
                         const defaultLocalTimeoutSec = /thinking|reasoning|heretic/i.test(modelId) ? 900 : 300;
-                        const localTimeout = (isNightShiftLocal || modelId.startsWith('local:'))
+                        // Provider-ID alapján is azonosítjuk a helyi modellt: a ModelManager
+                        // által regisztrált helyi modellek ID-ja nem mindig tartalmaz
+                        // "local:" prefixet. Ezek is a helyi, hosszabb timeoutot kapják.
+                        const isActuallyLocal = providerId === 'local' || modelConfig.providerId === 'local' || modelId.startsWith('local:');
+                        const localTimeout = (isNightShiftLocal || isActuallyLocal)
                             ? (globalSettings.localLLMResponseTimeout || defaultLocalTimeoutSec)
                             : (globalSettings.modelResponseTimeout || 60);
                         // M21 (2026-11-15): az időkorlát NEM signal (a signal a
@@ -1020,7 +1023,7 @@ ${strictModeRules}
                             model: cleanModel,
                             messages: [
                                 { role: 'system', content: fullSystemInstruction },
-                                { role: 'user', content: fullPrompt }
+                                { role: 'user', content: localUserPrompt }
                             ],
                             temperature: effectiveTemperature,
                             maxTokens: modelConfig.maxTokens,
@@ -1183,6 +1186,18 @@ ${strictModeRules}
                             `(3) a modell üres tömbbel ([] ) válaszolt (nincs javítanivaló). ` +
                             `Megoldás: (1) kisebb csomagméret, (2) másik modell, (3) próbáld újra.`
                         );
+                    }
+
+                    // A technikailag sikeres válasz még lehet használhatatlan:
+                    // például a modell visszamásolja az eredetit. Validáljunk MÉG
+                    // a runWithFallback belsejében, hogy ilyen esetben másik modell
+                    // is próbálkozhasson, ne csak a későbbi UI-szűrés dobja el.
+                    if (Array.isArray(resultJson) && resultJson.length > 0) {
+                        const checkedSuggestions = validateEditSuggestions(resultJson, chunk, mode);
+                        if (checkedSuggestions.length === 0) {
+                            throw new Error(\`INVALID_AI_OUTPUT: A modell (\${modelId}) választ adott, de egyetlen használható \${mode} javaslat sem maradt a validálás után.\`);
+                        }
+                        resultJson = checkedSuggestions;
                     }
 
                     // Task C1: a sikeres csomag eredményének RÖVID kivonata —
