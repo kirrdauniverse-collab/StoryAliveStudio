@@ -273,6 +273,7 @@ const runWithFallbackInternal = async <T>(
         });
     }
 
+    if (isExplicitModel && !isFallbackEnabled) { modelsToTry = [requestedModelId]; }
     logger.debug(`[runWithFallback] Próbálandó modellek: ${modelsToTry.join(', ')}`, 'Fallback');
 
     let lastError: any;
