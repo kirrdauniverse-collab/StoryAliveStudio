@@ -1,14 +1,14 @@
 // TAKARÍTÁS (2026-11-07, kódelemzés): a "Modality" import (@google/genai)
 // halott kód volt — a fájlban sehol nem volt használatban. Az SDK így már
 // egyetlen aktív importtal sem húzódik a bundle-be.
-import { getAiClient, getProviderSettings, runWithFallback, extractJson, getUnsafeSettings, getRawApiKey, getAvailableModels, inferProviderFromModelId, PROVIDER_BASE_URLS, stripProviderPrefix , findModelInfo } from "./aiBase";
+import { getAiClient, getProviderSettings, callLocalLLM, runWithFallback, extractJson, getUnsafeSettings, getRawApiKey, getAvailableModels, inferProviderFromModelId, PROVIDER_BASE_URLS, stripProviderPrefix } from "./aiBase";
 import { AudioSegment, DigitalGenre, AnalogGenre, GameModel, VideoSettings } from "../../types";
 import { generateDeepseekCode } from '../externalAPIs';
 import { generateLocalComfyUIAsset, isLocalComfyUIEnabled } from '../comfyUiGeneration';
 import { normalizeAudioAsset, normalizeGeneratedCode, normalizeModelText } from './responseNormalization';
 import { raceWithTimeout, extractPuterText, normalizePuterError } from './aiUtils';
 import { createEmptyResponseError } from './providerError';
-import { readAssistantParts, requireFinalContent } from './responseFinish';
+import { readAssistantParts, requireFinalContent, isLocalEndpointUrl } from './responseFinish';
 import { parseInlineMediaInstructions } from './mediaInstructions';
 import { generateImage, generateImagePrompt } from './aiImage';
 import { getPuter } from './puterLoader';
@@ -22,7 +22,7 @@ import { runDirectNormalModeOperation } from './normalModeBudget';
  * Ugyanazt az elágazási logikát alkalmazza mint az aiText/storyAnalyzer.
  */
 async function callAIText(modelId: string, prompt: string, signal?: AbortSignal, jsonMode?: boolean): Promise<string> {
-    const model = findModelInfo(modelId);
+    const model = getAvailableModels().find(m => m.id === modelId);
     const providerId = model?.providerId || inferProviderFromModelId(modelId);
 
     if (providerId === 'google') {
@@ -68,6 +68,21 @@ async function callAIText(modelId: string, prompt: string, signal?: AbortSignal,
         return result.text || '';
     }
 
+    if (providerId === 'local') {
+        const settings = getProviderSettings();
+        if (!settings.localLLMEnabled || !settings.localLLMUrl) {
+            throw new Error('A helyi modell nincs engedélyezve, vagy hiányzik a helyi végpont a Beállításokban.');
+        }
+        return callLocalLLM({
+            baseUrl: settings.localLLMUrl,
+            model: modelId.replace(/^local:/, ''),
+            messages: [{ role: 'user', content: prompt }],
+            temperature: 0.5,
+            maxTokens: 4096,
+            signal,
+        });
+    }
+
     // OpenAI-kompatibilis ágak
     let baseUrl = PROVIDER_BASE_URLS[providerId];
     if (!baseUrl) {
@@ -95,7 +110,7 @@ async function callAIText(modelId: string, prompt: string, signal?: AbortSignal,
             messages: [{ role: 'user', content: prompt }],
             temperature: 0.5,
             max_tokens: 4096,
-            ...(jsonMode ? { response_format: { type: 'json_object' } } : {})
+            ...(jsonMode && providerId !== 'local' && !isLocalEndpointUrl(baseUrl) ? { response_format: { type: 'json_object' } } : {})
         }),
         signal
     });

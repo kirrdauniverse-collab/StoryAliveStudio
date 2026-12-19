@@ -1,11 +1,11 @@
-import { getAiClient, runWithFallback, extractJson, getProviderSettings, getRawApiKey, getAvailableModels, inferProviderFromModelId, PROVIDER_BASE_URLS, stripProviderPrefix , findModelInfo } from './aiBase';
+import { getAiClient, runWithFallback, extractJson, getProviderSettings, callLocalLLM, getRawApiKey, getAvailableModels, inferProviderFromModelId, PROVIDER_BASE_URLS, stripProviderPrefix } from './aiBase';
 import { StoryBible, MovieScene } from '../../types';
 import { logger } from '../loggerService';
 import { getPuter } from './puterLoader';
 import { callPollinations } from './aiConstants';
 import { raceWithTimeout, extractPuterText, normalizePuterError } from './aiUtils';
 import { createEmptyResponseError } from './providerError';
-import { readAssistantParts, requireFinalContent } from './responseFinish';
+import { readAssistantParts, requireFinalContent, isLocalEndpointUrl } from './responseFinish';
 import { getCustomProviderBaseUrl } from './customProviders';
 // Task C1 (2026-11-06): ha már van gyorsítótárazott történet-vázlat a tartalomhoz
 // (a nagy munkák "Vázlat-kontextus" funkciója), a teljes elemzés is ezt kapja
@@ -16,8 +16,8 @@ import { getCachedOutline, hashContent } from './aiOutline';
  * Provider-agnosztikus szöveges AI hívás — ugyanolyan logika mint a generateComplexContent
  * többi ágánál. JSON kimenethez is használható (parseJson=true esetén extractJson fut rajta).
  */
-async function callAIWithModel(modelId: string, prompt: string, signal?: AbortSignal, jsonMode?: boolean): Promise<string> {
-    const model = findModelInfo(modelId);
+export async function callAIWithModel(modelId: string, prompt: string, signal?: AbortSignal, jsonMode?: boolean): Promise<string> {
+    const model = getAvailableModels().find(m => m.id === modelId);
     const providerId = model?.providerId || inferProviderFromModelId(modelId);
 
     if (providerId === 'google') {
@@ -63,6 +63,21 @@ async function callAIWithModel(modelId: string, prompt: string, signal?: AbortSi
         return result.text || '';
     }
 
+    if (providerId === 'local') {
+        const settings = getProviderSettings();
+        if (!settings.localLLMEnabled || !settings.localLLMUrl) {
+            throw new Error('A helyi modell nincs engedélyezve, vagy hiányzik a helyi végpont a Beállításokban.');
+        }
+        return callLocalLLM({
+            baseUrl: settings.localLLMUrl,
+            model: modelId.replace(/^local:/, ''),
+            messages: [{ role: 'user', content: prompt }],
+            temperature: 0.3,
+            maxTokens: 4096,
+            signal,
+        });
+    }
+
     // OpenAI-kompatibilis ágak (openrouter, openai, mistral, deepseek, grok, together, custom-*)
     let baseUrl = PROVIDER_BASE_URLS[providerId];
     if (!baseUrl) {
@@ -90,7 +105,7 @@ async function callAIWithModel(modelId: string, prompt: string, signal?: AbortSi
             messages: [{ role: 'user', content: prompt }],
             temperature: 0.3,
             max_tokens: 4096,
-            ...(jsonMode ? { response_format: { type: 'json_object' } } : {})
+            ...(jsonMode && providerId !== 'local' && !isLocalEndpointUrl(baseUrl) ? { response_format: { type: 'json_object' } } : {})
         }),
         signal
     });
@@ -275,4 +290,28 @@ export const generateVisualPrompt = (scene: MovieScene, bible: StoryBible, globa
     ];
 
     return promptParts.filter(p => p.trim() !== '').join(' | ');
+};
+
+/**
+ * Story Bible összevonás adatmegőrzéssel (2026-12-19): a javaslatból hiányzó
+ * meglévő bejegyzések megmaradnak, az új bejegyzések hozzáadódnak, a
+ * névegyezésű bejegyzések meglévő adata nem íródik felül automatikusan,
+ * a notes mező minden esetben megőrződik.
+ */
+export const mergeStoryBiblePreserving = (current: StoryBible | undefined, proposed: StoryBible): StoryBible => {
+    const mergeList = <T extends { name?: string; description: string }>(existing: T[] = [], incoming: T[] = []): T[] => {
+        const result = [...existing];
+        for (const item of incoming) {
+            const key = (item.name || item.description || '').trim().toLowerCase();
+            const found = result.some(e => ((e.name || e.description || '').trim().toLowerCase()) === key);
+            if (!found) result.push(item);
+        }
+        return result;
+    };
+    return {
+        characters: mergeList(current?.characters, proposed.characters),
+        locations: mergeList(current?.locations, proposed.locations),
+        plotPoints: mergeList(current?.plotPoints, proposed.plotPoints),
+        notes: current?.notes || proposed.notes || '',
+    };
 };

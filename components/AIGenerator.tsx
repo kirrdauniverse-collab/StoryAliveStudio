@@ -48,6 +48,13 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
         analysisType: ANALYSIS_TYPES[0]
     });
     const [loading, setLoading] = useState(false);
+    const [analysisResult, setAnalysisResult] = useState<string>('');
+    // Kettős elemzési mód (2026-12-19, Sanyi döntése): alapértelmezett a
+    // biztonságos részletelemzés, a teljes kézirat elemzése külön választható.
+    const [analysisScope, setAnalysisScope] = useState<'excerpt' | 'full'>('excerpt');
+    const [biblePreview, setBiblePreview] = useState<{ bible: any; contentHash: string; bibleHash: string; projectId: string } | null>(null);
+    const analysisRequestRef = useRef(0);
+    const simpleHash = (value: string) => { let h = 0; for (let i = 0; i < value.length; i++) { h = ((h << 5) - h + value.charCodeAt(i)) | 0; } return String(h); };
     // HIBA JAVÍTÁS (2026-10-04): A selectedModel induláskor a
     // providerSettings.textModel-ből inicializálódjon — ne 'auto'-ból.
     // Így minden AI munka a SettingsModule-ben beállított fő modellt használja.
@@ -211,12 +218,32 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
         const normalBudgetScope = providerSettings?.nightShiftEnabled === false ? beginNormalModeBudget() : null;
 
         try {
-            if (mode === 'ANALYSIS' && extraParams.analysisType === 'Karakter és Helyszín kinyerés') {
-                const { analyzeStoryForBible } = await import('../services/geminiService');
-                const bible = await analyzeStoryForBible(project.content || effectivePrompt, project.storyBible, settings.customInstruction);
-                updateProject({ ...project, storyBible: bible });
-                setMode('BIBLE'); // Visszaváltunk a Bible nézetre, hogy lássa az eredményt
-                showToast("Adatbányászat kész! A Story Bible frissítve lett.", 'success');
+            if (mode === 'ANALYSIS') {
+                setBiblePreview(null);
+                const requestId = ++analysisRequestRef.current;
+                const analysisModel = (project.aiModels && project.aiModels.analysis) || selectedModel;
+                if (analysisScope === 'full' && extraParams.analysisType === 'Karakter és Helyszín kinyerés') {
+                    // Teljes kézirat: Story Bible előnézet készül, mentés csak
+                    // külön jóváhagyással, a kézirat soha nem módosul.
+                    const { analyzeStoryForBible } = await import('../services/geminiService');
+                    const bible = await analyzeStoryForBible(project.content, project.storyBible, settings.customInstruction, abortControllerRef.current.signal);
+                    if (requestId !== analysisRequestRef.current) return;
+                    if (!bible || !Array.isArray(bible.characters) || !Array.isArray(bible.locations)) throw new Error('A Story Bible kinyerés eredménye hiányos, előnézet nem készült.');
+                    setBiblePreview({ bible, contentHash: simpleHash(project.content || ''), bibleHash: simpleHash(JSON.stringify(project.storyBible || null)), projectId: project.id });
+                    setAnalysisResult(JSON.stringify(bible, null, 2));
+                    showToast('Story Bible előnézet kész! Mentés csak a külön jóváhagyó gombbal történik.', 'success');
+                    return;
+                }
+                const { analyzeTextOnly } = await import('../services/ai/textOnlyAnalysis');
+                const result = await analyzeTextOnly({
+                    text: analysisScope === 'full' ? project.content : effectivePrompt,
+                    prompt: settings.customInstruction,
+                    analysisType: extraParams.analysisType,
+                    modelId: analysisModel,
+                    signal: abortControllerRef.current.signal,
+                });
+                setAnalysisResult(result.rawText);
+                showToast('Elemzés kész! Az eredmény a szövegmező alatt látható, a kézirat nem módosult.', 'success');
                 return;
             }
 
@@ -586,6 +613,12 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
 
                         {mode === 'ANALYSIS' && (
                             <div>
+                                <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">Elemzés módja</label>
+                                <div className="flex gap-2 mb-3">
+                                    <button type="button" onClick={() => setAnalysisScope('excerpt')} className={`flex-1 px-3 py-2 rounded-xl text-sm font-bold border-2 ${analysisScope === 'excerpt' ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300' : 'border-slate-300 dark:border-slate-600 text-slate-500'}`}>Részletelemzés</button>
+                                    <button type="button" onClick={() => setAnalysisScope('full')} className={`flex-1 px-3 py-2 rounded-xl text-sm font-bold border-2 ${analysisScope === 'full' ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300' : 'border-slate-300 dark:border-slate-600 text-slate-500'}`}>Teljes kézirat elemzése</button>
+                                </div>
+                                <p className="text-xs text-slate-400 mb-3">{analysisScope === 'excerpt' ? 'Csak a külön szövegmező tartalma kerül elemzésre, semmi nem módosul.' : 'A teljes kézirat kerül elemzésre, az eredmény külön panelen jelenik meg, a kézirat nem módosul. Story Bible mentése csak külön jóváhagyással történik.'}</p>
                                 <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">Elemzés Típusa</label>
                                 <select className="w-full p-3 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 dark:text-white" value={extraParams.analysisType} onChange={(e) => setExtraParams({ ...extraParams, analysisType: e.target.value })}>
                                     {ANALYSIS_TYPES.map(a => <option key={a} value={a}>{a}</option>)}
@@ -703,6 +736,39 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
                                     value={settings.customInstruction || ''} 
                                     onChange={(e) => setSettings({ ...settings, customInstruction: e.target.value })} 
                                 />
+                                {mode === 'ANALYSIS' && analysisResult && (
+                                    <div className="mt-4">
+                                        <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">Elemzés eredménye (a kézirat nem módosult)</label>
+                                        <pre className="w-full p-3 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 dark:text-white text-sm whitespace-pre-wrap break-words max-h-80 overflow-auto">{analysisResult}</pre>
+                                    </div>
+                                )}
+                                {mode === 'ANALYSIS' && biblePreview && (
+                                    <div className="mt-4 p-3 border-2 border-amber-400 rounded-xl bg-amber-50 dark:bg-amber-900/20">
+                                        <p className="text-sm font-bold text-slate-700 dark:text-slate-200 mb-2">Story Bible előnézet — még nincs mentve</p>
+                                        <p className="text-xs text-slate-500 dark:text-slate-300 mb-3">Új javaslat: {biblePreview.bible.characters?.length || 0} szereplő, {biblePreview.bible.locations?.length || 0} helyszín, {biblePreview.bible.plotPoints?.length || 0} cselekménypont. Jelenlegi: {project.storyBible?.characters?.length || 0} szereplő, {project.storyBible?.locations?.length || 0} helyszín.</p>
+                                        <div className="text-xs text-slate-600 dark:text-slate-200 mb-3 max-h-60 overflow-auto space-y-2">
+                                            <div><strong>Szereplők a javaslatban:</strong>{(biblePreview.bible.characters || []).map((c: any, i: number) => { const existing = (project.storyBible?.characters || []).find((e: any) => e.name === c.name); const label = !existing ? 'új' : (existing.description === c.description ? 'meglévő, változatlan' : 'módosított javaslat, a meglévő adat megmarad'); return <div key={i}>• {c.name} — {c.description} <em>({label})</em>{existing && existing.description !== c.description ? <div className="ml-3 text-slate-400">Régi: {existing.description}</div> : null}</div>; })}</div>
+                                            <div><strong>Helyszínek a javaslatban:</strong>{(biblePreview.bible.locations || []).map((c: any, i: number) => { const existing = (project.storyBible?.locations || []).find((e: any) => e.name === c.name); const label = !existing ? 'új' : (existing.description === c.description ? 'meglévő, változatlan' : 'módosított javaslat, a meglévő adat megmarad'); return <div key={i}>• {c.name} — {c.description} <em>({label})</em></div>; })}</div>
+                                            <div><strong>Cselekménypontok a javaslatban:</strong>{(biblePreview.bible.plotPoints || []).map((c: any, i: number) => <div key={i}>• {c.description} <em>({c.status})</em></div>)}</div>
+                                            <p className="text-slate-400">A névegyezés önmagában nem jelent biztos azonosságot. Jóváhagyáskor csak az új bejegyzések adódnak hozzá, a meglévő adatok, a javaslatból hiányzó bejegyzések és a jegyzetek megmaradnak, automatikus törlés vagy felülírás nem történik.</p>
+                                        </div>
+                                        <div className="flex gap-2">
+                                            <button type="button" className="flex-1 px-3 py-2 rounded-xl bg-emerald-600 text-white text-sm font-bold" onClick={async () => {
+                                                if (project.id !== biblePreview.projectId || simpleHash(project.content || '') !== biblePreview.contentHash || simpleHash(JSON.stringify(project.storyBible || null)) !== biblePreview.bibleHash) { showToast('Az előnézet elavult, mert a projekt, a kézirat vagy a Story Bible időközben megváltozott. Készíts új kinyerést!', 'error'); setBiblePreview(null); return; }
+                                                try {
+                                                    const { mergeStoryBiblePreserving } = await import('../services/ai/storyAnalyzer');
+                                                    updateProject({ ...project, storyBible: mergeStoryBiblePreserving(project.storyBible, biblePreview.bible) });
+                                                } catch (e) {
+                                                    showToast('A Story Bible mentése nem sikerült, az előnézet megmaradt. Próbáld újra!', 'error');
+                                                    return;
+                                                }
+                                                setBiblePreview(null);
+                                                showToast('Story Bible frissítve a programban, a mentés külön folyamatban történik. A kézirat nem módosult.', 'success');
+                                            }}>Story Bible frissítése</button>
+                                            <button type="button" className="flex-1 px-3 py-2 rounded-xl bg-slate-500 text-white text-sm font-bold" onClick={() => { setBiblePreview(null); showToast('Előnézet elvetve, semmi nem módosult.', 'success'); }}>Elvetés</button>
+                                        </div>
+                                    </div>
+                                )}
                             </div>
                             <div className="flex flex-col">
                                 <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">Referencia Kép (opcionális)</label>
