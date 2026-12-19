@@ -1,8 +1,8 @@
 import { logger } from '../loggerService';
-import { ensureNormalModeBudget, endNormalModeBudget, recordNormalModeAttempt, recordNormalModeError, getNormalModeBudgetSnapshot, raceWithNormalModeDeadline, NormalModeBudgetExceededError, isNormalModeBudgetExceeded, registerActiveGeneration, raceWithAbort, recordNightShiftAttempt, clearNightShiftStatus, resolveNightShiftEnabled, isUserAbortRequested } from './normalModeBudget';
+import { ensureNormalModeBudget, endNormalModeBudget, recordNormalModeAttempt, recordNormalModeError, getNormalModeBudgetSnapshot, raceWithNormalModeDeadline, NormalModeBudgetExceededError, isNormalModeBudgetExceeded, registerActiveGeneration, raceWithAbort, recordNightShiftAttempt, clearNightShiftStatus, resolveNightShiftEnabled } from './normalModeBudget';
 import {
     getProviderSettings, getAvailableModels,
-    getBestModelForTask, inferProviderFromModelId, getRawApiKey, findModelInfo
+    getBestModelForTask, inferProviderFromModelId, getRawApiKey
 } from './aiBase';
 import type { LocalLLMModel } from '../../types';
 import {
@@ -131,16 +131,12 @@ const interruptibleSleep = (ms: number, signal?: AbortSignal): Promise<void> => 
             cleanup();
             resolve();
         }, Math.max(0, ms));
-        const poll = setInterval(() => {
-            if (isUserAbortRequested()) { cleanup(); reject(createAbortError()); }
-        }, 250);
         const onAbort = () => {
             cleanup();
             reject(createAbortError());
         };
         const cleanup = () => {
             clearTimeout(timer);
-            clearInterval(poll);
             signal?.removeEventListener('abort', onAbort);
         };
         signal?.addEventListener('abort', onAbort, { once: true });
@@ -156,16 +152,8 @@ export interface AIProgressCallback {
     }): void;
 }
 
-/** Próbálkozási környezet: a stratégia-váltás CSAK valódi megtagadás után
- * jár (2026-12-16). Érvénytelen JSON / üres válasz / átmeneti hiba után a
- * refusalCount nem nő, így a hívó ugyanazt a stratégiát tartja. */
-export interface FallbackAttemptInfo {
-    refusalCount: number;
-    lastErrorWasRefusal: boolean;
-}
-
 const runWithFallbackInternal = async <T>(
-    operation: (modelId: string, retryCount: number, signal?: AbortSignal, attemptInfo?: FallbackAttemptInfo) => Promise<T>,
+    operation: (modelId: string, retryCount: number, signal?: AbortSignal) => Promise<T>,
     requestedModelId: string = 'auto',
     signal?: AbortSignal,
     onProgress?: AIProgressCallback
@@ -183,7 +171,7 @@ const runWithFallbackInternal = async <T>(
 
     /** Modell → provider feloldása a regisztrált listából, majd inferálással. */
     const resolveProvider = (modelId: string): string => {
-        const info = findModelInfo(modelId);
+        const info = getAvailableModels().find(m => m.id === modelId);
         return info?.providerId || inferProviderFromModelId(modelId);
     };
 
@@ -222,9 +210,10 @@ const runWithFallbackInternal = async <T>(
         }
     }
 
+    if (isExplicitModel && !isFallbackEnabled) { modelsToTry = [requestedModelId]; }
     // 2. TASK 15: Ha nincs API kulcs, a Pollinations statikus text modellek
     //    legyenek a FALLBACK listában (a kért modell UTÁN).
-    if (!hasAnyApiKey) {
+    if (!hasAnyApiKey && isFallbackEnabled) {
         POLLINATIONS_STATIC_TEXT_MODELS.forEach(m => {
             if (!modelsToTry.includes(m)) modelsToTry.push(m);
         });
@@ -377,7 +366,7 @@ const runWithFallbackInternal = async <T>(
         while (totalAttempts < effectiveMaxAttempts) {
             totalAttempts++;
 
-            if (signal?.aborted || isUserAbortRequested()) { clearNightShiftStatus(); throw createAbortError(); }
+            if (signal?.aborted) throw createAbortError();
 
             try {
                 if (onProgress) onProgress({
@@ -388,14 +377,13 @@ const runWithFallbackInternal = async <T>(
                 });
 
                 recordNightShiftAttempt(activeModelId);
-                const result = await operation(activeModelId, retryCount, signal, { refusalCount, lastErrorWasRefusal: refusalCount > 0 });
+                const result = await operation(activeModelId, retryCount, signal);
                 const validated = assertNonEmptyResponse(result, resolveProvider(activeModelId), activeModelId);
                 lastSuccessfulModelId = activeModelId;
                 clearNightShiftStatus();
                 return validated;
             } catch (rawError: any) {
-                if (signal?.aborted || isUserAbortRequested() || (rawError as any)?.name === 'AbortError') {
-                    clearNightShiftStatus();
+                if (signal?.aborted || (rawError as any)?.name === 'AbortError') {
                     throw createAbortError();
                 }
 
@@ -487,7 +475,6 @@ const runWithFallbackInternal = async <T>(
         // Ha ide érünk, a felhasználó által beállított max próbálkozás elfogyott.
         const maxLabel = maxRetriesSetting > 0 ? String(maxRetriesSetting) : '∞';
         const lastMessage = lastError ? classifyProviderError(lastError).message : 'ismeretlen';
-        clearNightShiftStatus();
         logger.error(`[NIGHT SHIFT] Elértük a beállított maximum próbálkozást (${maxLabel}). Leállás. Utolsó hiba: ${lastMessage}`, 'Fallback');
         throw lastError || new ProviderError(`[NIGHT SHIFT] Maximum próbálkozások (${maxLabel}) elérve.`, {
             kind: 'transient'
@@ -521,7 +508,6 @@ const runWithFallbackInternal = async <T>(
         // modellel maxRetries alkalommal próbálkozunk, stratégia váltással.
         // Ha minden retry sikertelen, akkor váltunk a következő modellre.
         let modelRetryCount = 0;
-        let modelRefusalCount = 0;
         const modelMaxRetries = maxRetries; // pl. 5
         let modelFailed = false;
 
@@ -540,7 +526,7 @@ const runWithFallbackInternal = async <T>(
                     retryCount: modelRetryCount,
                     isNightShift: false
                 });
-                const result = await raceWithNormalModeDeadline(operation(modelId, modelRetryCount, attemptController.signal, { refusalCount: modelRefusalCount, lastErrorWasRefusal: modelRefusalCount > 0 }))
+                const result = await raceWithNormalModeDeadline(operation(modelId, modelRetryCount, attemptController.signal))
                     .catch((e:any)=>{ if (isNormalModeBudgetExceeded(e)) attemptController.abort(); throw e; });
                 const validated = assertNonEmptyResponse(result, provider, modelId);
                 lastSuccessfulModelId = modelId;
@@ -558,7 +544,6 @@ const runWithFallbackInternal = async <T>(
                 const err = classifyProviderError(rawError, provider);
                 if (err.kind === 'aborted') { finishNormalBudget(); throw createAbortError(); }
                 lastError = err;
-                if (err.kind === 'refusal') modelRefusalCount++;
                 recordNormalModeError(err.message);
 
                 const decision = decideFallbackAction(err, {
@@ -622,7 +607,7 @@ const runWithFallbackInternal = async <T>(
 
 /** Public wrapper: all fallback-backed generation routes share one global stop control. */
 export const runWithFallback = async <T>(
- operation: (modelId: string, retryCount: number, signal?: AbortSignal, attemptInfo?: FallbackAttemptInfo) => Promise<T>,
+ operation: (modelId: string, retryCount: number, signal?: AbortSignal) => Promise<T>,
  requestedModelId: string = 'auto',
  externalSignal?: AbortSignal,
  onProgress?: AIProgressCallback
