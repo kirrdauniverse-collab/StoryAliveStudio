@@ -795,13 +795,13 @@ KÖVETELMÉNYEK:
 - NE változtasd a meglévő szöveget — CSAK új tartalmat adj hozzá utána!
 - NE tegyél bevezető szöveget ("Íme a folytatás:") vagy záró megjegyzést ("Remélem tetszett!")!`;
                     } else if (mode === 'format') {
-                        taskDescription = \`FORMATTING TASK: Apply typography and HTML structure only: paragraph breaks, heading levels, dialogue dashes, quotation marks, indentation and scene spacing. Never change, correct, translate, remove or reorder any words. Follow a user-requested styling instruction only when it is explicit.\`;
-                        strictModeRules = \`- This is a formatting task, not a writing or proofreading task.
+                        taskDescription = `FORMATTING TASK: Apply typography and HTML structure only: paragraph breaks, heading levels, dialogue dashes, quotation marks, indentation and scene spacing. Never change, correct, translate, remove or reorder any words. Follow a user-requested styling instruction only when it is explicit.`;
+                        strictModeRules = `- This is a formatting task, not a writing or proofreading task.
 - Preserve every word, its spelling, punctuation meaning and order exactly. Do not paraphrase, translate, correct grammar or substitute synonyms.
 - Allowed changes: HTML paragraph/heading structure, dialogue dash typography, quotation-mark typography, indentation and scene spacing.
 - Preserve all existing HTML elements and attributes unless an explicit user instruction requests a specific formatting change.
 - Preserve every image and every [IMAGE: ...] placeholder exactly, including its position and filename.
-- Return one suggestion for the complete input chunk. originalSnippet must be an exact copy of the complete input chunk; suggestedSnippet contains the formatted HTML with the same words in the same order.\`;
+- Return one suggestion for the complete input chunk. originalSnippet must be an exact copy of the complete input chunk; suggestedSnippet contains the formatted HTML with the same words in the same order.`;
                     }
 
                     // HIBA 2 JAVÍTÁS: A hőmérséklet a feladat típusához igazodik.
@@ -870,10 +870,10 @@ ${strictModeRules}
                         } catch { /* a kontextus hiánya nem állíthatja le a munkát */ }
                     }
 
-                    const fullPrompt = \`${fullSystemInstruction}\n\n\${strategy.context}\${continuityContext}\${outlineContext}\n\nSCHEMA: \${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""\${chunk}"""\`;
+                    const fullPrompt = `${fullSystemInstruction}\n\n\${strategy.context}\${continuityContext}\${outlineContext}\n\nSCHEMA: \${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""\${chunk}"""`;
                     // A helyi modellek külön system/user üzenetet kapnak, ezért a
                     // system utasítást nem ismételjük meg a user üzenetben.
-                    const localUserPrompt = \`\${strategy.context}\${continuityContext}\${outlineContext}\n\nSCHEMA: \${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""\${chunk}"""\`;
+                    const localUserPrompt = `\${strategy.context}\${continuityContext}\${outlineContext}\n\nSCHEMA: \${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""\${chunk}"""`;
                     let resultJson: any[] = [];
                     let rawModelResponse = '';
                     // HIBA JAVÍTÁS (2026-11-01): reasoningExhausted flag — akkor
@@ -1195,7 +1195,7 @@ ${strictModeRules}
                     if (Array.isArray(resultJson) && resultJson.length > 0) {
                         const checkedSuggestions = validateEditSuggestions(resultJson, chunk, mode);
                         if (checkedSuggestions.length === 0) {
-                            throw new Error(\`INVALID_AI_OUTPUT: A modell (\${modelId}) választ adott, de egyetlen használható \${mode} javaslat sem maradt a validálás után.\`);
+                            throw new Error(`INVALID_AI_OUTPUT: A modell (\${modelId}) választ adott, de egyetlen használható \${mode} javaslat sem maradt a validálás után.`);
                         }
                         resultJson = checkedSuggestions;
                     }
