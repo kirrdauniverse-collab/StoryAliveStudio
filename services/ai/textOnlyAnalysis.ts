@@ -68,8 +68,11 @@ export const analyzeTextOnly = async (
         input.signal,
         wantsJson
     );
+    if (!rawText || !rawText.trim()) {
+        throw new Error('A modell üres választ adott, elemzési eredmény nem készült. Próbáld újra, vagy válassz másik modellt!');
+    }
     return {
-        rawText: rawText || '',
+        rawText,
         json: wantsJson ? extractJson(rawText || '') : [],
     };
 };

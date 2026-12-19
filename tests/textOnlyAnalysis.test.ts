@@ -112,3 +112,9 @@ describe('local szolgáltató útvonal (2026-12-19, #013)', () => {
     expect('local:phi-4-mini-instruct'.replace(/^local:/, '')).toBe('phi-4-mini-instruct');
   });
 });
+
+describe('üres modellválasz kezelése (2026-12-19, #030)', () => {
+  test('üres válasz érthető hibát ad', async () => {
+    await expect(analyzeTextOnly({ text: 'Anna állt.', analysisType: 'Összefoglaló', modelId: 'local:phi-4-mini-instruct' }, async () => '   ')).rejects.toThrow('üres választ');
+  });
+});

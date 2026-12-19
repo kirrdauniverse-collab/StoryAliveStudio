@@ -220,6 +220,7 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
         try {
             if (mode === 'ANALYSIS') {
                 setBiblePreview(null);
+                setAnalysisResult('');
                 const requestId = ++analysisRequestRef.current;
                 const analysisModel = (project.aiModels && project.aiModels.analysis) || selectedModel;
                 if (analysisScope === 'full' && extraParams.analysisType === 'Karakter és Helyszín kinyerés') {
