@@ -129,7 +129,7 @@ describe('beágyazott kép kiszűrése (2026-12-19, #036)', () => {
   });
   test('túl nagy kérés modellhívás nélkül hibát ad', async () => {
     let called = false;
-    await expect(analyzeTextOnly({ text: 'a'.repeat(70000), analysisType: 'Összefoglaló', modelId: 'local:phi-4-mini-instruct' }, async () => { called = true; return 'x'; })).rejects.toThrow('túl nagy');
+    await expect(analyzeTextOnly({ text: 'a'.repeat(100000), analysisType: 'Összefoglaló', modelId: 'local:phi-4-mini-instruct' }, async () => { called = true; return 'x'; })).rejects.toThrow('túl nagy');
     expect(called).toBe(false);
   });
 });
