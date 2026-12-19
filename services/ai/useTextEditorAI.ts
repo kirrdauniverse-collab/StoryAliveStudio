@@ -14,6 +14,7 @@ import {
     buildPendingWorkPayload
 } from './nightShiftJobStore.ts';
 import { loadRunCheckpoint, clearRunCheckpoint } from './runLog.ts';
+import { getTrustedResumeCheckpoint } from './chunkProgress.ts';
 
 export interface AIProgress {
     current: number;
@@ -127,13 +128,18 @@ export const useTextEditorAI = (
                     // generálás-folytatást tiltja (lentebb).
                     logger.info(`[RESUME] Várakozó AI munka detektálva a(z) ${project.id} projekthez: ${data.suggestions.length} javaslat. (completed=${data.completed}, age=${Math.round(dataAge / 1000)}mp, stopped=${!!stoppedFlag})`, "useTextEditorAI");
                     lastSettingsRef.current = data.settings || null;
-                    lastCompletedCountRef.current = data.completedCount || 0;
+                    const restoredCheckpointCount = getTrustedResumeCheckpoint(
+                        data.completedCount,
+                        data.checkpointVersion,
+                        Number(data.totalCount) || 0
+                    );
+                    lastCompletedCountRef.current = restoredCheckpointCount;
                     lastTotalCountRef.current = data.totalCount || 0;
                     currentModeRef.current = data.mode || null;
                     reviewMetaRef.current = {
                         mode: data.mode || '',
                         settings: data.settings || {},
-                        completedCount: data.completedCount || 0,
+                        completedCount: restoredCheckpointCount,
                         totalCount: data.totalCount || 0
                     };
                     // Ha nem indul automatikus folytatás (befejezett, STOP-olt
@@ -175,15 +181,20 @@ export const useTextEditorAI = (
                     // tartós pending mentéssé alakítjuk, és a checkpointot
                     // töröljük, hogy ne éledjen fel újra döntés után.
                     const checkpoint = loadRunCheckpoint()!;
+                    const trustedCheckpointCount = getTrustedResumeCheckpoint(
+                        checkpoint.completedCount,
+                        checkpoint.checkpointVersion,
+                        checkpoint.totalChunks
+                    );
                     reviewMetaRef.current = {
                         mode: '', settings: {},
-                        completedCount: checkpoint.completedCount || 0,
+                        completedCount: trustedCheckpointCount,
                         totalCount: checkpoint.totalChunks || 0
                     };
                     reviewPersistRef.current = true;
                     await localforage.setItem(
                         pendingWorkKey(project.id),
-                        buildPendingWorkPayload(project.id, project.content || '', checkpoint.suggestions, '', {}, checkpoint.completedCount || 0, true, checkpoint.totalChunks || 0)
+                        buildPendingWorkPayload(project.id, project.content || '', checkpoint.suggestions, '', {}, trustedCheckpointCount, true, checkpoint.totalChunks || 0)
                     );
                     clearRunCheckpoint();
                     logger.info(`[RESUME] ${checkpoint.suggestions.length} javaslat visszanyerve a futás-checkpointból — áttekintésre vár, elfogadásig/elutasításig megmarad.`, "useTextEditorAI");
@@ -325,6 +336,28 @@ export const useTextEditorAI = (
     }, [showToast, clearPendingWork, savePendingWork]);
 
     const handleAIAction = async (mode: 'fix' | 'expand' | 'continue' | 'proofread' | 'format', settings: AIEditSettings, resumeState?: any) => {
+        // A kijelölést az esemény pillanatában rögzítjük, még bármilyen await,
+        // állapotfrissítés vagy fókuszváltás előtt. A régi kód később olvasta ki,
+        // amikor a toolbar kattintása miatt a böngésző már elveszíthette.
+        let selectedHtmlAtStart: string | null = null;
+        if (!resumeState && contentRef.current) {
+            const selectionAtStart = window.getSelection();
+            const selectedRange = selectionAtStart && selectionAtStart.rangeCount > 0
+                ? selectionAtStart.getRangeAt(0)
+                : null;
+            const editorRoot = contentRef.current;
+            if (selectionAtStart && !selectionAtStart.isCollapsed && selectedRange
+                && editorRoot.contains(selectedRange.startContainer)
+                && editorRoot.contains(selectedRange.endContainer)) {
+                const selectedContainer = document.createElement('div');
+                selectedContainer.appendChild(selectedRange.cloneContents());
+                if (selectedContainer.innerHTML.trim()) selectedHtmlAtStart = selectedContainer.innerHTML;
+            }
+        }
+        const scopeLabel = resumeState ? 'Folytatott munka'
+            : selectedHtmlAtStart ? 'Kijelölt szövegrész'
+            : 'Teljes dokumentum';
+
         // Ha manuálisan indítunk újat, állítsuk le a korábbi (pl. auto-resume) folyamatot
         if (!resumeState && loading) {
             logger.info("Új munka indítása: korábbi folyamat leállítása...", "useTextEditorAI");
@@ -349,7 +382,12 @@ export const useTextEditorAI = (
         // `settings: {}`-t mentett, ami miatt újraindítás után az auto-resume
         // üres settings-szel indult és a default modellt használta.
         lastSettingsRef.current = settings;
-        lastCompletedCountRef.current = resumeState?.completedCount || 0;
+        const trustedResumeCount = getTrustedResumeCheckpoint(
+            resumeState?.completedCount,
+            resumeState?.checkpointVersion,
+            Number(resumeState?.totalCount) || 0
+        );
+        lastCompletedCountRef.current = trustedResumeCount;
         lastTotalCountRef.current = 0;
 
         // A try blokkon KÍVÜL deklaráljuk, hogy a finally is lássa (ha a try korán hibázik).
@@ -382,45 +420,48 @@ export const useTextEditorAI = (
                 setSuggestions([]); // Régi eredmények törlése
                 await clearPendingWork(); // Régi mentett állapot törlése
                 
-                const selection = window.getSelection();
-                if (selection && !selection.isCollapsed && contentRef.current?.contains(selection.anchorNode)) {
-                    const container = document.createElement("div");
-                    container.appendChild(selection.getRangeAt(0).cloneContents());
-                    if (container.innerHTML.trim().length > 0) {
-                        html = container.innerHTML;
-                        logger.info("AI futtatása csak a kijelölt szövegre.", "useTextEditorAI");
-                    }
+                if (selectedHtmlAtStart) {
+                    html = selectedHtmlAtStart;
+                    logger.info(`AI futtatása csak a kijelölt szövegrészre (${html.length} HTML karakter).`, "useTextEditorAI");
+                } else {
+                    logger.info(`AI futtatása a teljes dokumentumon (${html.length} HTML karakter).`, "useTextEditorAI");
                 }
             } else {
-                logger.info(`[RESUME] Munka folytatása: ${mode} a ${resumeState.completedCount}. csomagtól`, "useTextEditorAI");
+                logger.info(`[RESUME] Munka folytatása: ${mode} a ${trustedResumeCount}. megbízhatóan kész csomagtól${trustedResumeCount === 0 && Number(resumeState?.completedCount) > 0 ? ' (régi, nem hitelesített számláló miatt teljes újraellenőrzéssel)' : ''}`, "useTextEditorAI");
             }
 
             setLoading(true);
             setActiveAiMode(mode as any);
             setProgress({
-                current: resumeState?.completedCount || 0,
+                current: trustedResumeCount,
                 // HIBA JAVÍTÁS (2026-10-03): A total értéket a mentett
                 // totalCount-ból vesszük, hogy a folytatás ablak a HELYES
                 // értéket mutassa (pl. "5/13" ne "4/0").
                 total: resumeState?.totalCount || 0,
-                status: resumeState ? "Folytatás..." : "Indítás..."
+                status: `${scopeLabel} · ${resumeState ? "Folytatás előkészítése..." : "Feldolgozás előkészítése..."}`
             });
 
             const results = await getAIEditSuggestions(
                 html,
                 mode as any,
                 settings,
-                (cur, tot, stat) => {
+                (cur, tot, stat, _requestId, resumeCheckpoint) => {
                     // HIBA 3 JAVÍTÁS: A progress callback-ben kapott státusz
                     // (amely most már tartalmazza a sikeres/sikertelen/megtagadva
                     // számlálókat is) továbbítjuk a UI-nak, ÉS naplózzuk.
-                    setProgress({ current: cur, total: tot, status: stat || "Feldolgozás..." });
-                    logger.info(`[AI Haladás] ${cur}/${tot} — ${stat || "Feldolgozás..."}`, "useTextEditorAI");
+                    const scopedStatus = `${scopeLabel} · ${stat || "Feldolgozás..."}`;
+                    setProgress({ current: cur, total: tot, status: scopedStatus });
+                    logger.info(`[AI Haladás] ${scopedStatus}`, "useTextEditorAI");
                     // HIBA JAVÍTÁS (2026-10-03): Frissítjük a ref-eket, hogy a
                     // stopAI a HELYES completedCount és totalCount értékeket
                     // mentse el. Korábban a stopAI mindig 0-t mentett, ami
                     // miatt a folytatás ablak "4/0"-t mutatott "5/13" helyett.
-                    lastCompletedCountRef.current = cur;
+                    // A látható feldolgozási kísérletszám nem folytatási
+                    // checkpoint: sikertelen csomag is lezárhat egy próbálkozást,
+                    // de azt folytatáskor újra kell küldeni a modellnek.
+                    lastCompletedCountRef.current = Number.isFinite(resumeCheckpoint)
+                        ? Number(resumeCheckpoint)
+                        : cur;
                     lastTotalCountRef.current = tot;
                 },
                 async (partialSuggestions, count) => {

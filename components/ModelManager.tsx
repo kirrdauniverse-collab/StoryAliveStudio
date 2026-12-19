@@ -171,6 +171,7 @@ const isModelFree = (m: ModelCapability): boolean => {
 
 export const ModelManager: React.FC<ModelManagerProps> = ({ selectedModelId, onSelect, providerSettings, setProviderSettings, taskType }) => {
     const [isOpen, setIsOpen] = useState(false);
+    const [configuringProvider, setConfiguringProvider] = useState<typeof PROVIDERS[0] | null>(null);
     const [googleModels, setGoogleModels] = useState<ModelCapability[]>([]);
     const [activeProvider, setActiveProvider] = useState(() => localStorage.getItem('ai_last_provider') || 'google');
 
@@ -182,6 +183,22 @@ export const ModelManager: React.FC<ModelManagerProps> = ({ selectedModelId, onS
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
     }, [isOpen]);
+
+    // API-kulcs bevitelkor a modellválasztót teljesen levesszük a képernyőről.
+    // Bezárás után visszanyitjuk, így a felhasználó ugyanott folytathatja.
+    const closeApiKeyModal = () => {
+        setConfiguringProvider(null);
+        setIsOpen(true);
+    };
+
+    useEffect(() => {
+        if (!configuringProvider) return;
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') closeApiKeyModal();
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [configuringProvider]);
 
     useEffect(() => {
         localStorage.setItem('ai_last_provider', activeProvider);
@@ -198,7 +215,6 @@ export const ModelManager: React.FC<ModelManagerProps> = ({ selectedModelId, onS
     // jelennek meg. A felhasználó kikapcsolhatja, ha fizetős modelleket
     // is látni akar.
     const [freeOnly, setFreeOnly] = useState(true);
-    const [configuringProvider, setConfiguringProvider] = useState<typeof PROVIDERS[0] | null>(null);
     const [confirmBlacklist, setConfirmBlacklist] = useState<ModelCapability | null>(null);
     const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
     const [tempKey, setTempKey] = useState('');
@@ -877,6 +893,7 @@ useEffect(() => {
                                                             setExpandedModelId(null);
                                                             return;
                                                         }
+                                                        setIsOpen(false);
                                                         setConfiguringProvider(provider);
                                                         setTempKey(apiKeys[provider.id] || '');
                                                         // HIBA JAVÍTÁS (2026-10-03): Modal megnyitásakor
@@ -2069,7 +2086,7 @@ useEffect(() => {
                     <div className="bg-[var(--ui-bg)] rounded-2xl shadow-2xl w-full max-w-md p-6 border border-[var(--ui-border)] animate-fade-in max-h-[90vh] overflow-y-auto">
                         <div className="flex justify-between items-center mb-4">
                             <h3 className="text-lg font-bold text-[var(--text-color)]">{configuringProvider.name} {translate('common.required')}</h3>
-                            <button type="button" onClick={(e) => { e.preventDefault(); setConfiguringProvider(null); }} className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full">
+                            <button type="button" onClick={(e) => { e.preventDefault(); closeApiKeyModal(); }} className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full">
                                 <X className="w-5 h-5 text-slate-500" />
                             </button>
                         </div>
@@ -2103,6 +2120,7 @@ useEffect(() => {
                                 value={tempKey}
                                 onChange={(e) => setTempKey(e.target.value)}
                                 placeholder="sk-..."
+                                autoFocus
                                 className="w-full px-4 py-2 pr-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm focus:ring-2 focus:ring-indigo-500 outline-none mb-4 font-mono"
                             />
                             <button
@@ -2140,7 +2158,7 @@ useEffect(() => {
                                 {translate('common.add')} &rarr;
                             </a>
                             <div className="flex gap-2">
-                                <button type="button" onClick={(e) => { e.preventDefault(); setConfiguringProvider(null); }} className="px-4 py-2 rounded-xl text-sm font-bold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 transition-colors">
+                                <button type="button" onClick={(e) => { e.preventDefault(); closeApiKeyModal(); }} className="px-4 py-2 rounded-xl text-sm font-bold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 transition-colors">
                                     {translate('common.cancel')}
                                 </button>
                                 <button
@@ -2149,7 +2167,7 @@ useEffect(() => {
                                         e.preventDefault();
                                         saveApiKey(configuringProvider.id, tempKey);
                                         setApiKeys(prev => ({ ...prev, [configuringProvider.id]: tempKey }));
-                                        setConfiguringProvider(null);
+                                        closeApiKeyModal();
                                         // USER REQUEST: Frissítsük a modelleket azonnal a kulcs mentése után
                                         const refreshPromise = configuringProvider.id === 'google'
                                             ? refreshAvailableModels(true)

@@ -72,37 +72,90 @@ export function isExplicitEmptySuggestionArray(raw: string): boolean {
 }
 
 /**
- * Conservative guard against a small model translating Hungarian source text.
- * Short snippets and mixed-language/technical text are deliberately retained.
+ * Conservative language guard for editor suggestions.
+ *
+ * The source context is the whole current chunk, not only the quoted sentence:
+ * short Hungarian sentences such as "Ezzel kezdetét vette a hajsza." may have
+ * too few language markers on their own. A translation is rejected when the
+ * surrounding source is clearly Hungarian and the replacement is clearly
+ * English, while Hungarian replacements containing occasional English terms
+ * remain allowed.
  */
-export function isLikelyForeignLanguageReplacement(original: string, suggested: string): boolean {
- const source = String(original ?? '').toLowerCase();
- const replacement = String(suggested ?? '').toLowerCase();
- const sourceWords = source.match(/[\p{L}]+/gu) || [];
- const replacementWords = replacement.match(/[\p{L}]+/gu) || [];
- if (sourceWords.length < 6 || replacementWords.length < 8) return false;
+export function isLikelyForeignLanguageReplacement(
+ original: string,
+ suggested: string,
+ sourceContext: string = original
+): boolean {
+ const toPlainText = (value: string): string => {
+  const raw = String(value ?? '');
+  if (typeof DOMParser !== 'undefined') {
+   try {
+    const doc = new DOMParser().parseFromString(raw, 'text/html');
+    return doc.body.textContent || '';
+   } catch { /* fall through to tag stripping */ }
+  }
+  return raw.replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;/gi, ' ');
+ };
+ const words = (value: string): string[] =>
+  (toPlainText(value).toLowerCase().match(/[\p{L}]+/gu) || []);
+ const sourceWords = words(sourceContext);
+ const originalWords = words(original);
+ const replacementWords = words(suggested);
+ if (originalWords.length < 3 || replacementWords.length < 4 || sourceWords.length < 5) return false;
 
- const huWords = /\b(és|hogy|nem|volt|van|lesz|este|most|itt|igen|nagy|vagy|még|csak|meg|az|egy|de|mint|aki|ami|ezt|azt)\b/g;
- const enWords = /\b(the|and|was|were|is|are|that|with|for|not|but|his|her|from|they|this|have|will|your|you|we|can|cannot|should|would|could|of|to|in|on|as|it|at|while|into|away|by)\b/g;
- const sourceHu = (source.match(/[áéíóöőúüű]/g) || []).length + (source.match(huWords) || []).length * 2;
- const suggestedHu = (replacement.match(/[áéíóöőúüű]/g) || []).length + (replacement.match(huWords) || []).length * 2;
- const suggestedEnglish = (replacement.match(enWords) || []).length;
- const englishRatio = suggestedEnglish / replacementWords.length;
- const hungarianRatio = suggestedHu / replacementWords.length;
- return sourceHu >= 5 && suggestedEnglish >= 6 && englishRatio >= 0.35 && hungarianRatio < 0.08;
+ const huMarkers = new Set([
+  'és','hogy','nem','volt','van','lesz','most','itt','igen','vagy','még','csak','meg','az','egy','de','mint',
+  'aki','ami','ezt','azt','én','te','ő','mi','ti','ők','majd','mert','már','közben','miközben','neki','hozzá',
+  'felé','ezek','azok','ilyen','olyan','amit','ahogy','sem','sincs','lett','kell','lehet','tud','tudta','mondta',
+  'suttogta','kérdezte','felelte','ordította','nyomta','nézte','lépett','kezdte','végén','után','előtt'
+ ]);
+ const enMarkers = new Set([
+  'a','an','the','and','was','were','is','are','that','with','for','not','but','his','her','from','they','this',
+  'have','has','had','will','your','you','we','can','cannot','should','would','could','of','to','in','on','as',
+  'it','at','while','into','away','by','he','she','my','me','do','does','did','soon','instead','let','their',
+  'them','then','there','here','what','who','how','when','where','which','wouldn','don','doesn'
+ ]);
+ const countMarkers = (tokens: string[], set: Set<string>) => tokens.filter(token => set.has(token)).length;
+ const countAccentedWords = (tokens: string[]) => tokens.filter(token => /[áéíóöőúüű]/i.test(token)).length;
+
+ const sourceHuMarkers = countMarkers(sourceWords, huMarkers);
+ const sourceAccentedWords = countAccentedWords(sourceWords);
+ const sourceClearlyHungarian =
+  sourceHuMarkers >= 2 ||
+  sourceAccentedWords >= 2 ||
+  (sourceHuMarkers >= 1 && sourceAccentedWords >= 1);
+ if (!sourceClearlyHungarian) return false;
+
+ const suggestedEnglishMarkers = countMarkers(replacementWords, enMarkers);
+ const suggestedHuMarkers = countMarkers(replacementWords, huMarkers);
+ const suggestedAccentedWords = countAccentedWords(replacementWords);
+ const englishRatio = suggestedEnglishMarkers / replacementWords.length;
+ const stillClearlyHungarian = suggestedHuMarkers >= 2 || suggestedAccentedWords >= 2;
+
+ return !stillClearlyHungarian &&
+  suggestedEnglishMarkers >= 2 &&
+  englishRatio >= 0.15;
 }
 
 /** Returns null when a suggestion is safe to keep; otherwise a diagnostic reason. */
 export function getEditSuggestionValidationReason(item: any, source: string, mode: string): string | null {
- if (mode !== 'format' && mode !== 'fix' && mode !== 'proofread') return null;
  if (!item || typeof item !== 'object') return 'invalid-item';
  const original = String(item.originalSnippet ?? '').trim();
  const suggested = String(item.suggestedSnippet ?? '').trim();
  const explanation = String(item.explanation ?? '').trim();
  if (!original || !suggested || !explanation) return 'missing-required-field';
- if (original === suggested || normalize(original) === normalize(suggested)) return 'unchanged-snippet';
- // Keep exact source matching: suggestions must be directly applicable to the source chunk.
+
+ // Every editing mode must point to a real source passage. This is especially
+ // important for expand/continue, where a fabricated anchor could otherwise
+ // make an unrelated insertion look applicable.
  if (!String(source ?? '').includes(original)) return 'source-quote-not-exact';
+
+ // All non-format editor operations must preserve the document language.
+ // Use the entire chunk as language evidence so short Hungarian sentences
+ // are not mistaken for English simply because they have few stopwords.
+ if (mode !== 'format' && isLikelyForeignLanguageReplacement(original, suggested, source)) {
+  return 'foreign-language-replacement';
+ }
 
  if (mode === 'format') {
   const sourceWords = wordSequence(original);
@@ -114,16 +167,39 @@ export function getEditSuggestionValidationReason(item: any, source: string, mod
   if (!preservesAll(instructionKeys(original), instructionKeys(suggested))) return 'format-dropped-instruction-marker';
   return null;
  }
+
+ // Creative operations are not constrained by proofreading change ratios,
+ // but they still must keep the original-language source anchor.
+ if (mode === 'expand' || mode === 'continue') return null;
  if (mode !== 'fix' && mode !== 'proofread') return null;
+ if (original === suggested || normalize(original) === normalize(suggested)) return 'unchanged-snippet';
+
  // Explanation wording is not evidence that the suggested text is unchanged.
- // For example, "A helyesírási hiba javítva" is a valid explanation.
+ if (mode === 'fix') {
+  // A correction may add a missing article or grammatical connector, but
+  // several new content words usually indicate paraphrasing or invented detail.
+  const wordTokens = (value: string): string[] => {
+   const matches = value.toLowerCase().match(/[\p{L}\p{N}]+/gu);
+   return matches ? Array.from(matches) : [];
+  };
+  const remainingOriginalWords = wordTokens(original);
+  let addedWords = 0;
+  for (const token of wordTokens(suggested)) {
+   const existingIndex = remainingOriginalWords.indexOf(token);
+   if (existingIndex >= 0) remainingOriginalWords.splice(existingIndex, 1);
+   else addedWords++;
+  }
+  if (addedWords > 2) return 'fix-added-content';
+
+  const ratio = suggested.length / Math.max(original.length, 1);
+  if (original.length >= 24 && (ratio < 0.7 || ratio > 1.35)) return 'fix-change-too-large';
+ }
  if (mode === 'proofread') {
   const ratio = suggested.length / Math.max(original.length, 1);
   if (ratio < 0.65 || ratio > 1.45) return 'proofread-change-too-large';
  }
  return null;
 }
-
 export function validateEditSuggestions(items: any[], source: string, mode: string): any[] {
  if (!Array.isArray(items)) return [];
  if (mode !== 'format' && mode !== 'fix' && mode !== 'proofread') return items;
@@ -135,11 +211,23 @@ export function validateEditSuggestions(items: any[], source: string, mode: stri
 /** Lépcsős ellenőrzés (2026-12-15): L0 mentés, L1 kemény integritás,
  *  L2 figyelmeztetés (felhasználó dönt), L3 szigorú (opcionális). */
 export type SuggestionValidationMode = 'lenient' | 'balanced' | 'strict' | 'auto';
-export function resolveValidationMode(setting: string | undefined, isLocal: boolean): 'lenient'|'balanced'|'strict' {
+export function resolveValidationMode(setting: string | undefined, _isLocal: boolean): 'lenient'|'balanced'|'strict' {
  if (setting === 'lenient' || setting === 'balanced' || setting === 'strict') return setting;
- return isLocal ? 'lenient' : 'balanced'; // auto (alap)
+ return 'balanced'; // auto: local models are not trusted less on text integrity; all providers use a safe baseline.
 }
-const HARD_REASONS = new Set(['invalid-item','unchanged-snippet','format-dropped-image','format-dropped-instruction-marker','format-changed-manuscript-words','html-parser-unavailable']);
+const HARD_REASONS = new Set([
+ 'invalid-item',
+ 'missing-required-field',
+ 'unchanged-snippet',
+ 'source-quote-not-exact',
+ 'foreign-language-replacement',
+ 'fix-added-content',
+ 'fix-change-too-large',
+ 'format-dropped-image',
+ 'format-dropped-instruction-marker',
+ 'format-changed-manuscript-words',
+ 'html-parser-unavailable'
+]);
 export function isHardValidationReason(reason: string | null): boolean { return !!reason && HARD_REASONS.has(reason); }
 
 /** Biztonságos szöveggé alakítás (2026-12-16, helyi modell naplója): a kis
@@ -160,6 +248,49 @@ export function safeSuggestionText(value: unknown, fallback = ''): string {
   return parts.length > 0 ? parts.join(' ') : fallback;
  }
  return fallback;
+}
+
+export interface LocalizedSuggestionExplanation {
+ text: string;
+ warning?: 'explanation-language-mismatch';
+ original?: string;
+}
+
+/**
+ * Models sometimes ignore the requested UI language for explanations.
+ * Keep the actual edit, but replace a clearly wrong-language explanation with
+ * a truthful UI-language notice and retain the original in an optional field.
+ * The detector is intentionally limited to Hungarian/English to avoid
+ * guessing at unsupported languages.
+ */
+export function localizeSuggestionExplanation(
+ value: unknown,
+ uiLanguage: string
+): LocalizedSuggestionExplanation {
+ const original = safeSuggestionText(value).trim();
+ if (!original) return { text: 'AI-javaslat (a modell nem adott indoklást).' };
+
+ const language = String(uiLanguage || 'hu').toLowerCase();
+ const englishMarkers = /\b(corrected|correct|fixed|removed|added|unnecessary|whitespace|characters|line break|typo|grammar|punctuation|formatting|source text|translated|translation|clarity|sentence|word|original|because|therefore|the|of|for)\b/i;
+ const hungarianMarkers = /\b(javított|javítása|helyes|helyesírás|nyelvtan|vessző|szóköz|felesleges|karakter|sortörés|eltávolít|hozzáad|eredeti|mondat|szöveg|fordítás|megfogalmazás|hiba|írásjel|kifejezés|szavak|szó)\b/i;
+ const looksEnglish = englishMarkers.test(original) && !hungarianMarkers.test(original);
+ const looksHungarian = hungarianMarkers.test(original) && !englishMarkers.test(original);
+
+ if (language.startsWith('hu') && looksEnglish) {
+  return {
+   text: 'A modell indoklása nem magyar nyelven érkezett; a javaslatot ezért kézzel ellenőrizd.',
+   warning: 'explanation-language-mismatch',
+   original
+  };
+ }
+ if (language.startsWith('en') && looksHungarian) {
+  return {
+   text: 'The model explanation was not provided in English; please review the suggestion.',
+   warning: 'explanation-language-mismatch',
+   original
+  };
+ }
+ return { text: original };
 }
 
 /** Igaz, ha a mező jelen van, de nem szöveg (figyelmeztetést érdemel). */

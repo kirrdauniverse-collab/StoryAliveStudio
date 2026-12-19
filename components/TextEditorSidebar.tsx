@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { t as translate } from '../services/i18n';
 import { Sparkles, CheckCircle, Trash2, X, Eye, Check } from './Icons';
 import { TOOLTIPS } from './tooltips';
@@ -20,13 +20,40 @@ interface TextEditorSidebarProps {
     config?: BookConfiguration;
 }
 
+const readRejectedSuggestions = (): any[] => {
+    if (typeof window === 'undefined') return [];
+    try {
+        const value = JSON.parse(window.localStorage.getItem('sa_rejected_suggestions') || '[]');
+        return Array.isArray(value) ? value : [];
+    } catch { return []; }
+};
+
 export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
     suggestions, setSuggestions, acceptAllSuggestions, rejectAllSuggestions,
     scrollToSuggestion, rejectSuggestion, applySuggestion, saveSelection,
     dims, config
 }) => {
     const [showRejected, setShowRejected] = useState(false);
-    const rejected: AIFixSuggestion[] = (() => { try { return JSON.parse(localStorage.getItem('sa_rejected_suggestions') || '[]'); } catch { return []; } })();
+    const [rejected, setRejected] = useState<any[]>(readRejectedSuggestions);
+
+    useEffect(() => {
+        const refreshRejected = () => setRejected(readRejectedSuggestions());
+        window.addEventListener('sa-rejected-suggestions-updated', refreshRejected);
+        window.addEventListener('storage', refreshRejected);
+        return () => {
+            window.removeEventListener('sa-rejected-suggestions-updated', refreshRejected);
+            window.removeEventListener('storage', refreshRejected);
+        };
+    }, []);
+
+    const updateRejected = (next: any[]) => {
+        setRejected(next);
+        try {
+            window.localStorage.setItem('sa_rejected_suggestions', JSON.stringify(next));
+            window.dispatchEvent(new CustomEvent('sa-rejected-suggestions-updated'));
+        } catch { /* a lista látható marad a memóriában akkor is, ha a tárhely megtelt */ }
+    };
+
     if (suggestions.length === 0 && rejected.length === 0) return null;
 
     // Helper to clean explanation text - keep some basic tags if present
@@ -36,6 +63,18 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
         'source-quote-not-exact': 'a modell pontatlanul idézte a forrásszöveget',
         'invented-quote': 'a modell nem létező szövegrészt idézett',
         'empty-suggestion': 'üres javaslat',
+        'technical-artifact': 'technikai töredéket adott vissza (például HTML vagy JSON részlet)',
+        'foreign-language-replacement': 'a javaslat másik nyelvre cserélte a szöveget',
+        'unchanged-after-cleanup': 'tisztítás után sem változott a szöveg',
+        'invalid-suggestion': 'a javaslat szerkezete hibás vagy hiányos',
+        'proofread-change-too-large': 'a módosítás túl nagy az egyszerű korrektúrához',
+        'fix-added-content': 'a javítás több új tartalmi szót adott hozzá',
+        'fix-change-too-large': 'a javítás túl nagy, valószínűleg új tartalmat adott hozzá',
+        'explanation-language-mismatch': 'a modell indoklása nem a felület nyelvén érkezett',
+        'format-changed-manuscript-words': 'a formázás közben a kézirat szövege is megváltozott',
+        'format-dropped-image': 'a javaslat kihagyott egy képet',
+        'format-dropped-instruction-marker': 'a javaslat kihagyott egy utasításjelölőt',
+        'invalid-item': 'a modell eredménye nem értelmezhető javaslatként',
     } as Record<string, string>)[code || ''] || code || 'ismeretlen ok';
     const chunkLabel = (s: AIFixSuggestion) => (s.chunkIndex !== undefined && s.chunkCount)
         ? `${s.chunkIndex + 1}/${s.chunkCount}. csomag` : null;
@@ -48,7 +87,12 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
             'Style': 'Stílus',
             'Formatting': 'Formázás',
             'Repetition': 'Ismétlés',
-            'Formatálás': 'Formázás'
+            'Formatálás': 'Formázás',
+            'fix': 'Javítás',
+            'proofread': 'Korrektúra',
+            'format': 'Formázás',
+            'expand': 'Bővítés',
+            'continue': 'Folytatás'
         };
         return map[type] || type;
     };
@@ -169,22 +213,83 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                         {chunkLabel(s) && <p className="text-[9px] font-bold text-zinc-400 mb-1">{chunkLabel(s)}</p>}
                         {s.validationWarning && <p className="text-[9px] font-bold text-amber-600 bg-amber-50 dark:bg-amber-900/30 rounded px-2 py-1 mb-2">⚠ Ellenőrzési figyelmeztetés: {reasonText(s.validationWarning)} — te döntesz róla.</p>}
                         <p className="text-[9px] text-zinc-400 border-t dark:border-zinc-700 pt-2">{cleanText(s.explanation)}</p>
+                        {s.modelExplanationOriginal && (
+                            <details className="mt-2 text-[9px] text-zinc-500">
+                                <summary className="cursor-pointer underline">Eredeti modell-indoklás megtekintése</summary>
+                                <p className="mt-1 whitespace-pre-wrap">{s.modelExplanationOriginal}</p>
+                            </details>
+                        )}
                     </div>
                 ))}
                 {rejected.length > 0 && (
                     <div className="border-t dark:border-zinc-700 pt-3">
-                        <button onClick={() => setShowRejected(v => !v)} className="text-[10px] font-black uppercase tracking-widest text-red-500">Elutasított ({rejected.length}) {showRejected ? '▾' : '▸'}</button>
+                        <div className="flex items-center gap-2">
+                            <button
+                                onClick={() => setShowRejected(v => !v)}
+                                aria-expanded={showRejected}
+                                className="min-w-0 flex-1 flex items-center justify-between text-left text-[10px] font-black uppercase tracking-widest text-amber-600 dark:text-amber-400"
+                            >
+                                <span>Automatikusan kiszűrt · ellenőrzésre félretéve ({rejected.length})</span>
+                                <span>{showRejected ? '▾' : '▸'}</span>
+                            </button>
+                            <button
+                                type="button"
+                                title="Az összes félretett javaslat törlése"
+                                aria-label="Az összes félretett javaslat törlése"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    e.preventDefault();
+                                    if (window.confirm('Biztosan törlöd az összes félretett javaslatot? Ez a művelet nem vonható vissza.')) {
+                                        updateRejected([]);
+                                        logger.info('SIDEBAR: Az összes félretett AI-javaslat törölve.', 'UI');
+                                    }
+                                }}
+                                className="shrink-0 inline-flex items-center gap-1 rounded px-2 py-1 text-[9px] font-bold text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                            >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Összes törlése
+                            </button>
+                        </div>
                         {showRejected && rejected.map((r: any) => (
-                            <div key={r.id} className="mt-2 p-2 rounded border border-red-200 dark:border-red-900 bg-red-50/50 dark:bg-red-900/10">
-                                <p className="text-[9px] font-bold text-red-600">Ok: {reasonText(r.validationWarning)}{chunkLabel(r) ? ` · ${chunkLabel(r)}` : ''}</p>
-                                <p className="text-[10px] line-through opacity-60">{String(r.originalSnippet || '').slice(0, 120)}</p>
-                                <p className="text-[10px] font-bold">{String(r.suggestedSnippet || '').slice(0, 120)}</p>
-                                <button className="mt-1 mr-2 text-[9px] font-black text-blue-600 underline" onClick={() => scrollToSuggestion(r)}>Mutasd a helyét</button>
-                                <button className="mt-1 text-[9px] font-black text-indigo-600 underline" onClick={() => {
-                                    const rest = rejected.filter((x: any) => x.id !== r.id);
-                                    try { localStorage.setItem('sa_rejected_suggestions', JSON.stringify(rest)); } catch {}
-                                    setSuggestions([...suggestions, { ...r, validationWarning: r.validationWarning }]);
-                                }}>Visszaállítás a javaslatok közé</button>
+                            <div key={r.id} className="mt-3 p-3 rounded border border-amber-200 dark:border-amber-900 bg-amber-50/50 dark:bg-amber-900/10 space-y-2">
+                                <p className="text-[9px] font-bold text-amber-700 dark:text-amber-300">
+                                    Ellenőrzési ok: {reasonText(r.validationWarning)}{chunkLabel(r) ? ` · ${chunkLabel(r)}` : ''}
+                                </p>
+                                {r.originalSnippet ? (
+                                    <div>
+                                        <p className="text-[8px] uppercase font-black tracking-wide text-zinc-500 mb-1">Eredeti szöveg</p>
+                                        <div className="text-[10px] line-through opacity-70 max-h-36 overflow-y-auto custom-scrollbar editor-content bg-white/70 dark:bg-zinc-900/40 rounded p-2" dangerouslySetInnerHTML={{ __html: sanitizeSnippetHtml(String(r.originalSnippet)) }} />
+                                    </div>
+                                ) : null}
+                                {r.suggestedSnippet ? (
+                                    <div>
+                                        <p className="text-[8px] uppercase font-black tracking-wide text-zinc-500 mb-1">A modell javaslata</p>
+                                        <div className="text-[10px] font-semibold max-h-48 overflow-y-auto custom-scrollbar editor-content bg-white/70 dark:bg-zinc-900/40 rounded p-2" dangerouslySetInnerHTML={{ __html: sanitizeSnippetHtml(String(r.suggestedSnippet)) }} />
+                                    </div>
+                                ) : null}
+                                {!r.originalSnippet && !r.suggestedSnippet && r.rawOutput ? (
+                                    <pre className="text-[9px] whitespace-pre-wrap break-words max-h-40 overflow-y-auto custom-scrollbar">{String(r.rawOutput)}</pre>
+                                ) : null}
+                                {r.explanation ? <p className="text-[9px] text-zinc-500 border-t border-amber-200/70 pt-2">{String(r.explanation)}</p> : null}
+                                {r.modelExplanationOriginal ? (
+                                    <details className="text-[9px] text-zinc-500">
+                                        <summary className="cursor-pointer underline">Eredeti modell-indoklás megtekintése</summary>
+                                        <p className="mt-1 whitespace-pre-wrap">{String(r.modelExplanationOriginal)}</p>
+                                    </details>
+                                ) : null}
+                                <div className="flex flex-wrap gap-3 pt-1">
+                                    <button className="text-[9px] font-black text-blue-600 underline" onClick={() => scrollToSuggestion(r)}>Mutasd a helyét</button>
+                                    <button className="text-[9px] font-black text-indigo-600 underline" onClick={() => {
+                                        updateRejected(rejected.filter((x: any) => x.id !== r.id));
+                                        setSuggestions([...suggestions, { ...r, validationWarning: r.validationWarning }]);
+                                    }}>Visszaállítás a javaslatok közé</button>
+                                    <button
+                                        type="button"
+                                        className="text-[9px] font-black text-red-600 underline"
+                                        onClick={() => updateRejected(rejected.filter((x: any) => x.id !== r.id))}
+                                        title="Félretett javaslat törlése"
+                                    >Törlés</button>
+                                </div>
                             </div>
                         ))}
                     </div>

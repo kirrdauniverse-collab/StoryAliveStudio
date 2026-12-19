@@ -18,8 +18,8 @@ describe('validateEditSuggestions',()=>{
   expect(isExplicitEmptySuggestionArray('The text is correct.')).toBe(false);
   expect(isExplicitEmptySuggestionArray('')).toBe(false);
  });
- test('does not flag short mixed-language corrections as translations',()=>{
-  expect(isLikelyForeignLanguageReplacement('A robot megállt a kapunál.', 'A robot stopped at the gate.')).toBe(false);
+ test('flags even short complete Hungarian-to-English translations',()=>{
+  expect(isLikelyForeignLanguageReplacement('A robot megállt a kapunál.', 'A robot stopped at the gate.')).toBe(true);
  });
  test('flags only a clearly English replacement of a Hungarian passage',()=>{
   expect(isLikelyForeignLanguageReplacement(
@@ -46,9 +46,11 @@ describe('non-text suggestion fields (2026-12-16 local model log)',()=>{
   expect(safeSuggestionText({x:1},'AI Suggestion')).toBe('AI Suggestion');
   expect(safeSuggestionText(null,'AI Suggestion')).toBe('AI Suggestion');
  });
- test('object snippets are normalized, never crash validation',()=>{
+ test('object snippets without a usable source anchor are rejected without crashing',()=>{
   const r=validateEditSuggestionsTiered([{originalSnippet:{a:1},suggestedSnippet:['x'],explanation:7}],source,'fix','lenient');
-  expect(typeof r.accepted[0]?.originalSnippet ?? '').toBe('string');
+  expect(r.accepted).toHaveLength(0);
+  expect(r.rejected).toHaveLength(1);
+  expect(r.rejected[0]?.reason).toBe('missing-required-field');
  });
  test('one malformed item does not block the valid ones',()=>{
   const r=validateEditSuggestionsTiered([
