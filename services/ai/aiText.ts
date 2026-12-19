@@ -839,7 +839,7 @@ KÖVETELMÉNYEK:
                     // egyébként a stratégia (strategy.temperature) értéke.
                     const effectiveTemperature =
                         mode === 'format' ? 0.0 :
-                        mode === 'proofread' ? 0.1 :
+                        (mode === 'proofread' || mode === 'fix') ? 0.1 :
                         strategy.temperature;
 
                     const fullSystemInstruction = `
@@ -903,7 +903,7 @@ ${strictModeRules}
                     const fullPrompt = `${fullSystemInstruction}\n\n${strategy.context}${continuityContext}${outlineContext}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""${chunk}"""`;
                     // A helyi modellek külön system/user üzenetet kapnak, ezért a
                     // system utasítást nem ismételjük meg a user üzenetben.
-                    const localUserPrompt = `${strategy.context}${continuityContext}${outlineContext}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""${chunk}"""`;
+                    const localUserPrompt = `${continuityContext}${outlineContext}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n\"\"\"${chunk}\"\"\"`;
                     let resultJson: any[] = [];
                     let rawModelResponse = '';
                     // HIBA JAVÍTÁS (2026-11-01): reasoningExhausted flag — akkor
