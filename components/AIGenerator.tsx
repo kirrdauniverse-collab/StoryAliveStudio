@@ -49,6 +49,7 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
     });
     const [loading, setLoading] = useState(false);
     const [analysisResult, setAnalysisResult] = useState<string>('');
+    const [analysisError, setAnalysisError] = useState<string>('');
     // Kettős elemzési mód (2026-12-19, Sanyi döntése): alapértelmezett a
     // biztonságos részletelemzés, a teljes kézirat elemzése külön választható.
     const [analysisScope, setAnalysisScope] = useState<'excerpt' | 'full'>('excerpt');
@@ -277,6 +278,7 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
             } else {
                 console.error(err);
                 logger.error(`AI Generálás Hiba: ${err.message}`, "AIGenerator");
+                if (mode === 'ANALYSIS') setAnalysisError(err.message || 'Hiba történt az elemzés során.');
                 showToast(err.message || translate('toast.error'), 'error');
             }
         } finally {
