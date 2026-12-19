@@ -1176,7 +1176,7 @@ ${strictModeRules}
                         }
                     }
                     if (Array.isArray(resultJson) && resultJson.length === 0 &&
-                        (mode === 'proofread' || mode === 'fix') &&
+                        (mode === 'proofread' || mode === 'fix' || mode === 'format') &&
                         isExplicitEmptySuggestionArray(rawModelResponse)) {
                         return []; // csak a valódi JSON [] jelent „nincs javítanivalót”
                     } else if (Array.isArray(resultJson) && resultJson.length > 0) {
