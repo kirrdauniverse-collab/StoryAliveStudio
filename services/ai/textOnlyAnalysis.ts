@@ -55,16 +55,22 @@ export const buildTextOnlyPrompt = (input: AnalyzeTextOnlyInput): string => {
     return parts.join('\n\n');
 };
 
+export const stripEmbeddedBinary = (text: string): string => text
+    .replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g, '[kép]')
+    .replace(/<img[^>]*>/gi, '[kép]');
+
 export const analyzeTextOnly = async (
     input: AnalyzeTextOnlyInput,
     callModel: TextOnlyModelCaller = callAIWithModel
 ): Promise<AnalyzeTextOnlyResult> => {
-    if (!input.text?.trim()) throw new Error('Az elemzéshez megadott szöveg üres.');
+    const cleanedText = stripEmbeddedBinary(input.text || '');
+    if (!cleanedText.trim()) throw new Error('Az elemzéshez megadott szöveg üres.');
+    if (cleanedText.length > 60000) throw new Error('A kérés túl nagy a helyi modell kontextusához. Rövidítsd a szöveget, vagy használj részletelemzést!');
     if (!input.modelId) throw new Error('Az elemzéshez nincs kiválasztott modell.');
     const wantsJson = JSON_ANALYSIS_TYPES.has(input.analysisType);
     const rawText = await callModel(
         input.modelId,
-        buildTextOnlyPrompt(input),
+        buildTextOnlyPrompt({ ...input, text: cleanedText }),
         input.signal,
         wantsJson
     );

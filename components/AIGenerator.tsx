@@ -221,6 +221,7 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
             if (mode === 'ANALYSIS') {
                 setBiblePreview(null);
                 setAnalysisResult('');
+                setAnalysisError('');
                 const requestId = ++analysisRequestRef.current;
                 const analysisModel = (project.aiModels && project.aiModels.analysis) || selectedModel;
                 if (analysisScope === 'full' && extraParams.analysisType === 'Karakter és Helyszín kinyerés') {
@@ -737,7 +738,10 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
                                     value={settings.customInstruction || ''} 
                                     onChange={(e) => setSettings({ ...settings, customInstruction: e.target.value })} 
                                 />
-                                {mode === 'ANALYSIS' && analysisResult && (
+                                {mode === 'ANALYSIS' && analysisError && (
+                        <div className="mt-4 p-4 rounded-xl bg-red-500/10 border border-red-500/30 text-sm whitespace-pre-wrap">{analysisError}</div>
+                    )}
+                    {mode === 'ANALYSIS' && analysisResult && (
                                     <div className="mt-4">
                                         <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">Elemzés eredménye (a kézirat nem módosult)</label>
                                         <pre className="w-full p-3 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 dark:text-white text-sm whitespace-pre-wrap break-words max-h-80 overflow-auto">{analysisResult}</pre>

@@ -118,3 +118,18 @@ describe('üres modellválasz kezelése (2026-12-19, #030)', () => {
     await expect(analyzeTextOnly({ text: 'Anna állt.', analysisType: 'Összefoglaló', modelId: 'local:phi-4-mini-instruct' }, async () => '   ')).rejects.toThrow('üres választ');
   });
 });
+
+describe('beágyazott kép kiszűrése (2026-12-19, #036)', () => {
+  test('base64 képadat kimarad, szöveg megmarad', async () => {
+    const { stripEmbeddedBinary } = await import('../services/ai/textOnlyAnalysis');
+    const out = stripEmbeddedBinary('Anna állt. data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB Bálint leszállt.');
+    expect(out).toContain('Anna állt.');
+    expect(out).toContain('Bálint leszállt.');
+    expect(out).not.toContain('iVBORw0KGgo');
+  });
+  test('túl nagy kérés modellhívás nélkül hibát ad', async () => {
+    let called = false;
+    await expect(analyzeTextOnly({ text: 'a'.repeat(70000), analysisType: 'Összefoglaló', modelId: 'local:phi-4-mini-instruct' }, async () => { called = true; return 'x'; })).rejects.toThrow('túl nagy');
+    expect(called).toBe(false);
+  });
+});
