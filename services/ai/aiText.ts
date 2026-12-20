@@ -704,7 +704,7 @@ export const getAIEditSuggestions = async (
                                 logger.debug(`[AIText] LanguageTool: nincs találat a(z) ${globalIdx + 1}. csomagban (${languageGuidance.language}).`, "AIText");
                             }
                         } catch (languageToolError: any) {
-                            if (signal?.aborted || languageToolError?.name === 'AbortError') throw new Error("ABORTED");
+                            if (signal?.aborted) throw new Error("ABORTED");
                             logger.warn(`[AIText] LanguageTool nem érhető el; a helyi modell nyelvi támpont nélkül folytatja: ${languageToolError?.message || languageToolError}`, "AIText");
                         }
                     }
