@@ -2,7 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import { buildHunspellHints, getHunspellGuidance, HunspellChecker } from './hunspell';
 
 const fakeChecker: HunspellChecker = {
-    correct: (word) => ['helyes', 'magyar', 'szöveg', 'és', 'ez', 'egy', 'mondat', 'kirrda'].includes(word),
+    // Include every ordinary word in the proper-name regression sentence.
+    // Otherwise "bolygó" is flagged and its context misleadingly contains "Kirrda".
+    correct: (word) => ['helyes', 'magyar', 'szöveg', 'és', 'ez', 'egy', 'mondat', 'kirrda', 'a', 'bolygó'].includes(word),
     suggest: (word) => word === 'helytelen' ? ['helyes'] : []
 };
 
