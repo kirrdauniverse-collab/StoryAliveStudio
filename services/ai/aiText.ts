@@ -41,6 +41,7 @@ import { generateOpenRouterText } from '../externalAPIs';
 import { validateEditSuggestions } from './suggestionValidation';
 import { isExplicitEmptySuggestionArray } from './aiOutputValidation';
 import { getLanguageToolGuidance, resolveLanguageToolCode } from './languageTool';
+import { getHunspellGuidance } from './hunspell';
 
 /**
  * HIBA JAVÍTÁS (2026-10-04): Kombinált AbortSignal — egyesíti a külső
@@ -619,6 +620,8 @@ export const getAIEditSuggestions = async (
         // HIBA 3 JAVÍTÁS: Részletesebb naplózás — követjük a sikeres,
         // sikertelen és megtagadott csomagokat, valamint a stratégia- és
         // modellváltásokat a teljes futás során.
+        const spellingAssistEnabled = (mode === 'fix' || mode === 'proofread');
+        const hunspellEnabled = globalSettings.hunspellEnabled === true && spellingAssistEnabled;
         const languageToolEnabled = globalSettings.languageToolEnabled === true && (mode === 'fix' || mode === 'proofread');
         if (languageToolEnabled && !resolveLanguageToolCode(contentLang)) {
             logger.warn(`[AIText] A LanguageTool nem kínál ellenőrzést ehhez a tartalmi nyelvhez: ${contentLang}. A javító modell ettől függetlenül a kézirat nyelvén dolgozik.`, "AIText");
@@ -684,6 +687,20 @@ export const getAIEditSuggestions = async (
                     // előtt. Így nem küldjük el ugyanazt a szöveget minden retry-nál.
                     // Csak fix/proofread módban és csak külön felhasználói engedéllyel.
                     let languageGuidanceContext = '';
+                    if (hunspellEnabled && /^(hu|hu-hu|hungarian|magyar|magyar nyelv)$/i.test(String(contentLang || '').trim())) {
+                        try {
+                            const hunspellGuidance = await getHunspellGuidance(stripHtml(chunk), contentLang, true);
+                            if (hunspellGuidance.hints.length > 0) {
+                                languageGuidanceContext += `\n\nOPTIONAL HUNSPELL SPELLING CHECK (Hungarian; advisory only):\nThe following words were not found in the Hungarian Hunspell dictionary. They may be valid names, fictional terms, dialect forms or specialized vocabulary. Verify each one in context; do not change a word merely because it is absent from the dictionary. Use a suggestion only when clearly correct:\n${hunspellGuidance.hints.join('\n')}\n`;
+                                logger.info(`[AIText] Hunspell: ${hunspellGuidance.hints.length} magyar helyesírási támpont a(z) ${globalIdx + 1}. csomaghoz.`, "AIText");
+                            } else {
+                                logger.debug(`[AIText] Hunspell: nincs gyanús szó a(z) ${globalIdx + 1}. csomagban.`, "AIText");
+                            }
+                        } catch (hunspellError: any) {
+                            if (signal?.aborted) throw new Error("ABORTED");
+                            logger.warn(`[AIText] Hunspell nem érhető el; a modell helyesírási támpont nélkül folytatja: ${hunspellError?.message || hunspellError}`, "AIText");
+                        }
+                    }
                     if (languageToolEnabled && resolveLanguageToolCode(contentLang)) {
                         try {
                             const languageGuidance = await getLanguageToolGuidance(
