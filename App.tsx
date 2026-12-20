@@ -1910,7 +1910,7 @@ const App = () => {
                                         <div className="mt-1 text-[9px] font-bold text-emerald-600 dark:text-emerald-400 tracking-wider">Helyi modellek működnek</div>
              <div className="mt-1 flex items-center gap-1 text-[9px] font-semibold text-slate-400 dark:text-slate-500 tracking-wider">
                <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true"></span>
-               <span>Created by GLM · Super Z</span>
+               <span>Muse Chatgpt közös fejlesztés</span>
              </div>
            </div>
         </div>
