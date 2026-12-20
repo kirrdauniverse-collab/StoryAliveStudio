@@ -40,6 +40,7 @@ import {
 import { generateOpenRouterText } from '../externalAPIs';
 import { validateEditSuggestions } from './suggestionValidation';
 import { isExplicitEmptySuggestionArray } from './aiOutputValidation';
+import { getLanguageToolGuidance, resolveLanguageToolCode } from './languageTool';
 
 /**
  * HIBA JAVÍTÁS (2026-10-04): Kombinált AbortSignal — egyesíti a külső
@@ -618,6 +619,11 @@ export const getAIEditSuggestions = async (
         // HIBA 3 JAVÍTÁS: Részletesebb naplózás — követjük a sikeres,
         // sikertelen és megtagadott csomagokat, valamint a stratégia- és
         // modellváltásokat a teljes futás során.
+        const languageToolEnabled = globalSettings.languageToolEnabled === true && (mode === 'fix' || mode === 'proofread');
+        if (languageToolEnabled && !resolveLanguageToolCode(contentLang)) {
+            logger.warn(`[AIText] A LanguageTool nem kínál ellenőrzést ehhez a tartalmi nyelvhez: ${contentLang}. A javító modell ettől függetlenül a kézirat nyelvén dolgozik.`, "AIText");
+        }
+
         let totalSuccessful = 0;
         let totalFailed = 0;
         let totalRefused = 0;
@@ -674,6 +680,35 @@ export const getAIEditSuggestions = async (
                 }
 
                 try {
+                    // A nyelvi ellenőrzés csomagonként egyszer fut, a modellváltások
+                    // előtt. Így nem küldjük el ugyanazt a szöveget minden retry-nál.
+                    // Csak fix/proofread módban és csak külön felhasználói engedéllyel.
+                    let languageGuidanceContext = '';
+                    if (languageToolEnabled && resolveLanguageToolCode(contentLang)) {
+                        try {
+                            const languageGuidance = await getLanguageToolGuidance(
+                                stripHtml(chunk),
+                                contentLang,
+                                {
+                                    enabled: true,
+                                    baseUrl: globalSettings.languageToolBaseUrl,
+                                    username: globalSettings.languageToolUsername,
+                                    apiKey: globalSettings.languageToolApiKey
+                                },
+                                signal
+                            );
+                            if (languageGuidance.hints.length > 0) {
+                                languageGuidanceContext = `\n\nOPTIONAL LANGUAGE RULE CHECK (LanguageTool, ${languageGuidance.language}; advisory only):\nThe following are external grammar/spelling diagnostics for this exact chunk. Verify each one against the actual sentence, context, names, dialect and literary voice. Do not apply a suggestion blindly. Use only clearly correct findings:\n${languageGuidance.hints.join('\n')}\n`;
+                                logger.info(`[AIText] LanguageTool: ${languageGuidance.hints.length} nyelvi támpont a(z) ${globalIdx + 1}. csomaghoz (${languageGuidance.language}).`, "AIText");
+                            } else {
+                                logger.debug(`[AIText] LanguageTool: nincs találat a(z) ${globalIdx + 1}. csomagban (${languageGuidance.language}).`, "AIText");
+                            }
+                        } catch (languageToolError: any) {
+                            if (signal?.aborted || languageToolError?.name === 'AbortError') throw new Error("ABORTED");
+                            logger.warn(`[AIText] LanguageTool nem érhető el; a helyi modell nyelvi támpont nélkül folytatja: ${languageToolError?.message || languageToolError}`, "AIText");
+                        }
+                    }
+
                     const result = await runWithFallback(async (modelId, rc) => {
                         if (signal?.aborted) throw new Error("ABORTED");
                         // HIBA JAVÍTÁS (2026-11-01, PROVIDER FELISMERÉS): A korábbi
@@ -780,10 +815,10 @@ export const getAIEditSuggestions = async (
 
                     if (mode === 'fix') {
                         taskDescription = `EDITING: Identify only justified corrections: spelling, grammar, punctuation, accidental repetition and genuinely awkward or unclear phrasing. Do not synonym-swap or rewrite correct text. Preserve meaning, author voice, literary tone, dialect, names and terminology. Every change must be necessary and minimal.`;
-                        strictModeRules = `Only flag concrete, demonstrable errors or clarity problems. Do not invent errors, translate, or alter meaning. originalSnippet must be an exact quote from INPUT TEXT. suggestedSnippet must be a minimal corrected version. Explain the specific change in the UI language (${uiLang}), even when the source text is in another language. If uncertain, omit it.`;
+                        strictModeRules = `Use the spelling, grammar, punctuation and dialogue conventions of the CONTENT LANGUAGE (${contentLang}) and its appropriate regional variant. Do not apply Hungarian rules to non-Hungarian text. Only flag concrete, demonstrable errors or clarity problems. Do not invent errors, translate, or alter meaning. originalSnippet must be an exact quote from INPUT TEXT. suggestedSnippet must be a minimal corrected version. Explain the specific change in the UI language (${uiLang}), even when the source text is in another language. If uncertain, omit it.`;
                     } else if (mode === 'proofread') {
                         taskDescription = `STRICT PROOFREADING: Correct only obvious typos, spelling, punctuation and unequivocal grammar errors. Do not alter style, vocabulary, sentence structure or formatting.`;
-                        strictModeRules = `Minimal corrections only. No stylistic polish, synonyms, rewriting or subjective preferences. Respect literary phrasing, dialect, names and technical terms. originalSnippet must be exact source text. Explain briefly in the UI language. If no genuine error exists, return no suggestion.`;
+                        strictModeRules = `Use the spelling, grammar, punctuation and dialogue conventions of the CONTENT LANGUAGE (${contentLang}) and its appropriate regional variant. Do not apply Hungarian rules to non-Hungarian text. Minimal corrections only. No stylistic polish, synonyms, rewriting or subjective preferences. Respect literary phrasing, dialect, names and technical terms. originalSnippet must be exact source text. Explain briefly in the UI language. If no genuine error exists, return no suggestion.`;
                     } else if (mode === 'expand') {
                         // BŐVÍTŐ SEGÉD (Gemini specifikáció): magyar, strukturált prompt
                         // a színhelyek, érzetek, hangulatok és karakterek mélyítésére.
@@ -825,7 +860,7 @@ KÖVETELMÉNYEK:
 - NE változtasd a meglévő szöveget — CSAK új tartalmat adj hozzá utána!
 - NE tegyél bevezető szöveget ("Íme a folytatás:") vagy záró megjegyzést ("Remélem tetszett!")!`;
                     } else if (mode === 'format') {
-                        taskDescription = `FORMATTING TASK: Apply typography and HTML structure only: paragraph breaks, heading levels, dialogue dashes, quotation marks, indentation and scene spacing. Never change, correct, translate, remove or reorder any words. Follow a user-requested styling instruction only when it is explicit.`;
+                        taskDescription = `FORMATTING TASK: Apply typography and HTML structure only: paragraph breaks, heading levels, dialogue punctuation, quotation marks, indentation and scene spacing. Follow the established typographic and dialogue conventions of the CONTENT LANGUAGE (${contentLang}) and its regional variant; do not impose Hungarian dialogue dashes on other languages. Never change, correct, translate, remove or reorder any words. Follow a user-requested styling instruction only when it is explicit.`;
                         strictModeRules = `- This is a formatting task, not a writing or proofreading task.
 - Preserve every word, its spelling, punctuation meaning and order exactly. Do not paraphrase, translate, correct grammar or substitute synonyms.
 - Allowed changes: HTML paragraph/heading structure, dialogue dash typography, quotation-mark typography, indentation and scene spacing.
@@ -900,10 +935,10 @@ ${strictModeRules}
                         } catch { /* a kontextus hiánya nem állíthatja le a munkát */ }
                     }
 
-                    const fullPrompt = `${fullSystemInstruction}\n\n${strategy.context}${continuityContext}${outlineContext}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""${chunk}"""`;
+                    const fullPrompt = `${fullSystemInstruction}\n\n${strategy.context}${continuityContext}${outlineContext}${languageGuidanceContext}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""${chunk}"""`;
                     // A helyi modellek külön system/user üzenetet kapnak, ezért a
                     // system utasítást nem ismételjük meg a user üzenetben.
-                    const localUserPrompt = `${continuityContext}${outlineContext}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n\"\"\"${chunk}\"\"\"`;
+                    const localUserPrompt = `${continuityContext}${outlineContext}${languageGuidanceContext}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n\"\"\"${chunk}\"\"\"`;
                     let resultJson: any[] = [];
                     let rawModelResponse = '';
                     // HIBA JAVÍTÁS (2026-11-01): reasoningExhausted flag — akkor
