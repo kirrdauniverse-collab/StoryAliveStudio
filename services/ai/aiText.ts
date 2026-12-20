@@ -911,7 +911,7 @@ ${strictModeRules}
                     const fullPrompt = `${fullSystemInstruction}\n\n${strategy.context}${continuityContext}${outlineContext}${languageGuidanceContext}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""${chunk}"""`;
                     // A helyi modellek külön system/user üzenetet kapnak, ezért a
                     // system utasítást nem ismételjük meg a user üzenetben.
-                    const localUserPrompt = `${continuityContext}${outlineContext}${languageGuidanceContext}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n\"\"\"${chunk}\"\"\"`;
+                    const localUserPrompt = `${strategy.context}${continuityContext}${outlineContext}${languageGuidanceContext}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n\"\"\"${chunk}\"\"\"`;
                     let resultJson: any[] = [];
                     let rawModelResponse = '';
                     // HIBA JAVÍTÁS (2026-11-01): reasoningExhausted flag — akkor
