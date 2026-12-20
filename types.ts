@@ -154,6 +154,12 @@ export interface ProviderSettings {
   useStrictJsonSchema?: boolean;
   uiLanguage?: string;
   contentLanguage?: string;
+  // Opcionális, többnyelvű helyesírási/nyelvtani támpont a javító segédhez.
+  // Alapértelmezésben kikapcsolva; csak a felhasználó kifejezett engedélyével küld szöveget.
+  languageToolEnabled?: boolean;
+  languageToolBaseUrl?: string;
+  languageToolUsername?: string;
+  languageToolApiKey?: string;
   uiTheme?: string;
   customUiBg?: string;
   customUiText?: string;
