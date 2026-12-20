@@ -341,11 +341,11 @@ export const runWithFallback = async <T>(
                     lastInvalidOutputError = error;
                     sessionFailedModels.add(activeModelId);
                     consecutiveErrorCount = nsFallbackThreshold;
-                    retryCount++;
                     logger.warn(`[NIGHT SHIFT] Hibás vagy üres modellkimenet: ${activeModelId} — azonnali modellváltás.`, "Fallback");
                 } else {
+                    // Technikai hibák és időtúllépések nem jelentenek tartalmi
+                    // megtagadást: ugyanazzal a promptstratégiával próbálkozunk újra.
                     consecutiveErrorCount++;
-                    retryCount++;
                 }
 
                 const maxRetriesLabel = maxRetriesSetting > 0 ? String(maxRetriesSetting) : '∞';
@@ -568,6 +568,17 @@ export const runWithFallback = async <T>(
                 //
                 // 2. ÉRVÉNYTELEN kulcs / auth hiba (401/403/404/Unauthorized):
                 //    Ezek ténylegesen fatálisak — a konfiguráció hibás.
+                const isAiRefusal = errStr.includes("AI_REFUSAL")
+                    || errStr.includes("I cannot")
+                    || errStr.includes("Nem áll módomban")
+                    || errStr.includes("As an AI language model");
+                if (isAiRefusal) {
+                    // Csak valódi tartalmi megtagadáskor forgassuk a promptstratégiát.
+                    // A modelRetryCount ettől függetlenül a normál retry-limitet kezeli.
+                    retryCount++;
+                    logger.warn(`[Normal] AI megtagadás (${modelId}); következő szerkesztői stratégia következik.`, "Fallback");
+                }
+
                 if (isInvalidAIOutputError(error)) {
                     // A hibás JSON / üres modellválasz nem javul meg ugyanazzal a
                     // modellel történő újrapróbálással. Lépjünk tovább a következőre.
@@ -682,7 +693,6 @@ export const runWithFallback = async <T>(
                 }
 
                 modelRetryCount++;
-                retryCount++;
             }
         }
 
