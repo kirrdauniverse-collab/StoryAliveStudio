@@ -774,7 +774,14 @@ export const getAIEditSuggestions = async (
                         logger.debug(`[AIText] Feldolgozás indítva: ${globalIdx + 1}/${finalChunks.length} (Modell: ${modelId}, Provider: ${providerId})`, "AIText");
 
                         const isMature = globalSettings.allowMatureContent;
-                        const strategy = isMature ? PROMPT_STRATEGIES[rc % PROMPT_STRATEGIES.length] : PROMPT_STRATEGIES[0];
+                        // Javítás/korrektúra/formázás közben az újrapróbálkozás
+                        // nem válthat olyan kreatív stratégiára (pl. Technikai Robot),
+                        // amely ellentmond a szerkesztési feladatnak. Ezek a módok
+                        // minden próbálkozásnál ugyanazt a szerkesztői kontextust kapják.
+                        const isEditorCorrectionMode = mode === 'fix' || mode === 'proofread' || mode === 'format';
+                        const strategy = isEditorCorrectionMode
+                            ? PROMPT_STRATEGIES[0]
+                            : (isMature ? PROMPT_STRATEGIES[rc % PROMPT_STRATEGIES.length] : PROMPT_STRATEGIES[0]);
 
                         // HIBA JAVÍTÁS (2026-10-03): A stratégia nevét is mutatjuk
                         // a progress callback-ben — DE a strategy deklarációja UTÁN,
@@ -816,7 +823,7 @@ export const getAIEditSuggestions = async (
                         lastStrategyName = strategy.name;
                         lastErrorWasRefusal = false;
 
-                        if (isMature && rc > 0) {
+                        if (isMature && !isEditorCorrectionMode && rc > 0) {
                             logger.system(`[18+ ROTATION] Új stratégia alkalmazása: ${strategy.name}`, "AIText");
                         }
 
