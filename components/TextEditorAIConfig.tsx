@@ -230,6 +230,9 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                                 </label>
                             </div>
                             <p className="text-[10px] text-zinc-600 dark:text-zinc-300">Kikapcsolva alapértelmezés szerint. Bekapcsolva a javítandó szövegrész elküldésre kerül a megadott LanguageTool-szervernek; a találatok csak támpontok, a helyi modell ellenőrzi őket. A kéziratot nem küldjük el automatikusan a nyilvános, ingyenes API-nak.</p>
+                            {(providerSettings.contentLanguage || 'hu') === 'hu' && (
+                                <p className="text-[10px] text-amber-700 dark:text-amber-300">A LanguageTool jelenleg nem támogat magyar nyelvű ellenőrzést. Magyar kéziratnál ez a külső lépés kimarad, a helyi modell a magyar nyelv szabályai szerint dolgozik tovább.</p>
+                            )}
                             {providerSettings.languageToolEnabled === true && (
                                 <div className="space-y-2">
                                     <div>
