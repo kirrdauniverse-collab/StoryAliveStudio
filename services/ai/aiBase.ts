@@ -1431,6 +1431,8 @@ function stripSensitiveSettings(settings: any): any {
         // kerüljön a provider_settings-be (a szerverre mentéskor) — a
         // syncConfigToBackend külön apiKeysForServer mechanizmussal menti.
         'localLLMApiKey',
+        // LanguageTool Plus/Enterprise hitelesítő adatok — csak helyi tárolás, szerver-szinkron nélkül.
+        'languageToolUsername', 'languageToolApiKey',
         // Modellválasztó mezők — SOHA ne mentjük a provider_settings-be (szerverre)
         'activeModelId',
         'textModel', 'defaultTextModel',
