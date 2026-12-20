@@ -803,21 +803,18 @@ export const getAIEditSuggestions = async (
                         // Ha a stratégia neve megváltozott (és nem az első hívás),
                         // az azt jelenti, hogy a runWithFallback egy AI_REFUSAL után
                         // új stratégiára váltott — ezt külön logoljuk.
-                        // M21 (2026-11-15) PONTOSÍTÁS: a stratégia-váltás önmagában
-                        // NEM feltétlen megtagadás — a runWithFallback ÜRES VÁLASZ
-                        // vagy TIMEOUT után is stratégiát vált (retryCount++). A
-                        // felhasználó jelzése alapján („az online modellek is
-                        // gyengék... a Mistral soha nem tagadott meg munkát")
-                        // a napló és a statisztika most MEGKÜLÖNBÖZTETI: a
-                        // megtagadás kizárólag AI_REFUSAL hiba után számít, a
-                        // többi stratégia-váltás „újrapróbálkozás".
+                        // A promptstratégia most kizárólag explicit AI_REFUSAL után
+                        // változhat; timeout, hálózati hiba, üres vagy hibás kimenet
+                        // ugyanazzal a stratégiával próbálkozik újra. A statisztika
+                        // ezért továbbra is külön kezeli a valódi tartalmi megtagadást
+                        // és az egyéb technikai újrapróbálkozásokat.
                         if (lastStrategyName !== null && strategy.name !== lastStrategyName) {
                             const wasRefusal = lastErrorWasRefusal;
                             if (wasRefusal) {
                                 logger.warn(`[AIText] AI megtagadás! Kapu váltás: ${lastStrategyName} → ${strategy.name}`, "AIText");
                                 totalRefused++;
                             } else {
-                                logger.info(`[AIText] Stratégia váltás (nem megtagadás): ${lastStrategyName} → ${strategy.name} — üres válasz / hiba után újrapróbálkozás`, "AIText");
+                                logger.warn(`[AIText] Stratégia-váltás AI_REFUSAL jelölő nélkül; ellenőrizendő a retry-állapot. ${lastStrategyName} → ${strategy.name}`, "AIText");
                             }
                         }
                         lastStrategyName = strategy.name;
