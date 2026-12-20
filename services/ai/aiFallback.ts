@@ -6,7 +6,7 @@ import {
 import { isPollinationsFreeLimit402, isPollinationsTokenLimit400 } from './aiConstants';
 import { isInvalidAIOutputError } from './aiOutputValidation';
 import type { LocalLLMModel } from '../../types';
-import { buildInitialModelCandidates } from './modelSelection';
+import { advancePromptStrategyCount, buildInitialModelCandidates, getRefusalStrategyAction, isAiRefusalError } from './modelSelection';
 
 // --- Session-szintű feketelista TTL-lel (Map alapú, 5 perc) ---------------------
 const SESSION_BLACKLIST_TTL_MS = 5 * 60 * 1000;
@@ -250,32 +250,21 @@ export const runWithFallback = async <T>(
                 // ─── AI_REFUSAL KÜLÖN KEZELÉSE ──────────────────────────────
                 // Ha az AI megtagadja a választ (tartalom szűrés miatt),
                 // NE várakozzunk backoff-ot — azonnal cselekedjünk.
-                const isAiRefusal = errorMsg.includes("AI_REFUSAL")
-                    || errorMsg.includes("I cannot")
-                    || errorMsg.includes("Nem áll módomban")
-                    || errorMsg.includes("As an AI language model");
+                const isAiRefusal = isAiRefusalError(error);
 
                 if (isAiRefusal) {
                     refusalCount++;
                     logger.warn(`⚠️ [NIGHT SHIFT] AI megtagadás (${refusalCount}. alkalom): ${activeModelId}`, "Fallback");
 
-                    if (refusalStrategy === 'switch_model') {
-                        // Azonnal váltson modellt — ne várjon
+                    const refusalAction = getRefusalStrategyAction(refusalStrategy, refusalCount);
+                    if (refusalAction === 'switch_model') {
+                        // A 'both' mód három stratégia után vált modellt; a
+                        // 'switch_model' mód azonnal. Az új modellnél újrakezdjük.
                         consecutiveErrorCount = nsFallbackThreshold;
-                    } else if (refusalStrategy === 'retry_strategies') {
-                        // Csak stratégiát váltson (a retryCount növelésével az operation
-                        // függvény a következő PROMPT_STRATEGIES-t használja)
+                        if (refusalStrategy !== 'switch_model') refusalCount = 0;
+                    } else {
+                        // Csak promptstratégia-váltás; modellváltási számláló nélkül.
                         retryCount++;
-                        consecutiveErrorCount++; // Ha eléri a threshold-ot, modellt vált
-                    } else { // 'both'
-                        // Először stratégiák (3 db), aztán modellváltás
-                        if (refusalCount <= 3) {
-                            retryCount++; // következő stratégia
-                        } else {
-                            // 3 stratégia után azonnal váltson modellt
-                            consecutiveErrorCount = nsFallbackThreshold;
-                            refusalCount = 0; // reset az új modellnél
-                        }
                     }
                     // AI_REFUSAL esetén NINCS várakozás — azonnal próbálja újra
                     continue;
@@ -520,7 +509,9 @@ export const runWithFallback = async <T>(
                     retryCount: modelRetryCount,
                     isNightShift: false
                 });
-                return await operation(modelId, modelRetryCount);
+                // The prompt-strategy counter advances only after a content refusal.
+                // modelRetryCount remains exclusively responsible for retry limits/backoff.
+                return await operation(modelId, retryCount);
             } catch (error: any) {
                 if (signal?.aborted || String(error).includes("ABORTED")) throw new Error("ABORTED");
                 lastError = error;
@@ -544,14 +535,11 @@ export const runWithFallback = async <T>(
                 //
                 // 2. ÉRVÉNYTELEN kulcs / auth hiba (401/403/404/Unauthorized):
                 //    Ezek ténylegesen fatálisak — a konfiguráció hibás.
-                const isAiRefusal = errStr.includes("AI_REFUSAL")
-                    || errStr.includes("I cannot")
-                    || errStr.includes("Nem áll módomban")
-                    || errStr.includes("As an AI language model");
+                const isAiRefusal = isAiRefusalError(error);
                 if (isAiRefusal) {
                     // Csak valódi tartalmi megtagadáskor forgassuk a promptstratégiát.
                     // A modelRetryCount ettől függetlenül a normál retry-limitet kezeli.
-                    retryCount++;
+                    retryCount = advancePromptStrategyCount(retryCount, error);
                     logger.warn(`[Normal] AI megtagadás (${modelId}); következő szerkesztői stratégia következik.`, "Fallback");
                 }
 
