@@ -218,6 +218,25 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                     </div>
 
                     {(aiConfigMode === 'fix' || aiConfigMode === 'proofread') && (
+                        <div className="p-3 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/20 space-y-2">
+                            <div className="flex items-center justify-between gap-3">
+                                <div>
+                                    <h4 className="text-sm font-semibold text-emerald-900 dark:text-emerald-100">Ingyenes magyar helyesírás-ellenőrzés (Hunspell)</h4>
+                                    <p className="text-[10px] text-emerald-800/80 dark:text-emerald-200/80 mt-1">Opcionális segítség a Javítás és Korrektúra feladatokhoz</p>
+                                </div>
+                                <label className="relative inline-flex items-center cursor-pointer flex-shrink-0">
+                                    <input type="checkbox" className="sr-only peer" checked={providerSettings.hunspellEnabled === true} onChange={(e) => handleSettingChange('hunspellEnabled', e.target.checked as any)} />
+                                    <div className="w-9 h-5 bg-zinc-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600"></div>
+                                </label>
+                            </div>
+                            <p className="text-[10px] text-zinc-600 dark:text-zinc-300">A Hunspell magyar szótára a StoryAlive-ba csomagolt, ingyenes helyesírás-ellenőrző. A kéziratot nem küldi el külső szolgáltatásnak. A talált szavakat és lehetséges alakokat támpontként átadja a kiválasztott AI-modellnek – akkor is, ha az online modell. A modellnek a szövegkörnyezet alapján kell döntenie; automatikus javítás nem történik.</p>
+                            {(providerSettings.contentLanguage || 'hu') !== 'hu' && (
+                                <p className="text-[10px] text-amber-700 dark:text-amber-300">A beépített Hunspell-szótár jelenleg magyar nyelvű kéziratokhoz használható. Más nyelveknél nem fut le; azokhoz a LanguageTool opció választható, ha van elérhető szerver.</p>
+                            )}
+                        </div>
+                    )}
+
+                    {(aiConfigMode === 'fix' || aiConfigMode === 'proofread') && (
                         <div className="p-3 rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50/60 dark:bg-sky-950/20 space-y-3">
                             <div className="flex items-center justify-between gap-3">
                                 <div>
