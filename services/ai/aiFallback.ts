@@ -6,6 +6,7 @@ import {
 import { isPollinationsFreeLimit402, isPollinationsTokenLimit400 } from './aiConstants';
 import { isInvalidAIOutputError } from './aiOutputValidation';
 import type { LocalLLMModel } from '../../types';
+import { buildInitialModelCandidates } from './modelSelection';
 
 // --- Session-szintű feketelista TTL-lel (Map alapú, 5 perc) ---------------------
 const SESSION_BLACKLIST_TTL_MS = 5 * 60 * 1000;
@@ -110,7 +111,6 @@ export const runWithFallback = async <T>(
     // szintjén már csak az "openai-fast" él; a korábbi "mistral" és "llama"
     // nevek 404/403-at adnak, ezért ki vannak véve a listából (a halott nevek
     // csak felesleges feketelistázási kört okoztak a fallback-láncban).
-    const POLLINATIONS_STATIC_TEXT_MODELS = ['openai'];
     const API_KEY_PROVIDERS = ['google', 'openrouter', 'openai', 'deepseek', 'mistral', 'grok', 'together'];
     let hasAnyApiKey = false;
     try {
@@ -123,47 +123,23 @@ export const runWithFallback = async <T>(
         hasAnyApiKey = false;
     }
 
-    let modelsToTry: string[] = [];
-
-    // JAVÍTÁS (felhasználói kérés): ha a felhasználó KIFEJEZETTEN kiválasztott
-    // egy modellt (nem 'auto'), annak kell elsődlegesnek lennie — a Pollinations
-    // modellek csak fallback-ként jöjjenek utána.
     const isExplicitModel = requestedModelId !== 'auto' && requestedModelId !== 'auto-efficient';
 
-    // 1. Ha a felhasználó kifejezetten kiválasztott egy modellt, az legyen ELSŐ
-    if (isExplicitModel) {
-        if (!modelsToTry.includes(requestedModelId)) {
-            modelsToTry.push(requestedModelId);
-        }
-    }
-
-    // 2. TASK 15: Ha nincs API kulcs, a Pollinations statikus text modellek
-    //    legyenek a FALLBACK listában (a kért modell UTÁN).
-    if (!hasAnyApiKey) {
-        POLLINATIONS_STATIC_TEXT_MODELS.forEach(m => {
-            if (!modelsToTry.includes(m)) modelsToTry.push(m);
-        });
-    }
-
-    // 3. localStorage selected_model_id (ha nem 'auto' és nem ugyanaz, mint a kért)
+    let selectedModelId: string | null = null;
     try {
-        const selectedModelId = localStorage.getItem('selected_model_id');
-        if (selectedModelId && selectedModelId !== 'auto' && selectedModelId !== 'auto-efficient') {
-            if (!modelsToTry.includes(selectedModelId)) {
-                modelsToTry.push(selectedModelId);
-            }
-        }
+        selectedModelId = localStorage.getItem('selected_model_id');
     } catch (e) {
-        // localStorage hiba esetén folytatjuk.
+        // localStorage hiba esetén a feladat szerinti legjobb modellre esünk vissza.
     }
 
-    // 4. Ha a kért modell 'auto', a getBestModelForTask eredménye
-    if (!isExplicitModel) {
-        const bestId = getBestModelForTask('creative').id;
-        if (!modelsToTry.includes(bestId)) {
-            modelsToTry.push(bestId);
-        }
-    }
+    const bestModelId = !isExplicitModel ? getBestModelForTask('creative').id : undefined;
+    const modelsToTry = buildInitialModelCandidates({
+        requestedModelId,
+        selectedModelId,
+        bestModelId,
+        hasAnyApiKey,
+        fallbackEnabled: isFallbackEnabled
+    });
 
     // 4. TASK 12: A fallback lista MINDEN elérhető modellt tartalmazzon — nem csak
     //    ugyanazon provider modelljeit. A provider-szűrés ELTÁVOLÍTVA.
@@ -525,7 +501,7 @@ export const runWithFallback = async <T>(
     let retryCount = 0;
     for (const modelId of modelsToTry) {
         if (signal?.aborted) throw new Error("ABORTED");
-        if (sessionFailedModels.has(modelId)) continue;
+        if (isFallbackEnabled && sessionFailedModels.has(modelId)) continue;
 
         // HIBA JAVÍTÁS (2026-10-03): Per-modell retry ciklus. Ugyanazzal a
         // modellel maxRetries alkalommal próbálkozunk, stratégia váltással.
@@ -579,7 +555,7 @@ export const runWithFallback = async <T>(
                     logger.warn(`[Normal] AI megtagadás (${modelId}); következő szerkesztői stratégia következik.`, "Fallback");
                 }
 
-                if (isInvalidAIOutputError(error)) {
+                if (isFallbackEnabled && isInvalidAIOutputError(error)) {
                     // A hibás JSON / üres modellválasz nem javul meg ugyanazzal a
                     // modellel történő újrapróbálással. Lépjünk tovább a következőre.
                     logger.warn(`[Normal] Hibás vagy üres modellkimenet (${modelId}); modell kihagyása és váltás.`, "Fallback");
@@ -594,7 +570,7 @@ export const runWithFallback = async <T>(
                 const isNoKeyError = errLower.includes("no api key")
                     || errLower.includes("api kulcs konfigurálva")
                     || errLower.includes("nincs google api kulcs");
-                if (isBalanceError || isNoKeyError) {
+                if (isFallbackEnabled && (isBalanceError || isNoKeyError)) {
                     const reason = isBalanceError ? 'Egyenleg hiba' : 'Nincs API kulcs';
                     logger.warn(`[AIBase] ${reason} (${modelId}): ${errStr}. Modell session feketelistára, váltás a következő modellre.`, "Fallback");
                     sessionFailedModels.add(modelId);
@@ -629,7 +605,7 @@ export const runWithFallback = async <T>(
                     || errStr.includes("Unauthorized")
                     || errStr.includes("Insufficient credits")
                 ) && !isPollinationsTokenLimit;
-                if (isFatal) {
+                if (isFallbackEnabled && isFatal) {
                     // JAVÍTÁS (2026-12-10): 401/403 (érvénytelen API kulcs) NEM dobjuk
                     // tovább — csak session feketelistára tesszük ezt a modellt és
                     // továbblépünk a következőre. Ez lehetővé teszi, hogy ha az egyik
@@ -656,7 +632,7 @@ export const runWithFallback = async <T>(
                     lowerModelId.includes('vieneu') ||
                     lowerModelId.includes('bark') ||
                     lowerModelId.includes('whisper');
-                if (isTtsModelId && errStr.includes('400')) {
+                if (isFallbackEnabled && isTtsModelId && errStr.includes('400')) {
                     logger.warn(`[AIBase] TTS modell (${modelId}) 400 hiba — a chat/completions végpont nem támogatja. Modell session feketelistára, váltás a következő modellre.`, "Fallback");
                     sessionFailedModels.add(modelId);
                     modelFailed = true;
@@ -673,7 +649,7 @@ export const runWithFallback = async <T>(
                 // van a listában, a feketelista miatt feladná, ami rossz).
                 if (isPollinationsTokenLimit
                     || errStr.includes("429") || errStr.includes("quota")) {
-                    sessionFailedModels.add(modelId);
+                    if (isFallbackEnabled) sessionFailedModels.add(modelId);
                     // Rate limit esetén hosszabb várakozás
                     const waitTime = Math.max(computeBackoffMs(retryIntervalMs, modelRetryCount), 10000);
                     logger.warn(`[Normal] Rate limit (${modelId}), várakozás: ${waitTime / 1000}mp...`, "Fallback");

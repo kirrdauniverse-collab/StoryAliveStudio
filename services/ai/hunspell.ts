@@ -19,8 +19,8 @@ const loadHungarianChecker = async (): Promise<HunspellChecker> => {
     if (!checkerPromise) {
         checkerPromise = Promise.all([
             import('nspell'),
-            import('dictionary-hu/index.aff?raw'),
-            import('dictionary-hu/index.dic?raw')
+            import('../../node_modules/dictionary-hu/index.aff?raw'),
+            import('../../node_modules/dictionary-hu/index.dic?raw')
         ]).then(([nspellModule, affModule, dicModule]) => {
             const createSpell = (nspellModule as any).default || nspellModule;
             const aff = (affModule as any).default;
