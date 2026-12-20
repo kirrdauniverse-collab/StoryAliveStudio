@@ -39,6 +39,8 @@
     "scripts/test-local-stream-t5.ts",
     "scripts/dev-mocks",
     "services/ai/suggestionValidation.test.ts",
-    "services/ai/responseNormalization.test.ts"
+    "services/ai/responseNormalization.test.ts",
+    "services/ai/hunspell.test.ts",
+    "services/ai/languageTool.test.ts"
   ]
 }

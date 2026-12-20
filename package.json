@@ -9,8 +9,8 @@
     "start:bun": "bun server.ts",
     "dev": "cross-env SA_DEV=1 tsx watch server.ts",
     "dev:stable": "cross-env SA_DEV=1 tsx server.ts",
-    "build": "python3 scripts/prebuild_stash.py && vite build",
-    "postbuild": "python3 patch_assets.py",
+    "build": "node scripts/run-python.mjs scripts/prebuild_stash.py && vite build",
+    "postbuild": "node scripts/run-python.mjs patch_assets.py",
     "preview": "vite preview",
     "lint": "tsc --noEmit",
     "test": "node scripts/test-runner.mjs",
@@ -43,7 +43,9 @@
     "react": "^19.2.3",
     "react-dom": "^19.2.3",
     "tailwindcss": "^4.0.0",
-    "tsx": "^4.21.0"
+    "tsx": "^4.21.0",
+    "dictionary-hu": "^3.0.0",
+    "nspell": "^2.1.5"
   },
   "devDependencies": {
     "@types/body-parser": "^1.19.6",

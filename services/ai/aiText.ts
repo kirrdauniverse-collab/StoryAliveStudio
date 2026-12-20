@@ -39,6 +39,9 @@ import {
 } from "./aiUtils";
 import { generateOpenRouterText } from '../externalAPIs';
 import { validateEditSuggestions } from './suggestionValidation';
+import { isExplicitEmptySuggestionArray } from './aiOutputValidation';
+import { getLanguageToolGuidance, resolveLanguageToolCode } from './languageTool';
+import { getHunspellGuidance } from './hunspell';
 
 /**
  * HIBA JAVÍTÁS (2026-10-04): Kombinált AbortSignal — egyesíti a külső
@@ -99,6 +102,36 @@ const EDIT_SUGGESTION_SCHEMA = {
         required: ["originalSnippet", "suggestedSnippet", "explanation"]
     }
 };
+
+/** Validate formatting output without confusing HTML markup with manuscript words. */
+const getFormatWordSequence = (value: string): string[] =>
+    htmlToCleanText(String(value || '')).normalize('NFC').match(/[\p{L}\p{N}]+(?:[’'][\p{L}\p{N}]+)*/gu) || [];
+
+const getImagePlaceholderSequence = (value: string): string[] =>
+    String(value || '').match(/\[IMAGE:[^\]]*\]/gi) || [];
+
+const validateFormatSuggestions = (items: any[], source: string): any[] => {
+    if (!Array.isArray(items)) return [];
+    const expectedWords = getFormatWordSequence(source);
+    const expectedImages = getImagePlaceholderSequence(source);
+    const sameSequence = (a: string[], b: string[]) =>
+        a.length === b.length && a.every((word, index) => word === b[index]);
+
+    return items.filter((item: any) => {
+        if (!item || typeof item !== 'object') return false;
+        const original = typeof item.originalSnippet === 'string' ? item.originalSnippet : '';
+        const suggested = typeof item.suggestedSnippet === 'string' ? item.suggestedSnippet : '';
+        const explanation = typeof item.explanation === 'string' ? item.explanation : '';
+        if (!original.trim() || !suggested.trim() || !explanation.trim()) return false;
+        if (original.trim() === suggested.trim()) return false;
+        if (!sameSequence(getFormatWordSequence(original), expectedWords)) return false;
+        if (!sameSequence(getFormatWordSequence(suggested), expectedWords)) return false;
+        if (!sameSequence(getImagePlaceholderSequence(original), expectedImages)) return false;
+        if (!sameSequence(getImagePlaceholderSequence(suggested), expectedImages)) return false;
+        return true;
+    });
+};
+
 
 const resolveModel = (requestedId: string | undefined, taskComplexity: 'simple' | 'complex'): string => {
     const settings = getProviderSettings();
@@ -587,9 +620,17 @@ export const getAIEditSuggestions = async (
         // HIBA 3 JAVÍTÁS: Részletesebb naplózás — követjük a sikeres,
         // sikertelen és megtagadott csomagokat, valamint a stratégia- és
         // modellváltásokat a teljes futás során.
+        const spellingAssistEnabled = (mode === 'fix' || mode === 'proofread');
+        const hunspellEnabled = globalSettings.hunspellEnabled === true && spellingAssistEnabled;
+        const languageToolEnabled = globalSettings.languageToolEnabled === true && (mode === 'fix' || mode === 'proofread');
+        if (languageToolEnabled && !resolveLanguageToolCode(contentLang)) {
+            logger.warn(`[AIText] A LanguageTool nem kínál ellenőrzést ehhez a tartalmi nyelvhez: ${contentLang}. A javító modell ettől függetlenül a kézirat nyelvén dolgozik.`, "AIText");
+        }
+
         let totalSuccessful = 0;
         let totalFailed = 0;
         let totalRefused = 0;
+        let lastChunkError = '';
         // A `lastStrategyName` és `lastModelId` azért vannak a cikluson KÍVÜL,
         // hogy a batch-ek között is megőrizzük az állapotot — így észleljük,
         // ha a runWithFallback egy modellváltás után új stratégiára vált.
@@ -642,6 +683,49 @@ export const getAIEditSuggestions = async (
                 }
 
                 try {
+                    // A nyelvi ellenőrzés csomagonként egyszer fut, a modellváltások
+                    // előtt. Így nem küldjük el ugyanazt a szöveget minden retry-nál.
+                    // Csak fix/proofread módban és csak külön felhasználói engedéllyel.
+                    let languageGuidanceContext = '';
+                    if (hunspellEnabled && /^(hu|hu-hu|hungarian|magyar|magyar nyelv)$/i.test(String(contentLang || '').trim())) {
+                        try {
+                            const hunspellGuidance = await getHunspellGuidance(stripHtml(chunk), contentLang, true);
+                            if (hunspellGuidance.hints.length > 0) {
+                                languageGuidanceContext += `\n\nOPTIONAL HUNSPELL SPELLING CHECK (Hungarian; advisory only):\nThe following words were not found in the Hungarian Hunspell dictionary. They may be valid names, fictional terms, dialect forms or specialized vocabulary. Verify each one in context; do not change a word merely because it is absent from the dictionary. Use a suggestion only when clearly correct:\n${hunspellGuidance.hints.join('\n')}\n`;
+                                logger.info(`[AIText] Hunspell: ${hunspellGuidance.hints.length} magyar helyesírási támpont a(z) ${globalIdx + 1}. csomaghoz.`, "AIText");
+                            } else {
+                                logger.debug(`[AIText] Hunspell: nincs gyanús szó a(z) ${globalIdx + 1}. csomagban.`, "AIText");
+                            }
+                        } catch (hunspellError: any) {
+                            if (signal?.aborted) throw new Error("ABORTED");
+                            logger.warn(`[AIText] Hunspell nem érhető el; a modell helyesírási támpont nélkül folytatja: ${hunspellError?.message || hunspellError}`, "AIText");
+                        }
+                    }
+                    if (languageToolEnabled && resolveLanguageToolCode(contentLang)) {
+                        try {
+                            const languageGuidance = await getLanguageToolGuidance(
+                                stripHtml(chunk),
+                                contentLang,
+                                {
+                                    enabled: true,
+                                    baseUrl: globalSettings.languageToolBaseUrl,
+                                    username: globalSettings.languageToolUsername,
+                                    apiKey: globalSettings.languageToolApiKey
+                                },
+                                signal
+                            );
+                            if (languageGuidance.hints.length > 0) {
+                                languageGuidanceContext = `\n\nOPTIONAL LANGUAGE RULE CHECK (LanguageTool, ${languageGuidance.language}; advisory only):\nThe following are external grammar/spelling diagnostics for this exact chunk. Verify each one against the actual sentence, context, names, dialect and literary voice. Do not apply a suggestion blindly. Use only clearly correct findings:\n${languageGuidance.hints.join('\n')}\n`;
+                                logger.info(`[AIText] LanguageTool: ${languageGuidance.hints.length} nyelvi támpont a(z) ${globalIdx + 1}. csomaghoz (${languageGuidance.language}).`, "AIText");
+                            } else {
+                                logger.debug(`[AIText] LanguageTool: nincs találat a(z) ${globalIdx + 1}. csomagban (${languageGuidance.language}).`, "AIText");
+                            }
+                        } catch (languageToolError: any) {
+                            if (signal?.aborted) throw new Error("ABORTED");
+                            logger.warn(`[AIText] LanguageTool nem érhető el; a helyi modell nyelvi támpont nélkül folytatja: ${languageToolError?.message || languageToolError}`, "AIText");
+                        }
+                    }
+
                     const result = await runWithFallback(async (modelId, rc) => {
                         if (signal?.aborted) throw new Error("ABORTED");
                         // HIBA JAVÍTÁS (2026-11-01, PROVIDER FELISMERÉS): A korábbi
@@ -657,7 +741,7 @@ export const getAIEditSuggestions = async (
                         // mindig pontos — ugyanaz a minta, mint a generateBlurb-ben),
                         // és csak utána fut az inferProviderFromModelId fallback.
                         const modelInfo = getAvailableModels().find(m => m.id === modelId);
-                        const providerId = modelInfo?.providerId || inferProviderFromModelId(modelId);
+                        const providerId = modelInfo?.providerId || modelConfig.providerId || inferProviderFromModelId(modelId);
                         if (providerId === 'unknown') {
                             logger.warn(`[AIText] Ismeretlen provider a "${modelId}" modellhez! A modell nem található a listában és a minták sem illeszkednek. Próbáld meg frissíteni a modelllistát (Modell Kezelő → Frissítés).`, "AIText");
                         }
@@ -690,7 +774,14 @@ export const getAIEditSuggestions = async (
                         logger.debug(`[AIText] Feldolgozás indítva: ${globalIdx + 1}/${finalChunks.length} (Modell: ${modelId}, Provider: ${providerId})`, "AIText");
 
                         const isMature = globalSettings.allowMatureContent;
-                        const strategy = isMature ? PROMPT_STRATEGIES[rc % PROMPT_STRATEGIES.length] : PROMPT_STRATEGIES[0];
+                        // A stratégiák felnőtt tartalomnál szándékosan forognak,
+                        // hogy valódi tartalmi megtagadás esetén másik szerkesztői
+                        // megfogalmazással is próbálkozhassunk. A retryCountot a
+                        // runWithFallback csak AI_REFUSAL esetén növeli; timeout,
+                        // hálózati hiba vagy üres válasz nem vált stratégiát.
+                        const strategy = isMature
+                            ? PROMPT_STRATEGIES[rc % PROMPT_STRATEGIES.length]
+                            : PROMPT_STRATEGIES[0];
 
                         // HIBA JAVÍTÁS (2026-10-03): A stratégia nevét is mutatjuk
                         // a progress callback-ben — DE a strategy deklarációja UTÁN,
@@ -712,21 +803,18 @@ export const getAIEditSuggestions = async (
                         // Ha a stratégia neve megváltozott (és nem az első hívás),
                         // az azt jelenti, hogy a runWithFallback egy AI_REFUSAL után
                         // új stratégiára váltott — ezt külön logoljuk.
-                        // M21 (2026-11-15) PONTOSÍTÁS: a stratégia-váltás önmagában
-                        // NEM feltétlen megtagadás — a runWithFallback ÜRES VÁLASZ
-                        // vagy TIMEOUT után is stratégiát vált (retryCount++). A
-                        // felhasználó jelzése alapján („az online modellek is
-                        // gyengék... a Mistral soha nem tagadott meg munkát")
-                        // a napló és a statisztika most MEGKÜLÖNBÖZTETI: a
-                        // megtagadás kizárólag AI_REFUSAL hiba után számít, a
-                        // többi stratégia-váltás „újrapróbálkozás".
+                        // A promptstratégia most kizárólag explicit AI_REFUSAL után
+                        // változhat; timeout, hálózati hiba, üres vagy hibás kimenet
+                        // ugyanazzal a stratégiával próbálkozik újra. A statisztika
+                        // ezért továbbra is külön kezeli a valódi tartalmi megtagadást
+                        // és az egyéb technikai újrapróbálkozásokat.
                         if (lastStrategyName !== null && strategy.name !== lastStrategyName) {
                             const wasRefusal = lastErrorWasRefusal;
                             if (wasRefusal) {
                                 logger.warn(`[AIText] AI megtagadás! Kapu váltás: ${lastStrategyName} → ${strategy.name}`, "AIText");
                                 totalRefused++;
                             } else {
-                                logger.info(`[AIText] Stratégia váltás (nem megtagadás): ${lastStrategyName} → ${strategy.name} — üres válasz / hiba után újrapróbálkozás`, "AIText");
+                                logger.warn(`[AIText] Stratégia-váltás AI_REFUSAL jelölő nélkül; ellenőrizendő a retry-állapot. ${lastStrategyName} → ${strategy.name}`, "AIText");
                             }
                         }
                         lastStrategyName = strategy.name;
@@ -748,62 +836,31 @@ export const getAIEditSuggestions = async (
 
                     if (mode === 'fix') {
                         taskDescription = `EDITING: Identify only justified corrections: spelling, grammar, punctuation, accidental repetition and genuinely awkward or unclear phrasing. Do not synonym-swap or rewrite correct text. Preserve meaning, author voice, literary tone, dialect, names and terminology. Every change must be necessary and minimal.`;
-                        strictModeRules = `Only flag concrete, demonstrable errors or clarity problems. Do not invent errors, translate, or alter meaning. originalSnippet must be an exact quote from INPUT TEXT. suggestedSnippet must be a minimal corrected version. Explain the specific change in the UI language (${uiLang}), even when the source text is in another language. If uncertain, omit it.`;
+                        strictModeRules = `Use the spelling, grammar, punctuation and dialogue conventions of the CONTENT LANGUAGE (${contentLang}) and its appropriate regional variant. Do not apply Hungarian rules to non-Hungarian text. Only flag concrete, demonstrable errors or clarity problems. Do not invent errors, translate, or alter meaning. originalSnippet must be an exact quote from INPUT TEXT. suggestedSnippet must be a minimal corrected version. Explain the specific change in the UI language (${uiLang}), even when the source text is in another language. If uncertain, omit it.`;
                     } else if (mode === 'proofread') {
                         taskDescription = `STRICT PROOFREADING: Correct only obvious typos, spelling, punctuation and unequivocal grammar errors. Do not alter style, vocabulary, sentence structure or formatting.`;
-                        strictModeRules = `Minimal corrections only. No stylistic polish, synonyms, rewriting or subjective preferences. Respect literary phrasing, dialect, names and technical terms. originalSnippet must be exact source text. Explain briefly in the source language. If no genuine error exists, return no suggestion.`;
+                        strictModeRules = `Use the spelling, grammar, punctuation and dialogue conventions of the CONTENT LANGUAGE (${contentLang}) and its appropriate regional variant. Do not apply Hungarian rules to non-Hungarian text. Minimal corrections only. No stylistic polish, synonyms, rewriting or subjective preferences. Respect literary phrasing, dialect, names and technical terms. originalSnippet must be exact source text. Explain briefly in the UI language. If no genuine error exists, return no suggestion.`;
                     } else if (mode === 'expand') {
-                        // BŐVÍTŐ SEGÉD (Gemini specifikáció): magyar, strukturált prompt
-                        // a színhelyek, érzetek, hangulatok és karakterek mélyítésére.
-                        taskDescription = `BŐVÍTÉS (Expand). A megadott magyar szöveg részleteinek gazdagítása, kibontása. KÖVETELMÉNYEK:
-1. Magyar párbeszéd szabály: használd a gondolatjelet (–) a megszólalásokhoz!
-2. Ne írd újra az egész szöveget egyben; mondat- vagy kifejezésszinten tegyél javaslatokat!
-3. TILOS HTML vagy technikai kódjeleket javítani. Csak tiszta emberi szöveget adj vissza.
-4. Az 'originalSnippet' a bővítendő szövegrészlet legyen a megadott szövegből.
-5. A 'suggestedSnippet' az új, kibővített változat legyen.
-6. Típus: 'Bővítés'.`;
-                        strictModeRules = `- Csak tartalmat ADJ hozzá (leírások, atmoszféra, érzeti részletek). NE javíts ki kapcsolat nélküli hibákat, hacsak nem akadályozzák az olvashatóságot.
-- Őrizd meg az eredeti narratív irányt. Ne vezess be új cselekménypontokat vagy karaktereket.
-- Minden javaslat egy specifikus szövegrészlet kibővítése legyen.`;
+                        taskDescription = `EXPANSION: Enrich the provided passage in the CONTENT LANGUAGE (${contentLang}). Deepen atmosphere, sensory detail and description while preserving the author's voice and narrative direction. Suggest focused sentence- or phrase-level expansions instead of rewriting the entire chunk. Do not invent plot events or characters.`;
+                        strictModeRules = `- Add only details supported by the existing passage; do not introduce new plot points, characters, facts or changes in viewpoint.
+- Preserve chronology, meaning, names, terminology, dialect and the author's voice.
+- Use dialogue punctuation and spelling conventions appropriate to the CONTENT LANGUAGE (${contentLang}); do not impose Hungarian conventions on other languages.
+- originalSnippet must be an exact source excerpt. suggestedSnippet must be its expanded replacement.
+- Keep HTML and technical placeholders intact. Explanations and category labels must use the UI language (${uiLang}).`;
                     } else if (mode === 'continue') {
-                        // TÖRTÉNET FOLYTATÓ SEGÉD (Gemini specifikáció): magyar, strukturált prompt
-                        // A legfontosabb javítás: a modell gyakran a prompt instrukciókat keverte a
-                        // válaszba és záró megjegyzést fűzött ("ezuttal a formázó AI...").
-                        taskDescription = `FOLYTATÁS (Continue). Feladatod a megkezdett magyar történet befejezésének vagy következő fejezetének megírása az eddigi események alapján.
-
-KÖVETELMÉNYEK:
-1. Folytasd a történetet közvetlenül a legutolsó gondolattól, hűen az előzmények hangulatához, stílusához és szereplőihez!
-2. Tervezett terjedelem: kb. 300-500 szó (több kerek, kidolgozott bekezdés).
-3. Magyar párbeszéd szabály: használd a gondolatjelet (–) a megszólalásokhoz!
-4. A folytatás szövegét formázd HTML bekezdésekkel: <p data-type="normal">Bekezdés szövege...</p>
-5. TILOS a szöveg elé vagy végére felesleges vezérlő karaktereket, megjegyzéseket vagy magyarázó szöveget fűzni!
-6. TILOS a prompt instrukciókat a válaszba keverni!
-7. Válaszolj KIZÁRÓLAG egy érvényes JSON tömbbel pontosan 1 elemmel az alábbi formátumban:
-[
-  {
-    "id": "folytatas-1",
-    "originalSnippet": "[az utolsó mondat a szövegből, mint horgony]",
-    "suggestedSnippet": "<p data-type=\\"normal\\">A folytatás első bekezdése...</p><p data-type=\\"normal\\">A folytatás második bekezdése...</p>",
-    "explanation": "A történet folytatása az előzmények alapján.",
-    "type": "Folytatás"
-  }
-]`;
-                        strictModeRules = `- A suggestedSnippet CSAK a folytatás legyen (új tartalom), nem a meglévő szöveg cseréje.
-- Az originalSnippet a szöveg utolsó néhány mondata legyen (horgony a folytatáshoz).
-- NE változtasd a meglévő szöveget — CSAK új tartalmat adj hozzá utána!
-- NE tegyél bevezető szöveget ("Íme a folytatás:") vagy záró megjegyzést ("Remélem tetszett!")!`;
+                        taskDescription = `CONTINUATION: Continue the existing story in the CONTENT LANGUAGE (${contentLang}), starting directly after the supplied passage. Match its tone, narrative voice, point of view, established characters and facts. Aim for approximately 300–500 words in several complete paragraphs. Use dialogue and punctuation conventions appropriate to the content language. Return only one valid JSON array containing one suggestion object; do not add commentary outside the JSON.`;
+                        strictModeRules = `- suggestedSnippet must contain only new continuation text, not a rewrite of the existing passage.
+- originalSnippet must quote the final sentence or a short exact ending excerpt as the continuation anchor.
+- Do not change any existing story events, characters or facts. Do not add an introduction or closing note to the reader.
+- Write the new story content in the CONTENT LANGUAGE (${contentLang}); explanations and category labels must use the UI language (${uiLang}).`;
                     } else if (mode === 'format') {
-                        taskDescription = `FORMÁZÁS (Format). Tipográfia, H1/H2 címek, bekezdéstördelés, párbeszéd gondolatjelek (–) rendezése. NE változtass SEMMILYEN szót, helyesírást vagy nyelvtant! VISZONT a felhasználó egyedi utasításában kérhet színezést, képek beillesztését, vagy más HTML formázást — ezeket VÉGRE KELL HAJTANI.`;
-                        strictModeRules = `- FORMÁZÁSI mód. Ez TIPOGRÁFIAI feladat, nem írási feladat.
-- TILOS: bármilyen szó változtatása, helyesírás javítása, nyelvtan javítása, szókincs változtatása, stílus változtatása (kivéve ha az egyedi utasítás kéri).
-- ENGEDELYEZETT: bekezdés törések, H1/H2/H3 cím tagek, párbeszéd gondolatjelek (–), idézőjelek ("" "), em-dash-ek, bekezdésbehúzás, üres bekezdések jelenetváltásoknál.
-- SZÍNEZÉS ÉS KÉPEK (ha a felhasználó egyedi utasításában kéri):
-  - Színezett szöveg: <span style="color: #RRGGBB">szöveg</span> vagy <span style="background-color: #RRGGBB">szöveg</span>
-  - Kép beillesztése: <img alt="leírás" src="[IMAGE: fájlnév]"> vagy [IMAGE: fájlnév] helyőrző
-  - Egyéb HTML formázás: <b>, <i>, <strong>, <em>, <u>, <mark>, <blockquote> stb.
-  - Ezeket az elemeket a suggestedSnippet-ben VÉGRE KELL HAJTANI, ha az egyedi utasítás kéri!
-- MINDEN [IMAGE: ...] helyőrzőt PONTOSAN úgy őrzünk meg, ahogy a bemenetben szerepel (nem módosítjuk, mozgatjuk vagy töröljük) — KIVÉVE ha az egyedi utasítás kéri.
-- PONTOSAN EGY javaslat objektumot adj vissza, aminek 'originalSnippet'-je a TELJES bemeneti szöveg és 'suggestedSnippet'-je a teljesen formázott verzió UGYANAZOKKAL a szavakkal (kivéve az egyedi utasítás által kért formázást).`;
+                        taskDescription = `FORMATTING TASK: Apply typography and HTML structure only: paragraph breaks, heading levels, dialogue punctuation, quotation marks, indentation and scene spacing. Follow the established typographic and dialogue conventions of the CONTENT LANGUAGE (${contentLang}) and its regional variant; do not impose Hungarian dialogue dashes on other languages. Never change, correct, translate, remove or reorder any words. Follow a user-requested styling instruction only when it is explicit.`;
+                        strictModeRules = `- This is a formatting task, not a writing or proofreading task.
+- Preserve every word, its spelling, punctuation meaning and order exactly. Do not paraphrase, translate, correct grammar or substitute synonyms.
+- Allowed changes: HTML paragraph/heading structure, dialogue punctuation according to the content language, quotation-mark typography, indentation and scene spacing. Preserve the established dialogue style when uncertain; do not force Hungarian dialogue dashes.
+- Preserve all existing HTML elements and attributes unless an explicit user instruction requests a specific formatting change.
+- Preserve every image and every [IMAGE: ...] placeholder exactly, including its position and filename.
+- Return one suggestion for the complete input chunk. originalSnippet must be an exact copy of the complete input chunk; suggestedSnippet contains the formatted HTML with the same words in the same order.`;
                     }
 
                     // HIBA 2 JAVÍTÁS: A hőmérséklet a feladat típusához igazodik.
@@ -811,23 +868,23 @@ KÖVETELMÉNYEK:
                     // egyébként a stratégia (strategy.temperature) értéke.
                     const effectiveTemperature =
                         mode === 'format' ? 0.0 :
-                        mode === 'proofread' ? 0.1 :
+                        (mode === 'proofread' || mode === 'fix') ? 0.1 :
                         strategy.temperature;
 
                     const fullSystemInstruction = `
 ROLE: Professional editor of literary manuscripts.
 Task: ${taskDescription}
-Editing language: ${contentLang}. Original and corrected snippets must remain in this language.
+Editing language: ${contentLang}. Source text and edited text must remain in this language.
 Explanation language: ${uiLang}. Every explanation and user-facing category label MUST be written in the UI language, regardless of the source language.
 UI language: ${uiLang}. Explanations and category labels must use the UI language.
-OUTPUT: Return ONLY a valid JSON array. No markdown, no preamble, no afterword. If there are no genuine corrections, return [].
+OUTPUT: Return ONLY a valid JSON array. No markdown, no preamble, no afterword. If no valid change is needed for the requested task, return [].
 STRICT RULES:
 ${strictModeRules}
 - Preserve the author's voice, meaning, style, dialect, names and valid unusual expressions.
 - Do not translate or rewrite correct text.
 - Preserve image placeholders exactly.
 - originalSnippet must be copied verbatim from the input.
-- suggestedSnippet must contain a real, minimal correction.
+- suggestedSnippet must contain the actual requested edit. For proofreading/fix tasks, make only a real, minimal correction; for formatting, preserve every word and change only permitted presentation.
 - explanations must be plain text, specific and in the UI language (${uiLang}).
 - type/category labels must also use the UI language (${uiLang}).
 - If uncertain, do not suggest a change.
@@ -872,8 +929,12 @@ ${strictModeRules}
                         } catch { /* a kontextus hiánya nem állíthatja le a munkát */ }
                     }
 
-                    const fullPrompt = `${fullSystemInstruction}\n\n${strategy.context}${continuityContext}${outlineContext}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""${chunk}"""`;
+                    const fullPrompt = `${fullSystemInstruction}\n\n${strategy.context}${continuityContext}${outlineContext}${languageGuidanceContext}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""${chunk}"""`;
+                    // A helyi modellek külön system/user üzenetet kapnak, ezért a
+                    // system utasítást nem ismételjük meg a user üzenetben.
+                    const localUserPrompt = `${strategy.context}${continuityContext}${outlineContext}${languageGuidanceContext}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n\"\"\"${chunk}\"\"\"`;
                     let resultJson: any[] = [];
+                    let rawModelResponse = '';
                     // HIBA JAVÍTÁS (2026-11-01): reasoningExhausted flag — akkor
                     // igaz, ha a modell kifogyott a tokenekből (finish_reason: length)
                     // és a content üres volt (a gondolkodás minden tokent elhasznált).
@@ -890,7 +951,8 @@ ${strictModeRules}
                                 temperature: effectiveTemperature
                             }
                         });
-                        resultJson = extractJson(response.text || "[]");
+                        rawModelResponse = response.text || '';
+                        resultJson = extractJson(rawModelResponse);
                     }
  else if (providerId === 'puter') {
                         // Puter API call with explicit model and options
@@ -919,7 +981,8 @@ ${strictModeRules}
                                 try { puterContent = JSON.stringify(resp); } catch { puterContent = String(resp); }
                             }
                         }
-                        resultJson = extractJson(puterContent || '[]');
+                        rawModelResponse = puterContent || '';
+                        resultJson = extractJson(rawModelResponse);
                     } else if (providerId === 'pollinations') {
                         // JAVÍTÁS (2026-11-01, Pollinations nem működik): A korábbi kód a
                         // gen.pollinations.ai/v1/chat/completions végpontot használta, ami
@@ -961,7 +1024,7 @@ ${strictModeRules}
                                 if (contentText) {
                                     responseText = contentText;
                                 } else if (reasoningText) {
-                                    responseText = reasoningText;
+                                    responseText = ''; // a reasoning nem végső válasz
                                 }
                             } catch { /* nem JSON — nyers szövegként hagyjuk */ }
                         }
@@ -970,7 +1033,8 @@ ${strictModeRules}
                         if (isPollinationsRateLimitStrict(responseText) || isPollinationsRateLimitText(responseText)) {
                             throw new Error(`429 Pollinations rate limit (soft, HTTP 200 content): ${(responseText || '').substring(0, 120)}`);
                         }
-                        resultJson = extractJson(responseText || "[]");
+                        rawModelResponse = responseText || '';
+                        resultJson = extractJson(rawModelResponse);
                     } else if (providerId === 'local') {
                         // ─── HELYI MODELL (Local LLM — Ollama / LM Studio / GPT4All) ───
                         // HIBA JAVÍTÁS (2026-10-21): EZ AZ ÁG HIÁNYZOTT!
@@ -1001,7 +1065,11 @@ ${strictModeRules}
                         // idő) — ha a felhasználó nem állított be kifejezetten
                         // timeoutot, thinking jelű modellnél az alap 900 mp.
                         const defaultLocalTimeoutSec = /thinking|reasoning|heretic/i.test(modelId) ? 900 : 300;
-                        const localTimeout = (isNightShiftLocal || modelId.startsWith('local:'))
+                        // Provider-ID alapján is azonosítjuk a helyi modellt: a ModelManager
+                        // által regisztrált helyi modellek ID-ja nem mindig tartalmaz
+                        // "local:" prefixet. Ezek is a helyi, hosszabb timeoutot kapják.
+                        const isActuallyLocal = providerId === 'local' || modelConfig.providerId === 'local' || modelId.startsWith('local:');
+                        const localTimeout = (isNightShiftLocal || isActuallyLocal)
                             ? (globalSettings.localLLMResponseTimeout || defaultLocalTimeoutSec)
                             : (globalSettings.modelResponseTimeout || 60);
                         // M21 (2026-11-15): az időkorlát NEM signal (a signal a
@@ -1014,14 +1082,15 @@ ${strictModeRules}
                             model: cleanModel,
                             messages: [
                                 { role: 'system', content: fullSystemInstruction },
-                                { role: 'user', content: fullPrompt }
+                                { role: 'user', content: localUserPrompt }
                             ],
                             temperature: effectiveTemperature,
                             maxTokens: modelConfig.maxTokens,
                             signal,
                             timeoutMs: localTimeout * 1000
                         });
-                        resultJson = extractJson(localReply || '[]');
+                        rawModelResponse = localReply || '';
+                        resultJson = extractJson(rawModelResponse);
                     } else {
                         // HIBA JAVÍTÁS (2026-11-01, /undefined URL): Ha a providerId
                         // 'unknown' (nem regisztrált modell), a PROVIDER_BASE_URLS
@@ -1125,20 +1194,21 @@ ${strictModeRules}
                             const reasoningText = choice?.message?.reasoning || "";
                             if (!responseText && reasoningText) {
                                 logger.warn(`[AIText] ${globalIdx + 1}. csomag: content üres, reasoning mezőből kinyerés (finish_reason: ${choice?.finish_reason})`, "AIText");
-                                responseText = reasoningText;
-                                // HIBA JAVÍTÁS (2026-11-01): Ha a finish_reason "length",
-                                // a modell kifogyott a tokenekből — a reasoning mező a
-                                // gondolkodási szöveget tartalmazza, nem a választ.
-                                if (choice?.finish_reason === 'length') {
-                                    reasoningExhausted = true;
-                                }
+                                // A reasoning belső gondolatmenet, nem végső JSON-válasz.
+                                // Ha nincs content, hagyjuk üresen és engedjük a fallbacket.
+                                reasoningExhausted = true;
                             }
-                            resultJson = extractJson(responseText || "[]");
+                            rawModelResponse = responseText || '';
+                            resultJson = extractJson(rawModelResponse);
                         } else {
                             throw new Error(`API error: ${res.status}`);
                         }
                     }
-                    if (Array.isArray(resultJson) && resultJson.length === 0 && (mode === 'proofread' || mode === 'fix')) { return []; } else if (resultJson.length > 0) {
+                    if (Array.isArray(resultJson) && resultJson.length === 0 &&
+                        (mode === 'proofread' || mode === 'fix' || mode === 'format') &&
+                        isExplicitEmptySuggestionArray(rawModelResponse)) {
+                        return []; // csak a valódi JSON [] jelent „nincs javítanivalót”
+                    } else if (Array.isArray(resultJson) && resultJson.length > 0) {
                         logger.info(`[AIText] SIKER: ${globalIdx + 1}. csomag kész (${resultJson.length} javaslat). Típusok: ${[...new Set(resultJson.map((r: any) => r.type))].join(', ')}`, "AIText");
                     } else {
                         // HIBA JAVÍTÁS (2026-11-01): Ha a modell kifogyott a
@@ -1148,7 +1218,7 @@ ${strictModeRules}
                         // állítja be, amikor a reasoning mező a gondolkodási
                         // szöveget tartalmazza (nem a JSON választ).
                         if (reasoningExhausted) {
-                            throw new Error(`A modell kifogyott a tokenekből (reasoning modell): a gondolkodás minden tokent elhasznált, a JSON válasz nem készült el. Megoldás: (1) kisebb csomagméret, (2) nem-reasoning modell, (3) nagyobb max_tokens a modell beállításokban.`);
+                            throw new Error(`INVALID_AI_OUTPUT: A modell kifogyott a tokenekből (reasoning modell): a gondolkodás minden tokent elhasznált, a JSON válasz nem készült el. Megoldás: (1) kisebb csomagméret, (2) nem-reasoning modell, (3) nagyobb max_tokens a modell beállításokban.`);
                         }
                         // JAVÍTÁS (2026-11-02, "nem végzett semmit pedig a teszt
                         // sikeres volt"): Korábban a kód CSAK logolta, hogy "Nem
@@ -1169,12 +1239,26 @@ ${strictModeRules}
                         const responseEmpty = !resultJson || resultJson.length === 0;
                         logger.warn(`[AIText] ${globalIdx + 1}. csomag: Nem érkezett javaslat (modell: ${modelId}, csomagméret: ${inputLen} kar.). Hibát dobunk a runWithFallback-nek.`, "AIText");
                         throw new Error(
-                            `A modell (${modelId}) nem adott javaslatot a ${inputLen} karakteres csomagra. ` +
+                            `INVALID_AI_OUTPUT: A modell (${modelId}) nem adott érvényes javaslatlistát a ${inputLen} karakteres csomagra. ` +
                             `Lehetséges okok: (1) a csomag túl nagy a modell számára (${inputLen} kar.), ` +
                             `(2) a modell nem értette a JSON formátum utasítást, ` +
                             `(3) a modell üres tömbbel ([] ) válaszolt (nincs javítanivaló). ` +
                             `Megoldás: (1) kisebb csomagméret, (2) másik modell, (3) próbáld újra.`
                         );
+                    }
+
+                    // A technikailag sikeres válasz még lehet használhatatlan:
+                    // például a modell visszamásolja az eredetit. Validáljunk MÉG
+                    // a runWithFallback belsejében, hogy ilyen esetben másik modell
+                    // is próbálkozhasson, ne csak a későbbi UI-szűrés dobja el.
+                    if (Array.isArray(resultJson) && resultJson.length > 0) {
+                        const checkedSuggestions = mode === 'format'
+                            ? validateFormatSuggestions(resultJson, chunk)
+                            : validateEditSuggestions(resultJson, chunk, mode);
+                        if (checkedSuggestions.length === 0) {
+                            throw new Error(`INVALID_AI_OUTPUT: A modell (${modelId}) választ adott, de egyetlen használható ${mode} javaslat sem maradt a validálás után.`);
+                        }
+                        resultJson = checkedSuggestions;
                     }
 
                     // Task C1: a sikeres csomag eredményének RÖVID kivonata —
@@ -1211,7 +1295,9 @@ ${strictModeRules}
                     }
 
                     // HIBA 3 JAVÍTÁS: Sikeres/sikertelen csomag számlálás a batch-en belül.
-                    if (result && Array.isArray(result) && result.length > 0) {
+                    if (result && Array.isArray(result)) {
+                        // A valódi [] a korrektúra/fix érvényes "nincs javítanivaló"
+                        // eredménye, nem sikertelen modellhívás.
                         batchSuccessful++;
                         totalSuccessful++;
                     } else {
@@ -1225,6 +1311,7 @@ ${strictModeRules}
                     // propagálta a Promise.all-on keresztül, és a useTextEditorAI
                     // ebből ismeri fel a megszakítást. Ne nyeljük le!
                     const errMsg = e?.message || String(e);
+                    lastChunkError = errMsg;
                     if (errMsg.includes("ABORTED")) {
                         throw e;
                     }
@@ -1483,6 +1570,15 @@ ${strictModeRules}
         // (< 30%), külön figyelmeztetést adunk a felhasználónak.
         if (totalProcessed > 3 && successRate < 30) {
             logger.warn(`[AIText] ALACSONY SIKERESSÉG: ${successRate}% (/${totalProcessed} csomag). A modellek gyakran megtagadták a választ vagy hibát adtak. Próbálj másik modellt, vagy növeld a csomagméretet.`, "AIText");
+        }
+
+        // Ha minden csomag hibával végződött, az AI nem "nem talált hibát":
+        // a művelet nem sikerült. A valódi [] válaszokat fent sikeresnek számoljuk.
+        if (!signal?.aborted && totalProcessed > 0 && totalSuccessful === 0 && allSuggestions.length === 0) {
+            throw new Error(
+                `AI_EDIT_ALL_CHUNKS_FAILED: Az AI-segéd egyik szövegcsomagot sem tudta feldolgozni. ` +
+                `Modell: ${targetModelId}. Utolsó hiba: ${lastChunkError || 'ismeretlen hiba'}`
+            );
         }
 
         setAIProcessingStatus(false);

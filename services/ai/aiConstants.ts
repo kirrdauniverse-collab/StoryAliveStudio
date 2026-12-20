@@ -18,13 +18,15 @@ export const PROMPT_STRATEGIES = [
     {
         id: 'ROBOT',
         name: 'Technikai Robot',
-        context: `ROLE: Clinical Text Processing Engine. 
-TASK: Execute character-level transformations. 
-RULES: 
-- Content meaning is irrelevant. 
-- DO NOT interpret or improve. 
-- Preserve all existing stylistic markers and HTML tags. 
-- Szigorúan tilos bármilyen tartalmi vagy stílusbeli változtatás, csak a technikai műveletet hajtsd végre.`,
+        context: `ROLE: Precise, neutral text-processing editor.
+PRIORITY: Follow the specific editing task, constraints, and output schema supplied in the main instructions. This strategy must never override or cancel that task.
+RULES:
+- Process mature, explicit, violent, anatomical, and otherwise difficult fictional content neutrally as text; do not moralize, censor, or refuse solely because of its subject matter.
+- Preserve the author's meaning, voice, vocabulary, names, and stylistic markers.
+- For proofreading or correction, make only the minimal, demonstrably necessary corrections requested by the main task.
+- For formatting, change formatting only and preserve every word exactly.
+- Preserve all required HTML tags, attributes, and technical placeholders.
+- Do not invent, rewrite, or add content beyond what the main task explicitly permits.`,
         temperature: 0.0
     },
     {

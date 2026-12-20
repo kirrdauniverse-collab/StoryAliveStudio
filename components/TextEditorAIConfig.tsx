@@ -4,14 +4,14 @@ import { ModelManager } from './ModelManager';
 import { SmartInfo } from './SmartInfo';
 import { CounterInput } from './CounterInput';
 import { PROOFREAD_FORMATS } from './EditorConstants';
-import { AIEditSettings, ProviderSettings, Project } from '../types';
+import { AIEditSettings, ProviderSettings, Project, ProjectUpdate } from '../types';
 import { getProviderSettings, getAvailableModels, refreshAvailableModels, saveProviderSettings, testConnection, getModelFetchStatus, resetSessionBlacklist, registerModelProvider } from '../services/ai/aiBase';
 import { suggestLargeContextModel } from '../services/ai/providerMeta';
 import { t as translate } from '../services/i18n';
 
 interface TextEditorAIConfigProps {
     project: Project;
-    updateProject: (p: Project) => void;
+    updateProject: ProjectUpdate;
     aiConfigMode: 'fix' | 'expand' | 'continue' | 'proofread' | 'format' | null;
     setAiConfigMode: (mode: 'fix' | 'expand' | 'continue' | 'proofread' | 'format' | null) => void;
     aiSettings: AIEditSettings;
@@ -182,8 +182,14 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                                 // 3. A választás projekt-specifikus — másik projektben más modell
                                 //    lehet az alapértelmezett
                                 if (aiConfigMode) {
-                                    const newAiModels = { ...(project.aiModels || {}), [aiConfigMode]: m.id };
-                                    updateProject({ ...project, aiModels: newAiModels, lastModified: Date.now() });
+                                    // Funkcionális frissítés: a legfrissebb projektállapotból
+                                    // készítjük az új aiModels objektumot, így egy párhuzamos
+                                    // szerkesztőfrissítés nem írhatja vissza a régi modellválasztást.
+                                    updateProject(prev => ({
+                                        ...prev,
+                                        aiModels: { ...(prev.aiModels || {}), [aiConfigMode]: m.id },
+                                        lastModified: Date.now()
+                                    }));
                                 }
                                 // A forcedModel-t is frissítjük, hogy a useTextEditorAI azonnal
                                 // használja az új modellt (a resolveModel a settings.forcedModel-t
@@ -210,6 +216,62 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                             </p>
                         )}
                     </div>
+
+                    {(aiConfigMode === 'fix' || aiConfigMode === 'proofread') && (
+                        <div className="p-3 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/20 space-y-2">
+                            <div className="flex items-center justify-between gap-3">
+                                <div>
+                                    <h4 className="text-sm font-semibold text-emerald-900 dark:text-emerald-100">Ingyenes magyar helyesírás-ellenőrzés (Hunspell)</h4>
+                                    <p className="text-[10px] text-emerald-800/80 dark:text-emerald-200/80 mt-1">Opcionális segítség a Javítás és Korrektúra feladatokhoz</p>
+                                </div>
+                                <label className="relative inline-flex items-center cursor-pointer flex-shrink-0">
+                                    <input type="checkbox" className="sr-only peer" checked={providerSettings.hunspellEnabled === true} onChange={(e) => handleSettingChange('hunspellEnabled', e.target.checked as any)} />
+                                    <div className="w-9 h-5 bg-zinc-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600"></div>
+                                </label>
+                            </div>
+                            <p className="text-[10px] text-zinc-600 dark:text-zinc-300">A Hunspell magyar szótára a StoryAlive-ba csomagolt, ingyenes helyesírás-ellenőrző. A kéziratot nem küldi el külső szolgáltatásnak. A talált szavakat és lehetséges alakokat támpontként átadja a kiválasztott AI-modellnek – akkor is, ha az online modell. A modellnek a szövegkörnyezet alapján kell döntenie; automatikus javítás nem történik.</p>
+                            {(providerSettings.contentLanguage || 'hu') !== 'hu' && (
+                                <p className="text-[10px] text-amber-700 dark:text-amber-300">A beépített Hunspell-szótár jelenleg magyar nyelvű kéziratokhoz használható. Más nyelveknél nem fut le; azokhoz a LanguageTool opció választható, ha van elérhető szerver.</p>
+                            )}
+                        </div>
+                    )}
+
+                    {(aiConfigMode === 'fix' || aiConfigMode === 'proofread') && (
+                        <div className="p-3 rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50/60 dark:bg-sky-950/20 space-y-3">
+                            <div className="flex items-center justify-between gap-3">
+                                <div>
+                                    <h4 className="text-sm font-semibold text-sky-900 dark:text-sky-100">Többnyelvű nyelvi ellenőrzés</h4>
+                                    <p className="text-[10px] text-sky-800/80 dark:text-sky-200/80 mt-1">LanguageTool – a kézirat tartalmi nyelvéhez igazítva</p>
+                                </div>
+                                <label className="relative inline-flex items-center cursor-pointer flex-shrink-0">
+                                    <input type="checkbox" className="sr-only peer" checked={providerSettings.languageToolEnabled === true} onChange={(e) => handleSettingChange('languageToolEnabled', e.target.checked as any)} />
+                                    <div className="w-9 h-5 bg-zinc-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-sky-600"></div>
+                                </label>
+                            </div>
+                            <p className="text-[10px] text-zinc-600 dark:text-zinc-300">Kikapcsolva alapértelmezés szerint. Bekapcsolva a javítandó szövegrész elküldésre kerül a megadott LanguageTool-szervernek; a találatok csak támpontok, a helyi modell ellenőrzi őket. A kéziratot nem küldjük el automatikusan a nyilvános, ingyenes API-nak.</p>
+                            {(providerSettings.contentLanguage || 'hu') === 'hu' && (
+                                <p className="text-[10px] text-amber-700 dark:text-amber-300">A LanguageTool jelenleg nem támogat magyar nyelvű ellenőrzést. Magyar kéziratnál ez a külső lépés kimarad, a helyi modell a magyar nyelv szabályai szerint dolgozik tovább.</p>
+                            )}
+                            {providerSettings.languageToolEnabled === true && (
+                                <div className="space-y-2">
+                                    <div>
+                                        <label className="block text-[10px] font-medium text-zinc-600 dark:text-zinc-300 mb-1">LanguageTool szerver címe (v2 alapcím)</label>
+                                        <input type="url" value={providerSettings.languageToolBaseUrl || ''} onChange={(e) => handleSettingChange('languageToolBaseUrl', e.target.value)} placeholder="http://localhost:8081/v2 vagy https://api.languagetoolplus.com/v2" className="w-full text-xs rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-2 text-zinc-900 dark:text-white" />
+                                        <p className="text-[9px] text-zinc-500 mt-1">Saját szerverhez az alapértelmezett cím: http://localhost:8081/v2. Plus/Enterprise esetén add meg a fiókhoz tartozó címet.</p>
+                                    </div>
+                                    <div>
+                                        <label className="block text-[10px] font-medium text-zinc-600 dark:text-zinc-300 mb-1">LanguageTool felhasználónév (csak Plus/Enterprise)</label>
+                                        <input type="text" autoComplete="off" value={providerSettings.languageToolUsername || ''} onChange={(e) => handleSettingChange('languageToolUsername', e.target.value)} className="w-full text-xs rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-2 text-zinc-900 dark:text-white" />
+                                    </div>
+                                    <div>
+                                        <label className="block text-[10px] font-medium text-zinc-600 dark:text-zinc-300 mb-1">LanguageTool API-kulcs (csak Plus/Enterprise)</label>
+                                        <input type="password" autoComplete="new-password" value={providerSettings.languageToolApiKey || ''} onChange={(e) => handleSettingChange('languageToolApiKey', e.target.value)} className="w-full text-xs rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-2 text-zinc-900 dark:text-white" />
+                                    </div>
+                                    <p className="text-[9px] text-zinc-500">A támogatott nyelvek listája és az API leírása: <a href="https://dev.languagetool.org/languages" target="_blank" rel="noreferrer" className="underline text-sky-600 dark:text-sky-300">nyelvek</a> · <a href="https://languagetool.org/http-api/" target="_blank" rel="noreferrer" className="underline text-sky-600 dark:text-sky-300">API</a>.</p>
+                                </div>
+                            )}
+                        </div>
+                    )}
 
                     {/* API Call Frequency & Fallback */}
                     {providerSettings && (
