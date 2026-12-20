@@ -20,34 +20,35 @@ export interface LanguageToolGuidance {
 }
 
 const LANGUAGE_ALIASES: Record<string, string> = {
-    hu: '', hungarian: '', magyar: '',
-    en: 'en-US', english: 'en-US', 'english us': 'en-US', 'american english': 'en-US',
-    'en-us': 'en-US', 'en-gb': 'en-GB', 'british english': 'en-GB', 'english uk': 'en-GB',
+    hu: '', hungarian: '', magyar: '', 'magyar nyelv': '', latin: '',
+    en: 'en-US', english: 'en-US', angol: 'en-US', 'english us': 'en-US', 'english (us)': 'en-US', 'american english': 'en-US',
+    'en-us': 'en-US', 'en-gb': 'en-GB', 'british english': 'en-GB', 'english uk': 'en-GB', 'angol brit': 'en-GB',
     'en-au': 'en-AU', 'en-ca': 'en-CA', 'en-nz': 'en-NZ', 'en-za': 'en-ZA',
-    de: 'de-DE', german: 'de-DE', deutsch: 'de-DE', 'de-de': 'de-DE',
+    de: 'de-DE', german: 'de-DE', deutsch: 'de-DE', német: 'de-DE', nemet: 'de-DE', 'de-de': 'de-DE',
     'de-at': 'de-AT', 'de-ch': 'de-CH',
-    fr: 'fr', french: 'fr', français: 'fr', francais: 'fr',
+    fr: 'fr', french: 'fr', francia: 'fr', français: 'fr', francais: 'fr',
     'fr-fr': 'fr', 'fr-be': 'fr-BE', 'fr-ca': 'fr-CA', 'fr-ch': 'fr-CH',
-    es: 'es', spanish: 'es', español: 'es', espanol: 'es',
-    it: 'it', italian: 'it', italiano: 'it',
-    ru: 'ru', russian: 'ru', русский: 'ru',
-    pl: 'pl', polish: 'pl', polski: 'pl',
-    pt: 'pt-PT', portuguese: 'pt-PT', português: 'pt-PT', portugues: 'pt-PT',
-    'pt-br': 'pt-BR', 'brazilian portuguese': 'pt-BR',
-    nl: 'nl', dutch: 'nl', nederlands: 'nl',
-    ca: 'ca', catalan: 'ca', català: 'ca', catala: 'ca',
-    da: 'da', danish: 'da', dansk: 'da',
-    sv: 'sv', swedish: 'sv', svenska: 'sv',
-    el: 'el', greek: 'el', ελληνικά: 'el',
-    ro: 'ro', romanian: 'ro', română: 'ro', romana: 'ro',
-    sk: 'sk', slovak: 'sk', slovenian: 'sl', sl: 'sl',
-    uk: 'uk', ukrainian: 'uk', українська: 'uk',
-    ar: 'ar', arabic: 'ar', ja: 'ja', japanese: 'ja',
-    zh: 'zh-CN', chinese: 'zh-CN', 'zh-cn': 'zh-CN',
-    fa: 'fa', persian: 'fa', irish: 'ga', ga: 'ga',
-    eo: 'eo', esperanto: 'eo', gl: 'gl', galician: 'gl',
-    br: 'br', breton: 'br', ast: 'ast', asturian: 'ast',
-    be: 'be', belarusian: 'be'
+    es: 'es', spanish: 'es', spanyol: 'es', español: 'es', espanol: 'es',
+    it: 'it', italian: 'it', olasz: 'it', italiano: 'it',
+    ru: 'ru', russian: 'ru', orosz: 'ru', русский: 'ru',
+    pl: 'pl', polish: 'pl', lengyel: 'pl', polski: 'pl',
+    pt: 'pt-PT', portuguese: 'pt-PT', portugál: 'pt-PT', portugal: 'pt-PT', português: 'pt-PT', portugues: 'pt-PT',
+    'pt-br': 'pt-BR', 'brazilian portuguese': 'pt-BR', 'brazilian portuguese (brazil)': 'pt-BR',
+    nl: 'nl', dutch: 'nl', holland: 'nl', nederlands: 'nl',
+    ca: 'ca', catalan: 'ca', katalán: 'ca', català: 'ca', catala: 'ca',
+    da: 'da', danish: 'da', dán: 'da', dansk: 'da',
+    sv: 'sv', swedish: 'sv', svéd: 'sv', svenska: 'sv',
+    el: 'el', greek: 'el', görög: 'el', ελληνικά: 'el',
+    ro: 'ro', romanian: 'ro', román: 'ro', română: 'ro', romana: 'ro',
+    sk: 'sk', slovak: 'sk', szlovák: 'sk', slovenian: 'sl', szlovén: 'sl', sl: 'sl',
+    uk: 'uk', ukrainian: 'uk', ukrán: 'uk', українська: 'uk',
+    ar: 'ar', arabic: 'ar', arab: 'ar', ja: 'ja', japanese: 'ja', japán: 'ja',
+    zh: 'zh-CN', chinese: 'zh-CN', kínai: 'zh-CN', 'zh-cn': 'zh-CN',
+    fa: 'fa', persian: 'fa', perzsa: 'fa', irish: 'ga', ír: 'ga', ga: 'ga',
+    eo: 'eo', esperanto: 'eo', eszperantó: 'eo', gl: 'gl', galician: 'gl', galíciai: 'gl',
+    br: 'br', breton: 'br', ast: 'ast', asturian: 'ast', asztúriai: 'ast',
+    be: 'be', belarusian: 'be', fehérorosz: 'be',
+    km: 'km', khmer: 'km', tl: 'tl', tagalog: 'tl', ta: 'ta', tamil: 'ta'
 };
 
 export const resolveLanguageToolCode = (language: string): string | null => {
@@ -57,7 +58,9 @@ export const resolveLanguageToolCode = (language: string): string | null => {
         return LANGUAGE_ALIASES[normalized] || null;
     }
     const root = normalized.split('-')[0];
-    if (root === 'hu') return null;
+    if (Object.prototype.hasOwnProperty.call(LANGUAGE_ALIASES, root)) {
+        return LANGUAGE_ALIASES[root] || null;
+    }
     return null;
 };
 
@@ -75,6 +78,9 @@ const normalizeEndpoint = (baseUrl: string): URL => {
     }
     if (endpoint.hostname === 'api.languagetoolplus.com' && endpoint.protocol !== 'https:') {
         throw new Error('A LanguageTool felhő API-jához HTTPS szükséges.');
+    }
+    if (endpoint.protocol === 'http:' && endpoint.hostname !== 'localhost' && endpoint.hostname !== '127.0.0.1') {
+        throw new Error('Távoli LanguageTool-szerverhez HTTPS szükséges, hogy a kézirat ne kerüljön titkosítatlan kapcsolatra.');
     }
     return endpoint;
 };
