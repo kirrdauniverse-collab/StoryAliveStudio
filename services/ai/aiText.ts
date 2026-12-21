@@ -59,6 +59,8 @@ import { startRun, recordRunChunk, finishRun, saveRunCheckpoint } from './runLog
 import { validateEditSuggestions, getEditSuggestionValidationReason, isExplicitEmptySuggestionArray, isLikelyForeignLanguageReplacement, validateEditSuggestionsTiered, resolveValidationMode, safeSuggestionText, localizeSuggestionExplanation } from './suggestionValidation';
 import { getTrustedResumeCheckpoint, isChunkBeforeResumeCheckpoint, recordChunkOutcome } from './chunkProgress';
 import { stripIntroducedMarkdownEmphasis } from './mistralOutputSanitizer';
+import { getLanguageToolGuidance, resolveLanguageToolCode } from './languageTool';
+import { findOversizedLocalChunk, resolveAdaptiveChunkPlan } from './adaptiveChunking';
 
 /**
  * HIBA JAVÍTÁS (2026-10-04): Kombinált AbortSignal — egyesíti a külső
@@ -522,6 +524,11 @@ export const getAIEditSuggestions = async (
     const globalSettings = getProviderSettings();
     const uiLang = globalSettings.uiLanguage || 'hu';
     const contentLang = globalSettings.contentLanguage || 'hu';
+    const spellingAssistEnabled = mode === 'fix' || mode === 'proofread';
+    const languageToolEnabled = globalSettings.languageToolEnabled === true && spellingAssistEnabled;
+    if (languageToolEnabled && !resolveLanguageToolCode(contentLang)) {
+        logger.warn(`[AIText] A LanguageTool nem kínál ellenőrzést ehhez a tartalmi nyelvhez: ${contentLang}. A javító modell ettől függetlenül a kézirat nyelvén dolgozik.`, "AIText");
+    }
 
     try {
         const { protectedHtml, imageMap } = protectImages(textOrHtml);
@@ -632,40 +639,48 @@ export const getAIEditSuggestions = async (
         //   NEM módosíthatja. A rugalmas mondathatár-logika (splitIntoParagraphChunks)
         //   természetesen érvényesül (rövid mondat áthúzása a határon), de a
         //   beállított méret a kiindulópont.
-        // - AUTO mód (autoChunkSize = be): intelligens méretezés a modell context
-        //   window-jához (legfeljebb 30 000 kar.), format módban a fele (a HTML
-        //   kimenet nagyobb, mint a bemenet), és az 50-csomagos limit itt érvényes.
+        // - AUTO mód (autoChunkSize = be): a modell- és provider-képességprofil
+        //   szerinti méretezés; helyi modellnél külön kimeneti tokenplafon is érvényes.
         const isManualChunkMode = globalSettings.autoChunkSize === false;
         let chunkSize: number;
+        let adaptiveMaxOutputTokens: number | undefined;
         if (isManualChunkMode) {
             // KÉZI mód: a felhasználó beállítása pontosan így érvényesül.
             chunkSize = globalSettings.aiChunkSize || modelConfig.chunkSize;
         } else {
-            // AUTO mód: a modell context window-jához alkalmazkodunk
-            // (legfeljebb 30 000 karakter — minőség és válaszidő miatt).
-            if (modelConfig.contextWindowChars > 0) {
-                chunkSize = Math.min(modelConfig.contextWindowChars, 30000);
-            } else {
-                chunkSize = modelConfig.chunkSize;
-            }
-            // Format módban (AUTO módban) a csomagméret fele — a formázott HTML
-            // kimenet jóval nagyobb a bemenetnél, a kimenet csonkolásának elkerülésére.
-            // (Kézi módban EZ NEM ÉRVÉNYESÜL — a felhasználó dönt!)
-            if (mode === 'format') chunkSize = Math.max(Math.floor(chunkSize / 2), 2000);
+            // AUTO: provider/model metadata + konzervatív helyi profil.
+            // Ismeretlen helyi context-window esetén nem örököljük a felhős
+            // 4-10k karakteres alapot; a kis modellek rövid csomagokat kapnak.
+            const adaptivePlan = resolveAdaptiveChunkPlan({
+                modelId: targetModelId,
+                providerId: targetProviderId,
+                contextWindowTokens: modelConfig.contextWindowTokens,
+                configuredChunkSize: modelConfig.chunkSize,
+                mode
+            });
+            chunkSize = adaptivePlan.chunkSize;
+            adaptiveMaxOutputTokens = targetProviderId === 'local' ? adaptivePlan.maxOutputTokens : undefined;
+            logger.info(`[AIText] Automatikus csomagméret: ${chunkSize} karakter; kimeneti tokenplafon: ${adaptiveMaxOutputTokens || modelConfig.maxTokens}; ${adaptivePlan.basis}; párhuzamosság: ${adaptivePlan.concurrency || modelConfig.concurrency}.`, "AIText");
         }
 
         const chunks = splitIntoParagraphChunks(normalizedInput, chunkSize);
 
-        // LIMIT: Max 50 csomag a túl hosszú szövegeknél — CSAK AUTO módban!
-        // Kézi módban a felhasználó beállítása felülír minden limitet
-        // (maximum figyelmeztetünk a naplóban, de NEM darabolunk újra).
-        let finalChunks = chunks;
-        if (!isManualChunkMode && chunks.length > 50) {
-            const newChunkSize = Math.ceil(normalizedInput.length / 48); // Kicsit kevesebb mint 50-re vesszük
-            finalChunks = splitIntoParagraphChunks(normalizedInput, newChunkSize);
-            logger.warn(`[AIText] Túl sok csomag (${chunks.length}). Újraméretezés: ${newChunkSize} kar. Új csomagszám: ${finalChunks.length}`, "AIText");
-        } else if (isManualChunkMode && chunks.length > 50) {
-            logger.warn(`[AIText] FIGYELMEZTETÉS: ${chunks.length} csomag készült a kézi csomagmérettel (${chunkSize} kar.). Ez sok API hívást jelenthet, de a beállításod tiszteletben tartva. (Auto mód bekapcsolásával a rendszer optimalizálhat.)`, "AIText");
+        // Az automatikus csomagméret biztonsági korlát: a csomagszám
+        // csökkentése SOHA nem növelheti vissza a kis modellnek szánt méretet.
+        // A korábbi 50-es limit a teljes könyvet akár egyetlen óriáscsomaggá
+        // fűzhette össze, éppen a modell képességprofiljával ellentétesen.
+        const finalChunks = chunks;
+        if (chunks.length > 50) {
+            logger.warn(`[AIText] ${chunks.length} biztonságos csomag készült (${chunkSize} kar. célméret). Nem növeljük a csomagméretet a darabszám csökkentéséért.`, "AIText");
+        }
+        // Egyetlen óriási HTML blokkot a szerkezeti megőrzés miatt nem bontunk
+        // szét automatikusan. Helyi AUTO módban inkább megállunk, mielőtt több
+        // oldalnyi szöveg egyetlen kérésként a kis modellhez kerülne.
+        if (!isManualChunkMode && targetProviderId === 'local') {
+            const oversized = findOversizedLocalChunk(finalChunks, chunkSize);
+            if (oversized) {
+                throw new Error(`A helyi modellhez tartozó automatikus csomagolás egy túl nagy, oszthatatlan HTML/blokk részt talált (${oversized.length} karakter; célméret ${chunkSize}). A kérés biztonsági okból nem lett elküldve. Bontsd több bekezdésre a hosszú blokkot, vagy válassz nagyobb modellt.`);
+            }
         }
 
         logger.info(`[AIText] Bemenet: nyers HTML ${textOrHtml.length} kar (normalizált szöveg: ${normalizedInput.length} kar). Modell: ${targetModelId}. Csomagok: ${finalChunks.length} | Chunk: ${chunkSize} kar. (${isManualChunkMode ? `KÉZI: ${globalSettings.aiChunkSize}` : 'AUTO'}) | Szálak: ${modelConfig.concurrency} | CtxWindow: ${modelConfig.contextWindowTokens || 'ismeretlen'} tok.`, "AIText");
@@ -754,7 +769,9 @@ export const getAIEditSuggestions = async (
             logger.info(`[RESUME] Folytatás: ${resumeCompletedCount}/${finalChunks.length} korábban befejezett csomag; a következő feldolgozandó csomag: ${resumeCompletedCount + 1}.`, "AIText");
         }
 
-        const requestedConcurrency = modelConfig.concurrency || 1;
+        const requestedConcurrency = (!isManualChunkMode && targetProviderId === 'local')
+            ? 1
+            : (modelConfig.concurrency || 1);
         // A Pollinations/OpenRouter free útvonalak egyszálasak. A 2026-12-18-as
         // élő próbán a Ministral 8B három párhuzamos csomag mellett HTTP 429
         // (rate_limited / code 1300) hibát adott; a Mistralt is egyszálasra
@@ -826,6 +843,33 @@ export const getAIEditSuggestions = async (
 
                 let chunkSucceeded = false;
                 try {
+                    // Külső nyelvi ellenőrzés csomagonként egyszer, a modell-retry-k előtt.
+                    // Csak külön engedéllyel küldjük el a kéziratrészletet a megadott szervernek.
+                    let languageGuidanceContext = '';
+                    if (languageToolEnabled && resolveLanguageToolCode(contentLang)) {
+                        try {
+                            const languageGuidance = await getLanguageToolGuidance(
+                                stripHtml(chunk),
+                                contentLang,
+                                {
+                                    enabled: true,
+                                    baseUrl: globalSettings.languageToolBaseUrl,
+                                    username: globalSettings.languageToolUsername,
+                                    apiKey: globalSettings.languageToolApiKey
+                                },
+                                signal
+                            );
+                            if (languageGuidance.hints.length > 0) {
+                                languageGuidanceContext = `\n\nOPTIONAL LANGUAGE RULE CHECK (LanguageTool, ${languageGuidance.language}; advisory only):\nThe following are external grammar/spelling diagnostics for this exact chunk. Verify each one against the actual sentence, context, names, dialect and literary voice. Do not apply a suggestion blindly. Use only clearly correct findings:\n${languageGuidance.hints.join('\n')}\n`;
+                                logger.info(`[AIText] LanguageTool: ${languageGuidance.hints.length} nyelvi támpont a(z) ${globalIdx + 1}. csomaghoz (${languageGuidance.language}).`, "AIText");
+                            } else {
+                                logger.debug(`[AIText] LanguageTool: nincs találat a(z) ${globalIdx + 1}. csomagban (${languageGuidance.language}).`, "AIText");
+                            }
+                        } catch (languageToolError: any) {
+                            if (signal?.aborted) throw new Error("ABORTED");
+                            logger.warn(`[AIText] LanguageTool nem érhető el; a modell nyelvi támpont nélkül folytatja: ${languageToolError?.message || languageToolError}`, "AIText");
+                        }
+                    }
                     const result = await runWithFallback(async (modelId, rc, _opSignal, attemptInfo) => {
                         if (signal?.aborted) throw new Error("ABORTED");
                         // HIBA JAVÍTÁS (2026-11-01, PROVIDER FELISMERÉS): A korábbi
@@ -1039,7 +1083,7 @@ ${providerSpecificOutputRules}
                         } catch { /* a kontextus hiánya nem állíthatja le a munkát */ }
                     }
 
-                    const fullPrompt = `${fullSystemInstruction}\n\n${strategy.context}${continuityContext}${outlineContext}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""${chunk}"""`;
+                    const fullPrompt = `${fullSystemInstruction}\n\n${strategy.context}${continuityContext}${outlineContext}${languageGuidanceContext}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""${chunk}"""`;
                     let resultJson: any[] = [];
                     let rawModelResponse = '';
                     // Keep the raw reply in memory only; diagnostics store rejection reasons, not manuscript text.
@@ -1198,7 +1242,7 @@ ${providerSpecificOutputRules}
                                 { role: 'user', content: fullPrompt }
                             ],
                             temperature: effectiveTemperature,
-                            maxTokens: resolveEditingTokenBudget(modelConfig.maxTokens, isThinkingModelId(modelId)),
+                            maxTokens: resolveEditingTokenBudget(modelConfig.maxTokens, isThinkingModelId(modelId), adaptiveMaxOutputTokens),
                             signal,
                             timeoutMs: localTimeout * 1000
                         });
@@ -1284,7 +1328,7 @@ ${providerSpecificOutputRules}
                                 : '';
                             const editMessages = [
                                     { role: 'system' as const, content: fullSystemInstruction },
-                                    { role: 'user' as const, content: `Return ONLY a valid JSON array (starting with "[" and ending with "]") matching the SCHEMA. NO markdown, NO prose. ${mistralUserReminder}\nProcess this INPUT TEXT from its first character to its last:\n"""${chunk}"""` }
+                                    { role: 'user' as const, content: `Return ONLY a valid JSON array (starting with "[" and ending with "]") matching the SCHEMA. NO markdown, NO prose. ${mistralUserReminder}${languageGuidanceContext}\nProcess this INPUT TEXT from its first character to its last:\n"""${chunk}"""` }
                                 ];
                             const body: any = {
                                 model: stripProviderPrefix(modelId),

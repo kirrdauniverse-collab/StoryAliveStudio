@@ -14,6 +14,22 @@
 import { classifyProviderError, type ProviderErrorKind } from './providerError';
 
 export type FallbackAction = 'retry-same' | 'switch-model' | 'stop';
+export type NightShiftRefusalStrategy = 'both' | 'retry_strategies' | 'switch_model';
+
+/** The initial prompt is strategy 1; only two retries are needed to try all 3 strategies. */
+export const shouldRetryNightShiftRefusal = (strategy: NightShiftRefusalStrategy, refusalCount: number): boolean =>
+    strategy !== 'switch_model' && refusalCount < 3;
+
+/** Strategy-only mode must stop after the third strategy, never silently switch models. */
+export const shouldSwitchModelAfterNightShiftRefusals = (strategy: NightShiftRefusalStrategy): boolean =>
+    strategy !== 'retry_strategies';
+
+/** Transient failures keep the same model until the configured fallback threshold. */
+export const shouldSwitchNightShiftModelOnTransient = (
+    fallbackEnabled: boolean,
+    consecutiveFailures: number,
+    threshold: number
+): boolean => fallbackEnabled && threshold > 0 && consecutiveFailures >= threshold;
 
 export interface FallbackDecision {
     action: FallbackAction;
@@ -55,7 +71,7 @@ const isRateLimit = (kind: ProviderErrorKind, status: number | undefined, messag
  *
  * ÉJJELI MŰSZAK (szándékosan korlátlan):
  *   - átmeneti / üres / ismeretlen → UGYANAZ a modell, lassú backoff, Retry-After
- *     tiszteletben tartásával. 429 esetén TILOS modellt váltani.
+ *     tiszteletben tartásával. A modellváltás küszöbét a night-shift vezérlő kezeli.
  *   - végleges (401/403/404) vagy megtagadás → ha a tartalék aktív, modellváltás;
  *     ha nem, leállás egyértelmű hibával.
  *

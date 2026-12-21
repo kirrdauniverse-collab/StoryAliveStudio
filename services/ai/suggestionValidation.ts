@@ -221,8 +221,11 @@ const HARD_REASONS = new Set([
  'unchanged-snippet',
  'source-quote-not-exact',
  'foreign-language-replacement',
+ // Több új tartalmi szó a fix módban továbbra is kemény védelem: ez gyakran
+ // nem javítás, hanem a modell által kitalált képi/narratív részlet.
  'fix-added-content',
- 'fix-change-too-large',
+ // A puszta hosszarány viszont minőségi heurisztika: balanced módban
+ // figyelmeztetéssel átengedjük felhasználói ellenőrzésre; strict módban tiltjuk.
  'format-dropped-image',
  'format-dropped-instruction-marker',
  'format-changed-manuscript-words',

@@ -217,6 +217,43 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                         )}
                     </div>
 
+                    {(aiConfigMode === 'fix' || aiConfigMode === 'proofread') && providerSettings && (
+                        <div className="p-3 rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50/60 dark:bg-sky-950/20 space-y-3">
+                            <div className="flex items-center justify-between gap-3">
+                                <div>
+                                    <h4 className="text-sm font-semibold text-sky-900 dark:text-sky-100">Többnyelvű nyelvi ellenőrzés</h4>
+                                    <p className="text-[10px] text-sky-800/80 dark:text-sky-200/80 mt-1">LanguageTool – a kézirat tartalmi nyelvéhez igazítva</p>
+                                </div>
+                                <label className="relative inline-flex items-center cursor-pointer flex-shrink-0">
+                                    <input type="checkbox" className="sr-only peer" checked={providerSettings.languageToolEnabled === true} onChange={(e) => handleSettingChange('languageToolEnabled', e.target.checked as any)} />
+                                    <div className="w-9 h-5 bg-zinc-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-sky-600"></div>
+                                </label>
+                            </div>
+                            <p className="text-[10px] text-zinc-600 dark:text-zinc-300">Alapból kikapcsolva. Bekapcsolva a javítandó szövegrész elküldésre kerül a megadott LanguageTool-szervernek; a találatok csak támpontok, az AI ellenőrzi őket. Az ingyenes nyilvános API automatizált használata nem engedélyezett: saját szerver vagy hitelesített Plus/Enterprise hozzáférés szükséges.</p>
+                            {/^(hu(?:-|$)|hungarian|magyar)/i.test(providerSettings.contentLanguage || 'hu') && (
+                                <p className="text-[10px] text-amber-700 dark:text-amber-300">A jelenlegi LanguageTool-nyelvkódlista nem tartalmaz magyar támogatást. Magyar szövegnél az AI-modell saját nyelvi képességei dolgoznak; a LanguageTool nem küld kérést.</p>
+                            )}
+                            {providerSettings.languageToolEnabled === true && (
+                                <div className="space-y-2">
+                                    <div>
+                                        <label className="block text-[10px] font-medium text-zinc-600 dark:text-zinc-300 mb-1">LanguageTool szerver címe</label>
+                                        <input type="url" value={providerSettings.languageToolBaseUrl || ''} onChange={(e) => handleSettingChange('languageToolBaseUrl', e.target.value)} placeholder="http://localhost:8081/v2 vagy https://api.languagetoolplus.com/v2" className="w-full text-xs rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-2 text-zinc-900 dark:text-white" />
+                                        <p className="text-[9px] text-zinc-500 mt-1">Saját szerver alapcíme: http://localhost:8081/v2. Távoli szerverhez HTTPS szükséges.</p>
+                                    </div>
+                                    <div>
+                                        <label className="block text-[10px] font-medium text-zinc-600 dark:text-zinc-300 mb-1">LanguageTool felhasználónév (Plus/Enterprise)</label>
+                                        <input type="text" autoComplete="off" value={providerSettings.languageToolUsername || ''} onChange={(e) => handleSettingChange('languageToolUsername', e.target.value)} className="w-full text-xs rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-2 text-zinc-900 dark:text-white" />
+                                    </div>
+                                    <div>
+                                        <label className="block text-[10px] font-medium text-zinc-600 dark:text-zinc-300 mb-1">LanguageTool API-kulcs (Plus/Enterprise)</label>
+                                        <input type="password" autoComplete="new-password" value={providerSettings.languageToolApiKey || ''} onChange={(e) => handleSettingChange('languageToolApiKey', e.target.value)} className="w-full text-xs rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-2 text-zinc-900 dark:text-white" />
+                                    </div>
+                                    <p className="text-[9px] text-zinc-500">A támogatott nyelvek és az API leírása: <a href="https://dev.languagetool.org/languages" target="_blank" rel="noreferrer" className="underline text-sky-600 dark:text-sky-300">nyelvek</a> · <a href="https://languagetool.org/http-api/" target="_blank" rel="noreferrer" className="underline text-sky-600 dark:text-sky-300">API</a>.</p>
+                                </div>
+                            )}
+                        </div>
+                    )}
+
                     {/* API Call Frequency & Fallback */}
                     {providerSettings && (
                         <div className="space-y-4">
@@ -288,9 +325,9 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                                         <h4 className="text-sm font-medium text-indigo-900 dark:text-indigo-100 flex items-center gap-1">
                                             <Moon className="w-3 h-3" /> Éjjeli Műszak
                                         </h4>
-                                        <SmartInfo text="Kritikus hiba (pl. 402/403) esetén azonnal modellt vált, és soha nem adja fel a munkát. Hosszú dokumentumokhoz javasolt." />
+                                        <SmartInfo text="Átmeneti hálózati/kvóta hibánál ugyanazzal a modellel és paraméterekkel próbálkozik újra. Ha az automatikus fallback aktív, a beállított hibaküszöb után másik modellre is válthat. Végleges hiba vagy megtagadás esetén fallbackkel azonnal modellt vált. A Stop gomb megszakítja." />
                                     </div>
-                                    <p className="text-[10px] text-indigo-600 dark:text-indigo-400">Megszakíthatatlan háttérmunka.</p>
+                                    <p className="text-[10px] text-indigo-600 dark:text-indigo-400">Folyamatos háttérmunka; a Stop gombbal megszakítható.</p>
                                 </div>
                                 <label className="relative inline-flex items-center cursor-pointer">
                                     <input type="checkbox" className="sr-only peer" checked={providerSettings.nightShiftEnabled !== false} onChange={(e) => handleSettingChange('nightShiftEnabled', e.target.checked as any)} />
@@ -429,7 +466,7 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                                 />
                                 <p className="text-[10px] text-zinc-500 mt-1">
                                     {providerSettings.autoChunkSize !== false 
-                                        ? 'AUTO mód: a csomagméret a modell context ablakához igazodik (max. 30 000 kar.).'
+                                        ? 'AUTO mód: a modell ismert kontextusához és óvatos képességprofiljához igazodik. Ismeretlen/gyenge helyi modellnél kisebb csomag és egyetlen párhuzamos kérés; formázásnál további csökkentés.'
                                         : 'KÉZI mód: a beállított méret pontosan érvényesül minden műveletnél — a rugalmas mondathatár-logika miatt a tényleges csomag kicsit nagyobb lehet (a mondatot nem vágja el), de sosem kisebb-határig újradarabolt.'}
                                 </p>
                             </div>

@@ -770,7 +770,9 @@ export const getProviderSettings = (): ProviderSettings => {
         autoChunkSize: true,
         nightShiftEnabled: true,
         nightShiftHardRetry: true,
-        nightShiftFallbackThreshold: 3,
+        nightShiftMaxRetries: 0, // 0 = végtelen; csak a felhasználó megszakítása állítja le.
+        nightShiftFallbackThreshold: 3, // ennyi átmeneti hiba után próbálhat másik modellt, ha fallback aktív.
+        languageToolEnabled: false,
         nightShiftSkipThreshold: 10,
         textGenerationDelay: 0.5,
         imageGenerationDelay: 2.0,
@@ -1581,6 +1583,8 @@ function stripSensitiveSettings(settings: any): any {
         // kerüljön a provider_settings-be (a szerverre mentéskor) — a
         // syncConfigToBackend külön apiKeysForServer mechanizmussal menti.
         'localLLMApiKey',
+        // LanguageTool Plus/Enterprise hitelesítő adatok: csak helyi tárolás.
+        'languageToolUsername', 'languageToolApiKey',
         // Modellválasztó mezők — SOHA ne mentjük a provider_settings-be (szerverre)
         'activeModelId',
         'textModel', 'defaultTextModel',

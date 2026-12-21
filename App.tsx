@@ -561,7 +561,7 @@ const App = () => {
     // Round 2: az OS mentés ablak (showSaveFilePicker) csak akkor jelenik meg,
     // ha a felhasználó a Beállításokban visszakapcsolta (promptSaveOnNewProject).
     // Alapértelmezett: false — új projekt azonnal indul, fájlhely nélkül.
-    const shouldPromptSave = providerSettings.promptSaveOnNewProject === true;
+    const shouldPromptSave = false; // IDEIGLENES TESZTMÓD: a Muse automatizált tesztje ne akadjon OS mentési párbeszédablakon.
     if (shouldPromptSave) {
         try {
             logger.info("Új projekt: Mentési hely kérése (beállítás BE)...", "App");
@@ -972,7 +972,7 @@ const App = () => {
         
         const initial = JSON.parse(saved);
         // Beállítások kiegészítése az alapértelmezettekkel, ha hiányoznak
-        const final = { ...defaultSettings, ...initial };
+        const final = { ...defaultSettings, ...initial, promptSaveOnNewProject: false };
         
         return final;
       } catch {

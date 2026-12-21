@@ -161,6 +161,12 @@ export interface ProviderSettings {
   useStrictJsonSchema?: boolean;
   uiLanguage?: string;
   contentLanguage?: string;
+  /** Optional external LanguageTool assistance; manuscript text is sent only when enabled. */
+  languageToolEnabled?: boolean;
+  languageToolBaseUrl?: string;
+  /** Local-only credentials; never include these in backend settings sync. */
+  languageToolUsername?: string;
+  languageToolApiKey?: string;
   uiTheme?: string;
   // 4. kör (5. rész): egységes megjelenés-beállítások (localStorage-ban tárolva).
   /** UI betűméret: kicsi / normál / nagy. */

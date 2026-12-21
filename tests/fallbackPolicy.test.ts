@@ -4,7 +4,7 @@
  * A 4. javítási kör 1. részének regressziós tesztjei:
  *  - típusos ProviderError besorolás (401/403/429/402/400, Retry-After, üres válasz),
  *  - normál mód: 401 → modellváltás, 429 → ugyanazon modell retry-ja,
- *  - éjjeli mód: 429 → UGYANAZ a modell (soha nem vált),
+ *  - éjjeli mód: 429 → először ugyanaz a modell; fallback-küszöb után válthat,
  *  - éjjeli mód: 401/refusal → modellváltás, ha a tartalék aktív; leállás, ha nem,
  *  - éjjeli mód: üres válasz / 5xx → ugyanazon modell retry-ja.
  *
@@ -20,7 +20,7 @@ import {
     createEmptyResponseError,
     getRetryAfterMs
 } from '../services/ai/providerError';
-import { decideFallbackAction } from '../services/ai/fallbackPolicy';
+import { decideFallbackAction, shouldRetryNightShiftRefusal, shouldSwitchModelAfterNightShiftRefusals, shouldSwitchNightShiftModelOnTransient } from '../services/ai/fallbackPolicy';
 
 const night = (fallbackEnabled: boolean, attempt = 1) => ({
     nightShift: true,
@@ -92,6 +92,39 @@ test('AI_REFUSAL → refusal kategória', () => {
     assert.equal(err.code, 'AI_REFUSAL');
 });
 
+test('éjjeli 18+ refusal rotation: exactly three strategies, then model switch in both mode', () => {
+    assert.equal(shouldRetryNightShiftRefusal('both', 1), true);
+    assert.equal(shouldRetryNightShiftRefusal('both', 2), true);
+    assert.equal(shouldRetryNightShiftRefusal('both', 3), false);
+    assert.equal(shouldSwitchModelAfterNightShiftRefusals('both'), true);
+});
+
+test('éjjeli refusal strategy-only mode stops after three strategies without switching model', () => {
+    assert.equal(shouldRetryNightShiftRefusal('retry_strategies', 1), true);
+    assert.equal(shouldRetryNightShiftRefusal('retry_strategies', 2), true);
+    assert.equal(shouldRetryNightShiftRefusal('retry_strategies', 3), false);
+    assert.equal(shouldSwitchModelAfterNightShiftRefusals('retry_strategies'), false);
+});
+
+test('éjjeli model-only refusal mode skips strategy retries', () => {
+    assert.equal(shouldRetryNightShiftRefusal('switch_model', 1), false);
+    assert.equal(shouldSwitchModelAfterNightShiftRefusals('switch_model'), true);
+});
+
+test('éjjeli átmeneti hálózati/kvóta hibák ugyanazt a modellt tartják a fallback küszöbig', () => {
+    for (const message of ['429 Too Many Requests / temporary quota', 'Failed to fetch', 'ECONNRESET', 'Network error', '503 Service Unavailable']) {
+        for (const attempt of [1, 2, 20, 100]) {
+            const decision = decideFallbackAction(new Error(message), night(true, attempt));
+            assert.equal(decision.action, 'retry-same', `${message}, attempt ${attempt}`);
+            assert.equal(decision.kind, 'transient');
+        }
+    }
+    assert.equal(shouldSwitchNightShiftModelOnTransient(true, 1, 3), false);
+    assert.equal(shouldSwitchNightShiftModelOnTransient(true, 2, 3), false);
+    assert.equal(shouldSwitchNightShiftModelOnTransient(true, 3, 3), true);
+    assert.equal(shouldSwitchNightShiftModelOnTransient(false, 3, 3), false);
+});
+
 test('AbortError → aborted, nem próbálható újra', () => {
     const abort = new Error('Aborted');
     abort.name = 'AbortError';
@@ -153,7 +186,7 @@ test('normál mód: üres válasz → retry', () => {
 // Éjjeli mód
 // ────────────────────────────────────────────────────────────────────────
 
-test('éjjeli mód: 429 → UGYANAZ a modell (soha nem vált)', () => {
+test('éjjeli mód: egy 429 döntés ugyanazzal a modellel próbálkozik újra', () => {
     const decision = decideFallbackAction(new Error('429 rate limit'), night(true));
     assert.equal(decision.action, 'retry-same');
     assert.equal(decision.kind, 'transient');

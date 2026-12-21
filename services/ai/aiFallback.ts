@@ -11,7 +11,7 @@ import {
     classifyProviderError,
     createAbortError
 } from './providerError';
-import { decideFallbackAction } from './fallbackPolicy';
+import { decideFallbackAction, shouldRetryNightShiftRefusal, shouldSwitchModelAfterNightShiftRefusals, shouldSwitchNightShiftModelOnTransient } from './fallbackPolicy';
 
 // --- Session-szintű feketelista TTL-lel (Map alapú, 5 perc) ---------------------
 const SESSION_BLACKLIST_TTL_MS = 5 * 60 * 1000;
@@ -294,16 +294,17 @@ const runWithFallbackInternal = async <T>(
         // ════════════════════════════════════════════════════════════════
         // A felhasználó kérése (2026-12-13):
         //  - ÁTMENETI hiba (429, timeout, 5xx, hálózat, üres válasz):
-        //    UGYANAZT a modellt próbálja újra, akár örökké, lassú,
-        //    megszakítható backoff-fal; a Retry-After fejlécet tiszteletben
-        //    tartja. 429 esetén TILOS modellt váltani.
-        //  - VÉGLEGES hiba (401/403/refusal): ha a tartalékrendszer aktív,
-        //    váltson modellt; ha nem, álljon le egyértelmű hibával.
+        //    először ugyanazt a modellt és promptstratégiát próbálja újra,
+        //    változatlan paraméterekkel és megszakítható backoff-fal. Ha a
+        //    fallback aktív, a küszöb elérése után másik modellre is válthat.
+        //  - VÉGLEGES hiba (401/403/refusal): fallback esetén azonnali modellváltás,
+        //    fallback nélkül egyértelmű hiba. A felhasználói Stop mindig azonnali.
         // Ez NEM bug — ne "javítsd" korlátozásra.
         const maxRetriesSetting = settings.nightShiftMaxRetries ?? 0; // 0 = végtelen
         const effectiveMaxAttempts = maxRetriesSetting > 0 ? maxRetriesSetting : Infinity;
         const backoffSchedule = settings.nightShiftBackoffSchedule || DEFAULT_BACKOFF_SCHEDULE;
         const refusalStrategy = settings.nightShiftRefusalStrategy || 'both';
+        const transientFallbackThreshold = Math.max(1, Math.floor(settings.nightShiftFallbackThreshold || 3));
 
         const originalModel = modelsToTry[0] || (isExplicitModel ? requestedModelId : 'auto');
         const fallbackModelList = (settings.nightShiftFallbackModels || "")
@@ -317,6 +318,7 @@ const runWithFallbackInternal = async <T>(
         let retryCount = 0;
         let totalAttempts = 0;
         let refusalCount = 0;
+        let consecutiveTransientFailures = 0;
 
         logger.system(`[NIGHT SHIFT] Aktív: ${activeModelId} (max próbálkozás: ${maxRetriesSetting > 0 ? maxRetriesSetting : '∞'})`, "GeminiBase");
 
@@ -408,13 +410,17 @@ const runWithFallbackInternal = async <T>(
                 // ─── TARTALOM-MEGTAGADÁS ────────────────────────────────
                 // Először prompt-stratégiák (max 3), aztán modellváltás / leállás.
                 if (err.kind === 'refusal') {
+                    consecutiveTransientFailures = 0;
                     refusalCount++;
                     logger.warn(`⚠️ [NIGHT SHIFT] AI megtagadás (${refusalCount}. alkalom): ${activeModelId}`, 'Fallback');
 
-                    const allowStrategyRetry = refusalStrategy !== 'switch_model' && refusalCount <= 3;
+                    const allowStrategyRetry = shouldRetryNightShiftRefusal(refusalStrategy, refusalCount);
                     if (allowStrategyRetry) {
                         retryCount++;
                         continue; // megtagadásnál nincs várakozás
+                    }
+                    if (!shouldSwitchModelAfterNightShiftRefusals(refusalStrategy)) {
+                        throw permanentStopError(err, activeModelId);
                     }
 
                     const decision = decideFallbackAction(err, {
@@ -434,11 +440,13 @@ const runWithFallbackInternal = async <T>(
                     activeModelId = nextModel;
                     retryCount = 0;
                     refusalCount = 0;
+                    consecutiveTransientFailures = 0;
                     continue;
                 }
 
                 // ─── VÉGLEGES HIBA (401/403/404/bad request) ────────────
                 if (err.kind === 'permanent') {
+                    consecutiveTransientFailures = 0;
                     logger.warn(`[NIGHT SHIFT] Végleges hiba (${activeModelId}): ${err.code}${err.status ? ` HTTP ${err.status}` : ''} — ${err.message.substring(0, 160)}`, 'Fallback');
 
                     const decision = decideFallbackAction(err, {
@@ -458,12 +466,29 @@ const runWithFallbackInternal = async <T>(
                     activeModelId = nextModel;
                     retryCount = 0;
                     refusalCount = 0;
+                    consecutiveTransientFailures = 0;
                     continue;
                 }
 
-                // ─── ÁTMENETI HIBA / ÜRES VÁLASZ / ISMERETLEN ───────────
-                // UGYANAZ a modell, akár végtelenségig. 429 esetén TILOS váltani.
+                // ÁTMENETI HIBA / ÜRES VÁLASZ / ISMERETLEN:
+                // először ugyanazt a modellt és promptstratégiát próbáljuk újra,
+                // változatlan kérésparaméterekkel. Ha az automatikus fallback aktív,
+                // a beállított küszöb után másik modellre is átválthatunk.
                 retryCount++;
+                consecutiveTransientFailures++;
+                if (shouldSwitchNightShiftModelOnTransient(canSwitchModel, consecutiveTransientFailures, transientFallbackThreshold)) {
+                    const nextModel = pickNextNightModel(activeModelId);
+                    if (nextModel) {
+                        logger.system(`[NIGHT SHIFT] Átmeneti hibák (${consecutiveTransientFailures}) után fallback modellváltás: ${activeModelId} -> ${nextModel}`, 'Fallback');
+                        sessionFailedModels.add(activeModelId);
+                        activeModelId = nextModel;
+                        retryCount = 0;
+                        refusalCount = 0;
+                        consecutiveTransientFailures = 0;
+                        continue;
+                    }
+                    logger.warn(`[NIGHT SHIFT] Nincs elérhető fallback modell; folytatás ugyanazzal: ${activeModelId}`, 'Fallback');
+                }
                 const decision = decideFallbackAction(err, {
                     nightShift: true,
                     fallbackEnabled: canSwitchModel,

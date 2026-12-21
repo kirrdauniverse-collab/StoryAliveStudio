@@ -2056,7 +2056,10 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
             isProgrammaticUpdate.current = false;
             return;
         }
-        const searchTarget = plainText.substring(0, 50);
+        // Hosszabb horgony csökkenti, hogy ismétlődő rövid kifejezésnél
+        // a „Mutasd a helyét” rossz előfordulásra ugorjon.
+        const searchTarget = plainText.substring(0, 120);
+        const shortSearchTarget = plainText.substring(0, 50);
         const marker = contentRef.current.querySelector(`[data-suggestion-id="${s.id}"]`);
         if (marker) {
             marker.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -2065,7 +2068,8 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         }
         const ratio = (s.chunkIndex !== undefined && s.chunkCount)
             ? (s.chunkIndex + 0.5) / s.chunkCount : undefined;
-        if (executeSearch(contentRef.current, searchTarget, false, ratio) > 0) {
+        if (executeSearch(contentRef.current, searchTarget, false, ratio) > 0 ||
+            (shortSearchTarget.length < searchTarget.length && executeSearch(contentRef.current, shortSearchTarget, false, ratio) > 0)) {
             // HIBA JAVÍTÁS (2026-10-03): A highlight 5 másodpercig maradjon,
             // ne csak 2-ig — a felhasználó több időt akar az olvasásra.
             // ÉS: ne állítsuk vissza az isProgrammaticUpdate flag-et azonnal,

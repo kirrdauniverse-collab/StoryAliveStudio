@@ -195,15 +195,14 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
 
         logger.info(`AI Generálás Kérés: Mód=${mode}, Műfaj=${settings.genre}, Stílus=${settings.style}, Hossz=${settings.customWordCount}, PromptMód=${useEditorAsBasis ? 'szerkesztő-alapú' : 'izolált'}`, "AIGenerator");
 
-        // Check for mature content permission
-        if (settings.genre === 'Erotikus (18+)') {
-            const providerSettings = localStorage.getItem('provider_settings');
-            const parsed = providerSettings ? JSON.parse(providerSettings) : {};
-            if (!parsed.allowMatureContent) {
-                logger.warn("Felnőtt tartalom kísérlet blokkolva (18+ tiltva).", "AIGenerator");
-                showToast('A felnőtt tartalmak generálásához engedélyezd a 18+ opciót a Beállításokban!', 'error');
-                return;
-            }
+        // A React-beállítás az elsődleges forrás; ne olvassuk újra és ne
+        // parse-oljuk külön a localStorage-t a generálás közben. A régi kód
+        // hibás/átmenetileg üres JSON esetén még a loading állapot előtt
+        // kivételt dobhatott, illetve elavult tárolt értéket használhatott.
+        if (settings.genre === 'Erotikus (18+)' && providerSettings?.allowMatureContent !== true) {
+            logger.warn("Felnőtt tartalom kísérlet blokkolva (18+ tiltva).", "AIGenerator");
+            showToast('A felnőtt tartalmak generálásához engedélyezd a 18+ opciót a Beállításokban!', 'error');
+            return;
         }
 
         setLoading(true);

@@ -62,4 +62,17 @@ describe('non-text suggestion fields (2026-12-16 local model log)',()=>{
   expect(r.accepted.length).toBe(2);
   expect(r.rejected.length).toBe(2);
  });
+ test('balanced mode warns instead of silently rejecting a large length-ratio fix',()=>{
+  const item={originalSnippet:'A robot megállt a kapunál.',suggestedSnippet:'A robot megállt a kapunál, teljesen mozdulatlanul.',explanation:'A mondat nyelvtani szerkezete javítva.'};
+  const r=validateEditSuggestionsTiered([item],item.originalSnippet,'fix','balanced');
+  expect(r.accepted).toHaveLength(1);
+  expect(r.accepted[0].validationWarning).toBe('fix-change-too-large');
+  expect(r.rejected).toHaveLength(0);
+ });
+ test('strict mode still rejects a fix with an excessive length ratio',()=>{
+  const item={originalSnippet:'A robot megállt a kapunál.',suggestedSnippet:'A robot megállt a kapunál, teljesen mozdulatlanul.',explanation:'A mondat nyelvtani szerkezete javítva.'};
+  const r=validateEditSuggestionsTiered([item],item.originalSnippet,'fix','strict');
+  expect(r.accepted).toHaveLength(0);
+  expect(r.rejected[0]?.reason).toBe('fix-change-too-large');
+ });
 });

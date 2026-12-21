@@ -664,8 +664,27 @@ export const markSuggestionsInDom = (container: HTMLElement, suggestions: AIFixS
                     wrapper.className = 'suggestion-marker';
                     range.surroundContents(wrapper);
                 } else {
-                    // Ha több node-ot vagy blokkot érint, óvatosabban kell eljárni
-                    // Kinyerjük a tartalmat
+                    // Több inline node ugyanazon bekezdésen belül biztonságosan
+                    // jelölhető. Különböző blokkokat átfogó tartományt viszont
+                    // NEM emelünk ki egy új DIV-be: az korábban a bekezdésből
+                    // kiszakíthatta a szöveget, eltolhatta a megjelenést, és
+                    // emiatt az előnézet/elfogadás helye is elveszhetett.
+                    const closestTextBlock = (node: Node): Node | null => {
+                        let current: Node | null = node.nodeType === Node.ELEMENT_NODE ? node : node.parentNode;
+                        while (current && current !== container) {
+                            if (['P', 'DIV', 'H1', 'H2', 'H3', 'BLOCKQUOTE', 'LI'].includes(current.nodeName)) return current;
+                            current = current.parentNode;
+                        }
+                        return null;
+                    };
+                    const startBlock = closestTextBlock(range.startContainer);
+                    const endBlock = closestTextBlock(range.endContainer);
+                    if (startBlock && endBlock && startBlock !== endBlock) {
+                        logger.debug(`Több blokkot átfogó javaslat: marker nélkül marad, a szöveg-DOM változatlan (${s.id}).`, "SearchManager");
+                        return;
+                    }
+
+                    // Egyetlen blokkon belül a fragment biztonságosan körülvehető.
                     const fragment = range.extractContents();
                     
                     // Megnézzük, van-e benne blokk szintű elem
