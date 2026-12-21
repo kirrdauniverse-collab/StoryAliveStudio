@@ -70,3 +70,6 @@ StoryAliveAI: 8 kijelölt feladat elvégzése — biztonsági mentés, kijelöl�
 - `components/TextEditor.tsx:1495` — cursor-style osztály + caret szín
 - `components/TextEditorSettings.tsx:263-290` — Kurzor és Kijelölés szekció
 - `index.css:259-330` — neon/classic/text kurzor osztályok
+
+## AI subsystem contract
+Before changing any AI routine, read `AI_SYSTEM_CONTRACT.md`. Its Night Shift, chunking, document-integrity, testing-evidence, and project-safety rules are normative for AI subsystem work. Update the contract when an intentional behavior or invariant changes.
