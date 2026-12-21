@@ -25,7 +25,8 @@ const dom = new JSDOM('<!doctype html><html><body></body></html>');
 
 const {
     sanitizeEditorHtml,
-    sanitizeSnippetHtml
+    sanitizeSnippetHtml,
+    stripSuggestionMarkers
 } = await import('../components/editor/HtmlSanitizer');
 
 const {
@@ -127,4 +128,17 @@ test('cleanContentForExport: az export sem tartalmaz kódvektort', () => {
 
 test('sanitizeContent: üres bemenet a megszokott üres bekezdést adja', () => {
     assert.equal(sanitizeContent(''), '<p><br></p>');
+});
+
+test('AI suggestion markers are stripped without losing manuscript text', () => {
+    const input = '<p>Before <span class="suggestion-marker" data-suggestion-id="s1">changed text</span> after</p>';
+    const out = stripSuggestionMarkers(input);
+    assert.match(out, /Before changed text after/);
+    assert.doesNotMatch(out, /data-suggestion-id|suggestion-marker/);
+});
+
+test('cleanContentForExport removes transient AI suggestion markers', () => {
+    const out = cleanContentForExport('<p>A <span class="suggestion-marker" data-suggestion-id="s2">B</span> C</p>');
+    assert.match(out, /A B C/);
+    assert.doesNotMatch(out, /data-suggestion-id|suggestion-marker/);
 });

@@ -68,3 +68,16 @@ Verification for this follow-up:
 - `git diff --check` passed.
 - Bun-based test suite was not run because Bun is unavailable in the environment. No live model/provider or browser test was performed.
 - `package-lock.json` unchanged; no main-worktree files, Story Bible content, export, backup, or MILO project files were modified.
+## Follow-up reliability pass — 2026-12-21 (autonomous)
+
+- AI suggestion markers are now unwrapped and stripped before `.story` persistence and before the shared `cleanContentForExport` path. Manuscript text is preserved; transient `data-suggestion-id` and marker wrappers are not exported.
+- HTML chunking now uses the existing conservative block-boundary splitter when `DOMParser` is unavailable or throws, rather than passing an oversized HTML document as one chunk.
+- LanguageTool now splits text exceeding 20,000 characters into sequential, whitespace-bounded requests (18,000-character target), checks cancellation between requests, and combines/deduplicates advisory hints. LanguageTool failures remain advisory and do not abort the AI proofreading run.
+- Puter Stop handling now preserves an aborted state instead of normalizing it into a retryable provider error. Limitation: the Puter SDK does not expose an AbortSignal, so the client can stop waiting and prevent fallback retries, but cannot prove cancellation of the underlying SDK/network operation.
+- Added regression coverage for marker stripping/export and oversized LanguageTool chunking.
+
+Verification in this pass:
+- Node/tsx targeted tests: 50 passed, 0 failed (fallback, aggregation, SearchManager safety, sanitizer/export, LanguageTool oversized chunking).
+- TypeScript `tsc --noEmit`: passed.
+- Vite production build: passed (772 modules); pre-existing mixed-import and large-chunk warnings remain.
+- No real provider credentials, real model request, or browser UI session were used. No Story Bible content or manuscript content was modified.

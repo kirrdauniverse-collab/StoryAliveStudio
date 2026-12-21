@@ -4,7 +4,7 @@ import JSZip from 'jszip';
 import { Project, AIFixSuggestion, BookConfiguration } from '../types';
 import { stripHtml } from './geminiService';
 import { cleanContentForExport } from '../components/editor/ContentSanitizer';
-import { sanitizeEditorHtml } from '../components/editor/HtmlSanitizer';
+import { sanitizeEditorHtml, stripSuggestionMarkers } from '../components/editor/HtmlSanitizer';
 import { logger } from './loggerService';
 // M14: új import-formátumok (RTF richtext, ODT, EPUB, régi .doc/.wps)
 import { rtfToHtml, looksLikeRtf } from './import/rtfParser';
@@ -134,7 +134,7 @@ export const saveStoryFile = async (project: Project, fileName?: string, suggest
     logger.info(`PROJEKT EXPORT (.story) INDÍTÁSA. Projekt ID: ${project.id}`, 'FileService');
     try {
         const dataToSave = {
-            project,
+            project: { ...project, content: stripSuggestionMarkers(project.content || '') },
             suggestions: suggestions || [],
             bookSettings: project.bookSettings
         };

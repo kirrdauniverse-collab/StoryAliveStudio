@@ -1,6 +1,6 @@
 // Ez a fájl felel a szöveg tisztításáért és a "hatalmas rések" eltüntetéséért.
 
-import { sanitizeEditorHtml } from './HtmlSanitizer';
+import { sanitizeEditorHtml, stripSuggestionMarkers } from './HtmlSanitizer';
 
 // ─────────────────────────────────────────────────────────────────────────
 // HIBA JAVÍTÁS (2026-10-05, AI utasítás → oldaltörés törik):
@@ -444,7 +444,7 @@ export const cleanContentForExport = (html: string): string => {
     // BIZTONSÁG (2026-12-11): export előtt is szűrjük a kódvektorokat
     // (script / on* / javascript:), hogy a kész PDF/EPUB se tartalmazhasson
     // futtatható tartalmat.
-    tempDiv.innerHTML = sanitizeEditorHtml(html);
+    tempDiv.innerHTML = sanitizeEditorHtml(stripSuggestionMarkers(html));
     // M12 (2026-11-13): a kényszerített szóelválasztás lágy kötőjelei (U+00AD)
     // a TÖRDELÉS műtermékei — a szövegalapú exportokból (EPUB/FB2/txt/md/docx/
     // html) ki kell szűrni őket. (A belív-előnézet ezt követően ÚJRATÖRDEL az
@@ -501,7 +501,7 @@ export const cleanContentForExport = (html: string): string => {
 export const stripLayoutArtifactsForEbook = (html: string): string => {
     if (!html) return '';
     const tempDiv = document.createElement('div');
-    tempDiv.innerHTML = sanitizeEditorHtml(html);
+    tempDiv.innerHTML = sanitizeEditorHtml(stripSuggestionMarkers(html));
     const all = Array.from(tempDiv.querySelectorAll('*')) as HTMLElement[];
     all.forEach(el => {
         // 1. A tördelőmotor saját attribútumai — sosem a felhasználó tartalma

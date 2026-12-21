@@ -1373,6 +1373,10 @@ export async function getAIResponse(
                 }
                 return result;
             } catch (e: any) {
+                // The Puter SDK does not expose AbortSignal, so the underlying
+                // request may continue remotely; nevertheless preserve Stop as
+                // an abort (never normalize it into a retryable provider error).
+                if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
                 throw normalizePuterError(e);
             }
         } else if (providerId === 'local') {

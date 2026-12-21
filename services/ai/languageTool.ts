@@ -113,7 +113,27 @@ export const getLanguageToolGuidance = async (
         throw new Error(`A LanguageTool nem támogatja a megadott tartalmi nyelvet: ${contentLanguage || 'ismeretlen'}. A helyi modell ettől még a tartalmi nyelv szabályai szerint dolgozik.`);
     }
     if (text.length > 20000) {
-        throw new Error(`A LanguageTool ellenőrzés 20 000 karakternél hosszabb csomagot kapott (${text.length}). A csomagot kisebb részekre kell bontani.`);
+        // LanguageTool enforces a 20k character limit. Split on whitespace and
+        // process sequentially so long paragraphs do not disable AI proofreading
+        // and the optional external service is not flooded with parallel calls.
+        const parts: string[] = [];
+        let remaining = text;
+        while (remaining.length > 20000) {
+            let boundary = remaining.lastIndexOf(' ', 18000);
+            if (boundary < 1000) boundary = 18000;
+            parts.push(remaining.slice(0, boundary).trim());
+            remaining = remaining.slice(boundary).trim();
+        }
+        if (remaining) parts.push(remaining);
+        const combinedHints: string[] = [];
+        let resolvedLanguage = language;
+        for (const part of parts) {
+            if (parentSignal?.aborted) throw new DOMException('Aborted', 'AbortError');
+            const result = await getLanguageToolGuidance(part, contentLanguage, options, parentSignal);
+            resolvedLanguage = result.language || resolvedLanguage;
+            combinedHints.push(...result.hints);
+        }
+        return { language: resolvedLanguage, hints: Array.from(new Set(combinedHints)).slice(0, 15) };
     }
 
     const endpoint = normalizeEndpoint(options.baseUrl || 'http://localhost:8081/v2');

@@ -97,6 +97,27 @@ const buildSanitizers = (purify: PurifyLike): SanitizerInstance => ({
     }
 });
 
+/** Remove transient AI suggestion wrappers/attributes before persistence. */
+export const stripSuggestionMarkers = (html: string): string => {
+    if (!html) return '';
+    if (typeof DOMParser !== 'undefined') {
+        try {
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            const markers = Array.from(doc.body.querySelectorAll('[data-suggestion-id], .suggestion-marker'));
+            markers.forEach((marker) => {
+                const parent = marker.parentNode;
+                if (!parent) return;
+                while (marker.firstChild) parent.insertBefore(marker.firstChild, marker);
+                parent.removeChild(marker);
+            });
+            return doc.body.innerHTML;
+        } catch { /* use conservative fallback */ }
+    }
+    return html
+        .replace(/<(span|div)\b(?=[^>]*(?:data-suggestion-id|class=["'][^"']*\bsuggestion-marker\b))[^>]*>([\s\S]*?)<\/\1>/gi, '$2')
+        .replace(/\sdata-suggestion-id=(?:"[^"]*"|'[^']*')/gi, '');
+};
+
 let cached: SanitizerInstance | null = null;
 
 const getDefault = (): SanitizerInstance => {

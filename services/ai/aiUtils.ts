@@ -148,7 +148,7 @@ const HTML_CHUNK_ATOMIC_TAGS = new Set([
 
 /** Split only at complete HTML block boundaries; fail closed if DOMParser is unavailable. */
 function splitHtmlIntoSafeChunks(html: string, maxLength: number): string[] {
-    if (typeof DOMParser === 'undefined') return [html];
+    if (typeof DOMParser === 'undefined') return chunkHtmlContent(html, maxLength);
     try {
         const parsed = new DOMParser().parseFromString(html, 'text/html');
         const hasBlockDescendant = (el: Element): boolean =>
@@ -213,7 +213,7 @@ function splitHtmlIntoSafeChunks(html: string, maxLength: number): string[] {
         if (current) chunks.push(current);
         return chunks.length ? chunks : [html];
     } catch {
-        return [html];
+        return chunkHtmlContent(html, maxLength);
     }
 }
 
