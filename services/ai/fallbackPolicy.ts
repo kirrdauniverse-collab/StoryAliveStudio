@@ -16,6 +16,13 @@ import { classifyProviderError, type ProviderErrorKind } from './providerError';
 export type FallbackAction = 'retry-same' | 'switch-model' | 'stop';
 export type NightShiftRefusalStrategy = 'both' | 'retry_strategies' | 'switch_model';
 
+/** Select the first eligible model without reopening models already exhausted in this run. */
+export const selectNextNightShiftModel = (
+    candidates: string[],
+    currentModel: string,
+    isUnavailable: (modelId: string) => boolean
+): string | null => candidates.find(modelId => modelId !== currentModel && !isUnavailable(modelId)) ?? null;
+
 /** The initial prompt is strategy 1; only two retries are needed to try all 3 strategies. */
 export const shouldRetryNightShiftRefusal = (strategy: NightShiftRefusalStrategy, refusalCount: number): boolean =>
     strategy !== 'switch_model' && refusalCount < 3;

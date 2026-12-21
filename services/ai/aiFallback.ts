@@ -11,7 +11,7 @@ import {
     classifyProviderError,
     createAbortError
 } from './providerError';
-import { decideFallbackAction, shouldRetryNightShiftRefusal, shouldSwitchModelAfterNightShiftRefusals, shouldSwitchNightShiftModelOnTransient } from './fallbackPolicy';
+import { decideFallbackAction, selectNextNightShiftModel, shouldRetryNightShiftRefusal, shouldSwitchModelAfterNightShiftRefusals, shouldSwitchNightShiftModelOnTransient } from './fallbackPolicy';
 
 // --- Session-szintű feketelista TTL-lel (Map alapú, 5 perc) ---------------------
 const SESSION_BLACKLIST_TTL_MS = 5 * 60 * 1000;
@@ -319,6 +319,9 @@ const runWithFallbackInternal = async <T>(
         let totalAttempts = 0;
         let refusalCount = 0;
         let consecutiveTransientFailures = 0;
+        // Per-run exhaustion prevents an all-failed model pool from cycling forever.
+        // This does NOT limit transient retries on the current model.
+        const exhaustedModelsThisRun = new Set<string>();
 
         logger.system(`[NIGHT SHIFT] Aktív: ${activeModelId} (max próbálkozás: ${maxRetriesSetting > 0 ? maxRetriesSetting : '∞'})`, "GeminiBase");
 
@@ -341,22 +344,11 @@ const runWithFallbackInternal = async <T>(
             });
             push(originalModel);
 
-            const fresh = candidates.filter(id =>
-                id !== current &&
-                !sessionFailedModels.has(id) &&
-                !providerCircuitBreaker.isOpen(resolveProvider(id))
+            return selectNextNightShiftModel(candidates, current, id =>
+                exhaustedModelsThisRun.has(id) ||
+                sessionFailedModels.has(id) ||
+                providerCircuitBreaker.isOpen(resolveProvider(id))
             );
-            if (fresh.length > 0) return fresh[0];
-
-            // Ha minden jelölt feketelistán van, töröljük a listát és kezdjük újra
-            // (kivéve az éppen hibázó modellt).
-            const retryable = candidates.filter(id => id !== current);
-            if (retryable.length > 0) {
-                logger.warn('[NIGHT SHIFT] Minden fallback modell kimerült. Session feketelista törlése, újrakezdés.', 'Fallback');
-                sessionFailedModels.clear();
-                return retryable[0];
-            }
-            return null;
         };
 
         const permanentStopError = (err: ProviderError, modelId: string): ProviderError => {
@@ -436,6 +428,7 @@ const runWithFallbackInternal = async <T>(
                     if (!nextModel) throw permanentStopError(err, activeModelId);
 
                     logger.system(`[NIGHT SHIFT] VÁLTÁS (megtagadás): ${activeModelId} -> ${nextModel}`, 'Fallback');
+                    exhaustedModelsThisRun.add(activeModelId);
                     sessionFailedModels.add(activeModelId);
                     activeModelId = nextModel;
                     retryCount = 0;
@@ -462,6 +455,7 @@ const runWithFallbackInternal = async <T>(
                     if (!nextModel) throw permanentStopError(err, activeModelId);
 
                     logger.system(`[NIGHT SHIFT] VÁLTÁS: ${activeModelId} -> ${nextModel}`, 'Fallback');
+                    exhaustedModelsThisRun.add(activeModelId);
                     sessionFailedModels.add(activeModelId);
                     activeModelId = nextModel;
                     retryCount = 0;
@@ -480,6 +474,7 @@ const runWithFallbackInternal = async <T>(
                     const nextModel = pickNextNightModel(activeModelId);
                     if (nextModel) {
                         logger.system(`[NIGHT SHIFT] Átmeneti hibák (${consecutiveTransientFailures}) után fallback modellváltás: ${activeModelId} -> ${nextModel}`, 'Fallback');
+                        exhaustedModelsThisRun.add(activeModelId);
                         sessionFailedModels.add(activeModelId);
                         activeModelId = nextModel;
                         retryCount = 0;

@@ -20,7 +20,7 @@ import {
     createEmptyResponseError,
     getRetryAfterMs
 } from '../services/ai/providerError';
-import { decideFallbackAction, shouldRetryNightShiftRefusal, shouldSwitchModelAfterNightShiftRefusals, shouldSwitchNightShiftModelOnTransient } from '../services/ai/fallbackPolicy';
+import { decideFallbackAction, selectNextNightShiftModel, shouldRetryNightShiftRefusal, shouldSwitchModelAfterNightShiftRefusals, shouldSwitchNightShiftModelOnTransient } from '../services/ai/fallbackPolicy';
 
 const night = (fallbackEnabled: boolean, attempt = 1) => ({
     nightShift: true,
@@ -239,4 +239,18 @@ test('éjjeli mód: megszakítás → azonnali leállás (nem fallback)', () => 
     const decision = decideFallbackAction(abort, night(true));
     assert.equal(decision.action, 'stop');
     assert.equal(decision.kind, 'aborted');
+});
+
+
+test('Night Shift never rotates back to a model exhausted in the current run', () => {
+    const candidates = ['model-a', 'model-b', 'model-c'];
+    const exhausted = new Set(['model-a', 'model-b']);
+    assert.equal(selectNextNightShiftModel(candidates, 'model-c', id => exhausted.has(id)), null);
+    assert.equal(selectNextNightShiftModel(candidates, 'model-a', id => exhausted.has(id)), 'model-c');
+});
+
+test('Night Shift does not exhaust the current model merely because a transient retry is pending', () => {
+    const exhausted = new Set<string>();
+    assert.equal(selectNextNightShiftModel(['model-a', 'model-b'], 'model-a', id => exhausted.has(id)), 'model-b');
+    assert.equal(exhausted.has('model-a'), false);
 });

@@ -61,6 +61,7 @@ import { getTrustedResumeCheckpoint, isChunkBeforeResumeCheckpoint, recordChunkO
 import { stripIntroducedMarkdownEmphasis } from './mistralOutputSanitizer';
 import { getLanguageToolGuidance, resolveLanguageToolCode } from './languageTool';
 import { findOversizedLocalChunk, resolveAdaptiveChunkPlan } from './adaptiveChunking';
+import { aggregateFormatSuggestions } from './formatSuggestionAggregation';
 
 /**
  * HIBA JAVÍTÁS (2026-10-04): Kombinált AbortSignal — egyesíti a külső
@@ -513,7 +514,7 @@ export const getAIEditSuggestions = async (
     mode: 'fix' | 'expand' | 'continue' | 'proofread' | 'format',
     settings?: AIEditSettings,
     onProgress?: (current: number, total: number, message?: string, requestId?: number, resumeCheckpoint?: number) => void,
-    onBatchComplete?: (suggestions: AIFixSuggestion[], completedCount: number) => void,
+    onBatchComplete?: (suggestions: AIFixSuggestion[], completedCount: number) => void | Promise<void>,
     signal?: AbortSignal,
     resumeState?: any,
     onConfirmNeeded?: (message: string) => Promise<boolean>
@@ -1691,7 +1692,7 @@ ${providerSpecificOutputRules}
             // "eltűntek" a UI-ról, és úgy tűnt, csak a szöveg egy részéről jöttek javaslatok.
             reportProgress('Következő batch előkészítése');
             saveRunCheckpoint(allSuggestions, completedCount, finalChunks.length);
-            if (onBatchComplete) onBatchComplete(allSuggestions, completedCount);
+            if (onBatchComplete) await onBatchComplete(allSuggestions, completedCount);
 
             // Sikeres futás regisztrálása az automatikus beállításokhoz
             recordModelSuccess(targetModelId, { chunkSize, concurrency: concurrencyLimit });
@@ -1724,17 +1725,13 @@ ${providerSpecificOutputRules}
         }
 
         let finalSuggestions = allSuggestions;
-        if (mode === 'format' && allSuggestions.length > 0) {
-            // Fix: In format mode, we MUST have a single suggestion that covers the entire original content
-            // to make 'Accept All' work reliably.
-            const merged: AIFixSuggestion = {
-                id: 'merged-format-' + Date.now(),
-                originalSnippet: textOrHtml, // Use the original full input
-                suggestedSnippet: allSuggestions.map(s => s.suggestedSnippet).join(''),
-                explanation: "A teljes dokumentum tipográfiai és strukturális formázása.",
-                type: 'Formázás'
-            };
-            finalSuggestions = [merged];
+        if (mode === 'format') {
+            // A whole-document replacement is valid only when every source chunk succeeded.
+            // Partial results stay chunk-scoped; failed source regions must never disappear.
+            finalSuggestions = aggregateFormatSuggestions(allSuggestions, textOrHtml, failedChunks, finalChunks.length);
+            if (failedChunks > 0 && allSuggestions.length > 0) {
+                logger.warn(`[AIText] Részleges formázás: ${failedChunks}/${finalChunks.length} csomag sikertelen. A sikeres részek külön javaslatként maradnak; teljes dokumentumcsere nem készül.`, 'AIText');
+            }
         }
 
         // HIBA 3 JAVÍTÁS: Végösszesítő napló a teljes futásról.

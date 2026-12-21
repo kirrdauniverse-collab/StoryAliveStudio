@@ -185,6 +185,22 @@ export const smartReplace = (container: HTMLElement, originalText: string, newHt
             return false;
         }
 
+        const closestBlock = (node: Node): Element | null => {
+            let current: Node | null = node.nodeType === Node.ELEMENT_NODE ? node : node.parentNode;
+            while (current && current !== container) {
+                if (current.nodeType === Node.ELEMENT_NODE &&
+                    ['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'LI'].includes((current as Element).tagName)) {
+                    return current as Element;
+                }
+                current = current.parentNode;
+            }
+            return null;
+        };
+        if (closestBlock(range.startContainer) !== closestBlock(range.endContainer)) {
+            logger.warn("SmartReplace elutasítva: a javaslat több HTML-blokkot érint; a kézirat szerkezete változatlan marad.", "SearchManager");
+            return false;
+        }
+
         logger.debug("SmartReplace: Hely megtalálva, csere végrehajtása...", "SearchManager");
         range.deleteContents();
         const tempDiv = document.createElement('div');
@@ -252,26 +268,45 @@ const htmlReplace = (container: HTMLElement, originalHtml: string, newHtml: stri
         return false;
     }
 
-    // 2. Próbáljuk megkeresni a szöveget
-    const range = findTextRange(container, plainOriginal);
-
-    if (range) {
-        logger.info("Megtaláltuk a formázandó szöveg helyét (Range). Node-ok cseréje...", "SearchManager");
-        range.deleteContents();
-        // BIZTONSÁG (2026-12-11): a formázás-AI HTML-je is tisztítva kerül a DOM-ba.
-        const newFragment = document.createRange().createContextualFragment(sanitizeEditorHtml(newHtml));
-        range.insertNode(newFragment);
+    // Full-document formatting must be snapshot-checked BEFORE any Range fallback.
+    // Otherwise a cross-block Range can delete intervening structure before the
+    // snapshot guard is reached.
+    if (normalizeText(container.textContent || '') === normalizeText(plainOriginal)) {
+        if (!isSameDocumentContent(container, originalHtml)) {
+            logger.warn("Formázási javaslat elutasítva: a kézirat formázása vagy tartalma az AI-kérés óta megváltozott.", "SearchManager");
+            return false;
+        }
+        logger.info("Teljes dokumentumcsere: a forrás DOM tartalmi azonossága igazolt.", "SearchManager");
+        container.innerHTML = sanitizeEditorHtml(newHtml);
         container.normalize();
         return true;
     }
 
-    // Teljes dokumentumcsere csak akkor engedélyezett, ha a teljes DOM
-    // szerkezete (szöveg, formázás, képek és AI-utasítás-jelölések) még mindig
-    // megegyezik az AI kérés elküldésekor látott eredetivel. A puszta 95%-os
-    // hosszhasonlóság nem véd a közben végzett szerkesztések felülírásától.
-    if (isSameDocumentContent(container, originalHtml)) {
-        logger.info("Teljes dokumentumcsere: a forrás DOM tartalmi azonossága igazolt.", "SearchManager");
-        container.innerHTML = sanitizeEditorHtml(newHtml);
+    // Chunk-level HTML replacement is permitted only inside one existing block.
+    // A cross-block Range may delete whole paragraphs/lists between its endpoints.
+    const range = findTextRange(container, plainOriginal);
+    if (range) {
+        const closestBlock = (node: Node): Element | null => {
+            let current: Node | null = node.nodeType === Node.ELEMENT_NODE ? node : node.parentNode;
+            while (current && current !== container) {
+                if (current.nodeType === Node.ELEMENT_NODE &&
+                    ['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'LI'].includes((current as Element).tagName)) {
+                    return current as Element;
+                }
+                current = current.parentNode;
+            }
+            return null;
+        };
+        const startBlock = closestBlock(range.startContainer);
+        const endBlock = closestBlock(range.endContainer);
+        if (startBlock !== endBlock) {
+            logger.warn("Formázási javaslat elutasítva: a forrás több HTML-blokkot érint, biztonságos blokkszintű csere nélkül.", "SearchManager");
+            return false;
+        }
+        logger.info("Megtaláltuk a formázandó szöveget egyetlen HTML-blokkon belül.", "SearchManager");
+        range.deleteContents();
+        const newFragment = document.createRange().createContextualFragment(sanitizeEditorHtml(newHtml));
+        range.insertNode(newFragment);
         container.normalize();
         return true;
     }
@@ -618,6 +653,16 @@ export const executeReplace = (container: HTMLElement, replaceText: string, repl
     container.normalize();
     return count;
 };
+const suggestionMarkerSnapshots = new WeakMap<Element, string>();
+
+const stampSuggestionMarker = (element: Element, suggestionId: string): void => {
+    element.setAttribute('data-suggestion-id', suggestionId);
+    suggestionMarkerSnapshots.set(element, element.innerHTML);
+};
+
+export const hasSuggestionMarker = (container: HTMLElement, suggestionId: string): boolean =>
+    Array.from(container.querySelectorAll('[data-suggestion-id]')).some(el => el.getAttribute('data-suggestion-id') === suggestionId);
+
 export const markSuggestionsInDom = (container: HTMLElement, suggestions: AIFixSuggestion[]): void => {
     suggestions.forEach(s => {
         try {
@@ -630,12 +675,12 @@ export const markSuggestionsInDom = (container: HTMLElement, suggestions: AIFixS
                     logger.debug(`Javaslat beazonosítva ID alapján: ${markerId}`, "SearchManager");
                     // Ha már van rajta marker, ne tegyünk rá újat (vagy cseréljük le)
                     if (targetEl.classList.contains('suggestion-marker')) {
-                        targetEl.setAttribute('data-suggestion-id', s.id); // Frissítjük a végleges ID-re
+                        stampSuggestionMarker(targetEl, s.id); // Frissítjük a végleges ID-t és az eredeti tartalom-pillanatképet
                         return;
                     }
                     // Különben csomagoljuk be vagy jelöljük meg
-                    targetEl.setAttribute('data-suggestion-id', s.id);
                     targetEl.classList.add('suggestion-marker');
+                    stampSuggestionMarker(targetEl, s.id);
                     return;
                 }
             }
@@ -663,6 +708,7 @@ export const markSuggestionsInDom = (container: HTMLElement, suggestions: AIFixS
                     wrapper.setAttribute('data-suggestion-id', s.id);
                     wrapper.className = 'suggestion-marker';
                     range.surroundContents(wrapper);
+                    stampSuggestionMarker(wrapper, s.id);
                 } else {
                     // Több inline node ugyanazon bekezdésen belül biztonságosan
                     // jelölhető. Különböző blokkokat átfogó tartományt viszont
@@ -696,6 +742,7 @@ export const markSuggestionsInDom = (container: HTMLElement, suggestions: AIFixS
                         wrapper.setAttribute('data-suggestion-id', s.id);
                         wrapper.className = 'suggestion-marker block-marker';
                         wrapper.appendChild(fragment);
+                        stampSuggestionMarker(wrapper, s.id);
                         
                         // Keressük meg a beszúrási pontot, ami nem egy P-n belül van (elkerüljük a P-ben P hibát)
                         let insertPoint = range.startContainer;
@@ -714,6 +761,7 @@ export const markSuggestionsInDom = (container: HTMLElement, suggestions: AIFixS
                         wrapper.setAttribute('data-suggestion-id', s.id);
                         wrapper.className = 'suggestion-marker';
                         wrapper.appendChild(fragment);
+                        stampSuggestionMarker(wrapper, s.id);
                         range.insertNode(wrapper);
                     }
                 }
@@ -726,13 +774,16 @@ export const markSuggestionsInDom = (container: HTMLElement, suggestions: AIFixS
 };
 
 export const replaceByMarker = (container: HTMLElement, suggestionId: string, newHtml: string): boolean => {
-    // Elsődlegesen a span markert keressük, de bármilyen elemet elfogadunk amin rajta van az id
-    const marker = container.querySelector(`[data-suggestion-id="${suggestionId}"]`);
+    const marker = Array.from(container.querySelectorAll('[data-suggestion-id]')).find(el => el.getAttribute('data-suggestion-id') === suggestionId) as HTMLElement | undefined;
     if (!marker) {
         logger.debug(`Marker nem található: ${suggestionId}`, "SearchManager");
         return false;
     }
-
+    const originalSnapshot = suggestionMarkerSnapshots.get(marker);
+    if (originalSnapshot === undefined || marker.innerHTML !== originalSnapshot) {
+        logger.warn(`Elavult AI-javaslat elutasítva (${suggestionId}): a megjelölt tartalom az AI-válasz óta megváltozott.`, "SearchManager");
+        return false;
+    }
     try {
         const tempDiv = document.createElement('div');
         // Tisztítás: ha a newHtml tartalmaz kósza \n-eket a tagek között, távolítsuk el

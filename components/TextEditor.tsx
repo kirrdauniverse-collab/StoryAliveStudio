@@ -37,7 +37,7 @@ import { TextEditorSidebar } from './TextEditorSidebar.tsx';
 import { executeLayout, applyBlockMirrorMargin, roundLayoutDimensions, emergencyAlignToGrid, detectMarginViolation, LayoutDimensions } from './editor/EditorLayoutEngine.ts';
 import { sanitizeContent, cleanPasteHtml, wrapRangeWithInstruction } from './editor/ContentSanitizer.ts';
 import { sanitizeEditorHtml } from './editor/HtmlSanitizer.ts';
-import { executeSearch, executeReplace, clearSearchHighlights, persistSearchHighlightStyles, getSearchMatches, scrollToMatch, smartReplace, markSuggestionsInDom, replaceByMarker, SearchMatchInfo } from './editor/SearchManager.ts';
+import { executeSearch, executeReplace, clearSearchHighlights, persistSearchHighlightStyles, getSearchMatches, scrollToMatch, smartReplace, markSuggestionsInDom, replaceByMarker, hasSuggestionMarker, SearchMatchInfo } from './editor/SearchManager.ts';
 import { ProviderSettings, BookConfiguration, Project, AIFixSuggestion } from '../types.ts';
 import { t as translate } from '../services/i18n';
 
@@ -1980,7 +1980,9 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
             return;
         }
 
-        const success = replaceByMarker(contentRef.current, s.id, s.suggestedSnippet) || smartReplace(contentRef.current, s.originalSnippet, s.suggestedSnippet);
+        const success = hasSuggestionMarker(contentRef.current, s.id)
+            ? replaceByMarker(contentRef.current, s.id, s.suggestedSnippet)
+            : smartReplace(contentRef.current, s.originalSnippet, s.suggestedSnippet);
         if (success) {
             setSuggestions(prev => {
                 const newS = prev.filter(x => x.id !== s.id);
@@ -2007,7 +2009,9 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         const remaining = [...suggestions];
 
         for (const s of queue) {
-            let success = replaceByMarker(contentRef.current!, s.id, s.suggestedSnippet) || smartReplace(contentRef.current!, s.originalSnippet, s.suggestedSnippet);
+            let success = hasSuggestionMarker(contentRef.current!, s.id)
+                ? replaceByMarker(contentRef.current!, s.id, s.suggestedSnippet)
+                : smartReplace(contentRef.current!, s.originalSnippet, s.suggestedSnippet);
             if (success) {
                 appliedCount++;
                 const idx = remaining.findIndex(x => x.id === s.id);

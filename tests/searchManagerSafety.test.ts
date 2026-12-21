@@ -1,26 +1,79 @@
-import { describe, expect, test } from 'bun:test';
+import { after, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 const dom = new JSDOM('<!doctype html><html><body></body></html>');
 (globalThis as any).window = dom.window;
 (globalThis as any).document = dom.window.document;
 (globalThis as any).Node = dom.window.Node;
+(globalThis as any).NodeFilter = dom.window.NodeFilter;
+(globalThis as any).localStorage = { getItem: () => null, setItem: () => undefined };
+const { logger } = await import('../services/loggerService');
 (globalThis as any).DOMParser = dom.window.DOMParser;
-const { isSameDocumentContent } = await import('../components/editor/SearchManager');
+after(() => { clearInterval((logger as any).saveInterval); dom.window.close(); });
+const { isSameDocumentContent, smartReplace, markSuggestionsInDom, replaceByMarker, hasSuggestionMarker } = await import('../components/editor/SearchManager');
 describe('full-document AI replacement guard', () => {
     test('allows replacement only when the complete DOM still matches', () => {
         const container = document.createElement('div');
         const html = '<p><strong>Original</strong> text.</p><p><img alt="x" src="data:image/png;base64,AAAA"></p>';
         container.innerHTML = html;
-        expect(isSameDocumentContent(container, html)).toBe(true);
+        assert.equal(isSameDocumentContent(container, html), true);
     });
     test('rejects newer text edits even if document length is similar', () => {
         const container = document.createElement('div');
         container.innerHTML = '<p><strong>Original</strong> text changed.</p>';
-        expect(isSameDocumentContent(container, '<p><strong>Original</strong> text.</p>')).toBe(false);
+        assert.equal(isSameDocumentContent(container, '<p><strong>Original</strong> text.</p>'), false);
     });
     test('rejects changed formatting or images when the text remains the same', () => {
         const container = document.createElement('div');
         container.innerHTML = '<p><em>Original</em> text.</p><p><img alt="x" src="data:image/png;base64,BBBB"></p>';
-        expect(isSameDocumentContent(container, '<p><strong>Original</strong> text.</p><p><img alt="x" src="data:image/png;base64,AAAA"></p>')).toBe(false);
+        assert.equal(isSameDocumentContent(container, '<p><strong>Original</strong> text.</p><p><img alt="x" src="data:image/png;base64,AAAA"></p>'), false);
     });
+});
+
+
+describe('HTML suggestion replacement safety', () => {
+    test('rejects a cross-block formatting replacement without deleting intervening blocks', () => {
+        const container = document.createElement('div');
+        const original = '<p>Alpha paragraph.</p><p>Middle paragraph must survive.</p><p>Omega paragraph.</p>';
+        container.innerHTML = original;
+        const before = container.innerHTML;
+        const replaced = smartReplace(container, '<p>Alpha paragraph.</p><p>Middle paragraph must survive.</p><p>Omega paragraph.</p>', '<h1>Reformatted</h1>');
+        assert.equal(replaced, true); // exact full-document snapshot is allowed
+        assert.equal(container.textContent, 'Reformatted');
+
+        container.innerHTML = original;
+        const chunk = '<p>Alpha paragraph.</p><p>Middle paragraph must survive.</p>';
+        const unchanged = container.innerHTML;
+        assert.equal(smartReplace(container, chunk, '<p>Reformatted chunk</p>'), false);
+        assert.equal(container.innerHTML, unchanged);
+        assert.equal(before, original);
+        assert.equal(smartReplace(container, 'Alpha paragraph.\nMiddle paragraph must survive.', 'Replaced text'), false);
+        assert.equal(container.innerHTML, original);
+    });
+
+    test('rejects stale full-document formatting after an in-place edit', () => {
+        const container = document.createElement('div');
+        container.innerHTML = '<p>Alpha paragraph.</p><p>Middle paragraph.</p>';
+        const original = container.innerHTML;
+        container.querySelector('p')!.textContent = 'User changed this paragraph.';
+        const before = container.innerHTML;
+        assert.equal(smartReplace(container, original, '<h1>AI formatted</h1>'), false);
+        assert.equal(container.innerHTML, before);
+    });
+});
+
+
+test('stale suggestion marker is not allowed to overwrite user edits', () => {
+    const container = document.createElement('div');
+    container.innerHTML = '<p>Original wording here.</p>';
+    markSuggestionsInDom(container, [{
+        id: 'safety-test-1', originalSnippet: 'Original wording here.', suggestedSnippet: 'Corrected wording here.',
+        explanation: 'Test', type: 'Javítás'
+    }]);
+    assert.equal(hasSuggestionMarker(container, 'safety-test-1'), true);
+    const marker = container.querySelector('[data-suggestion-id="safety-test-1"]')!;
+    marker.textContent = 'User changed wording here.';
+    const before = container.innerHTML;
+    assert.equal(replaceByMarker(container, 'safety-test-1', 'AI replacement'), false);
+    assert.equal(container.innerHTML, before);
 });
