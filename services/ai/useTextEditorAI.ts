@@ -47,7 +47,7 @@ export const useTextEditorAI = (
     // hogy a setSuggestions([]) NE váltsa ki a "munka befejezve" takarítást.
     const isStartingNewTaskRef = useRef(false);
 
-    const hasAutoResumed = useRef(false);
+    const loadStateGenerationRef = useRef(0);
     // HIBA JAVÍTÁS (2026-10-03): A tényleges settings és completedCount ref-ek —
     // ezek szükségesek ahhoz, hogy a stopAI a HELYES értékeket mentse el.
     // Korábban a stopAI `settings: {}` és `completedCount: 0`-t mentett,
@@ -85,8 +85,7 @@ export const useTextEditorAI = (
 
     useEffect(() => {
         const loadState = async () => {
-            if (hasAutoResumed.current) return;
-            hasAutoResumed.current = true; 
+            const loadGeneration = ++loadStateGenerationRef.current;
 
             try {
                 // ─────────────────────────────────────────────────────────────
@@ -120,6 +119,7 @@ export const useTextEditorAI = (
 
                 // Szigorúan projekt-specifikus tárolás
                 const data: any = await localforage.getItem(pendingWorkKey(project.id));
+                if (loadGeneration !== loadStateGenerationRef.current) return;
                 if (data && data.suggestions && data.suggestions.length > 0 && shouldRestoreSuggestions(data, stoppedFlag)) {
                     const dataAge = Date.now() - (data.timestamp || 0);
                     // 2026-12-17: nincs 24 órás lejárat és nincs STOP/completed
@@ -153,7 +153,7 @@ export const useTextEditorAI = (
                     setSuggestions(data.suggestions);
 
                     if (contentRef.current) {
-                        setTimeout(() => markSuggestionsInDom(contentRef.current!, data.suggestions), 500);
+                        setTimeout(() => { if (loadGeneration === loadStateGenerationRef.current && contentRef.current) markSuggestionsInDom(contentRef.current, data.suggestions); }, 500);
                     }
 
                     // Befejezett vagy STOP-olt munka: javaslatok áttekintésre
@@ -172,15 +172,15 @@ export const useTextEditorAI = (
                     reviewPersistRef.current = true;
                     setSuggestions(project.suggestions);
                     if (contentRef.current) {
-                        setTimeout(() => markSuggestionsInDom(contentRef.current!, project.suggestions!), 500);
+                        setTimeout(() => { if (loadGeneration === loadStateGenerationRef.current && contentRef.current) markSuggestionsInDom(contentRef.current, project.suggestions!); }, 500);
                     }
-                } else if (loadRunCheckpoint()?.suggestions?.length) {
+                } else if (loadRunCheckpoint(project.id)?.suggestions?.length) {
                     // Vészhelyzeti visszanyerés: a csomag-checkpoint eddig
                     // sehol nem töltődött vissza, ezért a befejezett futás
                     // javaslatai újraindítás után elvesztek. Most visszatöltjük,
                     // tartós pending mentéssé alakítjuk, és a checkpointot
                     // töröljük, hogy ne éledjen fel újra döntés után.
-                    const checkpoint = loadRunCheckpoint()!;
+                    const checkpoint = loadRunCheckpoint(project.id)!;
                     const trustedCheckpointCount = getTrustedResumeCheckpoint(
                         checkpoint.completedCount,
                         checkpoint.checkpointVersion,
@@ -196,11 +196,12 @@ export const useTextEditorAI = (
                         pendingWorkKey(project.id),
                         buildPendingWorkPayload(project.id, project.content || '', checkpoint.suggestions, '', {}, trustedCheckpointCount, true, checkpoint.totalChunks || 0)
                     );
-                    clearRunCheckpoint();
+                    if (loadGeneration !== loadStateGenerationRef.current) return;
+                    clearRunCheckpoint(project.id);
                     logger.info(`[RESUME] ${checkpoint.suggestions.length} javaslat visszanyerve a futás-checkpointból — áttekintésre vár, elfogadásig/elutasításig megmarad.`, "useTextEditorAI");
                     setSuggestions(checkpoint.suggestions);
                     if (contentRef.current) {
-                        setTimeout(() => markSuggestionsInDom(contentRef.current!, checkpoint.suggestions), 500);
+                        setTimeout(() => { if (loadGeneration === loadStateGenerationRef.current && contentRef.current) markSuggestionsInDom(contentRef.current, checkpoint.suggestions); }, 500);
                     }
                 } else {
                     // Ha nincs semmi, ürítsük a lokális state-et is (biztonsági játék)
@@ -233,7 +234,7 @@ export const useTextEditorAI = (
         await localforage.removeItem('pending_ai_work');
         // A vészhelyzeti checkpoint sem élhet tovább döntés/új munka után,
         // különben az elutasított javaslatok feltámadnának.
-        clearRunCheckpoint();
+        clearRunCheckpoint(project.id);
         logger.debug(`Várakozó AI munka törölve (${project.id}).`, "useTextEditorAI");
     }, [project.id]);
 
@@ -492,7 +493,9 @@ export const useTextEditorAI = (
                     }
                 },
                 abortController.signal,
-                resumeState
+                resumeState,
+                undefined,
+                project.id
             );
 
             if (abortController.signal.aborted) {

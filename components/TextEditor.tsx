@@ -4461,7 +4461,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                     </div>
                 </div>
 
-                <TextEditorSidebar suggestions={suggestions} setSuggestions={setSuggestions} acceptAllSuggestions={acceptAllSuggestions} rejectAllSuggestions={() => { setSuggestions([]); clearPendingWork(); }} scrollToSuggestion={scrollToSuggestion} rejectSuggestion={(s) => setSuggestions(p => p.filter(x => x.id !== s.id))} applySuggestion={applySuggestion} saveSelection={saveSelection} dims={dims} config={config} />
+                <TextEditorSidebar projectId={project.id} suggestions={suggestions} setSuggestions={setSuggestions} acceptAllSuggestions={acceptAllSuggestions} rejectAllSuggestions={() => { setSuggestions([]); clearPendingWork(); }} scrollToSuggestion={scrollToSuggestion} rejectSuggestion={(s) => setSuggestions(p => p.filter(x => x.id !== s.id))} applySuggestion={applySuggestion} saveSelection={saveSelection} dims={dims} config={config} />
             </div>
 
             <TextEditorSettings config={config} project={project} updateConfig={(s) => { updateProject({ ...project, bookSettings: { ...config, ...s } }); }} updateProject={updateProject} onClose={() => setShowSettingsMenu(false)} show={showSettingsMenu} providerSettings={providerSettings} setProviderSettings={setProviderSettings} />

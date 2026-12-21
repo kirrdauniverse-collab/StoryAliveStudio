@@ -18,12 +18,15 @@ interface TextEditorSidebarProps {
     saveSelection: () => void;
     dims?: LayoutDimensions;
     config?: BookConfiguration;
+    projectId: string;
 }
 
-const readRejectedSuggestions = (): any[] => {
+const rejectedSuggestionsKey = (projectId: string) => 'sa_rejected_suggestions_' + encodeURIComponent(projectId);
+
+const readRejectedSuggestions = (projectId: string): any[] => {
     if (typeof window === 'undefined') return [];
     try {
-        const value = JSON.parse(window.localStorage.getItem('sa_rejected_suggestions') || '[]');
+        const value = JSON.parse(window.localStorage.getItem(rejectedSuggestionsKey(projectId)) || '[]');
         return Array.isArray(value) ? value : [];
     } catch { return []; }
 };
@@ -31,25 +34,26 @@ const readRejectedSuggestions = (): any[] => {
 export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
     suggestions, setSuggestions, acceptAllSuggestions, rejectAllSuggestions,
     scrollToSuggestion, rejectSuggestion, applySuggestion, saveSelection,
-    dims, config
+    dims, config, projectId
 }) => {
     const [showRejected, setShowRejected] = useState(false);
-    const [rejected, setRejected] = useState<any[]>(readRejectedSuggestions);
+    const [rejected, setRejected] = useState<any[]>(() => readRejectedSuggestions(projectId));
 
     useEffect(() => {
-        const refreshRejected = () => setRejected(readRejectedSuggestions());
+        setRejected(readRejectedSuggestions(projectId));
+        const refreshRejected = () => setRejected(readRejectedSuggestions(projectId));
         window.addEventListener('sa-rejected-suggestions-updated', refreshRejected);
         window.addEventListener('storage', refreshRejected);
         return () => {
             window.removeEventListener('sa-rejected-suggestions-updated', refreshRejected);
             window.removeEventListener('storage', refreshRejected);
         };
-    }, []);
+    }, [projectId]);
 
     const updateRejected = (next: any[]) => {
         setRejected(next);
         try {
-            window.localStorage.setItem('sa_rejected_suggestions', JSON.stringify(next));
+            window.localStorage.setItem(rejectedSuggestionsKey(projectId), JSON.stringify(next));
             window.dispatchEvent(new CustomEvent('sa-rejected-suggestions-updated'));
         } catch { /* a lista látható marad a memóriában akkor is, ha a tárhely megtelt */ }
     };

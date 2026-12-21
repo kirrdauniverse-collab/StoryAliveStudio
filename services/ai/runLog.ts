@@ -59,21 +59,16 @@ export function getRunLog(): RunRecord[] {
 export function exportRunLogJson(): string {
   return JSON.stringify(getRunLog(), null, 2);
 }
-/** Csomag-checkpoint: részleges siker is megmarad és megjelenik. */
-export function saveRunCheckpoint(suggestions: unknown[], completedCount: number, totalChunks: number): void {
-  try {
-    localStorage.setItem('sa_run_checkpoint', JSON.stringify({
-      suggestions, completedCount, totalChunks, checkpointVersion: 2, savedAt: Date.now()
-    }));
-  } catch { /* kvótahiba esetén a futás folytatódik */ }
+/** Project-scoped emergency checkpoint storage. */
+const checkpointKey = (projectId?: string): string => projectId ? 'sa_run_checkpoint_' + encodeURIComponent(projectId) : 'sa_run_checkpoint';
+export function saveRunCheckpoint(suggestions: unknown[], completedCount: number, totalChunks: number, projectId?: string): void {
+  try { localStorage.setItem(checkpointKey(projectId), JSON.stringify({ projectId: projectId || null, suggestions, completedCount, totalChunks, checkpointVersion: 2, savedAt: Date.now() })); }
+  catch { /* kv?tahiba eset?n a fut?s folytat?dik */ }
 }
-export function loadRunCheckpoint(): { suggestions: any[]; completedCount: number; totalChunks: number; checkpointVersion?: number; savedAt: number } | null {
-  try {
-    const raw = localStorage.getItem('sa_run_checkpoint');
-    return raw ? JSON.parse(raw) : null;
-  } catch { return null; }
+export function loadRunCheckpoint(projectId?: string): { projectId?: string | null; suggestions: any[]; completedCount: number; totalChunks: number; checkpointVersion?: number; savedAt: number } | null {
+  try { const raw = localStorage.getItem(checkpointKey(projectId)); const parsed = raw ? JSON.parse(raw) : null; if (!parsed || (projectId && parsed.projectId !== projectId)) return null; return parsed; }
+  catch { return null; }
 }
-
-export function clearRunCheckpoint(): void {
-  try { localStorage.removeItem('sa_run_checkpoint'); } catch { /* nem blokkol */ }
+export function clearRunCheckpoint(projectId?: string): void {
+  try { localStorage.removeItem(checkpointKey(projectId)); } catch { /* nem blokkol */ }
 }

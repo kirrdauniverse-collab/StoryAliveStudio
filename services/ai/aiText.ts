@@ -471,7 +471,8 @@ const persistRejectedEditSuggestion = (
     reason: string,
     chunkIndex: number,
     chunkCount: number,
-    fallbackType: string
+    fallbackType: string,
+    projectId?: string
 ): boolean => {
     if (typeof window === 'undefined') return false;
     const source = item && typeof item === 'object' ? item : {};
@@ -497,10 +498,11 @@ const persistRejectedEditSuggestion = (
         chunkCount
     };
     try {
-        const previousRaw = window.localStorage.getItem('sa_rejected_suggestions') || '[]';
+        const storageKey = projectId ? 'sa_rejected_suggestions_' + encodeURIComponent(projectId) : 'sa_rejected_suggestions';
+        const previousRaw = window.localStorage.getItem(storageKey) || '[]';
         const parsed = JSON.parse(previousRaw);
         const previous = Array.isArray(parsed) ? parsed : [];
-        window.localStorage.setItem('sa_rejected_suggestions', JSON.stringify([...previous, entry].slice(-200)));
+        window.localStorage.setItem(storageKey, JSON.stringify([...previous, entry].slice(-200)));
         window.dispatchEvent(new CustomEvent('sa-rejected-suggestions-updated'));
         return true;
     } catch (error) {
@@ -517,7 +519,8 @@ export const getAIEditSuggestions = async (
     onBatchComplete?: (suggestions: AIFixSuggestion[], completedCount: number) => void | Promise<void>,
     signal?: AbortSignal,
     resumeState?: any,
-    onConfirmNeeded?: (message: string) => Promise<boolean>
+    onConfirmNeeded?: (message: string) => Promise<boolean>,
+    projectId?: string
 ): Promise<AIFixSuggestion[]> => {
     setAIProcessingStatus(true);
     clearUserAbortRequest();
@@ -1599,7 +1602,7 @@ ${providerSpecificOutputRules}
                     if (tiered.accepted.length === 0) {
                         const reason = tiered.rejected[0]?.reason || 'unknown';
                         logger.warn(`[AIText] Javaslat elutasítva (validáció: ${reason}, mód: ${vMode}) | Modell: ${targetModelId}`, "AIText");
-                        if (persistRejectedEditSuggestion(tiered.rejected[0]?.item || item, reason, i + resIdx, finalChunks.length, mode)) {
+                        if (persistRejectedEditSuggestion(tiered.rejected[0]?.item || item, reason, i + resIdx, finalChunks.length, mode, projectId)) {
                             totalRejectedSuggestions++;
                         }
                         return;
@@ -1613,7 +1616,7 @@ ${providerSpecificOutputRules}
                     // tartalmazhat HTML-t (pl. format mód).
                     if (isTechnicalArtifact(suggestedRaw) && mode !== 'format' && mode !== 'proofread') {
                         logger.warn(`[AIText] Technika artefaktum félretéve ellenőrzésre: "${suggestedRaw.substring(0, 80)}"`, "AIText");
-                        if (persistRejectedEditSuggestion({ ...item, originalSnippet: originalRaw, suggestedSnippet: suggestedRaw }, 'technical-artifact', i + resIdx, finalChunks.length, mode)) totalRejectedSuggestions++;
+                        if (persistRejectedEditSuggestion({ ...item, originalSnippet: originalRaw, suggestedSnippet: suggestedRaw }, 'technical-artifact', i + resIdx, finalChunks.length, mode, projectId)) totalRejectedSuggestions++;
                         return;
                     }
 
@@ -1629,7 +1632,7 @@ ${providerSpecificOutputRules}
                     // short/mixed-language technical snippets are intentionally retained.
                     if (mode !== 'format' && isLikelyForeignLanguageReplacement(cleanedOriginal, cleanedSuggested)) {
                         logger.warn(`[AIText] Valószínű teljes angol fordítás félretéve ellenőrzésre: original="${cleanedOriginal.substring(0, 50)}..." → suggested="${cleanedSuggested.substring(0, 50)}..."`, "AIText");
-                        if (persistRejectedEditSuggestion({ ...item, originalSnippet: cleanedOriginal, suggestedSnippet: cleanedSuggested }, 'foreign-language-replacement', i + resIdx, finalChunks.length, mode)) totalRejectedSuggestions++;
+                        if (persistRejectedEditSuggestion({ ...item, originalSnippet: cleanedOriginal, suggestedSnippet: cleanedSuggested }, 'foreign-language-replacement', i + resIdx, finalChunks.length, mode, projectId)) totalRejectedSuggestions++;
                         return;
                     }
 
@@ -1647,7 +1650,7 @@ ${providerSpecificOutputRules}
                             .toLowerCase();
                         if (normalizeForCompare(cleanedSuggested) === normalizeForCompare(cleanedOriginal)) {
                             logger.debug(`[AIText] Változatlan javaslat félretéve ellenőrzésre: original="${cleanedOriginal.substring(0, 60)}..."`, "AIText");
-                            if (persistRejectedEditSuggestion({ ...item, originalSnippet: cleanedOriginal, suggestedSnippet: cleanedSuggested }, 'unchanged-after-cleanup', i + resIdx, finalChunks.length, mode)) totalRejectedSuggestions++;
+                            if (persistRejectedEditSuggestion({ ...item, originalSnippet: cleanedOriginal, suggestedSnippet: cleanedSuggested }, 'unchanged-after-cleanup', i + resIdx, finalChunks.length, mode, projectId)) totalRejectedSuggestions++;
                             return;
                         }
                     }
@@ -1678,7 +1681,7 @@ ${providerSpecificOutputRules}
                         batchSuggestions.push(suggestion);
                     }
                   } catch (itemError: any) {
-                    if (persistRejectedEditSuggestion(rawItem, 'invalid-suggestion', i + resIdx, finalChunks.length, mode)) totalRejectedSuggestions++;
+                    if (persistRejectedEditSuggestion(rawItem, 'invalid-suggestion', i + resIdx, finalChunks.length, mode, projectId)) totalRejectedSuggestions++;
                     logger.warn(`[AIText] Hibás javaslat félretéve ellenőrzésre (a futás folytatódik): ${itemError?.message || String(itemError)}`, "AIText");
                   }
                 });
@@ -1691,7 +1694,7 @@ ${providerSpecificOutputRules}
             // felülírta az állapotot a legutóbbi batch-tel, ami miatt a korábbi javaslatok
             // "eltűntek" a UI-ról, és úgy tűnt, csak a szöveg egy részéről jöttek javaslatok.
             reportProgress('Következő batch előkészítése');
-            saveRunCheckpoint(allSuggestions, completedCount, finalChunks.length);
+            saveRunCheckpoint(allSuggestions, completedCount, finalChunks.length, projectId);
             if (onBatchComplete) await onBatchComplete(allSuggestions, completedCount);
 
             // Sikeres futás regisztrálása az automatikus beállításokhoz

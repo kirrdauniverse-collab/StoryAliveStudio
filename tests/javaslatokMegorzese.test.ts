@@ -36,7 +36,7 @@ describe('javaslatok megőrzése újraindítás után', () => {
     });
 
     test('elfelejtett futás-checkpoint visszanyerhető, döntés után törlődik', () => {
-        expect(hook).toContain('loadRunCheckpoint()');
-        expect(hook).toContain('clearRunCheckpoint()');
+        expect(hook).toContain('loadRunCheckpoint(project.id)');
+        expect(hook).toContain('clearRunCheckpoint(project.id)');
     });
 });

@@ -51,3 +51,20 @@ The production build succeeds, but Vite continues to report existing mixed stati
 ## Next recommended work
 
 Continue with project-scoped AI run identity/checkpoints, marker-free save-path verification, provider AbortSignal propagation, and broader chunking coverage. Treat the full Bun suite and real-provider/browser tests as separate verification gates. Keep all future changes on a branch/worktree separate from the audit baseline until reviewed.
+
+
+## Follow-up implementation: project-scoped AI state (2026-12-21)
+
+- Emergency run checkpoints now use a project-specific storage key and carry the project ID. A project can only restore or clear its own checkpoint.
+- Automatically rejected AI candidates now use project-specific storage keys; the editor sidebar reads and writes only the active project's rejected-candidate list.
+- The AI edit request passes the active project ID through to checkpoint and rejected-candidate persistence.
+- The editor's async state loader now uses a generation token. If the user switches projects while IndexedDB loading/conversion is pending, stale results are discarded; delayed marker restoration is also guarded against an outdated generation.
+- Updated the checkpoint persistence contract test to assert project-scoped calls.
+
+Verification for this follow-up:
+- TypeScript: `tsc --noEmit` passed (exit 0) using the existing main-worktree dependencies through a temporary junction; the junction was removed afterward.
+- Vite production build: passed (772 modules). Existing mixed static/dynamic import and large-chunk warnings remain.
+- Runtime isolation check: 6 assertions passed for separate project checkpoint save/load, cross-project isolation, and per-project clearing.
+- `git diff --check` passed.
+- Bun-based test suite was not run because Bun is unavailable in the environment. No live model/provider or browser test was performed.
+- `package-lock.json` unchanged; no main-worktree files, Story Bible content, export, backup, or MILO project files were modified.
