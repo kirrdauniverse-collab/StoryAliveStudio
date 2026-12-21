@@ -81,3 +81,14 @@ Verification in this pass:
 - TypeScript `tsc --noEmit`: passed.
 - Vite production build: passed (772 modules); pre-existing mixed-import and large-chunk warnings remain.
 - No real provider credentials, real model request, or browser UI session were used. No Story Bible content or manuscript content was modified.
+## Follow-up reliability pass — 2026-12-21 (continued)
+
+- Added `inspectJsonArray`, a non-breaking parse-result API that distinguishes valid data, an explicitly valid empty array (including known wrapper arrays), and malformed/non-array output. Existing `extractJson` callers remain compatible; the new API is available to callers that need to distinguish model failure from a legitimate no-suggestions result.
+- Custom providers configured with localhost, loopback, or supported private-LAN URLs now receive the conservative local adaptive chunk profile, output-token ceiling, and oversized-chunk guard. Cloud custom providers retain their normal provider profile.
+- Verified the editor progress UI already avoids a misleading `0/0` percentage: when total is zero it displays the preparation state. No additional code change was necessary for that item.
+
+Verification:
+- Targeted Node/tsx tests: 53 passed, 0 failed across fallback, format aggregation, editor replacement safety, sanitizer/export, LanguageTool large input, JSON parse-result distinction, and adaptive local chunking.
+- TypeScript `tsc --noEmit`: passed.
+- Vite production build: passed (772 modules). Existing mixed static/dynamic import and >1.5 MB chunk warnings remain.
+- No real online provider/model request and no browser UI session were performed. The user will perform hands-on testing after this push.

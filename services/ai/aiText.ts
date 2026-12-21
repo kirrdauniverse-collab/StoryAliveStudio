@@ -628,6 +628,10 @@ export const getAIEditSuggestions = async (
         // (1) a párhuzamosságot 1-re csökkentjük (soros feldolgozás);
         // (2) minimális 2 másodperc várakozás a batch-ek között.
         const targetProviderId = inferProviderFromModelId(targetModelId);
+        const customBaseUrl = getCustomProviderBaseUrl(targetProviderId);
+        const configuredBaseUrl = customBaseUrl || (PROVIDER_BASE_URLS as any)[targetProviderId] || '';
+        const isLocalAdaptiveTarget = targetProviderId === 'local' || isLocalEndpointUrl(configuredBaseUrl);
+        const adaptiveProviderId = isLocalAdaptiveTarget ? 'local' : targetProviderId;
         const isPollinationsProvider = targetProviderId === 'pollinations';
 
         // HIBA JAVÍTÁS (2026-11-01, CSOMAGMÉRET): A felhasználó panasza:
@@ -657,13 +661,13 @@ export const getAIEditSuggestions = async (
             // 4-10k karakteres alapot; a kis modellek rövid csomagokat kapnak.
             const adaptivePlan = resolveAdaptiveChunkPlan({
                 modelId: targetModelId,
-                providerId: targetProviderId,
+                providerId: adaptiveProviderId,
                 contextWindowTokens: modelConfig.contextWindowTokens,
                 configuredChunkSize: modelConfig.chunkSize,
                 mode
             });
             chunkSize = adaptivePlan.chunkSize;
-            adaptiveMaxOutputTokens = targetProviderId === 'local' ? adaptivePlan.maxOutputTokens : undefined;
+            adaptiveMaxOutputTokens = isLocalAdaptiveTarget ? adaptivePlan.maxOutputTokens : undefined;
             logger.info(`[AIText] Automatikus csomagméret: ${chunkSize} karakter; kimeneti tokenplafon: ${adaptiveMaxOutputTokens || modelConfig.maxTokens}; ${adaptivePlan.basis}; párhuzamosság: ${adaptivePlan.concurrency || modelConfig.concurrency}.`, "AIText");
         }
 
@@ -680,7 +684,7 @@ export const getAIEditSuggestions = async (
         // Egyetlen óriási HTML blokkot a szerkezeti megőrzés miatt nem bontunk
         // szét automatikusan. Helyi AUTO módban inkább megállunk, mielőtt több
         // oldalnyi szöveg egyetlen kérésként a kis modellhez kerülne.
-        if (!isManualChunkMode && targetProviderId === 'local') {
+        if (!isManualChunkMode && isLocalAdaptiveTarget) {
             const oversized = findOversizedLocalChunk(finalChunks, chunkSize);
             if (oversized) {
                 throw new Error(`A helyi modellhez tartozó automatikus csomagolás egy túl nagy, oszthatatlan HTML/blokk részt talált (${oversized.length} karakter; célméret ${chunkSize}). A kérés biztonsági okból nem lett elküldve. Bontsd több bekezdésre a hosszú blokkot, vagy válassz nagyobb modellt.`);

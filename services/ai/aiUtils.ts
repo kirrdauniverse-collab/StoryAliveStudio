@@ -547,6 +547,42 @@ export const extractJson = (text: string): any[] => {
     return [];
 };
 
+/** Distinguishes a valid empty JSON array from malformed model output. */
+export type JsonArrayParseResult =
+    | { status: 'valid-data'; value: any[] }
+    | { status: 'valid-empty'; value: [] }
+    | { status: 'invalid'; value: []; error: string };
+
+export const inspectJsonArray = (text: string): JsonArrayParseResult => {
+    if (!text || !text.trim()) return { status: 'invalid', value: [], error: 'Empty response' };
+    const normalized = text.trim()
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/, '')
+        .replace(/"""/g, '"').replace(/''/g, '"').replace(/`/g, '"');
+    // Check strict, valid empty forms first: the legacy extractor intentionally
+    // wraps some standalone objects, which must not turn { suggestions: [] }
+    // into a one-item result.
+    try {
+        const parsed = JSON.parse(normalized);
+        if (Array.isArray(parsed)) {
+            if (parsed.length === 0) return { status: 'valid-empty', value: [] };
+            return { status: 'valid-data', value: parsed };
+        }
+        if (parsed && typeof parsed === 'object') {
+            const keys = ['suggestions', 'results', 'items', 'data', 'changes', 'edits', 'output'];
+            for (const key of keys) {
+                if (Array.isArray((parsed as any)[key])) {
+                    const value = (parsed as any)[key];
+                    return value.length ? { status: 'valid-data', value } : { status: 'valid-empty', value: [] };
+                }
+            }
+        }
+    } catch { /* truncated or wrapped model output: use legacy recovery below */ }
+    const recovered = extractJson(text);
+    if (recovered.length > 0) return { status: 'valid-data', value: recovered };
+    return { status: 'invalid', value: [], error: 'Malformed JSON or no recoverable array result' };
+};
+
 export const chunkHtmlContent = (html: string, limit: number): string[] => {
     if (html.length <= limit) return [html];
     const chunks: string[] = [];
