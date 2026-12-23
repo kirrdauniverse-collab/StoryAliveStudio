@@ -423,9 +423,9 @@ export const useTextEditorAI = (
                 
                 if (selectedHtmlAtStart) {
                     html = selectedHtmlAtStart;
-                    logger.info(`AI futtatása csak a kijelölt szövegrészre (${html.length} HTML karakter).`, "useTextEditorAI");
+                    logger.info('AI futtatása a kijelölt részre; a forrás HTML tartalmazhat médiaadatokat, a modell csak védett, tisztított szöveges bemenetet kap.', "useTextEditorAI");
                 } else {
-                    logger.info(`AI futtatása a teljes dokumentumon (${html.length} HTML karakter).`, "useTextEditorAI");
+                    logger.info('AI futtatása a teljes dokumentumon; a forrás HTML a médiaadatokat és formázási metaadatokat is tartalmazhatja, a modell csak védett, tisztított szöveges bemenetet kap.', "useTextEditorAI");
                 }
             } else {
                 logger.info(`[RESUME] Munka folytatása: ${mode} a ${trustedResumeCount}. megbízhatóan kész csomagtól${trustedResumeCount === 0 && Number(resumeState?.completedCount) > 0 ? ' (régi, nem hitelesített számláló miatt teljes újraellenőrzéssel)' : ''}`, "useTextEditorAI");

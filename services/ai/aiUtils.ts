@@ -135,6 +135,95 @@ export function normalizeInput(raw: string): string {
         .trim();
 }
 
+/**
+ * Keep only manuscript structure and visual typography for text-only AI work.
+ * Media must already have been replaced by protectImages before this runs.
+ * This deliberately drops editor bookkeeping, arbitrary data attributes,
+ * classes, links, and oversized/non-visual attributes that can dwarf the text.
+ */
+export const sanitizeFormattingHtmlForAI = (html: string): string => {
+    if (!html || typeof html !== 'string' || typeof DOMParser === 'undefined') return html || '';
+    const parsed = new DOMParser().parseFromString(html, 'text/html');
+    const allowedStyle = new Set([
+        'color', 'background-color', 'background-image', 'font-family', 'font-size',
+        'font-weight', 'font-style', 'font-variant', 'text-decoration',
+        'text-decoration-line', 'text-align', 'text-indent', 'line-height',
+        'letter-spacing', 'word-spacing', 'white-space', 'vertical-align',
+        'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+        'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+        'border', 'border-color', 'border-style', 'border-width', 'border-radius',
+        'list-style-type', 'display', 'position', 'top', 'right', 'bottom', 'left',
+        'transform', 'clip-path', 'shape-outside', 'object-fit', 'float', 'clear',
+        'max-width', 'min-width', 'max-height', 'min-height', 'overflow', 'flex',
+        'flex-direction', 'flex-wrap', 'justify-content', 'align-items', 'gap', 'grid-template-columns'
+    ]);
+    const allowedAttributes = new Set(['data-type', 'data-align', 'data-indent', 'align', 'colspan', 'rowspan', 'start', 'type', 'dir', 'lang', 'class', 'id', 'title', 'role', 'aria-label', 'width', 'height', 'open', 'reversed', 'href', 'target', 'rel', 'download', 'name']);
+    parsed.body.querySelectorAll('*').forEach(element => {
+        Array.from(element.attributes).forEach(attribute => {
+            const name = attribute.name.toLowerCase();
+            // Preserve reversible media/attribute tokens through sanitization.
+            if (/^\[(?:SA_ATTR|IMAGE|SVG|VIDEO|AUDIO|IFRAME|OBJECT|EMBED|MEDIA_SOURCE|EMBEDDED_MEDIA):/i.test(attribute.value)) return;
+            if (name === 'style') {
+                const styleText = element.getAttribute('style') || '';
+                const kept: string[] = [];
+                for (const declaration of styleText.split(';')) {
+                    const separator = declaration.indexOf(':');
+                    if (separator <= 0) continue;
+                    const property = declaration.slice(0, separator).trim().toLowerCase();
+                    const value = declaration.slice(separator + 1).trim();
+                    const hasProtectedMediaReference = /\[(?:MEDIA_SOURCE|EMBEDDED_MEDIA):/i.test(value);
+                    if (allowedStyle.has(property) &&
+                        (!/url\s*\(/i.test(value) || hasProtectedMediaReference) &&
+                        !/data:[^\s"'<>]+;base64,|blob:/i.test(value)) {
+                        kept.push(`${property}: ${value}`);
+                    }
+                }
+                element.removeAttribute('style');
+                if (kept.length) element.setAttribute('style', kept.join('; '));
+                return;
+            }
+            // Media URLs are represented by opaque placeholders and must survive
+            // on their original element so restoreImages can put them back locally.
+            if (['src', 'srcset', 'poster', 'data'].includes(name) &&
+                /^\[(?:IMAGE|SVG|VIDEO|AUDIO|IFRAME|OBJECT|EMBED|MEDIA_SOURCE|EMBEDDED_MEDIA):/i.test(attribute.value)) return;
+            if (!allowedAttributes.has(name)) element.removeAttribute(attribute.name);
+            else if (attribute.value.length > 120) element.removeAttribute(attribute.name);
+        });
+    });
+
+    // Imported manuscripts can contain thousands of redundant span wrappers
+    // (often one per character). Keep styled spans, but unwrap bookkeeping-only
+    // spans and merge adjacent spans with identical typography.
+    const unwrap = (element: Element) => {
+        const parent = element.parentNode;
+        if (!parent) return;
+        while (element.firstChild) parent.insertBefore(element.firstChild, element);
+        parent.removeChild(element);
+    };
+    const compact = (parent: Element) => {
+        Array.from(parent.children).forEach(child => compact(child));
+        Array.from(parent.children).forEach(child => {
+            if (child.tagName.toLowerCase() !== 'span') return;
+            const meaningful = ['style', 'data-type', 'data-align', 'data-indent'].some(name => child.hasAttribute(name));
+            if (!meaningful) unwrap(child);
+        });
+        let child = parent.firstElementChild;
+        while (child) {
+            const next = child.nextElementSibling;
+            const sameAttributes = child && next && child.attributes.length === next.attributes.length &&
+                Array.from(child.attributes).every(attribute => next.getAttribute(attribute.name) === attribute.value);
+            if (child.tagName === 'SPAN' && next?.tagName === 'SPAN' && sameAttributes) {
+                while (next.firstChild) child.appendChild(next.firstChild);
+                next.remove();
+                continue;
+            }
+            child = next;
+        }
+    };
+    compact(parsed.body);
+    return parsed.body.innerHTML;
+};
+
 const HTML_CHUNK_BLOCK_TAGS = new Set([
     'P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE',
     'LI', 'UL', 'OL', 'TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR',
@@ -172,7 +261,7 @@ function splitOversizedHtmlBlockBySentences(block: string, maxLength: number): s
         // need splitting; in that case use whitespace boundaries, never
         // character offsets, so words and source text remain untouched.
         if (boundaries.length < 2) {
-            if (text.length <= Math.max(4096, maxLength * 4)) return [block];
+            if (block.length <= Math.max(4096, maxLength * 4)) return [block];
             boundaries.length = 0;
             let wordCursor = 0;
             while (wordCursor < text.length) {
@@ -859,15 +948,81 @@ export const protectImages = (html: string): { protectedHtml: string, imageMap: 
 
     return { protectedHtml, imageMap };
 };
+/**
+ * Applies explicit, user-requested image layout changes locally after opaque media
+ * placeholders have been restored. The model never receives image bytes or URLs.
+ */
+export const applyExplicitMediaLayoutInstruction = (html: string, instruction: string): string => {
+    if (!html || !instruction || typeof DOMParser === 'undefined') return html;
+    const wantsRight = /\b(right[- ]align|align(?:ment)? (?:the )?images? to the right|move (?:the )?images? to the right|images? (?:on|to the) right)\b/i.test(instruction);
+    const wantsFullWidth = /\b(full[- ](?:page|width)|page[- ]wide|full[- ]bleed|fill (?:the )?page|100\s*%\s*(?:page )?width|entire page width)\b/i.test(instruction);
+    if (!wantsRight && !wantsFullWidth) return html;
+
+    const parsed = new DOMParser().parseFromString(html, 'text/html');
+    parsed.body.querySelectorAll('img').forEach(image => {
+        if (wantsFullWidth) {
+            image.style.width = '100%';
+            image.style.maxWidth = '100%';
+            image.style.height = 'auto';
+            image.style.objectFit = 'contain';
+            image.style.display = 'block';
+        }
+        if (wantsRight) {
+            image.style.display = 'block';
+            image.style.marginLeft = 'auto';
+            image.style.marginRight = '0';
+        }
+    });
+    return parsed.body.innerHTML;
+};
+
 export const restoreImages = (text: string, imageMap: Map<string, string>): string => {
     if (typeof text !== 'string') return text || "";
     let restored = text;
-    imageMap.forEach((val, key) => { 
+    imageMap.forEach((val, key) => {
         const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         const regex = new RegExp(escapedKey, 'gi');
         restored = restored.replace(regex, val);
     });
     return restored;
+};
+
+/**
+ * Hide bulky or non-presentation HTML attribute values from text models while
+ * retaining reversible tokens in the markup. The shared map restores the exact
+ * original values after validation, so editor metadata is not lost on apply.
+ */
+export const protectFormattingAttributes = (html: string, placeholderMap: Map<string, string>): string => {
+    if (!html || typeof html !== 'string' || typeof DOMParser === 'undefined') return html || '';
+    const parsed = new DOMParser().parseFromString(html, 'text/html');
+    // Keep only attributes understood by the formatter. All other original
+    // values (including classes and editor state) become reversible tokens.
+    const visibleAttributes = new Set([
+        'style', 'data-type', 'data-align', 'data-indent', 'align',
+        'colspan', 'rowspan', 'start', 'type', 'dir', 'lang'
+    ]);
+    let counter = 0;
+    parsed.body.querySelectorAll('*').forEach(element => {
+        Array.from(element.attributes).forEach(attribute => {
+            const name = attribute.name.toLowerCase();
+            const value = attribute.value;
+            // protectImages has already replaced media URLs. Keep those markers
+            // intact so the media and attribute restoration passes do not nest.
+            if (/\[(?:IMAGE|SVG|VIDEO|AUDIO|IFRAME|OBJECT|EMBED|MEDIA_SOURCE|EMBEDDED_MEDIA):/i.test(value)) return;
+            const containsPayload = /data:[^\s"'<>]+;base64,|blob:/i.test(value);
+            // Inline CSS is often repeated on thousands of imported span wrappers.
+            // Keep it locally and send only a short reversible token to the model.
+            // Styles containing an already-protected media marker stay visible so
+            // restoreImages can resolve the nested media token in the same pass.
+            const containsProtectedMedia = /\[(?:MEDIA_SOURCE|EMBEDDED_MEDIA):/i.test(value);
+            const shouldProtect = containsPayload || (name === 'style' && !containsProtectedMedia) || value.length > 180 || !visibleAttributes.has(name);
+            if (!shouldProtect) return;
+            const token = `[SA_ATTR:${counter++}]`;
+            placeholderMap.set(token, value);
+            element.setAttribute(attribute.name, token);
+        });
+    });
+    return parsed.body.innerHTML;
 };
 
 export const applySafiRule = (html: string): string => {
