@@ -9,34 +9,72 @@ const normalize = (s: string) => String(s ?? '')
 
 const htmlDocument = (html: string): Document | null => {
  if (typeof DOMParser === 'undefined') return null;
- return new DOMParser().parseFromString(String(html ?? ''), 'text/html');
+ try { return new DOMParser().parseFromString(String(html ?? ''), 'text/html'); }
+ catch { return null; }
 };
 
-const wordSequence = (html: string): string[] | null => {
+const decodeBasicEntities = (value: string): string => String(value ?? '')
+ .replace(/&nbsp;|&#160;/gi, ' ')
+ .replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')
+ .replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
+ .replace(/&#(x[0-9a-f]+|[0-9]+);/gi, (_match, code) => {
+  const parsed = code[0].toLowerCase() === 'x' ? parseInt(code.slice(1), 16) : parseInt(code, 10);
+  try { return Number.isFinite(parsed) ? String.fromCodePoint(parsed) : ''; } catch { return ''; }
+ });
+
+const plainTextFromHtml = (html: string): string => {
  const doc = htmlDocument(html);
- if (!doc) return null;
- return (doc.body.textContent || '').match(/[\p{L}\p{N}]+(?:[’'][\p{L}\p{N}]+)*/gu) || [];
+ if (doc) return doc.body.textContent || '';
+ return decodeBasicEntities(String(html ?? '')
+  .replace(/<br\s*\/?\s*>/gi, '\n')
+  .replace(/<\/(?:p|div|h[1-6]|li|blockquote|tr)>/gi, '\n')
+  .replace(/<[^>]*>/g, ' '));
 };
 
-const imageKeys = (html: string): string[] | null => {
+const wordSequence = (html: string): string[] =>
+ plainTextFromHtml(html).match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu) || [];
+
+const punctuationSequence = (html: string): string[] =>
+ plainTextFromHtml(html).match(/[\p{P}]/gu) || [];
+
+const readHtmlAttribute = (tag: string, name: string): string => {
+ const match = tag.match(new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i'));
+ return match?.[1] ?? match?.[2] ?? match?.[3] ?? '';
+};
+
+const imageKeys = (html: string): string[] => {
  const doc = htmlDocument(html);
- if (!doc) return null;
- return Array.from(doc.querySelectorAll('img')).map(img =>
+ if (doc) return Array.from(doc.querySelectorAll('img')).map(img =>
   JSON.stringify([img.getAttribute('src') || '', img.getAttribute('alt') || ''])
+ );
+ return (String(html ?? '').match(/<img\b[^>]*>/gi) || []).map(tag =>
+  JSON.stringify([readHtmlAttribute(tag, 'src'), readHtmlAttribute(tag, 'alt')])
  );
 };
 
-const instructionKeys = (html: string): string[] | null => {
+const instructionKeys = (html: string): string[] => {
  const doc = htmlDocument(html);
- if (!doc) return null;
- return Array.from(doc.querySelectorAll('[data-instruction], .instruction-highlight')).map(el =>
+ if (doc) return Array.from(doc.querySelectorAll('[data-instruction], .instruction-highlight')).map(el =>
   JSON.stringify([
    el.getAttribute('data-instruction') || '',
    el.getAttribute('data-instruction-type') || '',
    el.textContent || ''
   ])
  );
+ const matches = String(html ?? '').matchAll(/<([a-z][a-z0-9:-]*)\b([^>]*(?:data-instruction|instruction-highlight)[^>]*)>([\s\S]*?)<\/\1>/gi);
+ return Array.from(matches, match => JSON.stringify([
+  readHtmlAttribute(match[2], 'data-instruction'),
+  readHtmlAttribute(match[2], 'data-instruction-type'),
+  plainTextFromHtml(match[3])
+ ]));
 };
+
+const imagePlaceholderKeys = (html: string): string[] =>
+ Array.from(String(html ?? '').matchAll(/\[IMAGE:[^\]]*\]/gi)).map(match => match[0]);
+
+const sameSequence = (expected: string[] | null, actual: string[] | null): boolean =>
+ !!expected && !!actual && expected.length === actual.length &&
+ expected.every((value, index) => value === actual[index]);
 
 const preservesAll = (required: string[] | null, actual: string[] | null): boolean => {
  if (!required || !actual) return false;
@@ -138,7 +176,7 @@ export function isLikelyForeignLanguageReplacement(
 }
 
 /** Returns null when a suggestion is safe to keep; otherwise a diagnostic reason. */
-export function getEditSuggestionValidationReason(item: any, source: string, mode: string): string | null {
+export function getEditSuggestionValidationReason(item: any, source: string, mode: string, options: { allowFormattingPunctuationChanges?: boolean; allowExplicitUserRequestedExpansion?: boolean } = {}): string | null {
  if (!item || typeof item !== 'object') return 'invalid-item';
  const original = String(item.originalSnippet ?? '').trim();
  const suggested = String(item.suggestedSnippet ?? '').trim();
@@ -157,12 +195,27 @@ export function getEditSuggestionValidationReason(item: any, source: string, mod
   return 'foreign-language-replacement';
  }
 
+ // Media placeholders and embedded editor instructions are immutable in every AI mode.
+ // This also blocks invented [IMAGE:...] tokens before they can be restored/applied.
+ if (!sameSequence(imagePlaceholderKeys(original), imagePlaceholderKeys(suggested))) {
+  return 'suggestion-changed-image-placeholder';
+ }
+ if (/<img\b/i.test(original) || /<img\b/i.test(suggested)) {
+  if (!sameSequence(imageKeys(original), imageKeys(suggested))) return 'suggestion-changed-image';
+ }
+ if (/(?:data-instruction|instruction-highlight)/i.test(original + suggested)) {
+  if (!sameSequence(instructionKeys(original), instructionKeys(suggested))) return 'suggestion-changed-instruction-marker';
+ }
+
  if (mode === 'format') {
   const sourceWords = wordSequence(original);
   const suggestedWords = wordSequence(suggested);
   if (!sourceWords || !suggestedWords) return 'html-parser-unavailable';
   if (sourceWords.length !== suggestedWords.length ||
       sourceWords.some((word, index) => word !== suggestedWords[index])) return 'format-changed-manuscript-words';
+  const sourcePunctuation = punctuationSequence(original);
+  const suggestedPunctuation = punctuationSequence(suggested);
+  if (!options.allowFormattingPunctuationChanges && !sameSequence(sourcePunctuation, suggestedPunctuation)) return 'format-changed-punctuation';
   if (!preservesAll(imageKeys(original), imageKeys(suggested))) return 'format-dropped-image';
   if (!preservesAll(instructionKeys(original), instructionKeys(suggested))) return 'format-dropped-instruction-marker';
   return null;
@@ -183,16 +236,49 @@ export function getEditSuggestionValidationReason(item: any, source: string, mod
    return matches ? Array.from(matches) : [];
   };
   const remainingOriginalWords = wordTokens(original);
-  let addedWords = 0;
+  const addedTokens: string[] = [];
   for (const token of wordTokens(suggested)) {
    const existingIndex = remainingOriginalWords.indexOf(token);
    if (existingIndex >= 0) remainingOriginalWords.splice(existingIndex, 1);
-   else addedWords++;
+   else addedTokens.push(token);
   }
-  if (addedWords > 2) return 'fix-added-content';
+  if (!options.allowExplicitUserRequestedExpansion && addedTokens.length > 2) return 'fix-added-content';
+
+  // A single replacement can still be a hallucinated synonym (e.g. "k?r?l?s"
+  // -> "k?noz?s"). Hungarian inflection/typo corrections usually retain a
+  // strong character backbone; reject unrelated long-word substitutions while
+  // allowing suffix changes such as -ra/-on and genuine one-letter typos.
+  const editDistance = (left: string, right: string): number => {
+   const a = Array.from(left.normalize('NFKC').toLowerCase());
+   const b = Array.from(right.normalize('NFKC').toLowerCase());
+   let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+   for (let i = 1; i <= a.length; i++) {
+    const current = [i];
+    for (let j = 1; j <= b.length; j++) {
+     current[j] = Math.min(current[j - 1] + 1, previous[j] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    previous = current;
+   }
+   return previous[b.length];
+  };
+  const unmatchedRemoved = [...remainingOriginalWords];
+  for (const added of addedTokens) {
+   if (added.length < 6 || unmatchedRemoved.length === 0) continue;
+   let bestIndex = -1;
+   let bestSimilarity = -1;
+   unmatchedRemoved.forEach((removed, index) => {
+    if (removed.length < 6) return;
+    const similarity = 1 - editDistance(removed, added) / Math.max(removed.length, added.length);
+    if (similarity > bestSimilarity) { bestSimilarity = similarity; bestIndex = index; }
+   });
+   if (bestIndex >= 0) {
+    if (bestSimilarity < 0.6) return 'fix-unrelated-word-replacement';
+    unmatchedRemoved.splice(bestIndex, 1);
+   }
+  }
 
   const ratio = suggested.length / Math.max(original.length, 1);
-  if (original.length >= 24 && (ratio < 0.7 || ratio > 1.35)) return 'fix-change-too-large';
+  if (!options.allowExplicitUserRequestedExpansion && original.length >= 24 && (ratio < 0.7 || ratio > 1.35)) return 'fix-change-too-large';
  }
  if (mode === 'proofread') {
   const ratio = suggested.length / Math.max(original.length, 1);
@@ -200,12 +286,12 @@ export function getEditSuggestionValidationReason(item: any, source: string, mod
  }
  return null;
 }
-export function validateEditSuggestions(items: any[], source: string, mode: string): any[] {
+export function validateEditSuggestions(items: any[], source: string, mode: string, options: { allowFormattingPunctuationChanges?: boolean; allowExplicitUserRequestedExpansion?: boolean } = {}): any[] {
  if (!Array.isArray(items)) return [];
  if (mode !== 'format' && mode !== 'fix' && mode !== 'proofread') return items;
  return items
   .map((item: any) => salvageSuggestion(item, source))
-  .filter((item: any) => getEditSuggestionValidationReason(item, source, mode) === null);
+  .filter((item: any) => getEditSuggestionValidationReason(item, source, mode, options) === null);
 }
 
 /** Lépcsős ellenőrzés (2026-12-15): L0 mentés, L1 kemény integritás,
@@ -221,11 +307,16 @@ const HARD_REASONS = new Set([
  'unchanged-snippet',
  'source-quote-not-exact',
  'foreign-language-replacement',
+ 'suggestion-changed-image-placeholder',
+ 'suggestion-changed-image',
+ 'suggestion-changed-instruction-marker',
  // Több új tartalmi szó a fix módban továbbra is kemény védelem: ez gyakran
  // nem javítás, hanem a modell által kitalált képi/narratív részlet.
  'fix-added-content',
+ 'fix-unrelated-word-replacement',
  // A puszta hosszarány viszont minőségi heurisztika: balanced módban
  // figyelmeztetéssel átengedjük felhasználói ellenőrzésre; strict módban tiltjuk.
+ 'format-changed-punctuation',
  'format-dropped-image',
  'format-dropped-instruction-marker',
  'format-changed-manuscript-words',
@@ -323,7 +414,7 @@ export function salvageSuggestion(item: any, source: string): any {
 }
 
 export interface TieredValidationResult { accepted: any[]; rejected: { item: any; reason: string }[]; }
-export function validateEditSuggestionsTiered(items: any[], source: string, mode: string, validationMode: 'lenient'|'balanced'|'strict' = 'balanced'): TieredValidationResult {
+export function validateEditSuggestionsTiered(items: any[], source: string, mode: string, validationMode: 'lenient'|'balanced'|'strict' = 'balanced', options: { allowFormattingPunctuationChanges?: boolean; allowExplicitUserRequestedExpansion?: boolean } = {}): TieredValidationResult {
  const accepted: any[] = []; const rejected: { item: any; reason: string }[] = [];
  if (!Array.isArray(items)) return { accepted, rejected };
  for (const raw of items) {
@@ -335,7 +426,7 @@ export function validateEditSuggestionsTiered(items: any[], source: string, mode
     isNonTextSuggestionField((raw as any).originalSnippet) ||
     isNonTextSuggestionField((raw as any).suggestedSnippet))
    ? 'non-text-field-normalized' : null;
-  const reason = getEditSuggestionValidationReason(item, source, mode);
+  const reason = getEditSuggestionValidationReason(item, source, mode, options);
   if (!reason) {
    accepted.push(fieldWarning ? { ...item, validationWarning: fieldWarning } : item);
    continue;

@@ -65,6 +65,63 @@ describe('AI-segéd néma hiba regresszió', () => {
         }
     });
 
+    test('JSON Schema leírás nem kerülhet valódi javaslatlistaként a felületre', async () => {
+        const schema = {
+            type: 'OBJECT',
+            properties: {
+                originalSnippet: { type: 'STRING' },
+                suggestedSnippet: { type: 'STRING' }
+            }
+        };
+        globalThis.fetch = (async () => new Response(
+            JSON.stringify({
+                choices: [{ message: { content: JSON.stringify(schema) }, finish_reason: 'stop' }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )) as any;
+        try {
+            await expect(getAIEditSuggestions(INPUT, 'proofread', settings))
+                .rejects.toThrow(/nem tudta feldolgozni/);
+        } finally {
+            globalThis.fetch = realFetch;
+        }
+    });
+
+    test('Night Shift végtelen beállítás mellett is két hibás JSON után leállítja ugyanazt a modellt', async () => {
+        const current = JSON.parse(localStorage.getItem('provider_settings') || '{}');
+        localStorage.setItem('provider_settings', JSON.stringify({
+            ...current,
+            nightShiftEnabled: true,
+            nightShiftMaxRetries: 0,
+            enableAutoFallback: false
+        }));
+        let calls = 0;
+        const schema = {
+            type: 'OBJECT',
+            properties: {
+                originalSnippet: { type: 'STRING' },
+                suggestedSnippet: { type: 'STRING' }
+            }
+        };
+        globalThis.fetch = (async () => {
+            calls++;
+            return new Response(
+                JSON.stringify({
+                    choices: [{ message: { content: JSON.stringify(schema) }, finish_reason: 'stop' }],
+                }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+        }) as any;
+        try {
+            await expect(getAIEditSuggestions(INPUT, 'proofread', settings))
+                .rejects.toThrow(/nem tudta feldolgozni/);
+            expect(calls).toBe(2);
+        } finally {
+            globalThis.fetch = realFetch;
+            localStorage.setItem('provider_settings', JSON.stringify({ ...current, nightShiftEnabled: false }));
+        }
+    });
+
     test('explicit [] válasz érvényes üres eredmény, hiba nélkül', async () => {
         globalThis.fetch = (async () => new Response(
             JSON.stringify({

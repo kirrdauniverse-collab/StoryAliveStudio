@@ -15,10 +15,14 @@ export interface AdaptiveChunkPlan {
   maxOutputTokens: number;
   basis: string;
 }
-export function findOversizedLocalChunk(chunks: string[], chunkSize: number): string | null {
+export function findOversizedChunk(chunks: string[], chunkSize: number): string | null {
+  // A pathological unsplittable block must never bypass the chunk budget,
+  // including when the user selected manual chunk sizing or a remote model.
   const safetyLimit = Math.max(Math.floor(chunkSize * 4), 8000);
   return chunks.find(chunk => chunk.length > safetyLimit) || null;
 }
+
+export const findOversizedLocalChunk = findOversizedChunk;
 export function resolveAdaptiveChunkPlan(input: AdaptiveChunkInput): AdaptiveChunkPlan {
   const id = String(input.modelId || '').toLowerCase();
   const provider = String(input.providerId || '').toLowerCase();
@@ -35,7 +39,7 @@ export function resolveAdaptiveChunkPlan(input: AdaptiveChunkInput): AdaptiveChu
     const sizeMatch = id.match(/(?:^|[-_:])(\d+(?:\.\d+)?)\s*b(?:$|[-_:])/i)
       || id.match(/(\d+(?:\.\d+)?)b(?:[-_]|$)/i);
     const billions = sizeMatch ? Number(sizeMatch[1]) : 0;
-    const modelCeiling = billions > 0 && billions <= 4 ? 1000
+    const modelCeiling = billions > 0 && billions <= 4 ? 2000
       : billions > 0 && billions <= 8 ? 1600
       : billions > 0 && billions <= 14 ? 2400
       : billions >= 30 ? 4000 : 1200;

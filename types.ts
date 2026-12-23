@@ -87,6 +87,8 @@ export interface ProviderSettings {
   fallbackModel2?: string;
   fallbackModel3?: string;
   nightShiftSkipThreshold?: number;
+  /** Per-model local reasoning preference: true = enable thinking, false = suppress. */
+  localModelThinkingEnabled?: Record<string, boolean>;
 
   // ─── FINOMHANGOLT ÉJJELI MŰSZAK BEÁLLÍTÁSOK ──────────────────────────
   /** Maximális próbálkozások száma az éjjeli műszakban.
@@ -162,6 +164,8 @@ export interface ProviderSettings {
   uiLanguage?: string;
   contentLanguage?: string;
   /** Optional external LanguageTool assistance; manuscript text is sent only when enabled. */
+  /** Optional bundled Hungarian Hunspell assistance for proofreading tasks. */
+  hunspellEnabled?: boolean;
   languageToolEnabled?: boolean;
   languageToolBaseUrl?: string;
   /** Local-only credentials; never include these in backend settings sync. */
@@ -824,6 +828,8 @@ export interface AIEditSettings {
     variationCount: number;
     autoHyphenate: boolean;
     dialogueIndent: boolean;
+    /** Preserve the book's intentional blank first page during AI formatting. */
+    blankFirstPage?: boolean;
     keepEmptyLines: boolean;
     headerText: string;
     autoParagraphs: boolean;

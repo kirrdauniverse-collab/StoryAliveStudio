@@ -32,6 +32,16 @@ export const shouldSwitchModelAfterNightShiftRefusals = (strategy: NightShiftRef
     strategy !== 'retry_strategies';
 
 /** Transient failures keep the same model until the configured fallback threshold. */
+/** Invalid structured output gets one same-model retry, never an infinite Night Shift loop. */
+export const shouldRetryNightShiftInvalidJson = (consecutiveFailures: number): boolean =>
+    consecutiveFailures < 2;
+
+/** Even with maxRetries=0, a single model cannot loop forever on repeated transient failures. */
+export const shouldExhaustNightShiftModelOnTransient = (
+    consecutiveFailures: number,
+    hardLimit = 6
+): boolean => consecutiveFailures >= hardLimit;
+
 export const shouldSwitchNightShiftModelOnTransient = (
     fallbackEnabled: boolean,
     consecutiveFailures: number,

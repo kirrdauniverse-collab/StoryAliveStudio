@@ -8,7 +8,7 @@ describe('format suggestion validation', () => {
     test('allows typography changes when all manuscript words and media remain', () => {
         const item = {
             originalSnippet: source,
-            suggestedSnippet: '<h2>Árnyék borult a <strong>régi házra</strong>!</h2><p><img alt="hold" src="data:image/png;base64,AAAA"></p><p><span class="instruction-highlight" data-instruction="slow" data-instruction-type="audio">[[AUDIO:anna]]</span></p>',
+            suggestedSnippet: '<h2>Árnyék borult a <strong>régi házra</strong>.</h2><p><img alt="hold" src="data:image/png;base64,AAAA"></p><p><span class="instruction-highlight" data-instruction="slow" data-instruction-type="audio">[[AUDIO:anna]]</span></p>',
             explanation: 'A címsor tipográfiai rendezése.'
         };
         expect(validateEditSuggestions([item], source, 'format')).toHaveLength(1);

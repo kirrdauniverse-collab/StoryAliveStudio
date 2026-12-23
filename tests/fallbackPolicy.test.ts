@@ -20,7 +20,7 @@ import {
     createEmptyResponseError,
     getRetryAfterMs
 } from '../services/ai/providerError';
-import { decideFallbackAction, selectNextNightShiftModel, shouldRetryNightShiftRefusal, shouldSwitchModelAfterNightShiftRefusals, shouldSwitchNightShiftModelOnTransient } from '../services/ai/fallbackPolicy';
+import { decideFallbackAction, selectNextNightShiftModel, shouldExhaustNightShiftModelOnTransient, shouldRetryNightShiftInvalidJson, shouldRetryNightShiftRefusal, shouldSwitchModelAfterNightShiftRefusals, shouldSwitchNightShiftModelOnTransient } from '../services/ai/fallbackPolicy';
 
 const night = (fallbackEnabled: boolean, attempt = 1) => ({
     nightShift: true,
@@ -241,6 +241,18 @@ test('éjjeli mód: megszakítás → azonnali leállás (nem fallback)', () => 
     assert.equal(decision.kind, 'aborted');
 });
 
+
+test('Night Shift retries invalid JSON only once before exhausting that model', () => {
+    assert.equal(shouldRetryNightShiftInvalidJson(1), true);
+    assert.equal(shouldRetryNightShiftInvalidJson(2), false);
+    assert.equal(shouldRetryNightShiftInvalidJson(3), false);
+});
+
+test('Night Shift has a hard per-model cap for repeated transient errors even when maxRetries is unlimited', () => {
+    assert.equal(shouldExhaustNightShiftModelOnTransient(5), false);
+    assert.equal(shouldExhaustNightShiftModelOnTransient(6), true);
+    assert.equal(shouldExhaustNightShiftModelOnTransient(20), true);
+});
 
 test('Night Shift never rotates back to a model exhausted in the current run', () => {
     const candidates = ['model-a', 'model-b', 'model-c'];

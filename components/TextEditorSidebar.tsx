@@ -36,12 +36,18 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
     scrollToSuggestion, rejectSuggestion, applySuggestion, saveSelection,
     dims, config, projectId
 }) => {
-    const [showRejected, setShowRejected] = useState(false);
     const [rejected, setRejected] = useState<any[]>(() => readRejectedSuggestions(projectId));
+    // Rejected candidates must be visible immediately; never hide the only place
+    // where a user can inspect why an AI edit was held back.
+    const [showRejected, setShowRejected] = useState(() => readRejectedSuggestions(projectId).length > 0);
 
     useEffect(() => {
         setRejected(readRejectedSuggestions(projectId));
-        const refreshRejected = () => setRejected(readRejectedSuggestions(projectId));
+        const refreshRejected = () => {
+            const next = readRejectedSuggestions(projectId);
+            setRejected(next);
+            if (next.length > 0) setShowRejected(true);
+        };
         window.addEventListener('sa-rejected-suggestions-updated', refreshRejected);
         window.addEventListener('storage', refreshRejected);
         return () => {
@@ -70,6 +76,13 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
         'technical-artifact': 'technikai töredéket adott vissza (például HTML vagy JSON részlet)',
         'foreign-language-replacement': 'a javaslat másik nyelvre cserélte a szöveget',
         'unchanged-after-cleanup': 'tisztítás után sem változott a szöveg',
+        'missing-required-field': 'hi\u00e1nyos javaslatmez\u0151',
+        'fix-unrelated-word-replacement': 'a jav\u00edt\u00e1s egym\u00e1shoz nem hasonl\u00edt\u00f3 szavakat cser\u00e9lt fel',
+        'format-changed-punctuation': 'a form\u00e1z\u00e1s megv\u00e1ltoztatta az \u00edr\u00e1sjeleket',
+        'suggestion-changed-image-placeholder': 'a javaslat megv\u00e1ltoztatta a k\u00e9p hely\u0151rz\u0151j\u00e9t',
+        'suggestion-changed-image': 'a javaslat megv\u00e1ltoztatta a k\u00e9pet',
+        'suggestion-changed-instruction-marker': 'a javaslat megv\u00e1ltoztatta a be\u00e1gyazott utas\u00edt\u00e1s jel\u00f6l\u0151j\u00e9t',
+        'html-parser-unavailable': 'a HTML form\u00e1tum biztons\u00e1gos ellen\u0151rz\u00e9se nem siker\u00fclt',
         'invalid-suggestion': 'a javaslat szerkezete hibás vagy hiányos',
         'proofread-change-too-large': 'a módosítás túl nagy az egyszerű korrektúrához',
         'fix-added-content': 'a javítás több új tartalmi szót adott hozzá',

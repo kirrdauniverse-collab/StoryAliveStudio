@@ -146,7 +146,80 @@ const HTML_CHUNK_ATOMIC_TAGS = new Set([
     'PRE', 'FIGCAPTION', 'HR', 'IMG'
 ]);
 
-/** Split only at complete HTML block boundaries; fail closed if DOMParser is unavailable. */
+/** Split an oversized HTML block only between complete sentences, preserving inline markup. */
+function splitOversizedHtmlBlockBySentences(block: string, maxLength: number): string[] {
+    try {
+        const parsed = new DOMParser().parseFromString(block, 'text/html');
+        const root = parsed.body;
+        const text = root.textContent || '';
+        if (block.length <= maxLength || !text.trim()) return [block];
+        const sentenceMatches = Array.from(text.matchAll(/(?<![0-9])[^.!?]*[.!?]+["'\u201d\u2019)}\]]*\s*|[^\s][^.!?]*$/g));
+        if (sentenceMatches.length < 2 || sentenceMatches.map(match => match[0]).join('') !== text) return [block];
+
+        const locateTextOffset = (offset: number): { node: Node; offset: number } | null => {
+            const walker = parsed.createTreeWalker(root, 4);
+            let remaining = offset;
+            let node: Node | null;
+            while ((node = walker.nextNode())) {
+                const length = node.textContent?.length || 0;
+                if (remaining <= length) return { node, offset: remaining };
+                remaining -= length;
+            }
+            return null;
+        };
+        const sentenceFragments: string[] = [];
+        let textOffset = 0;
+        for (const match of sentenceMatches) {
+            const start = locateTextOffset(textOffset);
+            const end = locateTextOffset(textOffset + match[0].length);
+            if (!start || !end) return [block];
+            const range = parsed.createRange();
+            range.setStart(start.node, start.offset);
+            range.setEnd(end.node, end.offset);
+            const holder = parsed.createElement('div');
+            let fragment: Node = range.cloneContents();
+            // cloneContents() returns only text when both boundaries fall in
+            // one text node. Rebuild the shared inline/block ancestor chain.
+            let common: Node | null = start.node.nodeType === 3 ? start.node.parentNode : start.node;
+            while (common && common !== root && !(common as Element).contains?.(end.node)) common = common.parentNode;
+            const ancestors: Element[] = [];
+            let ancestor: Node | null = common;
+            while (ancestor && ancestor !== root) {
+                if (ancestor.nodeType === 1) ancestors.push(ancestor as Element);
+                ancestor = ancestor.parentNode;
+            }
+            for (const original of ancestors) {
+                const clone = original.cloneNode(false) as Element;
+                clone.appendChild(fragment);
+                fragment = clone;
+            }
+            holder.appendChild(fragment);
+            if ((holder.textContent || '') !== match[0]) return [block];
+            sentenceFragments.push(holder.innerHTML);
+            textOffset += match[0].length;
+        }
+        if (sentenceFragments.join('') === '') return [block];
+
+        const chunks: string[] = [];
+        let current = '';
+        for (const fragment of sentenceFragments) {
+            const candidate = current + fragment;
+            const shouldRoundUp = maxLength <= 500 && current.length < maxLength && candidate.length - maxLength <= maxLength;
+            if (current && candidate.length > maxLength && !shouldRoundUp) {
+                chunks.push(current);
+                current = fragment;
+            } else {
+                current = candidate;
+            }
+        }
+        if (current) chunks.push(current);
+        return chunks.length > 1 ? chunks : [block];
+    } catch {
+        return [block];
+    }
+}
+
+/** Split only at complete HTML block/sentence boundaries; fail closed if DOMParser is unavailable. */
 function splitHtmlIntoSafeChunks(html: string, maxLength: number): string[] {
     if (typeof DOMParser === 'undefined') return chunkHtmlContent(html, maxLength);
     try {
@@ -201,9 +274,11 @@ function splitHtmlIntoSafeChunks(html: string, maxLength: number): string[] {
         const chunks: string[] = [];
         let current = '';
         const limit = Math.max(1, maxLength);
-        for (const block of blocks) {
-            const candidate = current ? current + '\n' + block : block;
-            if (current && candidate.length > limit) {
+        const sentenceSafeBlocks = blocks.flatMap(block => splitOversizedHtmlBlockBySentences(block, limit));
+        for (const block of sentenceSafeBlocks) {
+            const candidate = current ? current + block : block;
+            const shouldRoundUp = limit <= 500 && current.length < limit && candidate.length - limit <= limit;
+            if (current && candidate.length > limit && !shouldRoundUp) {
                 chunks.push(current);
                 current = block;
             } else {
@@ -289,7 +364,7 @@ export function splitIntoParagraphChunks(text: string, maxLength = 4000): string
         const prospectiveLength = currentChunk.length + token.text.length;
         const tokenTooLong = token.text.length > maxLength;
 
-        if (!tokenTooLong && prospectiveLength > maxLength && currentChunk.length > 0) {
+        if (prospectiveLength > maxLength && currentChunk.length > 0) {
             // HIBA JAVÍTÁS (2026-11-01, VÉGTELEN TÚLLÉPÉS): A korábbi "rugalmasság"
             // logika HIBÁS volt: ha a következő mondat rövid (< 100 kar. VAGY < 15 szó),
             // MINDIG hozzáadta — még akkor is, ha a csomag már régen túllépte a
@@ -313,7 +388,11 @@ export function splitIntoParagraphChunks(text: string, maxLength = 4000): string
             // 120 karakter (kb. egy mondat — a "pár szó hátra" eset).
             const maxOvershoot = Math.max(Math.ceil(maxLength * 0.05), 120);
             const overshoot = prospectiveLength - maxLength;
-            const isShortSentence = (tokenCharCount < 100 || tokenWordCount < 15) && overshoot <= maxOvershoot;
+            // For small manual chunks (e.g. 200 chars), prefer the next complete sentence
+            // when the overshoot is no more than one target chunk.
+            const isShortSentence = maxLength <= 500
+                ? (!tokenTooLong && currentChunk.length < maxLength && overshoot <= maxLength)
+                : ((tokenCharCount < 100 || tokenWordCount < 15) && overshoot <= maxOvershoot);
 
             if (isShortSentence) {
                 // A következő mondat rövid ÉS a túllépés mérsékelt — hozzáadjuk.
@@ -553,6 +632,16 @@ export type JsonArrayParseResult =
     | { status: 'valid-empty'; value: [] }
     | { status: 'invalid'; value: []; error: string };
 
+export const hasEditSuggestionPayload = (items: unknown): items is any[] =>
+    Array.isArray(items) && (
+        items.length === 0 ||
+        items.some((item: any) =>
+            !!item && typeof item === 'object' && !Array.isArray(item) &&
+            typeof item.originalSnippet === 'string' &&
+            typeof item.suggestedSnippet === 'string'
+        )
+    );
+
 export const inspectJsonArray = (text: string): JsonArrayParseResult => {
     if (!text || !text.trim()) return { status: 'invalid', value: [], error: 'Empty response' };
     const normalized = text.trim()
@@ -603,33 +692,113 @@ export const chunkHtmlContent = (html: string, limit: number): string[] => {
 };
 
 export const protectImages = (html: string): { protectedHtml: string, imageMap: Map<string, string> } => {
-    // HIBA 5 JAVÍTÁS: A képek helyőrzőkre cserélése, mielőtt az API-hoz küldenénk.
-    // Új, egyszerűbb helyőrző formátum: [IMAGE: fájlnév] — könnyen felismerhető az AI számára,
-    // és nem téveszthető össze HTML/XML tag-ekkel (régi formátum: [[IMAGE|SIZE:...|ID:0]]).
-    // A map-ben a helyőrzőhöz tartozik az eredeti <img> tag, amit később visszaállítunk.
+    // Media is opaque during text editing/formatting. The model receives only a
+    // short placeholder and safe presentation metadata; the original markup is
+    // restored after the suggestion has been validated.
     const imageMap = new Map<string, string>();
     let counter = 0;
-    const protectedHtml = html.replace(/<img([^>]+)>/gi, (match, attrs: string) => {
-        const id = counter++;
-        // Hasznos metaadatok kinyerése a helyőrzőhöz
-        const srcMatch = attrs.match(/\bsrc=["']([^"']+)["']/i);
-        const altMatch = attrs.match(/\balt=["']([^"']*)["']/i);
-        const filename = srcMatch
-            ? (srcMatch[1].split('/').pop()?.split('?')[0] || srcMatch[1])
-            : `image-${id}`;
-        const alt = altMatch ? altMatch[1] : '';
 
-        // Egyedi helyőrző formátum: [IMAGE:id: fájlnév]
-        // Az id biztosítja az egyediséget (esetleges azonos fájlnév esetén is).
-        const placeholder = alt
-            ? `[IMAGE:${id}: ${filename} | ${alt}]`
-            : `[IMAGE:${id}: ${filename}]`;
+    const getAttr = (attrs: string, name: string): string => {
+        const match = attrs.match(new RegExp("\\b" + name + "\\s*=\\s*[\"']([^\"']*)[\"']", "i"));
+        return match?.[1]?.trim() || '';
+    };
+    const dimensions = (attrs: string): string => {
+        const style = getAttr(attrs, 'style');
+        const read = (name: string) => getAttr(attrs, name) || style.match(new RegExp("(?:^|;)\\s*" + name + "\\s*:\\s*([^;]+)", "i"))?.[1]?.trim() || '';
+        const width = read('width');
+        const height = read('height');
+        return width || height ? width + 'x' + height : 'unspecified';
+    };
+    const imageType = (source: string): string => {
+        const dataType = source.match(/^data:([^;,]+)/i)?.[1];
+        const extension = source.replace(/[?#].*$/, '').match(/\.([a-z0-9]+)$/i)?.[1]?.toLowerCase();
+        const byExtension: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', avif: 'image/avif' };
+        return dataType || (extension ? byExtension[extension] || 'image/' + extension : 'image/unknown');
+    };
+
+    let protectedHtml = html.replace(/<img\b[^>]*>/gi, (match) => {
+        const id = counter++;
+        const attrs = match.slice(4, -1);
+        const rawSource = getAttr(attrs, 'src');
+        const alt = getAttr(attrs, 'alt').slice(0, 120);
+        const sourceName = /^(?:data:|blob:)/i.test(rawSource)
+            ? 'embedded-image-' + id
+            : (rawSource.replace(/[?#].*$/, '').split('/').pop() || 'image-' + id);
+        const filename = sourceName.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80) || 'image-' + id;
+        const placeholder = '[IMAGE:' + id + ': ' + filename + ' | TYPE:' + imageType(rawSource) + ' | SIZE:' + dimensions(attrs) + (alt ? ' | ALT:' + alt : '') + ']';
         imageMap.set(placeholder, match);
         return placeholder;
     });
+
+    // Preserve complex media as reversible placeholders too. This prevents
+    // SVG markup, video/audio sources and embedded frames from being sent to a
+    // text model or silently disappearing from a formatting suggestion.
+    protectedHtml = protectedHtml.replace(/<svg\b([^>]*)>[\s\S]*?<\/svg>/gi, (match, attrs: string) => {
+        const id = counter++;
+        const viewBox = getAttr(attrs, 'viewBox').slice(0, 80);
+        const placeholder = '[SVG:' + id + ' | SIZE:' + dimensions(attrs) + (viewBox ? ' | VIEWBOX:' + viewBox : '') + ']';
+        imageMap.set(placeholder, match);
+        return placeholder;
+    });
+    protectedHtml = protectedHtml.replace(/<video\b([^>]*)>[\s\S]*?<\/video>/gi, (match, attrs: string) => {
+        const placeholder = '[VIDEO:' + counter++ + ' | SIZE:' + dimensions(attrs) + ']';
+        imageMap.set(placeholder, match);
+        return placeholder;
+    });
+    protectedHtml = protectedHtml.replace(/<audio\b([^>]*)>[\s\S]*?<\/audio>/gi, (match, attrs: string) => {
+        const placeholder = '[AUDIO:' + counter++ + ' | SIZE:' + dimensions(attrs) + ']';
+        imageMap.set(placeholder, match);
+        return placeholder;
+    });
+    protectedHtml = protectedHtml.replace(/<iframe\b([^>]*)>[\s\S]*?<\/iframe>/gi, (match, attrs: string) => {
+        const placeholder = '[IFRAME:' + counter++ + ' | SIZE:' + dimensions(attrs) + ']';
+        imageMap.set(placeholder, match);
+        return placeholder;
+    });
+    protectedHtml = protectedHtml.replace(/<object\b([^>]*)>[\s\S]*?<\/object>/gi, (match, attrs: string) => {
+        const placeholder = '[OBJECT:' + counter++ + ' | SIZE:' + dimensions(attrs) + ']';
+        imageMap.set(placeholder, match);
+        return placeholder;
+    });
+    protectedHtml = protectedHtml.replace(/<embed\b[^>]*>/gi, (match) => {
+        const id = counter++;
+        const placeholder = '[EMBED:' + id + ']';
+        imageMap.set(placeholder, match);
+        return placeholder;
+    });
+
+    // Redact payloads embedded outside media elements too (CSS backgrounds, srcset,
+    // posters and other data attributes). URLs are restored only after the
+    // model has returned; base64 bytes never enter the prompt.
+    protectedHtml = protectedHtml.replace(/data:([a-z0-9.+-]+\/[a-z0-9.+-]+)(?:;[^,]*)?,([^"'()\s<>]+)/gi, (match, mime: string) => {
+        const placeholder = '[EMBEDDED_MEDIA:' + counter++ + ': TYPE:' + mime.toLowerCase() + ']';
+        imageMap.set(placeholder, match);
+        return placeholder;
+    });
+    protectedHtml = protectedHtml.replace(/blob:[^\s"'<>)]*/gi, (match) => {
+        const placeholder = '[EMBEDDED_MEDIA:' + counter++ + ': TYPE:blob-reference]';
+        imageMap.set(placeholder, match);
+        return placeholder;
+    });
+
+    // Remove remaining image/media URLs from non-img elements too: picture sources,
+    // video posters and CSS backgrounds. The URL itself is not useful to a text
+    // formatter and can contain private or very large data.
+    protectedHtml = protectedHtml.replace(/\b(srcset|poster|src|data)\s*=\s*(["'])(.*?)\2/gi, (match, attribute: string, quote: string, value: string) => {
+        if (!/^(?:https?:|data:|blob:)/i.test(value.trim())) return match;
+        const placeholder = '[MEDIA_SOURCE:' + counter++ + ': ATTR:' + attribute.toLowerCase() + ']';
+        imageMap.set(placeholder, value);
+        return attribute + '=' + quote + placeholder + quote;
+    });
+    protectedHtml = protectedHtml.replace(/url\(\s*(["']?)(.*?)\1\s*\)/gi, (match, quote: string, value: string) => {
+        if (!/^(?:https?:|data:|blob:)/i.test(value.trim())) return match;
+        const placeholder = '[MEDIA_SOURCE:' + counter++ + ': ATTR:css-url]';
+        imageMap.set(placeholder, value);
+        return 'url(' + quote + placeholder + quote + ')';
+    });
+
     return { protectedHtml, imageMap };
 };
-
 export const restoreImages = (text: string, imageMap: Map<string, string>): string => {
     if (typeof text !== 'string') return text || "";
     let restored = text;
@@ -786,7 +955,7 @@ export const isTechnicalArtifact = (text: string): boolean => {
  * @returns Egy AIFixSuggestion-szerű objektum, amit a caller beilleszthet a
  *   javaslatok listájába.
  */
-export const formatContinuationSnippet = (rawText: string, lastSentenceAnchor: string): {
+export const formatContinuationSnippet = (rawText: string, lastSentenceAnchor: string, dialogueIndent = false): {
     id: string;
     originalSnippet: string;
     suggestedSnippet: string;
@@ -803,8 +972,8 @@ export const formatContinuationSnippet = (rawText: string, lastSentenceAnchor: s
 
     // Ha a szöveg már HTML bekezdéseket tartalmaz, megtartjuk őket
     if (/<p[\s>]/i.test(cleaned)) {
-        // Már HTML formátumban van — alkalmazzuk a Safi szabályt
-        const safe = applySafiRule(cleaned);
+        // A Safi szabály csak a felhasználó által bekapcsolt állapotban érvényes.
+        const safe = dialogueIndent ? applySafiRule(cleaned) : cleaned;
         return {
             id: 'folytatas-fallback-' + Date.now(),
             originalSnippet: lastSentenceAnchor,
@@ -827,8 +996,8 @@ export const formatContinuationSnippet = (rawText: string, lastSentenceAnchor: s
         .map(p => `<p data-type="normal">${p.replace(/\n/g, '<br>')}</p>`)
         .join('\n');
 
-    // Safi szabály alkalmazása (gondolatjeles párbeszéd)
-    const safe = applySafiRule(htmlParagraphs);
+    // Safi szabály csak aktív felhasználói beállítás esetén.
+    const safe = dialogueIndent ? applySafiRule(htmlParagraphs) : htmlParagraphs;
 
     return {
         id: 'folytatas-fallback-' + Date.now(),
@@ -853,34 +1022,44 @@ export const formatContinuationSnippet = (rawText: string, lastSentenceAnchor: s
  * strukturális tageket kezeli, ez a függvény a nehéz média tartalmat.
  */
 export const replaceNonTextWithPlaceholders = (html: string): string => {
-    if (!html || typeof html !== 'string') return html || "";
+    if (!html || typeof html !== 'string') return html || '';
+
+    const getAttr = (attrs: string, name: string): string => {
+        const match = attrs.match(new RegExp("\\b" + name + "\\s*=\\s*[\"']([^\"']*)[\"']", 'i'));
+        return match?.[1]?.trim() || '';
+    };
+    const dimensions = (attrs: string): string => {
+        const style = getAttr(attrs, 'style');
+        const read = (name: string) => getAttr(attrs, name) || style.match(new RegExp("(?:^|;)\\s*" + name + "\\s*:\\s*([^;]+)", 'i'))?.[1]?.trim() || '';
+        const width = read('width');
+        const height = read('height');
+        return width || height ? width + 'x' + height : 'unspecified';
+    };
 
     let result = html;
 
-    // 1. Képek: <img alt="..."> → [KÉP: alt szöveg], vagy [KÉP] ha nincs alt
-    result = result.replace(/<img[^>]*\salt\s*=\s*["']([^"']*)["'][^>]*>/gi, (_m, alt) =>
-        `[KÉP: ${alt || 'névtelen kép'}]`
+    // Media elements become small, reversible-at-the-caller descriptive markers.
+    // No embedded bytes, full SVG markup or media URLs are exposed to text models.
+    result = result.replace(/<img\b([^>]*)>/gi, (_match, attrs: string) =>
+        '[IMAGE: TYPE:' + (getAttr(attrs, 'src').match(/^data:([^;,]+)/i)?.[1] || 'image') +
+        ' | SIZE:' + dimensions(attrs) + (getAttr(attrs, 'alt') ? ' | ALT:' + getAttr(attrs, 'alt').slice(0, 120) : '') + ']'
     );
-    result = result.replace(/<img[^>]*>/gi, '[KÉP]');
-
-    // 2. SVG: <svg>...</svg> → [GRAFIKA]
-    result = result.replace(/<svg[\s\S]*?<\/svg>/gi, '[GRAFIKA]');
-
-    // 3. Audio: <audio>...</audio> → [HANGFELVÉTEL]
-    result = result.replace(/<audio[\s\S]*?<\/audio>/gi, '[HANGFELVÉTEL]');
-
-    // 4. Video: <video>...</video> → [VIDEÓ]
-    result = result.replace(/<video[\s\S]*?<\/video>/gi, '[VIDEÓ]');
-
-    // 5. Base64 adat URL-ek (hosszú): src="data:image/...;base64,..." → [KÉP: base64]
-    result = result.replace(/src\s*=\s*["']data:image\/[^"']*["']/gi, 'src="[KÉP: base64]"');
-
-    // 6. iframe: <iframe>...</iframe> → [BEÁGYAZOTT TARTALOM]
-    result = result.replace(/<iframe[\s\S]*?<\/iframe>/gi, '[BEÁGYAZOTT TARTALOM]');
+    result = result.replace(/<svg\b([^>]*)>[\s\S]*?<\/svg>/gi, (_match, attrs: string) =>
+        '[SVG: SIZE:' + dimensions(attrs) + (getAttr(attrs, 'viewBox') ? ' | VIEWBOX:' + getAttr(attrs, 'viewBox').slice(0, 80) : '') + ']'
+    );
+    result = result.replace(/<audio\b([^>]*)>[\s\S]*?<\/audio>/gi, '[AUDIO: media placeholder]');
+    result = result.replace(/<video\b([^>]*)>[\s\S]*?<\/video>/gi, (_match, attrs: string) =>
+        '[VIDEO: SIZE:' + dimensions(attrs) + ']'
+    );
+    result = result.replace(/<iframe\b([^>]*)>[\s\S]*?<\/iframe>/gi, (_match, attrs: string) =>
+        '[EMBEDDED_CONTENT: SIZE:' + dimensions(attrs) + ']'
+    );
+    result = result.replace(/data:([a-z0-9.+-]+\/[a-z0-9.+-]+);base64,[a-z0-9+/=]+/gi, (_match, mime: string) =>
+        '[EMBEDDED_MEDIA: TYPE:' + mime.toLowerCase() + ']'
+    );
 
     return result;
 };
-
 /**
  * htmlToCleanText — a HTML-t tiszta szöveggé konvertálja a Gemini változat
  * specifikációja szerint:

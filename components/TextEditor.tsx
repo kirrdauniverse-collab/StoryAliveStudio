@@ -9,6 +9,7 @@ import { generateFullBookPDF } from '../services/mediaExport.ts';
 import { logger } from '../services/loggerService.ts';
 import { resetSessionBlacklist, refreshAvailableModels, getAICurrentRequestId, setAIProcessingStatus } from '../services/ai/aiBase.ts';
 import { useTextEditorAI } from '../services/ai/useTextEditorAI.ts';
+import { resolveEditorTaskModel } from '../services/ai/editorModelRouting.ts';
 // M11 (2026-11-13) TEXTEDITOR-BONTÁS 1. LÉPÉS: a kurzor-kontextus gépezet
 // (StoryContextPosition, STORY_SENTENCE_START, rangeToInnerTextOffset,
 // getCaretTextOffset, extractStoryContext) a ./editor/utils/storyContextUtils.ts
@@ -3610,16 +3611,25 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         // modellre mutat, "nem azzal dolgozott, amit a panel mutat".
         // MOSTANTÓL: a forcedModel='auto' esetén a textModel-t (vagy
         // defaultTextModel-t) használjuk, ami a főmodell panelen látható.
-        const mainTextModel = providerSettings?.textModel 
-            || providerSettings?.defaultTextModel 
-            || providerSettings?.activeModelId 
+        const mainTextModel = providerSettings?.textModel
+            || providerSettings?.defaultTextModel
             || 'auto';
+        // A feladatmodell forrása ugyanaz legyen, mint amit a modellválasztó mutat.
+        // A korábban localStorage-be mentett aiSettings.forcedModel elavulhatott,
+        // ezért nem írhatja felül csendben a Beállítások aktuális feladatmodelljét.
+        // A projektben külön kiválasztott modell továbbra is elsőbbséget élvez.
+        const modelRoute = resolveEditorTaskModel({
+            mode,
+            projectModel: project.aiModels?.[mode],
+            providerSettings
+        });
+        const effectiveModel = modelRoute.modelId === 'auto' ? (mainTextModel || 'auto') : modelRoute.modelId;
         const effectiveSettings: AIEditSettings = {
             ...aiSettings,
-            forcedModel: (!aiSettings.forcedModel || aiSettings.forcedModel === 'auto') 
-                ? mainTextModel 
-                : aiSettings.forcedModel
+            blankFirstPage: !!(config.blankFirstPage || project.bookSettings?.blankFirstPage),
+            forcedModel: effectiveModel
         };
+        logger.info(`[MODEL ROUTE] Feladat: ${mode} | Modell: ${effectiveModel} | Forrás: ${modelRoute.source}.`, 'TextEditor');
         executeAIAction(mode, effectiveSettings);
     };
 

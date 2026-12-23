@@ -68,7 +68,10 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
     if (!aiConfigMode) return null;
 
     // Find currently selected model to show description
-    const selectedModel = availableModels.find(m => m.id === aiSettings.forcedModel);
+    const activeSelectedModelId = (project.aiModels && aiConfigMode && project.aiModels[aiConfigMode]) ? project.aiModels[aiConfigMode] : (aiConfigMode === 'fix' ? (providerSettings.coderModel || providerSettings.textModel || 'gemini-3.8-flash') : (providerSettings.textModel || providerSettings.defaultTextModel || 'gemini-3.8-flash'));
+    const selectedModel = availableModels.find(m => m.id === activeSelectedModelId) || availableModels.find(m => m.id === aiSettings.forcedModel);
+    const isLocalSelectedModel = selectedModel?.providerId === 'local' || String(activeSelectedModelId).startsWith('local:');
+    const thinkingEnabledForSelected = providerSettings.localModelThinkingEnabled?.[activeSelectedModelId] === true || providerSettings.localModelThinkingEnabled?.[activeSelectedModelId.replace(/^local:/, '')] === true;
 
     // D2 (2026-11-08, Kiro suggestLargeContextModel mintája): ha a szöveg
     // hosszú és a modell kontextusa kicsi, figyelmeztetjük a felhasználót,
@@ -94,9 +97,9 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                 <div className="flex justify-between items-center mb-6">
                     <h3 className="text-lg font-bold text-zinc-900 dark:text-white flex items-center gap-2">
                         <Sparkles className="w-5 h-5 text-indigo-500" />
-                        {aiConfigMode === 'expand' ? translate('editor.ai.expand') : 
-                         aiConfigMode === 'continue' ? translate('editor.ai.continue') : 
-                         aiConfigMode === 'fix' ? translate('editor.ai.improve') : 
+                        {aiConfigMode === 'expand' ? translate('editor.ai.expand') :
+                         aiConfigMode === 'continue' ? translate('editor.ai.continue') :
+                         aiConfigMode === 'fix' ? translate('editor.ai.improve') :
                          aiConfigMode === 'proofread' ? 'Helyesírás' : 'Formázás'}
                     </h3>
                     <button onClick={() => setAiConfigMode(null)} className="text-zinc-400 hover:text-zinc-600"><X className="w-5 h-5" /></button>
@@ -110,7 +113,7 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                             <p className="text-[10px] text-red-600 dark:text-red-400 mt-1 break-words">
                                 {fetchError}
                             </p>
-                            <button 
+                            <button
                                 onClick={handleRefreshSystem}
                                 className="mt-2 text-[10px] bg-red-100 dark:bg-red-800 text-red-700 dark:text-red-200 px-2 py-1 rounded hover:bg-red-200"
                             >
@@ -156,7 +159,7 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                                 </button>
                             </div>
                         </div>
-                        
+
                         <ModelManager
                             // HIBA JAVÍTÁS (2026-10-04, KULCSFIX):
                             // Korábban, ha az aiSettings.forcedModel nem 'auto'
@@ -209,13 +212,41 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                             setProviderSettings={setProviderSettings}
                             taskType={aiConfigMode || 'text'}
                         />
-                        
+
+                        {isLocalSelectedModel && (
+                            <div className="mt-3 p-3 rounded-lg border border-violet-200 dark:border-violet-800 bg-violet-50/60 dark:bg-violet-950/20 space-y-2">
+                                <div className="flex items-center justify-between gap-3">
+                                    <div><h4 className="text-sm font-semibold text-violet-900 dark:text-violet-100">Modell gondolkodása (Reasoning)</h4><p className="text-[10px] text-violet-800/80 dark:text-violet-200/80 mt-1">{thinkingEnabledForSelected ? 'Bekapcsolva: a modell gondolkodási módja aktív.' : 'Kikapcsolva: közvetlen végső választ kérünk.'}</p></div>
+                                    <label className="relative inline-flex items-center cursor-pointer flex-shrink-0"><input type="checkbox" className="sr-only peer" checked={thinkingEnabledForSelected} onChange={(e) => handleSettingChange('localModelThinkingEnabled', { ...(providerSettings.localModelThinkingEnabled || {}), [activeSelectedModelId]: e.target.checked })} /><div className="w-9 h-5 bg-zinc-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-violet-600"></div></label>
+                                </div>
+                                <p className="text-[10px] text-zinc-600 dark:text-zinc-300">Alapértelmezésben kikapcsolt. Csak a kiválasztott helyi modellre vonatkozik. Egyes chat-sablonok figyelmen kívül hagyhatják a kapcsolót.</p>
+                            </div>
+                        )}
                         {selectedModel && selectedModel.bestFor && (
                             <p className="text-[10px] text-indigo-600 dark:text-indigo-400 mt-2 bg-indigo-50 dark:bg-indigo-900/20 p-2 rounded border border-indigo-100 dark:border-indigo-800">
                                 💡 <strong>Erőssége:</strong> {selectedModel.bestFor}
                             </p>
                         )}
                     </div>
+
+                    {(aiConfigMode === 'fix' || aiConfigMode === 'proofread') && providerSettings && (
+                        <div className="p-3 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/20 space-y-2">
+                            <div className="flex items-center justify-between gap-3">
+                                <div>
+                                    <h4 className="text-sm font-semibold text-emerald-900 dark:text-emerald-100">Ingyenes magyar helyesírás-ellenőrzés (Hunspell)</h4>
+                                    <p className="text-[10px] text-emerald-800/80 dark:text-emerald-200/80 mt-1">Opcionális segítség a Javítás és Korrektúra feladatokhoz</p>
+                                </div>
+                                <label className="relative inline-flex items-center cursor-pointer flex-shrink-0">
+                                    <input type="checkbox" className="sr-only peer" checked={providerSettings.hunspellEnabled === true} onChange={(e) => handleSettingChange('hunspellEnabled', e.target.checked)} />
+                                    <div className="w-9 h-5 bg-zinc-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600"></div>
+                                </label>
+                            </div>
+                            <p className="text-[10px] text-zinc-600 dark:text-zinc-300">A magyar szótár helyben fut. A kéziratot nem küldi el külső helyesírás-ellenőrzőnek; a talált szavakat csak ellenőrzési támpontként adja át a kiválasztott AI-modellnek. Tulajdonneveket, kitalált neveket és tájnyelvi alakokat nem javít automatikusan.</p>
+                            {providerSettings.hunspellEnabled === true && !/^(hu(?:-|$)|hungarian|magyar)/i.test(providerSettings.contentLanguage || 'hu') && (
+                                <p className="text-[10px] text-amber-700 dark:text-amber-300">A beépített szótár csak magyar nyelvű kézirathoz használható.</p>
+                            )}
+                        </div>
+                    )}
 
                     {(aiConfigMode === 'fix' || aiConfigMode === 'proofread') && providerSettings && (
                         <div className="p-3 rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50/60 dark:bg-sky-950/20 space-y-3">
@@ -274,16 +305,16 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                             {providerSettings.enableAutoFallback && (
                                 <div className="p-3 bg-indigo-50/50 dark:bg-indigo-900/10 rounded-lg border border-indigo-200/50 dark:border-indigo-800/50 space-y-4 animate-fade-in">
                                     <h5 className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-widest">Tartalék modellek sorrendje</h5>
-                                    
+
                                     <div className="space-y-3">
                                         <div className="flex items-center gap-2">
                                             <span className="w-5 h-5 flex items-center justify-center bg-indigo-600 text-white text-[10px] font-bold rounded-full">1</span>
                                             <div className="flex-1">
-                                                <ModelManager 
-                                                    selectedModelId={providerSettings.fallbackModel1 || ""} 
-                                                    onSelect={(m) => { handleSettingChange('fallbackModel1', m.id); if (m.providerId) registerModelProvider(m.id, m.providerId); }} 
-                                                    providerSettings={providerSettings} 
-                                                    setProviderSettings={setProviderSettings} 
+                                                <ModelManager
+                                                    selectedModelId={providerSettings.fallbackModel1 || ""}
+                                                    onSelect={(m) => { handleSettingChange('fallbackModel1', m.id); if (m.providerId) registerModelProvider(m.id, m.providerId); }}
+                                                    providerSettings={providerSettings}
+                                                    setProviderSettings={setProviderSettings}
                                                     taskType="fallback"
                                                 />
                                             </div>
@@ -292,11 +323,11 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                                         <div className="flex items-center gap-2">
                                             <span className="w-5 h-5 flex items-center justify-center bg-indigo-400 text-white text-[10px] font-bold rounded-full">2</span>
                                             <div className="flex-1">
-                                                <ModelManager 
-                                                    selectedModelId={providerSettings.fallbackModel2 || ""} 
-                                                    onSelect={(m) => { handleSettingChange('fallbackModel2', m.id); if (m.providerId) registerModelProvider(m.id, m.providerId); }} 
-                                                    providerSettings={providerSettings} 
-                                                    setProviderSettings={setProviderSettings} 
+                                                <ModelManager
+                                                    selectedModelId={providerSettings.fallbackModel2 || ""}
+                                                    onSelect={(m) => { handleSettingChange('fallbackModel2', m.id); if (m.providerId) registerModelProvider(m.id, m.providerId); }}
+                                                    providerSettings={providerSettings}
+                                                    setProviderSettings={setProviderSettings}
                                                     taskType="fallback"
                                                 />
                                             </div>
@@ -305,11 +336,11 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                                         <div className="flex items-center gap-2">
                                             <span className="w-5 h-5 flex items-center justify-center bg-indigo-300 text-white text-[10px] font-bold rounded-full">3</span>
                                             <div className="flex-1">
-                                                <ModelManager 
-                                                    selectedModelId={providerSettings.fallbackModel3 || ""} 
-                                                    onSelect={(m) => { handleSettingChange('fallbackModel3', m.id); if (m.providerId) registerModelProvider(m.id, m.providerId); }} 
-                                                    providerSettings={providerSettings} 
-                                                    setProviderSettings={setProviderSettings} 
+                                                <ModelManager
+                                                    selectedModelId={providerSettings.fallbackModel3 || ""}
+                                                    onSelect={(m) => { handleSettingChange('fallbackModel3', m.id); if (m.providerId) registerModelProvider(m.id, m.providerId); }}
+                                                    providerSettings={providerSettings}
+                                                    setProviderSettings={setProviderSettings}
                                                     taskType="fallback"
                                                 />
                                             </div>
@@ -350,7 +381,7 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                                         <div className="flex justify-between items-center mb-1">
                                             <label className="text-[10px] font-bold text-zinc-500 uppercase cursor-pointer">
                                                 Max próbálkozások
-                                                <SmartInfo text="Hányszor próbálkozzon az éjjeli műszak, mielőtt feladná. A 'végtelen' sosem adja fel — kiváló hosszú éjszakai batch munkához, de rossz API kulcs esetén végtelen ciklushoz vezethet." />
+                                                <SmartInfo text="A 0 nem állít általános próbálkozási plafont az átmeneti hálózati/kvóta hibákra, de egyetlen modell sem próbálkozhat korlátlanul: hibás JSON-nál legfeljebb 2, ismétlődő átmeneti hibánál legfeljebb 6 próbát kap ugyanaz a modell. Ezután másik modellre vált, vagy biztonságosan leáll." />
                                             </label>
                                             <span className="text-[10px] font-mono text-indigo-500">
                                                 {(() => {
@@ -443,31 +474,48 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                                     <label className="text-xs font-bold text-zinc-500 uppercase">{translate('settings.throttling.chunkSize')}</label>
                                     <div className="flex items-center gap-2">
                                         <label className="flex items-center gap-1 cursor-pointer">
-                                            <input 
-                                                type="checkbox" 
-                                                checked={providerSettings.autoChunkSize !== false} 
-                                                onChange={(e) => handleSettingChange('autoChunkSize', e.target.checked)} 
-                                                className="rounded text-indigo-600 w-3 h-3" 
+                                            <input
+                                                type="checkbox"
+                                                checked={providerSettings.autoChunkSize !== false}
+                                                onChange={(e) => handleSettingChange('autoChunkSize', e.target.checked)}
+                                                className="rounded text-indigo-600 w-3 h-3"
                                             />
                                             <span className="text-[10px] text-zinc-500 font-bold uppercase">Automatikus</span>
                                         </label>
-                                        <SmartInfo text="Mekkora szövegrészt küldjünk egyszerre az AI-nak. KÉZI módban a beállított méretet a rendszer PONTOSAN tiszteletben tartja minden műveletnél (Javítás, Formázás, stb.) — semmilyen korlát nem írja felül. Nagyobb méret = kevesebb API hívás, de nagyobb esély a megszakadásra. AUTO módban a rendszer a modell context ablakához igazodik." />
+                                        <SmartInfo text="KÉZI módban akár 200 karakter is megadható. A számmezőben beállított érték célméret: a csomag teljes mondathatáron zárul, kis csomagoknál inkább felfelé kerekít. Szót vagy mondatot soha nem vág ketté. AUTO módban a modell kontextusához igazodik." />
                                     </div>
                                     <span className={`text-xs font-mono ${providerSettings.autoChunkSize !== false ? 'text-zinc-400' : 'text-indigo-500'}`}>
-                                        {providerSettings.autoChunkSize !== false ? 'Dinamikus (modellhez igazodva)' : `${providerSettings.aiChunkSize || 4000} kar. (pontosan)`}
+                                        {providerSettings.autoChunkSize !== false ? 'Dinamikus (modellhez igazodva)' : `${providerSettings.aiChunkSize || 4000} kar. (célméret)`}
                                     </span>
                                 </div>
-                                <input 
-                                    type="range" min="500" max="150000" step="500" 
+                                <div className="flex items-center gap-3">
+                                <input
+                                    type="range" min="100" max="150000" step="100"
                                     disabled={providerSettings.autoChunkSize !== false}
-                                    value={providerSettings.aiChunkSize || 4000} 
-                                    onChange={(e) => handleSettingChange('aiChunkSize', parseInt(e.target.value))} 
-                                    className={`w-full h-2 rounded-lg appearance-none cursor-pointer ${providerSettings.autoChunkSize !== false ? 'bg-zinc-100 dark:bg-zinc-800 accent-zinc-400 cursor-not-allowed' : 'bg-zinc-200 dark:bg-zinc-700 accent-indigo-600 cursor-pointer'}`} 
+                                    value={providerSettings.aiChunkSize || 4000}
+                                    onChange={(e) => handleSettingChange('aiChunkSize', parseInt(e.target.value))}
+                                    className={`flex-1 min-w-0 h-2 rounded-lg appearance-none cursor-pointer ${providerSettings.autoChunkSize !== false ? 'bg-zinc-100 dark:bg-zinc-800 accent-zinc-400 cursor-not-allowed' : 'bg-zinc-200 dark:bg-zinc-700 accent-indigo-600 cursor-pointer'}`}
                                 />
+                                    <label className="flex items-center gap-1 text-[10px] text-zinc-500 whitespace-nowrap">
+                                        <input type="number" min="100" max="150000" step="1"
+                                            key={providerSettings.aiChunkSize || 4000}
+                                            disabled={providerSettings.autoChunkSize !== false}
+                                            defaultValue={providerSettings.aiChunkSize || 4000}
+                                            onBlur={(e) => {
+                                                const value = Number(e.target.value);
+                                                if (e.target.value !== '' && Number.isFinite(value))
+                                                    handleSettingChange('aiChunkSize', Math.min(150000, Math.max(100, Math.round(value))));
+                                                else e.target.value = String(providerSettings.aiChunkSize || 4000);
+                                            }}
+                                            className="w-20 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1 text-right text-xs font-mono text-zinc-900 dark:text-white disabled:opacity-50"
+                                            aria-label="Csomagmeret karakterben" />
+                                        kar.
+                                    </label>
+                                </div>
                                 <p className="text-[10px] text-zinc-500 mt-1">
-                                    {providerSettings.autoChunkSize !== false 
+                                    {providerSettings.autoChunkSize !== false
                                         ? 'AUTO mód: a modell ismert kontextusához és óvatos képességprofiljához igazodik. Ismeretlen/gyenge helyi modellnél kisebb csomag és egyetlen párhuzamos kérés; formázásnál további csökkentés.'
-                                        : 'KÉZI mód: a beállított méret pontosan érvényesül minden műveletnél — a rugalmas mondathatár-logika miatt a tényleges csomag kicsit nagyobb lehet (a mondatot nem vágja el), de sosem kisebb-határig újradarabolt.'}
+                                        : 'KÉZI mód: a megadott érték célméret. A csomag teljes mondathatáron zárul; kis csomagoknál inkább felfelé kerekít. Egy szó vagy mondat sem kerül kettévágásra.'}
                                 </p>
                             </div>
 
@@ -477,11 +525,11 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                                     <SmartInfo text="Mennyi idő teljen el két API hívás között." />
                                     <span className="text-xs font-mono text-indigo-500">{providerSettings.apiCallFrequency}s</span>
                                 </div>
-                                <input 
-                                    type="range" min="5" max="60" step="5" 
-                                    value={providerSettings.apiCallFrequency || 5} 
-                                    onChange={(e) => handleSettingChange('apiCallFrequency', parseInt(e.target.value))} 
-                                    className="w-full h-2 bg-zinc-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer accent-indigo-600" 
+                                <input
+                                    type="range" min="5" max="60" step="5"
+                                    value={providerSettings.apiCallFrequency || 5}
+                                    onChange={(e) => handleSettingChange('apiCallFrequency', parseInt(e.target.value))}
+                                    className="w-full h-2 bg-zinc-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer accent-indigo-600"
                                 />
                             </div>
                             <div className="grid grid-cols-2 gap-4">
@@ -490,9 +538,9 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                                         <label className="text-[10px] font-bold text-zinc-500 uppercase cursor-pointer">{translate('settings.throttling.textDelay')}</label>
                                         <SmartInfo text="Minden szöveges AI válasz utáni várakozás (másodpercben). Segít elkerülni a szolgáltatók által küldött 'Too Many Requests' hibaüzeneteket." />
                                     </div>
-                                    <CounterInput 
-                                        value={providerSettings.textGenerationDelay || 0.5} 
-                                        onChange={v => handleSettingChange('textGenerationDelay', v)} 
+                                    <CounterInput
+                                        value={providerSettings.textGenerationDelay || 0.5}
+                                        onChange={v => handleSettingChange('textGenerationDelay', v)}
                                         min={0} max={10} step={0.1}
                                     />
                                 </div>
@@ -501,9 +549,9 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                                         <label className="text-[10px] font-bold text-zinc-500 uppercase cursor-pointer">{translate('settings.throttling.imageDelay')}</label>
                                         <SmartInfo text="Képgenerálási műveletek közötti várakozás. A képgenerálás erőforrásigényes, így a szolgáltatók gyakran korlátozzák a gyakoriságát." />
                                     </div>
-                                    <CounterInput 
-                                        value={providerSettings.imageGenerationDelay || 2} 
-                                        onChange={v => handleSettingChange('imageGenerationDelay', v)} 
+                                    <CounterInput
+                                        value={providerSettings.imageGenerationDelay || 2}
+                                        onChange={v => handleSettingChange('imageGenerationDelay', v)}
                                         min={0} max={30} step={0.5}
                                     />
                                 </div>
@@ -514,9 +562,9 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                                         <label className="text-[10px] font-bold text-zinc-500 uppercase cursor-pointer">{translate('settings.throttling.analysisDelay')}</label>
                                         <SmartInfo text="A szöveg elemzése (pl. prompt készítés) előtti rövid szünet. Biztosítja az API stabilitását sorozatos hívásoknál." />
                                     </div>
-                                    <CounterInput 
-                                        value={providerSettings.analysisDelay || 1} 
-                                        onChange={v => handleSettingChange('analysisDelay', v)} 
+                                    <CounterInput
+                                        value={providerSettings.analysisDelay || 1}
+                                        onChange={v => handleSettingChange('analysisDelay', v)}
                                         min={0} max={10} step={0.1}
                                     />
                                 </div>
@@ -525,9 +573,9 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                                         <label className="text-[10px] font-bold text-zinc-500 uppercase cursor-pointer">{translate('settings.throttling.maxConcurrent')}</label>
                                         <SmartInfo text="Hány AI művelet futhat egyszerre a háttérben. Több szál = gyorsabb feldolgozás, de nagyobb az esélye az API kitiltásnak vagy kvóta túllépésnek." />
                                     </div>
-                                    <CounterInput 
-                                        value={providerSettings.maxConcurrentThreads || 1} 
-                                        onChange={v => handleSettingChange('maxConcurrentThreads', v)} 
+                                    <CounterInput
+                                        value={providerSettings.maxConcurrentThreads || 1}
+                                        onChange={v => handleSettingChange('maxConcurrentThreads', v)}
                                         min={1} max={10} step={1}
                                     />
                                 </div>
@@ -643,7 +691,7 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
 
                     <div className="space-y-2 pt-2 border-t dark:border-zinc-700">
                         <label className="block text-xs font-bold text-zinc-500 mb-1 uppercase">{translate('editor.ai.customPrompt')}</label>
-                        <textarea 
+                        <textarea
                             className="w-full h-16 p-2 bg-zinc-50 dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-600 rounded text-xs text-zinc-800 dark:text-white resize-none focus:ring-1 focus:ring-indigo-500 outline-none"
                             placeholder={translate('editor.ai.customPrompt.placeholder')}
                             value={aiSettings.customInstruction || ''}
@@ -652,7 +700,7 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                     </div>
                 </div>
                 <div className="mt-8 flex justify-between items-center gap-3 flex-wrap">
-                    <button 
+                    <button
                         onClick={() => {
                             resetSessionBlacklist();
                             localStorage.removeItem('ai_models_last_refresh');
@@ -668,8 +716,8 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                         <button onClick={() => setAiConfigMode(null)} className="px-4 py-2 text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-white font-bold text-sm">{translate('common.cancel')}</button>
 
                         {aiConfigMode === 'proofread' && (
-                            <button 
-                                onClick={() => { markProofreadManual(); setAiConfigMode(null); }} 
+                            <button
+                                onClick={() => { markProofreadManual(); setAiConfigMode(null); }}
                                 className="px-4 py-2 bg-zinc-200 hover:bg-zinc-300 text-zinc-800 rounded-lg text-sm font-bold shadow flex items-center gap-2"
                             >
                                 <Check className="w-4 h-4" /> Kész (Manuális)

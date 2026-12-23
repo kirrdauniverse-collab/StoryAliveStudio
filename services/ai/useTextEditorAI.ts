@@ -559,6 +559,7 @@ export const useTextEditorAI = (
             if (abortControllerRef.current === abortController) {
                 setLoading(false);
                 setAIProcessingStatus(false);
+                setActiveAiMode(null);
                 setProgress(null);
                 abortControllerRef.current = null;
             }

@@ -22,11 +22,48 @@ describe('HTML-aware AI chunking', () => {
         expect(chunkBodies.reduce((sum, body) => sum + body.querySelectorAll('[data-instruction]').length, 0)).toBe(1);
         expect(chunkBodies.some(body => body.querySelector('[style*="color"]'))).toBe(true);
     });
-    test('does not split a single oversized HTML block into malformed fragments', () => {
-        const html = '<p><span style="color:red">' + 'Long sentence. '.repeat(80) + '</span></p>';
-        const chunks = splitIntoParagraphChunks(html, 40);
+    test('splits an oversized paragraph only between complete sentences and preserves inline markup', () => {
+        const html = '<p><span style="color:red">' + 'Long sentence. '.repeat(20) + '</span></p>';
+        const chunks = splitIntoParagraphChunks(html, 100);
+        expect(chunks.length).toBeGreaterThan(1);
+        const bodies = chunks.map(chunk => new DOMParser().parseFromString(chunk, 'text/html').body);
+        expect(bodies.map(body => body.textContent || '').join('')).toBe('Long sentence. '.repeat(20));
+        expect(bodies.every(body => body.querySelector('p > span[style="color:red"]'))).toBe(true);
+    });
+    test('rounds small HTML chunks up to the next complete sentence, but only once', () => {
+        const html = '<p>' + 'This is a complete sentence. '.repeat(12) + '</p>';
+        const chunks = splitIntoParagraphChunks(html, 100);
+        expect(chunks.length).toBeGreaterThan(1);
+        const texts = chunks.map(chunk => new DOMParser().parseFromString(chunk, 'text/html').body.textContent || '');
+        expect(texts.join('')).toBe('This is a complete sentence. '.repeat(12));
+        expect(chunks[0].length).toBeGreaterThan(100);
+        expect(chunks[0].length).toBeLessThanOrEqual(200);
+    });
+    test('rounds small HTML paragraph batches up by one complete paragraph', () => {
+        const paragraph = (index: number) => `<p>Paragraph ${index}: This is a complete sentence.</p>`;
+        const html = Array.from({ length: 10 }, (_, index) => paragraph(index)).join('');
+        const chunks = splitIntoParagraphChunks(html, 200);
+        expect(chunks.length).toBeGreaterThan(1);
+        const bodies = chunks.map(chunk => new DOMParser().parseFromString(chunk, 'text/html').body);
+        expect(bodies.map(body => body.textContent || '').join('')).toBe(
+            Array.from({ length: 10 }, (_, index) => `Paragraph ${index}: This is a complete sentence.`).join('')
+        );
+        expect(chunks[0].length).toBeGreaterThan(200);
+        expect(chunks[0].length).toBeLessThanOrEqual(400);
+    });
+    test('rounds plain-text 200-character chunks to a complete next sentence', () => {
+        const sentence = 'A complete sentence with enough words to exercise the chunk boundary.';
+        const text = Array.from({ length: 8 }, () => sentence).join(' ');
+        const chunks = splitIntoParagraphChunks(text, 200);
+        expect(chunks.length).toBeGreaterThan(1);
+        expect(chunks.join('')).toContain(sentence);
+        expect(chunks[0].length).toBeGreaterThan(200);
+        expect(chunks[0].length).toBeLessThanOrEqual(400);
+    });
+    test('does not split a single sentence even when it exceeds the requested chunk size', () => {
+        const sentence = 'This is one deliberately oversized sentence with no ending punctuation';
+        const chunks = splitIntoParagraphChunks(`<p>${sentence}</p>`, 20);
         expect(chunks).toHaveLength(1);
-        const body = new DOMParser().parseFromString(chunks[0], 'text/html').body;
-        expect(body.querySelector('p > span[style="color:red"]')).not.toBeNull();
+        expect(new DOMParser().parseFromString(chunks[0], 'text/html').body.textContent).toBe(sentence);
     });
 });

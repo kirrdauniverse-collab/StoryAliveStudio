@@ -11,7 +11,7 @@ import {
     classifyProviderError,
     createAbortError
 } from './providerError';
-import { decideFallbackAction, selectNextNightShiftModel, shouldRetryNightShiftRefusal, shouldSwitchModelAfterNightShiftRefusals, shouldSwitchNightShiftModelOnTransient } from './fallbackPolicy';
+import { decideFallbackAction, selectNextNightShiftModel, shouldExhaustNightShiftModelOnTransient, shouldRetryNightShiftInvalidJson, shouldRetryNightShiftRefusal, shouldSwitchModelAfterNightShiftRefusals, shouldSwitchNightShiftModelOnTransient } from './fallbackPolicy';
 
 // --- Session-szintű feketelista TTL-lel (Map alapú, 5 perc) ---------------------
 const SESSION_BLACKLIST_TTL_MS = 5 * 60 * 1000;
@@ -162,6 +162,7 @@ export interface AIProgressCallback {
 export interface FallbackAttemptInfo {
     refusalCount: number;
     lastErrorWasRefusal: boolean;
+    lastErrorCode?: string;
 }
 
 const runWithFallbackInternal = async <T>(
@@ -319,6 +320,10 @@ const runWithFallbackInternal = async <T>(
         let totalAttempts = 0;
         let refusalCount = 0;
         let consecutiveTransientFailures = 0;
+        // Invalid structured output is deterministic model non-compliance, not a transient network fault.
+        // Allow one same-model retry; after the second malformed result, exhaust this model for this run.
+        let consecutiveInvalidJsonFailures = 0;
+        let lastErrorCode: string | undefined;
         // Per-run exhaustion prevents an all-failed model pool from cycling forever.
         // This does NOT limit transient retries on the current model.
         const exhaustedModelsThisRun = new Set<string>();
@@ -382,7 +387,7 @@ const runWithFallbackInternal = async <T>(
                 });
 
                 recordNightShiftAttempt(activeModelId);
-                const result = await operation(activeModelId, retryCount, signal, { refusalCount, lastErrorWasRefusal: refusalCount > 0 });
+                const result = await operation(activeModelId, retryCount, signal, { refusalCount, lastErrorWasRefusal: refusalCount > 0, lastErrorCode });
                 const validated = assertNonEmptyResponse(result, resolveProvider(activeModelId), activeModelId);
                 lastSuccessfulModelId = activeModelId;
                 clearNightShiftStatus();
@@ -397,7 +402,34 @@ const runWithFallbackInternal = async <T>(
                 const err = classifyProviderError(rawError, provider);
                 if (err.kind === 'aborted') throw createAbortError();
                 lastError = err;
+                lastErrorCode = err.code;
                 recordNightShiftAttempt(activeModelId, err.message);
+
+                // Malformed JSON cannot improve through an unbounded identical retry loop.
+                // Retry the same model once, then switch to an unused model or stop safely.
+                if (err.code === 'INVALID_JSON_RESPONSE') {
+                    consecutiveInvalidJsonFailures++;
+                    consecutiveTransientFailures = 0;
+                    if (shouldRetryNightShiftInvalidJson(consecutiveInvalidJsonFailures)) {
+                        retryCount++;
+                        logger.warn(`[NIGHT SHIFT] Hibás JSON (${consecutiveInvalidJsonFailures}/2) a(z) ${activeModelId} modelltől; egy javító újrapróbálkozás következik.`, 'Fallback');
+                        continue;
+                    }
+                    exhaustedModelsThisRun.add(activeModelId);
+                    const nextModel = canSwitchModel ? pickNextNightModel(activeModelId) : null;
+                    if (!nextModel) {
+                        throw permanentStopError(err, activeModelId);
+                    }
+                    logger.system(`[NIGHT SHIFT] Modell kizárva hibás JSON miatt: ${activeModelId} -> ${nextModel}`, 'Fallback');
+                    activeModelId = nextModel;
+                    retryCount = 0;
+                    refusalCount = 0;
+                    consecutiveTransientFailures = 0;
+                    consecutiveInvalidJsonFailures = 0;
+                    lastErrorCode = undefined;
+                    continue;
+                }
+                consecutiveInvalidJsonFailures = 0;
 
                 // ─── TARTALOM-MEGTAGADÁS ────────────────────────────────
                 // Először prompt-stratégiák (max 3), aztán modellváltás / leállás.
@@ -483,6 +515,22 @@ const runWithFallbackInternal = async <T>(
                         continue;
                     }
                     logger.warn(`[NIGHT SHIFT] Nincs elérhető fallback modell; folytatás ugyanazzal: ${activeModelId}`, 'Fallback');
+                }
+                if (shouldExhaustNightShiftModelOnTransient(consecutiveTransientFailures)) {
+                    exhaustedModelsThisRun.add(activeModelId);
+                    const nextModel = canSwitchModel ? pickNextNightModel(activeModelId) : null;
+                    if (nextModel) {
+                        logger.system(`[NIGHT SHIFT] A modell elérte az átmeneti hibák kemény korlátját (${consecutiveTransientFailures}/6): ${activeModelId} -> ${nextModel}`, 'Fallback');
+                        sessionFailedModels.add(activeModelId);
+                        activeModelId = nextModel;
+                        retryCount = 0;
+                        refusalCount = 0;
+                        consecutiveTransientFailures = 0;
+                        lastErrorCode = undefined;
+                        continue;
+                    }
+                    logger.error(`[NIGHT SHIFT] Biztonságos leállás: ${activeModelId} ${consecutiveTransientFailures} egymást követő átmeneti hibát adott; nincs használható másik modell.`, 'Fallback');
+                    throw permanentStopError(err, activeModelId);
                 }
                 const decision = decideFallbackAction(err, {
                     nightShift: true,

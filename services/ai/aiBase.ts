@@ -540,7 +540,8 @@ export const getRawApiKey = (providerId: string = 'google'): string | null => {
         }
     }
 
-    if (!key && typeof process !== 'undefined' && process.env) {
+    // Environment credentials are server-only. Never expose a server env key to the browser bundle.
+    if (!key && typeof window === 'undefined' && typeof process !== 'undefined' && process.env) {
         if (providerId === 'google' && (process.env.GEMINI_API_KEY || (process.env as any).VITE_GEMINI_API_KEY)) {
             key = (process.env.GEMINI_API_KEY || (process.env as any).VITE_GEMINI_API_KEY).trim();
             source = "process.env (Gemini)";
@@ -770,8 +771,9 @@ export const getProviderSettings = (): ProviderSettings => {
         autoChunkSize: true,
         nightShiftEnabled: true,
         nightShiftHardRetry: true,
-        nightShiftMaxRetries: 0, // 0 = végtelen; csak a felhasználó megszakítása állítja le.
+        nightShiftMaxRetries: 0, // 0 = nincs globális plafon; az ismétlődő modellhibák külön kemény korlátot kapnak.
         nightShiftFallbackThreshold: 3, // ennyi átmeneti hiba után próbálhat másik modellt, ha fallback aktív.
+        hunspellEnabled: false,
         languageToolEnabled: false,
         nightShiftSkipThreshold: 10,
         textGenerationDelay: 0.5,
@@ -1458,7 +1460,10 @@ export async function getAIResponse(
             // Egyéni szolgáltatóként felvett helyi végpont (pl. Bionic
             // localhost) ugyanazokat a szabályokat kapja, mint a local: út.
             const isLocalEndpoint = isLocalEndpointUrl(baseUrl);
-            const messages = isLocalEndpoint ? withLocalNoThink(rawMessages, activeModelId) : rawMessages;
+            const localThinkingMap = getProviderSettings().localModelThinkingEnabled || {};
+            const localThinkingEnabled = localThinkingMap[activeModelId] === true || localThinkingMap[activeModelId.replace(/^local:/, '')] === true;
+            const suppressLocalThinking = !localThinkingEnabled;
+            const messages = isLocalEndpoint && suppressLocalThinking ? withLocalNoThink(rawMessages, activeModelId) : rawMessages;
             
             const headers: Record<string, string> = { 'Content-Type': 'application/json' };
             const effectiveApiKey = getRawApiKey(effectiveProviderId);
@@ -1482,7 +1487,7 @@ export async function getAIResponse(
                     max_tokens: isLocalEndpoint
                         ? resolveLocalMaxTokens(maxTokens)
                         : (maxTokens ?? (isThinkingModelId(activeModelId) ? 16_384 : 4_096)),
-                    ...(isLocalEndpoint ? localThinkingRequestFields(activeModelId) : {})
+                    ...(isLocalEndpoint && suppressLocalThinking ? localThinkingRequestFields(activeModelId) : {})
                 }),
                 signal
             });
@@ -3924,15 +3929,17 @@ export async function callLocalLLM(opts: CallLocalLLMOptions): Promise<string> {
 
     const url = `${baseUrl}/chat/completions`;
     const cleanLocalModel = opts.model.replace(/^local:/, '');
+    const localThinkingEnabled = getProviderSettings().localModelThinkingEnabled?.[opts.model] === true || getProviderSettings().localModelThinkingEnabled?.[cleanLocalModel] === true;
+    const suppressLocalThinking = !localThinkingEnabled;
     const body = {
         model: cleanLocalModel,
         // 2026-12-15: helyi gondolkodó modellnél (thinking/Qwen3) a belső
         // gondolkodás kikapcsolása, különben percekig nincs content.
-        messages: withLocalNoThink(opts.messages, cleanLocalModel),
+        messages: suppressLocalThinking ? withLocalNoThink(opts.messages, cleanLocalModel) : opts.messages,
         temperature: opts.temperature ?? 0.7,
         // Helyi plafon: 16384 token lassú gépen órákig tartana.
         max_tokens: resolveLocalMaxTokens(opts.maxTokens),
-        ...localThinkingRequestFields(cleanLocalModel),
+        ...(suppressLocalThinking ? localThinkingRequestFields(cleanLocalModel) : {}),
         // M19 (2026-11-14): STREAMING. Korábban stream:false volt — annál a
         // megszakításkor (Stop gomb) a helyi szerver a válasz VÉGÉIG tovább
         // generált a háttérben (a bontást csak az írásnál veszi észre), és
@@ -4248,12 +4255,38 @@ async function readLocalLLMStream(res: Response, signal?: AbortSignal, stopViaPr
     const decoder = new TextDecoder();
     let buffer = '';
     let full = '';
+    let finishReason = '';
+    let completionTokens: number | null = null;
     // HIBA JAVÍTÁS (2026-11-15): reasoning modellek (LM Studio/Ollama) a
     // gondolkodást KÜLÖN mezőben streamelik (delta.reasoning / reasoning_content),
     // a content csak utána jön. Ha a timeout pont a gondolkodás közben vágja le,
     // a content üres marad — ilyenkor a reasoning-ból még kinyerhető lehet
     // a JSON (a modell sokszor a gondolkodásában megírja a választ).
     let reasoning = '';
+
+    // Process the final data: line even when EOF arrives without a trailing newline.
+    const processSseLine = (line: string) => {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('data:')) return;
+        const payload = trimmed.slice(5).trim();
+        if (!payload || payload === '[DONE]') return;
+        try {
+            const json = JSON.parse(payload);
+            const choice = json?.choices?.[0];
+            const delta = normalizeModelText(choice?.delta?.content ?? choice?.message?.content ?? choice?.text ?? '');
+            if (delta) full += delta;
+            const reasoningDelta = choice?.delta?.reasoning ?? choice?.delta?.reasoning_content ?? choice?.message?.reasoning ?? '';
+            if (typeof reasoningDelta === 'string' && reasoningDelta) reasoning += reasoningDelta;
+            if (typeof choice?.finish_reason === 'string' && choice.finish_reason) finishReason = choice.finish_reason;
+            const reportedCompletionTokens = json?.usage?.completion_tokens;
+            if (Number.isFinite(reportedCompletionTokens)) completionTokens = reportedCompletionTokens;
+        } catch { /* Partial or invalid SSE JSON line. */ }
+    };
+    const logStreamMetrics = (state: string) => logger.info(
+        `[LocalLLM] Stream ${state}: finish_reason=${finishReason || 'nincs'}, contentChars=${full.length}, reasoningChars=${reasoning.length}, completion_tokens=${completionTokens ?? 'nincs'}.`,
+        'LocalLLM'
+    );
+
 
     // EGY abort-ígéret a teljes olvasásra (nem iterációnként — nincs
     // listener-felhalmozás). Bármelyik signal tüzel: Stop gomb vagy inaktivitás.
@@ -4273,29 +4306,7 @@ async function readLocalLLMStream(res: Response, signal?: AbortSignal, stopViaPr
             buffer += decoder.decode(value, { stream: true });
             const lines = buffer.split('\n');
             buffer = lines.pop() ?? '';
-            for (const line of lines) {
-                const trimmed = line.trim();
-                if (!trimmed.startsWith('data:')) continue;
-                const payload = trimmed.slice(5).trim();
-                if (!payload || payload === '[DONE]') continue;
-                try {
-                    const json = JSON.parse(payload);
-                    const choice = json?.choices?.[0];
-                    const delta = normalizeModelText(choice?.delta?.content
-                        ?? choice?.message?.content
-                        ?? choice?.text
-                        ?? '');
-                    if (delta) full += delta;
-                    // Reasoning-delták gyűjtése (külön — nem keveredik a tartalomba)
-                    const reasoningDelta = choice?.delta?.reasoning
-                        ?? choice?.delta?.reasoning_content
-                        ?? choice?.message?.reasoning
-                        ?? '';
-                    if (typeof reasoningDelta === 'string' && reasoningDelta) reasoning += reasoningDelta;
-                } catch {
-                    // Részleges JSON-sor — a következő chunk folytatja
-                }
-            }
+            for (const line of lines) processSseLine(line);
         }
     } catch (e: any) {
         // M21-architektúra: Stop (külső signal) és inaktivitási timeout
@@ -4305,6 +4316,9 @@ async function readLocalLLMStream(res: Response, signal?: AbortSignal, stopViaPr
         const isStop = !!signal?.aborted || e?.name === 'AbortError' || e?.name === 'TimeoutError';
         const isIdle = idleCtrl.signal.aborted;
         if (isStop || isIdle) {
+            const finalBuffer = buffer + decoder.decode();
+            if (finalBuffer.trim()) processSseLine(finalBuffer);
+            logStreamMetrics(isIdle ? 'idle-timeout' : 'interrupted');
             stopViaProxy?.();
             if (isIdle && !signal?.aborted) {
                 logger.warn(`[LocalLLM] Inaktivitási timeout (${IDLE_TIMEOUT_MS / 1000} mpig nem jött újabb chunk) — ${full.length} karakter részeredmény átadva.`, 'LocalLLM');
@@ -4324,6 +4338,9 @@ async function readLocalLLMStream(res: Response, signal?: AbortSignal, stopViaPr
         stopViaProxy?.();
         logger.info(`[LocalLLM] Megszakítva — ${full.length} karakter részeredmény átadva`, 'LocalLLM');
     }
+    buffer += decoder.decode();
+    if (buffer.trim()) processSseLine(buffer);
+    logStreamMetrics('complete');
     return finalizeLocalStreamResult(full, reasoning, signal);
 }
 

@@ -173,7 +173,6 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), tailwindcss(), gatewayProxyPlugin()],
 
     define: {
-      'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY),
       '__APP_VERSION__': JSON.stringify(APP_VERSION),
       '__GIT_HASH__': JSON.stringify(GIT_SHORT_HASH)
     },
@@ -200,7 +199,7 @@ export default defineConfig(({ mode }) => {
     },
 
     optimizeDeps: {
-      include: ['react', 'react-dom', '@google/genai'],
+      include: ['react', 'react-dom'],
     },
   };
 });

@@ -645,6 +645,30 @@
         };
       };
       // 8 másodperc múlva aktiválódik
+      // A React késői renderelésekor is automatikusan eltüntetjük a vészablakot.
+      // A fejlesztői Vite első fordítása önmagában is átlépheti a 8 másodpercet.
+      var __sa_watchdogObserver = null;
+      var __sa_removeWatchdogIfRendered = function() {
+        var root = document.getElementById('root');
+        if (root && root.children && root.children.length > 0 && root.innerHTML.length > 50) {
+          var overlay = document.getElementById('sa-watchdog');
+          if (overlay) overlay.remove();
+          if (__sa_watchdogObserver) {
+            __sa_watchdogObserver.disconnect();
+            __sa_watchdogObserver = null;
+          }
+          return true;
+        }
+        return false;
+      };
+      var __sa_watchdogTarget = document.getElementById('root') || document.documentElement;
+      if (window.MutationObserver && __sa_watchdogTarget) {
+        __sa_watchdogObserver = new MutationObserver(function() {
+          __sa_removeWatchdogIfRendered();
+        });
+        __sa_watchdogObserver.observe(__sa_watchdogTarget, { childList: true, subtree: true });
+      }
+      __sa_removeWatchdogIfRendered();
       setTimeout(window.__sa_watchdog, 8000);
 
       // 0e. Hibajelző: ha valami elszáll, kiírjuk a képernyőre a fehérség helyett

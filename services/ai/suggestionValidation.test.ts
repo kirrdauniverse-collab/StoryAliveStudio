@@ -1,9 +1,57 @@
 import { describe, expect, test } from 'bun:test';
 import { validateEditSuggestions, validateEditSuggestionsTiered, safeSuggestionText, isExplicitEmptySuggestionArray, isLikelyForeignLanguageReplacement } from './suggestionValidation';
 describe('validateEditSuggestions',()=>{
+ test('rejects an unrelated long-word substitution in fix mode',()=>{
+  const source='A k\u00far\u00e1l\u00e1s ut\u00e1n t\u00e1vozott.';
+  const item={originalSnippet:source,suggestedSnippet:'A k\u00ednoz\u00e1s ut\u00e1n t\u00e1vozott.',explanation:'Jav?t?s.'};
+  const result=validateEditSuggestionsTiered([item],source,'fix','balanced');
+  expect(result.accepted).toHaveLength(0);
+  expect(result.rejected[0]?.reason).toBe('fix-unrelated-word-replacement');
+ });
+ test('allows a similar inflection correction in fix mode',()=>{
+  const source='A robot a m\u00e1rv\u00e1nyasztalra tette.';
+  const item={originalSnippet:source,suggestedSnippet:'A robot a m\u00e1rv\u00e1nyasztalon tette.',explanation:'Ragjav?t?s.'};
+  expect(validateEditSuggestions([item],source,'fix')).toHaveLength(1);
+ });
+ test('fix mode allows a clearly user-requested content addition without weakening source and language checks',()=>{
+  const source='A robot megállt a kapunál.';
+  const item={originalSnippet:source,suggestedSnippet:'A robot megállt a kapunál, majd lassan visszafordult és belépett az udvarra.',explanation:'A kért kiegészítés.'};
+  const defaultResult=validateEditSuggestionsTiered([item],source,'fix','balanced');
+  expect(defaultResult.accepted).toHaveLength(0);
+  expect(defaultResult.rejected[0]?.reason).toBe('fix-added-content');
+  const requestedResult=validateEditSuggestionsTiered([item],source,'fix','balanced',{allowExplicitUserRequestedExpansion:true});
+  expect(requestedResult.accepted).toHaveLength(1);
+ });
+ test('explicit expansion permission does not allow invented source anchors or language changes',()=>{
+  const source='A robot megállt a kapunál.';
+  const item={originalSnippet:source,suggestedSnippet:'The robot stopped at the gate and then entered the yard.',explanation:'Requested addition.'};
+  const result=validateEditSuggestionsTiered([item],source,'fix','balanced',{allowExplicitUserRequestedExpansion:true});
+  expect(result.accepted).toHaveLength(0);
+  expect(result.rejected[0]?.reason).toBe('foreign-language-replacement');
+ });
+ test('format mode allows punctuation changes when explicitly requested',()=>{
+  const source='\u201eSz\u00e9p est\u00e9t!\u201d';
+  const item={originalSnippet:source,suggestedSnippet:'"Sz\u00e9p est\u00e9t!"',explanation:'Form?z?s.'};
+  const result=validateEditSuggestionsTiered([item],source,'format','balanced',{allowFormattingPunctuationChanges:true});
+  expect(result.accepted).toHaveLength(1);
+ });
+ test('format mode rejects unrequested quote and punctuation changes',()=>{
+  const source='\u201eSz\u00e9p est\u00e9t!\u201d';
+  const item={originalSnippet:source,suggestedSnippet:'"Sz\u00e9p est\u00e9t!"',explanation:'Form?z?s.'};
+  const result=validateEditSuggestionsTiered([item],source,'format','balanced');
+  expect(result.accepted).toHaveLength(0);
+  expect(result.rejected[0]?.reason).toBe('format-changed-punctuation');
+ });
  test('keeps exact-source genuine correction',()=>{expect(validateEditSuggestions([{originalSnippet:'Ez egy hibás mondat.',suggestedSnippet:'Ez egy helyes mondat.',explanation:'Nyelvtani hiba javítása.'}],'Ez egy hibás mondat.','proofread').length).toBe(1);});
  test('rejects unchanged and invented quote',()=>{expect(validateEditSuggestions([{originalSnippet:'A szöveg jó.',suggestedSnippet:'A szöveg jó.',explanation:'Minden rendben.'},{originalSnippet:'Nem található.',suggestedSnippet:'Nem található!',explanation:'Javítás.'}],'A szöveg jó.','proofread').length).toBe(0);});
  test('accepts empty list as valid no-error outcome',()=>{expect(validateEditSuggestions([],'Minden helyes.','proofread')).toEqual([]);});
+ test('rejects invented image placeholders in every AI editing mode',()=>{
+  const original='A robot megállt. [IMAGE:0: embedded-image-0]';
+  const item={originalSnippet:original,suggestedSnippet:original+' [IMAGE:1: invented-image]',explanation:'Javítás.'};
+  const result=validateEditSuggestionsTiered([item],original,'fix','balanced');
+  expect(result.accepted).toHaveLength(0);
+  expect(result.rejected[0]?.reason).toBe('suggestion-changed-image-placeholder');
+ });
  test('keeps a genuine correction when the explanation contains the word helyesírási',()=>{
   const item={originalSnippet:'A robot megálot.',suggestedSnippet:'A robot megállt.',explanation:'A helyesírási hiba javítva.'};
   expect(validateEditSuggestions([item],item.originalSnippet,'fix')).toEqual([item]);
