@@ -146,63 +146,123 @@ const HTML_CHUNK_ATOMIC_TAGS = new Set([
     'PRE', 'FIGCAPTION', 'HR', 'IMG'
 ]);
 
-/** Split an oversized HTML block only between complete sentences, preserving inline markup. */
+/** Split an oversized HTML block at sentence boundaries while preserving every text character and inline element. */
 function splitOversizedHtmlBlockBySentences(block: string, maxLength: number): string[] {
     try {
         const parsed = new DOMParser().parseFromString(block, 'text/html');
         const root = parsed.body;
         const text = root.textContent || '';
         if (block.length <= maxLength || !text.trim()) return [block];
-        const sentenceMatches = Array.from(text.matchAll(/(?<![0-9])[^.!?]*[.!?]+["'\u201d\u2019)}\]]*\s*|[^\s][^.!?]*$/g));
-        if (sentenceMatches.length < 2 || sentenceMatches.map(match => match[0]).join('') !== text) return [block];
 
-        const locateTextOffset = (offset: number): { node: Node; offset: number } | null => {
-            const walker = parsed.createTreeWalker(root, 4);
-            let remaining = offset;
-            let node: Node | null;
-            while ((node = walker.nextNode())) {
-                const length = node.textContent?.length || 0;
-                if (remaining <= length) return { node, offset: remaining };
-                remaining -= length;
+        // Build complete, contiguous text ranges. Unlike the previous regex,
+        // this scanner never rejects a paragraph merely because it contains
+        // unusual whitespace, NBSP, smart quotes, or multiple inline text nodes.
+        const boundaries: Array<{ start: number; end: number }> = [];
+        const sentenceEnd = /[.!?]+[\"'\u201d\u2019)}\]]*\s+/g;
+        let cursor = 0;
+        let match: RegExpExecArray | null;
+        while ((match = sentenceEnd.exec(text)) !== null) {
+            const end = match.index + match[0].length;
+            if (end > cursor) boundaries.push({ start: cursor, end });
+            cursor = end;
+        }
+        if (cursor < text.length) boundaries.push({ start: cursor, end: text.length });
+        // Keep ordinary single sentences intact. An exceptionally long
+        // unpunctuated paragraph (e.g. imported manuscript text) may still
+        // need splitting; in that case use whitespace boundaries, never
+        // character offsets, so words and source text remain untouched.
+        if (boundaries.length < 2) {
+            if (text.length <= Math.max(4096, maxLength * 4)) return [block];
+            boundaries.length = 0;
+            let wordCursor = 0;
+            while (wordCursor < text.length) {
+                const target = Math.min(text.length, wordCursor + maxLength);
+                if (target >= text.length) {
+                    boundaries.push({ start: wordCursor, end: text.length });
+                    break;
+                }
+                let splitAt = text.lastIndexOf(' ', target);
+                for (const whitespace of ['\n', '\t', '\u00a0']) {
+                    splitAt = Math.max(splitAt, text.lastIndexOf(whitespace, target));
+                }
+                if (splitAt <= wordCursor) {
+                    splitAt = text.indexOf(' ', target);
+                    for (const whitespace of ['\n', '\t', '\u00a0']) {
+                        const next = text.indexOf(whitespace, target);
+                        if (next !== -1 && (splitAt === -1 || next < splitAt)) splitAt = next;
+                    }
+                }
+                if (splitAt === -1 || splitAt <= wordCursor) return [block];
+                const end = splitAt + 1;
+                boundaries.push({ start: wordCursor, end });
+                wordCursor = end;
             }
-            return null;
+        }
+
+        const textNodes: Array<{ node: Node; start: number; end: number }> = [];
+        const walker = parsed.createTreeWalker(root, 4);
+        let node: Node | null;
+        let total = 0;
+        while ((node = walker.nextNode())) {
+            const length = node.textContent?.length || 0;
+            if (length) textNodes.push({ node, start: total, end: total + length });
+            total += length;
+        }
+        if (total !== text.length) return [block];
+
+        const locate = (offset: number): { node: Node; offset: number } | null => {
+            const entry = textNodes.find(item => offset >= item.start && offset <= item.end);
+            if (!entry) return null;
+            return { node: entry.node, offset: offset - entry.start };
         };
-        const sentenceFragments: string[] = [];
-        let textOffset = 0;
-        for (const match of sentenceMatches) {
-            const start = locateTextOffset(textOffset);
-            const end = locateTextOffset(textOffset + match[0].length);
+        const topLevelElement = root.childNodes.length === 1 && root.firstChild?.nodeType === 1
+            ? root.firstChild as Element
+            : null;
+        const fragments: string[] = [];
+        for (const boundary of boundaries) {
+            const start = locate(boundary.start);
+            const end = locate(boundary.end);
             if (!start || !end) return [block];
             const range = parsed.createRange();
             range.setStart(start.node, start.offset);
             range.setEnd(end.node, end.offset);
             const holder = parsed.createElement('div');
             let fragment: Node = range.cloneContents();
-            // cloneContents() returns only text when both boundaries fall in
-            // one text node. Rebuild the shared inline/block ancestor chain.
-            let common: Node | null = start.node.nodeType === 3 ? start.node.parentNode : start.node;
-            while (common && common !== root && !(common as Element).contains?.(end.node)) common = common.parentNode;
+            // Range.cloneContents() omits ancestors when both endpoints are
+            // inside the same text node. Rebuild that shared inline chain.
+            let common: Node | null = start.node.parentNode;
+            const outerBoundary: Node = topLevelElement || root;
+            while (common && common !== outerBoundary && !(common as Element).contains?.(end.node)) {
+                common = common.parentNode;
+            }
             const ancestors: Element[] = [];
             let ancestor: Node | null = common;
-            while (ancestor && ancestor !== root) {
+            while (ancestor && ancestor !== outerBoundary) {
                 if (ancestor.nodeType === 1) ancestors.push(ancestor as Element);
                 ancestor = ancestor.parentNode;
             }
             for (const original of ancestors) {
-                const clone = original.cloneNode(false) as Element;
-                clone.appendChild(fragment);
-                fragment = clone;
+                const wrapper = original.cloneNode(false) as Element;
+                wrapper.appendChild(fragment);
+                fragment = wrapper;
             }
-            holder.appendChild(fragment);
-            if ((holder.textContent || '') !== match[0]) return [block];
-            sentenceFragments.push(holder.innerHTML);
-            textOffset += match[0].length;
+            if (topLevelElement) {
+                const wrapper = topLevelElement.cloneNode(false) as Element;
+                wrapper.appendChild(fragment);
+                holder.appendChild(wrapper);
+            } else {
+                holder.appendChild(fragment);
+            }
+            if ((holder.textContent || '') !== text.slice(boundary.start, boundary.end)) return [block];
+            fragments.push(holder.innerHTML);
         }
-        if (sentenceFragments.join('') === '') return [block];
+        if (fragments.length < 2 || fragments.join('').length === 0) return [block];
+        // Boundaries are contiguous by construction, and every individual
+        // Range fragment was checked against its exact source text slice.
 
         const chunks: string[] = [];
         let current = '';
-        for (const fragment of sentenceFragments) {
+        for (const fragment of fragments) {
             const candidate = current + fragment;
             const shouldRoundUp = maxLength <= 500 && current.length < maxLength && candidate.length - maxLength <= maxLength;
             if (current && candidate.length > maxLength && !shouldRoundUp) {

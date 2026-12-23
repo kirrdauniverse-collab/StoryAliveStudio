@@ -60,6 +60,28 @@ describe('HTML-aware AI chunking', () => {
         expect(chunks[0].length).toBeGreaterThan(200);
         expect(chunks[0].length).toBeLessThanOrEqual(400);
     });
+    test('splits a 10k-character paragraph with mixed inline nodes and NBSP without losing text or formatting', () => {
+        const sentence = '<span style="color:red">A hosszú mondat első része&nbsp;</span><strong>és a félkövér folytatás.</strong> ';
+        const html = '<p>' + sentence.repeat(120) + '</p>';
+        const originalText = new DOMParser().parseFromString(html, 'text/html').body.textContent || '';
+        expect(html.length).toBeGreaterThan(10000);
+        const chunks = splitIntoParagraphChunks(html, 2000);
+        expect(chunks.length).toBeGreaterThan(1);
+        const bodies = chunks.map(chunk => new DOMParser().parseFromString(chunk, 'text/html').body);
+        expect(bodies.map(body => body.textContent || '').join('')).toBe(originalText);
+        expect(bodies.every(body => body.querySelector('p'))).toBe(true);
+        expect(bodies.some(body => body.querySelector('span[style*="color"]'))).toBe(true);
+        expect(bodies.some(body => body.querySelector('strong'))).toBe(true);
+    });
+    test('word-splits an exceptionally long unpunctuated paragraph only at whitespace', () => {
+        const text = 'szó '.repeat(2600);
+        const html = `<p>${text}</p>`;
+        const chunks = splitIntoParagraphChunks(html, 2000);
+        expect(chunks.length).toBeGreaterThan(1);
+        const bodies = chunks.map(chunk => new DOMParser().parseFromString(chunk, 'text/html').body);
+        expect(bodies.map(body => body.textContent || '').join('')).toBe(text);
+        expect(bodies.every(body => body.querySelector('p'))).toBe(true);
+    });
     test('does not split a single sentence even when it exceeds the requested chunk size', () => {
         const sentence = 'This is one deliberately oversized sentence with no ending punctuation';
         const chunks = splitIntoParagraphChunks(`<p>${sentence}</p>`, 20);
