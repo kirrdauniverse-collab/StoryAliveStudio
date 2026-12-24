@@ -780,8 +780,16 @@ export const replaceByMarker = (container: HTMLElement, suggestionId: string, ne
         return false;
     }
     const originalSnapshot = suggestionMarkerSnapshots.get(marker);
-    if (originalSnapshot === undefined || marker.innerHTML !== originalSnapshot) {
-        logger.warn(`Elavult AI-javaslat elutasítva (${suggestionId}): a megjelölt tartalom az AI-válasz óta megváltozott.`, "SearchManager");
+    if (originalSnapshot === undefined) {
+        logger.warn("Elavult AI-javaslat: hi?nyzik az eredeti tartalom-pillanatk?p.", "SearchManager");
+        return false;
+    }
+    // Az ?rtalmatlan DOM-normaliz?l?s m?dos?thatja az innerHTML-t.
+    // Csak a t?nyleges sz?vegtartalom v?ltoz?sa miatt utas?tjuk el.
+    const snapshotNode = document.createElement("div");
+    snapshotNode.innerHTML = originalSnapshot;
+    if ((marker.textContent || "") !== (snapshotNode.textContent || "")) {
+        logger.warn("Elavult AI-javaslat: a megjel?lt sz?vegtartalom t?nylegesen megv?ltozott.", "SearchManager");
         return false;
     }
     try {

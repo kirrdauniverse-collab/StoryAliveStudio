@@ -689,6 +689,18 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                         </>
                     )}
 
+                    {(aiConfigMode === "fix" || aiConfigMode === "format" || aiConfigMode === "proofread") && (
+                        <div className="space-y-2 rounded-lg border border-indigo-200 dark:border-indigo-900 p-3">
+                            <div className="flex justify-between items-center">
+                                <label className="text-sm font-bold text-zinc-700 dark:text-zinc-300">Javaslatellen?rz?s szigor?s?ga</label>
+                                <span className="text-xs font-mono text-indigo-500">{aiSettings.validationStrictness ?? 40}%</span>
+                            </div>
+                            <input aria-label="Javaslatellen?rz?s szigor?s?ga" type="range" min="1" max="100" value={aiSettings.validationStrictness ?? 40} onChange={(e) => setAiSettings({ ...aiSettings, validationStrictness: parseInt(e.target.value) })} className="w-full h-2 bg-zinc-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer accent-indigo-600" />
+                            <div className="flex justify-between text-[10px] text-zinc-500"><span>Enged?keny</span><span>Norm?l</span><span>Szigor?</span></div>
+                            <p className="text-[10px] text-zinc-500">Az enged?keny m?d figyelmeztet?ssel ?tengedhet vitathat? javaslatokat; a k?zirat v?delm?t ?s a k?telez? mez?k ellen?rz?s?t nem kapcsolja ki.</p>
+                        </div>
+                    )}
+
                     <div className="space-y-2 pt-2 border-t dark:border-zinc-700">
                         <label className="block text-xs font-bold text-zinc-500 mb-1 uppercase">{translate('editor.ai.customPrompt')}</label>
                         <textarea

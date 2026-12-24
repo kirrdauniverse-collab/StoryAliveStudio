@@ -1171,9 +1171,16 @@ ${providerSpecificOutputRules}
                     }
 
                     const retryFormatRepair = attemptInfo?.lastErrorCode === 'INVALID_JSON_RESPONSE'
-                        ? '\n\nFORMAT REPAIR: Your previous response was rejected because it was not a valid array of edit objects. Return ONLY a JSON array. Every item MUST contain string fields originalSnippet and suggestedSnippet; explanation may be omitted. Do not return a JSON Schema, object description, commentary, or unchanged text. If there are no edits, return exactly [].'
+                        ? '\n\nFORMAT REPAIR: Your previous response was rejected because it was not a valid array of edit objects. Return ONLY a JSON array containing actual edits, NOT a schema or description. Every item MUST contain string fields originalSnippet and suggestedSnippet; explanation may be omitted. Do not return a JSON Schema, property definitions, commentary, or unchanged text. If there are no edits, return exactly [].'
                         : '';
-                    const fullPrompt = `${strategy.context}${customInstructionContext}${continuityContext}${outlineContext}${languageGuidanceContext}${retryFormatRepair}\n\nSCHEMA: ${JSON.stringify(schema)}\n\nINPUT TEXT:\n"""${chunk}"""`;
+                    // The verbose machine schema was confusing small local models: some
+                    // echoed the schema itself instead of producing an edit. For FORMAT,
+                    // use a tiny concrete shape example and explicitly say to replace the
+                    // example values with the actual chunk. Other tasks keep their schema.
+                    const schemaInstruction = mode === 'format'
+                        ? 'OUTPUT SHAPE (return actual data, not this example): [{"originalSnippet":"EXACT INPUT TEXT","suggestedSnippet":"FORMATTED HTML OF THAT SAME TEXT","explanation":"Short explanation in the UI language"}]. Return one item for this complete chunk, or [] only if no formatting change is needed.'
+                        : `SCHEMA: ${JSON.stringify(schema)}`;
+                    const fullPrompt = `${strategy.context}${customInstructionContext}${continuityContext}${outlineContext}${languageGuidanceContext}${retryFormatRepair}\n\n${schemaInstruction}\n\nINPUT TEXT:\n"""${chunk}"""`;
                     let resultJson: any[] = [];
                     let rawModelResponse = '';
                     // Keep the raw reply in memory only; diagnostics store rejection reasons, not manuscript text.
@@ -1481,12 +1488,44 @@ ${providerSpecificOutputRules}
                         resultJson = extractJson(responseText || '');
                     }
 
-                    // Validate the response shape consistently for every provider. The legacy extractor
-                    // can recover a JSON Schema object as a one-item array; that is not an edit list.
-                    const inspectedResponse = inspectJsonArray(rawModelResponse);
+                    // Validate the response shape consistently for every provider.
+                    // Small local models sometimes return a correctly formatted HTML result
+                    // under alternate field names instead of the canonical suggestion schema.
+                    // For FORMAT only, normalize those aliases into a full-chunk edit. The
+                    // ordinary integrity validator below still verifies every word, punctuation
+                    // mark and protected media token before anything can be applied.
+                    let inspectedResponse = inspectJsonArray(rawModelResponse);
+                    if (mode === 'format' && !hasEditSuggestionPayload(inspectedResponse.value)) {
+                        const recovered = extractJson(rawModelResponse);
+                        const candidates = Array.isArray(recovered) ? recovered : [];
+                        const normalized = candidates.flatMap((candidate: any) => {
+                            if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return [];
+                            const pick = (...keys: string[]) => {
+                                for (const key of keys) {
+                                    const value = candidate[key];
+                                    if (typeof value === 'string' && value.trim()) return value;
+                                }
+                                return '';
+                            };
+                            const suggested = pick(
+                                'suggestedSnippet', 'suggestedText', 'suggestedHtml', 'suggested',
+                                'formattedHtml', 'formattedHTML', 'formatted_html', 'formattedText',
+                                'formatted_content', 'newHtml', 'newHTML', 'replacement',
+                                'resultHtml', 'result', 'html', 'output', 'content'
+                            );
+                            if (!suggested) return [];
+                            const original = pick('originalSnippet', 'originalText', 'original', 'sourceText', 'source', 'inputText', 'input') || chunk;
+                            const explanation = pick('explanation', 'reason', 'description') || 'A formázási eredmény normalizálva; ellenőrzés alatt.';
+                            return [{ originalSnippet: original, suggestedSnippet: suggested, explanation }];
+                        });
+                        if (normalized.length > 0) {
+                            inspectedResponse = { status: 'valid-data', value: normalized };
+                            logger.warn(`[AIText] FORMAT válasz normalizálva alternatív mezőnevekből (${normalized.length} javaslat); a szigorú tartalmi ellenőrzés változatlan.`, 'AIText');
+                        }
+                    }
                     if (inspectedResponse.status === 'invalid' || !hasEditSuggestionPayload(inspectedResponse.value)) {
                         throw createInvalidJsonResponseError(providerId, modelId,
-                            `Csomag: ${chunk.length} karakter. A válasz nem szerkesztési javaslatok tömbje.`);
+                            `Csomag: ${chunk.length} karakter. A válasz nem szerkesztési javaslatok tömbje (a válaszstruktúra nem tartalmazott felismerhető szerkesztési mezőket).`);
                     }
                     resultJson = inspectedResponse.value;
 
@@ -1689,7 +1728,10 @@ ${providerSpecificOutputRules}
                     // JAVÍTÁS (2026-11-01, Gemini specifikáció): Technika artefaktum
                     // szűrés — ha a modell HTML tag-et vagy JSON szintaxist javasol
                     // (pl. <p>, </span>, "id": "fix-1"), automatikusan eldobja.
-                    const vMode = resolveValidationMode(globalSettings.suggestionValidationMode, targetModelId.startsWith('local:'));
+                    const configuredValidation = Number(settings?.validationStrictness);
+                    const vMode = Number.isFinite(configuredValidation) && configuredValidation > 0
+                        ? (configuredValidation <= 33 ? 'lenient' : configuredValidation <= 66 ? 'balanced' : 'strict')
+                        : resolveValidationMode(globalSettings.suggestionValidationMode, targetModelId.startsWith('local:'));
                     const tiered = validateEditSuggestionsTiered([item], chunk, mode, vMode, { allowFormattingPunctuationChanges: allowFormatPunctuationChanges, allowExplicitUserRequestedExpansion });
                     if (tiered.accepted.length === 0) {
                         const reason = tiered.rejected[0]?.reason || 'unknown';

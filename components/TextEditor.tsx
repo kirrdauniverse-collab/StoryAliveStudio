@@ -504,7 +504,7 @@ const TextEditor: React.FC<TextEditorProps> = ({
     const AI_EDIT_SETTINGS_KEY = 'ai_edit_settings';
     const loadAiEditSettings = (): AIEditSettings => {
         const defaults: AIEditSettings = {
-            creativity: 50, strictness: 50, depth: 50, formatType: 'book', variationCount: 1,
+            creativity: 50, strictness: 50, validationStrictness: 40, depth: 50, formatType: 'book', variationCount: 1,
             autoHyphenate: false, dialogueIndent: false, keepEmptyLines: false, headerText: '',
             autoParagraphs: false, insertEmptyLines: false, removeEmptyLines: false,
             forcedModel: 'auto', mode: 'fix'
@@ -2017,10 +2017,9 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                 appliedCount++;
                 const idx = remaining.findIndex(x => x.id === s.id);
                 if (idx !== -1) remaining.splice(idx, 1);
-                handleInput();
-                executeLayoutClamped(contentRef.current!);
-                if (remaining.length > 0) markSuggestionsInDom(contentRef.current!, remaining);
-                await new Promise(r => setTimeout(r, 50));
+                // A k?teg visszafel? dolgozik; k?ztes layout/input/?jramark?roz?s
+                // m?dos?tan? a h?tral?v? markerek pillanatk?peit.
+
             }
         }
         setLoading(false);

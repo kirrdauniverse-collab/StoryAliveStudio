@@ -822,6 +822,8 @@ export interface GameState {
 export interface AIEditSettings {
     creativity: number;
     strictness?: number;
+    /** 1-33 enged?keny, 34-66 norm?l, 67-100 szigor? javaslatvalid?ci?. */
+    validationStrictness?: number;
     depth: number;
     formatType?: string;
     mode: 'fix' | 'expand' | 'continue' | 'proofread' | 'format';
