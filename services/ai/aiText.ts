@@ -536,8 +536,9 @@ export const getAIEditSuggestions = async (
     const preserveSafiDialogueIndent = settings?.dialogueIndent === true;
     const preserveBlankFirstPage = settings?.blankFirstPage === true;
     const configuredFormatStrictness = Number(settings?.validationStrictness);
-    // Lowest tier permits typography changes and sends lexical differences to the review list.
-    const allowFormatWordChanges = mode === 'format' && Number.isFinite(configuredFormatStrictness) && configuredFormatStrictness <= 1;
+    // Formatting is never allowed to delete, add or rewrite manuscript words.
+    // The lowest tier relaxes punctuation/spacing only; lexical edits belong in Fix.
+    const allowFormatWordChanges = false;
     const allowFormatPunctuationChanges = mode === 'format' && (
         (Number.isFinite(configuredFormatStrictness) && configuredFormatStrictness > 0 && configuredFormatStrictness <= 33) ||
         (/(?:id\u00e9z\u0151jel|gondolatjel|\u00edr\u00e1sjel|k\u00f6t\u0151jel|quotation|quotes?|punctuation|en dash|em dash|hyphen)/i.test(userAdditionalInstruction) &&
@@ -1740,6 +1741,14 @@ ${providerSpecificOutputRules}
                     const vMode = Number.isFinite(configuredValidation) && configuredValidation > 0
                         ? (configuredValidation <= 33 ? 'lenient' : configuredValidation <= 66 ? 'balanced' : 'strict')
                         : resolveValidationMode(globalSettings.suggestionValidationMode, targetModelId.startsWith('local:'));
+                    // Formatting is a whole-chunk transformation. The model's returned
+                    // originalSnippet is merely a quote/echo and may be truncated or
+                    // serialized differently (especially on long Mistral responses).
+                    // Never use that untrusted echo as the manuscript anchor: bind the
+                    // candidate to the exact source chunk captured before the AI request.
+                    if (mode === 'format') {
+                        item = { ...item, originalSnippet: chunk };
+                    }
                     const tiered = validateEditSuggestionsTiered([item], chunk, mode, vMode, { allowFormattingPunctuationChanges: allowFormatPunctuationChanges, allowFormattingWordChanges: allowFormatWordChanges, allowExplicitUserRequestedExpansion });
                     if (tiered.accepted.length === 0) {
                         const reason = tiered.rejected[0]?.reason || 'unknown';
@@ -1768,7 +1777,9 @@ ${providerSpecificOutputRules}
                     const cleanedSuggested = (mode === 'format' || mode === 'proofread')
                         ? suggestedRaw  // format/proofread módban megtartjuk a HTML-t
                         : cleanRawTextSnippet(suggestedRaw);
-                    const cleanedOriginal = cleanRawTextSnippet(originalRaw);
+                    // Keep the authoritative source HTML intact in formatting mode;
+                    // cleanRawTextSnippet would strip structure needed for safe replacement.
+                    const cleanedOriginal = mode === 'format' ? chunk : cleanRawTextSnippet(originalRaw);
 
                     // Formatting/proofreading must be lossless for media and protected CSS/attributes.
                     // A model may reflow text, but every protected token in this source chunk

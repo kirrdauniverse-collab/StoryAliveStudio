@@ -37,7 +37,7 @@ import { EditorRuler } from './EditorRuler.tsx';
 import { TextEditorSidebar } from './TextEditorSidebar.tsx';
 import { executeLayout, applyBlockMirrorMargin, roundLayoutDimensions, emergencyAlignToGrid, detectMarginViolation, LayoutDimensions } from './editor/EditorLayoutEngine.ts';
 import { sanitizeContent, cleanPasteHtml, wrapRangeWithInstruction } from './editor/ContentSanitizer.ts';
-import { sanitizeEditorHtml } from './editor/HtmlSanitizer.ts';
+import { sanitizeEditorHtml, stripSuggestionMarkers } from './editor/HtmlSanitizer.ts';
 import { executeSearch, executeReplace, clearSearchHighlights, persistSearchHighlightStyles, getSearchMatches, scrollToMatch, smartReplace, markSuggestionsInDom, replaceByMarker, hasSuggestionMarker, SearchMatchInfo } from './editor/SearchManager.ts';
 import { ProviderSettings, BookConfiguration, Project, AIFixSuggestion } from '../types.ts';
 import { t as translate } from '../services/i18n';
@@ -1987,6 +1987,9 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
             return;
         }
 
+        // Capture the exact pre-AI-edit state synchronously. The normal handleInput
+        // history push is debounced, so a fast Undo otherwise may lack a pre-edit entry.
+        pushToHistory(stripSuggestionMarkers(contentRef.current.innerHTML), project.bookSettings);
         const success = hasSuggestionMarker(contentRef.current, s.id)
             ? replaceByMarker(contentRef.current, s.id, s.suggestedSnippet)
             : smartReplace(contentRef.current, s.originalSnippet, s.suggestedSnippet);
@@ -2008,6 +2011,9 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         if (!contentRef.current || suggestions.length === 0) return;
         const warned = suggestions.filter(x => x.validationWarning);
         const includeWarned = warned.length === 0 || window.confirm(`${warned.length} javaslat ellenőrzési figyelmeztetéssel érkezett. Ezeket is elfogadod? (Mégse = csak a figyelmeztetés nélkülieket fogadom el.)`);
+        // One history checkpoint before the batch makes the whole AI acceptance
+        // reversible with a single Undo, before the debounced input timer fires.
+        pushToHistory(stripSuggestionMarkers(contentRef.current.innerHTML), project.bookSettings);
         takeSnapshot(true);
         setLoading(true);
         setLoadingMessage("Minden javaslat elfogadása...");

@@ -41,12 +41,13 @@ describe('validateEditSuggestions',()=>{
   const result=validateEditSuggestionsTiered([item],source,'format','lenient',{allowFormattingPunctuationChanges:true});
   expect(result.accepted).toHaveLength(1);
  });
- test('lowest formatting validation setting passes lexical edits to the review list',()=>{
+ test('formatting must preserve every manuscript word even at the lowest slider setting',()=>{
   const source='Anna bement a boltba.';
   const item={originalSnippet:source,suggestedSnippet:'Anna gyorsan bement a boltba.',explanation:'Formázás.'};
-  const result=validateEditSuggestionsTiered([item],source,'format','lenient',{allowFormattingPunctuationChanges:true,allowFormattingWordChanges:true});
-  expect(result.accepted).toHaveLength(1);
-  expect(result.rejected).toHaveLength(0);
+  // The format pipeline never enables lexical changes; typo/spelling edits belong in Fix.
+  const result=validateEditSuggestionsTiered([item],source,'format','lenient',{allowFormattingPunctuationChanges:true});
+  expect(result.accepted).toHaveLength(0);
+  expect(result.rejected[0]?.reason).toBe('format-changed-manuscript-words');
  });
  test('format mode still protects words above the lowest slider position',()=>{
   const source='Anna bement a boltba.';
