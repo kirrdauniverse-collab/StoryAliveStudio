@@ -266,29 +266,19 @@ const htmlReplace = (container: HTMLElement, originalHtml: string, newHtml: stri
     tempDiv.innerHTML = originalHtml;
     const plainOriginal = tempDiv.textContent || "";
 
-    // Ha a teljes dokumentum szövege egyezik, de a DOM-szerkezet vagy a
-    // formázás közben megváltozott, a Range-csere sem írhatja felül ezeket.
-    const normalizeText = (value: string) => value.replace(/\\s+/g, ' ').trim();
-    if (normalizeText(container.textContent || '') === normalizeText(plainOriginal) &&
-        !isSameDocumentContent(container, originalHtml)) {
-        logger.warn("Formázási javaslat elutasítva: a kézirat formázása az AI-kérés óta megváltozott.", "SearchManager");
-        return false;
-    }
-
-    // Full-document formatting must be snapshot-checked BEFORE any Range fallback.
-    // Otherwise a cross-block Range can delete intervening structure before the
-    // snapshot guard is reached.
+    // Formatting may legitimately rebuild paragraphs, inline tags and editor layout
+    // attributes while the AI request is running. Those DOM differences must not
+    // block acceptance. Protect actual manuscript edits by comparing normalized text.
+    const normalizeText = (value: string) => value
+        .replace(/[\u00a0\u202f\u2007]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
     if (normalizeText(container.textContent || '') === normalizeText(plainOriginal)) {
-        if (!isSameDocumentContent(container, originalHtml)) {
-            logger.warn("Formázási javaslat elutasítva: a kézirat formázása vagy tartalma az AI-kérés óta megváltozott.", "SearchManager");
-            return false;
-        }
-        logger.info("Teljes dokumentumcsere: a forrás DOM tartalmi azonossága igazolt.", "SearchManager");
+        logger.info("Teljes dokumentumcsere: a kézirat szöveges pillanatképe egyezik.", "SearchManager");
         container.innerHTML = sanitizeEditorHtml(newHtml);
         container.normalize();
         return true;
     }
-
     // Chunk-level HTML replacement is permitted only inside one existing block.
     // A cross-block Range may delete whole paragraphs/lists between its endpoints.
     const range = findTextRange(container, plainOriginal);
@@ -764,19 +754,12 @@ export const markSuggestionsInDom = (container: HTMLElement, suggestions: AIFixS
                             current = current.nextSibling;
                         }
                         if (selectedBlocks[selectedBlocks.length - 1] !== endBlock || selectedBlocks.some(node => node.nodeType !== Node.ELEMENT_NODE || !['P','DIV','H1','H2','H3','BLOCKQUOTE','LI'].includes((node as Element).tagName))) return;
-                        const insertionPoint = endBlock.nextSibling;
-                        const extracted = range.extractContents();
-                        // Range extraction empties fully selected blocks; remove those shells
-                        // so accepting the replacement cannot leave blank paragraphs behind.
-                        selectedBlocks.forEach(block => { if (block.parentNode === parent) parent.removeChild(block); });
-                        const wrapper = document.createElement('div');
-                        wrapper.setAttribute('data-suggestion-id', s.id);
-                        wrapper.className = 'suggestion-marker block-marker';
-                        wrapper.appendChild(extracted);
-                        if (insertionPoint && insertionPoint.parentNode === parent) parent.insertBefore(wrapper, insertionPoint);
-                        else parent.appendChild(wrapper);
-                        stampSuggestionMarker(wrapper, s.id);
-                        logger.debug('Marked complete paragraph range for suggestion ' + s.id, 'SearchManager');
+                        // Cross-block ranges are intentionally NOT extracted or wrapped.
+                        // Range.extractContents() can omit paragraph shells when endpoints
+                        // sit inside text nodes, concatenating paragraphs and corrupting layout.
+                        // Keep the live manuscript DOM untouched; htmlReplace verifies the
+                        // text snapshot and applies the complete formatting only on acceptance.
+                        logger.debug('Cross-block suggestion left unmarked to preserve paragraph DOM (' + s.id + ').', 'SearchManager');
                         return;
                     }
 

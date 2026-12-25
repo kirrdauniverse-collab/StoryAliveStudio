@@ -7,16 +7,14 @@ const dom = new JSDOM('<!doctype html><html><body></body></html>');
 const { markSuggestionsInDom, replaceByMarker } = await import('../components/editor/SearchManager');
 
 describe('AI suggestion DOM markers', () => {
-    test('marks and safely replaces a suggestion spanning complete paragraphs', () => {
+    test('does not destructively mark a suggestion spanning complete paragraphs', () => {
         const container = document.createElement('div');
-        container.innerHTML = '<p>Első teljes bekezdés.</p><p>Második teljes bekezdés.</p>';
+        const original = '<p>Első teljes bekezdés.</p><p>Második teljes bekezdés.</p>';
+        container.innerHTML = original;
         markSuggestionsInDom(container, [{ id: 'cross-block', originalSnippet: 'Első teljes bekezdés. Második teljes bekezdés.', suggestedSnippet: '<p>Első javított bekezdés.</p><p>Második javított bekezdés.</p>', explanation: 'teszt', type: 'Formázás' } as any]);
-        expect(container.querySelector('[data-suggestion-id="cross-block"]')).not.toBeNull();
-        expect(replaceByMarker(container, 'cross-block', '<p>Első javított bekezdés.</p><p>Második javított bekezdés.</p>')).toBe(true);
-        expect(container.querySelectorAll('p')).toHaveLength(2);
-        expect(container.textContent).toContain('Második javított bekezdés.');
-    });
-    test('leaves partial cross-paragraph suggestions untouched', () => {
+        expect(container.innerHTML).toBe(original);
+        expect(container.querySelector('[data-suggestion-id="cross-block"]')).toBeNull();
+    });    test('leaves partial cross-paragraph suggestions untouched', () => {
         const container = document.createElement('div');
         container.innerHTML = '<p>Első bekezdés vége.</p><p>Második bekezdés eleje.</p>';
         const before = container.innerHTML;

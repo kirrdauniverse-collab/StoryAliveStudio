@@ -78,20 +78,31 @@ test('stale suggestion marker is not allowed to overwrite user edits', () => {
     assert.equal(container.innerHTML, before);
 });
 
-test('allows full-document formatting when only a temporary suggestion wrapper was added', () => {
+test('keeps paragraph DOM intact for cross-block formatting suggestions and accepts the full replacement', () => {
     const container = document.createElement('div');
-    const original = '<p>Első bekezdés. Második bekezdés.</p>';
+    const original = '<p>Első bekezdés.</p><p>Második bekezdés.</p>';
     container.innerHTML = original;
     markSuggestionsInDom(container, [{
         id: 'format-whole-document',
-        originalSnippet: 'Első bekezdés. Második bekezdés.',
+        originalSnippet: 'Első bekezdés.Második bekezdés.',
         suggestedSnippet: '<h1>Új cím</h1><p>Formázott szöveg.</p>',
         explanation: 'Test',
         type: 'Formázás'
     }]);
-    assert.equal(hasSuggestionMarker(container, 'format-whole-document'), true);
-    assert.equal(isSameDocumentContent(container, original), true);
+    // Cross-paragraph suggestions must never extract text and delete paragraph shells.
+    assert.equal(container.innerHTML, original);
+    assert.equal(hasSuggestionMarker(container, 'format-whole-document'), false);
     assert.equal(smartReplace(container, original, '<h1>Új cím</h1><p>Formázott szöveg.</p>'), true);
     assert.equal(container.querySelector('h1')?.textContent, 'Új cím');
     assert.equal(container.textContent, 'Új címFormázott szöveg.');
+});
+
+test('accepts formatting when editor-only DOM attributes changed but manuscript text did not', () => {
+    const container = document.createElement('div');
+    const original = '<p>Első bekezdés.</p><p>Második bekezdés.</p>';
+    container.innerHTML = original;
+    container.querySelector('p')!.setAttribute('style', 'text-align: left;');
+    container.querySelectorAll('p')[1].classList.add('editor-layout-ready');
+    assert.equal(smartReplace(container, original, '<h1>Új cím</h1><p>Formázott szöveg.</p>'), true);
+    assert.equal(container.querySelector('h1')?.textContent, 'Új cím');
 });
