@@ -229,21 +229,28 @@ export const isSameDocumentContent = (container: HTMLElement, originalHtml: stri
         source.innerHTML = originalHtml;
         const canonicalNode = (node: Node): any => {
             if (node.nodeType === Node.TEXT_NODE) {
-                return ['#text', (node.textContent || '').replace(/\s+/g, ' ')];
+                const text = (node.textContent || '').replace(/\s+/g, ' ');
+                return text ? ['#text', text] : null;
             }
             if (node.nodeType !== Node.ELEMENT_NODE) return null;
             const el = node as Element;
             if (el.classList.contains('search-highlight') || el.hasAttribute('data-suggestion-id')) {
-                return ['#wrapper', Array.from(el.childNodes).map(canonicalNode).filter(Boolean)];
+                return { __transparentWrapper: true, children: canonicalChildren(el) };
             }
             const attrs = Array.from(el.attributes)
                 .filter(attr => attr.name !== 'data-suggestion-id' && attr.name !== 'data-search-id')
                 .map(attr => [attr.name, attr.value])
                 .sort((a, b) => a[0].localeCompare(b[0]));
-            return [el.tagName, attrs, Array.from(el.childNodes).map(canonicalNode).filter(Boolean)];
+            return [el.tagName, attrs, canonicalChildren(el)];
         };
-        const currentTree = Array.from(container.childNodes).map(canonicalNode).filter(Boolean);
-        const sourceTree = Array.from(source.childNodes).map(canonicalNode).filter(Boolean);
+        const canonicalChildren = (parent: Node): any[] => Array.from(parent.childNodes).flatMap(child => {
+            const value = canonicalNode(child);
+            if (value === null) return [];
+            if (value && value.__transparentWrapper) return value.children;
+            return [value];
+        });
+        const currentTree = canonicalChildren(container);
+        const sourceTree = canonicalChildren(source);
         return JSON.stringify(currentTree) === JSON.stringify(sourceTree);
     } catch {
         return false;

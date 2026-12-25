@@ -77,3 +77,21 @@ test('stale suggestion marker is not allowed to overwrite user edits', () => {
     assert.equal(replaceByMarker(container, 'safety-test-1', 'AI replacement'), false);
     assert.equal(container.innerHTML, before);
 });
+
+test('allows full-document formatting when only a temporary suggestion wrapper was added', () => {
+    const container = document.createElement('div');
+    const original = '<p>Első bekezdés. Második bekezdés.</p>';
+    container.innerHTML = original;
+    markSuggestionsInDom(container, [{
+        id: 'format-whole-document',
+        originalSnippet: 'Első bekezdés. Második bekezdés.',
+        suggestedSnippet: '<h1>Új cím</h1><p>Formázott szöveg.</p>',
+        explanation: 'Test',
+        type: 'Formázás'
+    }]);
+    assert.equal(hasSuggestionMarker(container, 'format-whole-document'), true);
+    assert.equal(isSameDocumentContent(container, original), true);
+    assert.equal(smartReplace(container, original, '<h1>Új cím</h1><p>Formázott szöveg.</p>'), true);
+    assert.equal(container.querySelector('h1')?.textContent, 'Új cím');
+    assert.equal(container.textContent, 'Új címFormázott szöveg.');
+});

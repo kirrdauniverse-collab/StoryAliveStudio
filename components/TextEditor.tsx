@@ -2070,9 +2070,16 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         // a „Mutasd a helyét” rossz előfordulásra ugorjon.
         const searchTarget = plainText.substring(0, 120);
         const shortSearchTarget = plainText.substring(0, 50);
-        const marker = contentRef.current.querySelector(`[data-suggestion-id="${s.id}"]`);
+        const marker = contentRef.current.querySelector(`[data-suggestion-id="${s.id}"]`) as HTMLElement | null;
+        const flashTarget = (element: HTMLElement) => {
+            element.classList.remove('suggestion-location-flash');
+            void element.offsetWidth;
+            element.classList.add('suggestion-location-flash');
+            window.setTimeout(() => element.classList.remove('suggestion-location-flash'), 3600);
+        };
         if (marker) {
             marker.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            flashTarget(marker);
             setTimeout(() => { isProgrammaticUpdate.current = false; }, 5000);
             return;
         }
@@ -2080,6 +2087,8 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
             ? (s.chunkIndex + 0.5) / s.chunkCount : undefined;
         if (executeSearch(contentRef.current, searchTarget, false, ratio) > 0 ||
             (shortSearchTarget.length < searchTarget.length && executeSearch(contentRef.current, shortSearchTarget, false, ratio) > 0)) {
+            const highlighted = contentRef.current.querySelector('.search-highlight:not(.search-highlight-seg)') as HTMLElement | null;
+            if (highlighted) flashTarget(highlighted);
             // HIBA JAVÍTÁS (2026-10-03): A highlight 5 másodpercig maradjon,
             // ne csak 2-ig — a felhasználó több időt akar az olvasásra.
             // ÉS: ne állítsuk vissza az isProgrammaticUpdate flag-et azonnal,

@@ -572,6 +572,21 @@ html[data-ui-density="compact"] .ui-density-area .p-4 {
   border-radius: 2px;
 }
 
+/* AI-javaslat helyének ideiglenes, ZX Spectrum-szerű villogó jelzése. */
+.suggestion-location-flash,
+.search-highlight.suggestion-location-flash,
+.suggestion-marker.suggestion-location-flash {
+  position: relative;
+  z-index: 2;
+  outline: 2px solid #f59e0b;
+  outline-offset: 2px;
+  animation: suggestionSpectrumFlash 0.42s steps(2, end) 8;
+}
+@keyframes suggestionSpectrumFlash {
+  0%, 49% { background-color: #fde047 !important; color: #111827 !important; box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.75); }
+  50%, 100% { background-color: #7c3aed !important; color: #ffffff !important; box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.45); }
+}
+
 /* ── HIBA JAVÍTÁS (2026-10-12, "Oldalpanel a találatok megjelenítéséhez") ──
    Amikor a felhasználó rákattint egy találatra az oldalsó panelben, ez a class
    rövid ideig (1.5s) kiemeli a találatot a szövegszerkesztőben. */

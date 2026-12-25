@@ -115,7 +115,7 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
     };
 
     return (
-        <div className="w-80 bg-[var(--ui-bg)] border-l border-[var(--ui-border)] flex flex-col shadow-2xl animate-fade-in-right z-50">
+        <div className="w-80 h-full max-h-full min-h-0 bg-[var(--ui-bg)] border-l border-[var(--ui-border)] flex flex-col shadow-2xl animate-fade-in-right z-50">
             <div className="p-4 border-b dark:border-zinc-800 flex justify-between items-center bg-zinc-50 dark:bg-zinc-800/50">
                 <h3 className="font-black text-[10px] uppercase tracking-widest text-indigo-600 dark:text-indigo-400 flex items-center gap-2"><Sparkles className="w-4 h-4" /> AI Javaslatok ({suggestions.length})</h3>
                 <div className="flex gap-2">
@@ -156,7 +156,7 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                     </button>
                 </div>
             </div>
-            <div className="flex-1 overflow-y-auto p-4 space-y-4 custom-scrollbar">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-4 custom-scrollbar">
                 {suggestions.map(s => (
                     <div key={s.id} className="p-3 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 shadow-sm hover:border-indigo-300 transition-colors">
                         <div className="flex justify-between items-start mb-2">
@@ -182,9 +182,8 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                             </div>
                         </div>
                         {s.type === 'Formázás' || s.type === 'Formatálás' ? (
-                            <div 
-                                className="relative group rounded-lg bg-indigo-50/10 mb-2 cursor-pointer hover:bg-indigo-50/20 transition-all duration-300"
-                                onClick={() => applySuggestion(s)}
+                            <div
+                                className="relative group rounded-lg bg-indigo-50/10 mb-2 transition-colors duration-300"
                             >
                                 <div className="text-[7px] uppercase font-black text-indigo-400 mb-2 flex items-center justify-center gap-1 tracking-[0.2em] py-1 border-b border-indigo-100/20">
                                     <Sparkles className="w-3 h-3" /> Új Formátum Előnézet
@@ -192,9 +191,12 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                                 <div className="bg-white rounded shadow-2xl overflow-y-auto overscroll-contain custom-scrollbar relative mx-auto my-2 border border-zinc-100" style={{
                                     maxWidth: '100%', 
                                     width: dims ? `${dims.pageWidthPx * 0.25}px` : '100%',
-                                    height: '350px',
-                                    maxHeight: '350px',
-                                    overflowY: 'auto',
+                                    height: '250px',
+                                    maxHeight: '250px',
+                                    minHeight: '180px',
+                                    overflowY: 'scroll',
+                                    overflowX: 'hidden',
+                                    overscrollBehavior: 'contain',
                                     WebkitOverflowScrolling: 'touch'
                                 }}>
                                     <div 
