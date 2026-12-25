@@ -270,6 +270,9 @@ const htmlReplace = (container: HTMLElement, originalHtml: string, newHtml: stri
     // attributes while the AI request is running. Those DOM differences must not
     // block acceptance. Protect actual manuscript edits by comparing normalized text.
     const normalizeText = (value: string) => value
+        // EditorLayoutEngine inserts these non-semantic layout controls when
+        // splitting lines/pages. They must not make an unchanged manuscript stale.
+        .replace(/[\u00ad\u2060\u200b\ufeff]/g, '')
         .replace(/[\u00a0\u202f\u2007]/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();

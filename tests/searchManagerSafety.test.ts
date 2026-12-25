@@ -97,6 +97,16 @@ test('keeps paragraph DOM intact for cross-block formatting suggestions and acce
     assert.equal(container.textContent, 'Új címFormázott szöveg.');
 });
 
+test('accepts full-document formatting when editor layout adds soft hyphen and word joiner controls', () => {
+    const container = document.createElement('div');
+    const original = '<p>Első bekezdés.</p><p>Második bekezdés.</p>';
+    container.innerHTML = original;
+    container.querySelectorAll('p')[0].firstChild!.textContent = 'Első\u00ad bekezdés.';
+    container.querySelectorAll('p')[1].firstChild!.textContent = 'Második\u2060 bekezdés.';
+    assert.equal(smartReplace(container, original, '<h1>Új cím</h1><p>Formázott szöveg.</p>'), true);
+    assert.equal(container.querySelector('h1')?.textContent, 'Új cím');
+    assert.equal(container.textContent, 'Új címFormázott szöveg.');
+});
 test('accepts formatting when editor-only DOM attributes changed but manuscript text did not', () => {
     const container = document.createElement('div');
     const original = '<p>Első bekezdés.</p><p>Második bekezdés.</p>';

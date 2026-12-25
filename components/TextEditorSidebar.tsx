@@ -188,35 +188,54 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                                 <div className="text-[7px] uppercase font-black text-indigo-400 mb-2 flex items-center justify-center gap-1 tracking-[0.2em] py-1 border-b border-indigo-100/20">
                                     <Sparkles className="w-3 h-3" /> Új Formátum Előnézet
                                 </div>
-                                <div className="bg-white rounded shadow-2xl overflow-y-auto overscroll-contain custom-scrollbar relative mx-auto my-2 border border-zinc-100" style={{
-                                    maxWidth: '100%', 
-                                    width: dims ? `${dims.pageWidthPx * 0.25}px` : '100%',
-                                    height: '250px',
-                                    maxHeight: '250px',
-                                    minHeight: '180px',
-                                    overflowY: 'scroll',
-                                    overflowX: 'hidden',
-                                    overscrollBehavior: 'contain',
-                                    WebkitOverflowScrolling: 'touch'
-                                }}>
-                                    <div 
-                                        className="editor-content select-none pointer-events-none"
-                                        style={{ 
-                                            width: dims ? `${dims.pageWidthPx}px` : '850px', 
-                                            zoom: dims ? '0.25' : '0.3', 
-                                            minHeight: dims ? `${dims.pageHeightPx}px` : '100px',
+                                <div
+                                    className="bg-white rounded shadow-inner relative mx-auto my-2 border border-zinc-200"
+                                    role="region"
+                                    aria-label="Görgethető formázási előnézet"
+                                    tabIndex={0}
+                                    style={{
+                                        width: '100%',
+                                        height: '320px',
+                                        maxHeight: '40vh',
+                                        minHeight: '220px',
+                                        overflowY: 'auto',
+                                        overflowX: 'hidden',
+                                        overscrollBehavior: 'contain',
+                                        WebkitOverflowScrolling: 'touch',
+                                        scrollbarGutter: 'stable'
+                                    }}
+                                >
+                                    <div
+                                        className="editor-content select-none"
+                                        style={{
+                                            width: '100%',
+                                            minHeight: '100%',
                                             height: 'auto',
-                                            padding: dims ? `${dims.mTop}px ${dims.mRight}px ${dims.mBottom}px ${dims.mLeft + dims.gutter}px` : '20px 40px',
+                                            padding: '14px 16px',
+                                            fontSize: '11px',
+                                            lineHeight: 1.45,
+                                            overflowWrap: 'anywhere',
                                             backgroundColor: config?.paperColor || '#ffffff',
+                                            color: '#111827',
                                             boxSizing: 'border-box'
                                         }}
-                                        dangerouslySetInnerHTML={{ __html: sanitizeSnippetHtml(s.suggestedSnippet) }} 
+                                        dangerouslySetInnerHTML={{ __html: sanitizeSnippetHtml(s.suggestedSnippet) }}
                                     />
                                 </div>
                                 <div className="mt-1 flex justify-center pb-2">
-                                    <span className="text-[7px] font-bold text-indigo-500 bg-indigo-100/50 px-3 py-1 rounded-full shadow-sm border border-indigo-100/20 opacity-80 group-hover:opacity-100 transition-opacity uppercase tracking-widest">Kattints az alkalmazáshoz</span>
-                                </div>
-                                <div className="p-2 bg-zinc-50 dark:bg-zinc-900/30 rounded-b-lg border-t dark:border-zinc-700">
+                                    <button
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            e.preventDefault();
+                                            saveSelection();
+                                            applySuggestion(s);
+                                        }}
+                                        className="text-[9px] font-bold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 px-4 py-2 rounded-full shadow-sm border border-indigo-100 transition-colors uppercase tracking-widest"
+                                    >
+                                        Kattints az alkalmazáshoz
+                                    </button>
+                                </div>                                <div className="p-2 bg-zinc-50 dark:bg-zinc-900/30 rounded-b-lg border-t dark:border-zinc-700">
                                     <div className="text-[7px] uppercase font-bold text-zinc-400 mb-1">Eredeti (Formázatlan):</div>
                                     <div className="text-[9px] text-zinc-400 line-through italic opacity-60 max-h-20 overflow-y-auto custom-scrollbar editor-content pointer-events-none" dangerouslySetInnerHTML={{ __html: sanitizeSnippetHtml(s.originalSnippet) }}></div>
                                 </div>
