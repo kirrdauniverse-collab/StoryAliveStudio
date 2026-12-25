@@ -189,10 +189,13 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                                 <div className="text-[7px] uppercase font-black text-indigo-400 mb-2 flex items-center justify-center gap-1 tracking-[0.2em] py-1 border-b border-indigo-100/20">
                                     <Sparkles className="w-3 h-3" /> Új Formátum Előnézet
                                 </div>
-                                <div className="bg-white rounded shadow-2xl overflow-y-auto custom-scrollbar relative mx-auto my-2 border border-zinc-100" style={{ 
+                                <div className="bg-white rounded shadow-2xl overflow-y-auto overscroll-contain custom-scrollbar relative mx-auto my-2 border border-zinc-100" style={{
                                     maxWidth: '100%', 
                                     width: dims ? `${dims.pageWidthPx * 0.25}px` : '100%',
-                                    maxHeight: '350px'
+                                    height: '350px',
+                                    maxHeight: '350px',
+                                    overflowY: 'auto',
+                                    WebkitOverflowScrolling: 'touch'
                                 }}>
                                     <div 
                                         className="editor-content select-none pointer-events-none"

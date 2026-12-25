@@ -46,6 +46,29 @@ describe('AI suggestion DOM markers', () => {
         expect(replaceByMarker(container, 'normalized-inline', '<p>Az eredeti jav?tott sz?veg.</p>')).toBe(true);
         expect(container.textContent).toContain('Az eredeti jav?tott sz?veg.');
     });
+    test('does not wrap an already marked suggestion again when partial results are replayed', () => {
+        const container = document.createElement('div');
+        container.innerHTML = '<p>Az eredeti szöveg.</p>';
+        const suggestion = { id: 'replayed', originalSnippet: 'Az eredeti szöveg.', suggestedSnippet: 'Javított szöveg.', explanation: 'teszt', type: 'Javítás' } as any;
+        markSuggestionsInDom(container, [suggestion]);
+        const firstMarker = container.querySelector('[data-suggestion-id="replayed"]');
+        expect(firstMarker).not.toBeNull();
+        markSuggestionsInDom(container, [suggestion]);
+        expect(container.querySelectorAll('[data-suggestion-id="replayed"]')).toHaveLength(1);
+        expect(replaceByMarker(container, 'replayed', 'Javított szöveg.')).toBe(true);
+        expect(container.textContent).toContain('Javított szöveg.');
+    });
+    test('uses the persisted marker snapshot after the marker DOM node is recreated', () => {
+        const container = document.createElement('div');
+        container.innerHTML = '<p>Az eredeti szöveg.</p>';
+        markSuggestionsInDom(container, [{ id: 'persisted', originalSnippet: 'Az eredeti szöveg.', suggestedSnippet: 'Javított szöveg.', explanation: 'teszt', type: 'Javítás' } as any]);
+        const marker = container.querySelector('[data-suggestion-id="persisted"]') as HTMLElement;
+        expect(marker?.getAttribute('data-suggestion-original')).not.toBeNull();
+        const clone = marker.cloneNode(true);
+        marker.replaceWith(clone);
+        expect(replaceByMarker(container, 'persisted', 'Javított szöveg.')).toBe(true);
+        expect(container.textContent).toContain('Javított szöveg.');
+    });
     test('still rejects a marker when its actual text has changed', () => {
         const container = document.createElement('div');
         container.innerHTML = '<p>Az eredeti sz?veg.</p>';

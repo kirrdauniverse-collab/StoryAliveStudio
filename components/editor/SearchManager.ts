@@ -657,7 +657,9 @@ const suggestionMarkerSnapshots = new WeakMap<Element, string>();
 
 const stampSuggestionMarker = (element: Element, suggestionId: string): void => {
     element.setAttribute('data-suggestion-id', suggestionId);
-    suggestionMarkerSnapshots.set(element, element.innerHTML);
+    const snapshot = element.innerHTML;
+    element.setAttribute('data-suggestion-original', snapshot);
+    suggestionMarkerSnapshots.set(element, snapshot);
 };
 
 export const hasSuggestionMarker = (container: HTMLElement, suggestionId: string): boolean =>
@@ -666,6 +668,18 @@ export const hasSuggestionMarker = (container: HTMLElement, suggestionId: string
 export const markSuggestionsInDom = (container: HTMLElement, suggestions: AIFixSuggestion[]): void => {
     suggestions.forEach(s => {
         try {
+            // Partial results are replayed after every chunk. Never wrap the same
+            // suggestion twice: nested markers corrupt snapshots and acceptance.
+            const existingMarker = Array.from(container.querySelectorAll('[data-suggestion-id]'))
+                .find(el => el.getAttribute('data-suggestion-id') === s.id);
+            if (existingMarker) {
+                if (!suggestionMarkerSnapshots.has(existingMarker)) {
+                    const stored = existingMarker.getAttribute('data-suggestion-original');
+                    if (stored !== null) suggestionMarkerSnapshots.set(existingMarker, stored);
+                    else stampSuggestionMarker(existingMarker, s.id);
+                }
+                return;
+            }
             // 1. PRÓBÁLKOZÁS: data-suggestion-id alapján (ha az AI visszaadta)
             const idMatch = s.originalSnippet.match(/data-suggestion-id="([^"]+)"/);
             if (idMatch && idMatch[1]) {
@@ -808,7 +822,7 @@ export const replaceByMarker = (container: HTMLElement, suggestionId: string, ne
         logger.debug(`Marker nem található: ${suggestionId}`, "SearchManager");
         return false;
     }
-    const originalSnapshot = suggestionMarkerSnapshots.get(marker);
+    const originalSnapshot = suggestionMarkerSnapshots.get(marker) ?? marker.getAttribute('data-suggestion-original') ?? undefined;
     if (originalSnapshot === undefined) {
         logger.warn("Elavult AI-javaslat: hi?nyzik az eredeti tartalom-pillanatk?p.", "SearchManager");
         return false;
@@ -817,7 +831,11 @@ export const replaceByMarker = (container: HTMLElement, suggestionId: string, ne
     // Csak a t?nyleges sz?vegtartalom v?ltoz?sa miatt utas?tjuk el.
     const snapshotNode = document.createElement("div");
     snapshotNode.innerHTML = originalSnapshot;
-    if ((marker.textContent || "") !== (snapshotNode.textContent || "")) {
+    const normalizeMarkerText = (value: string | null) => (value || '')
+        .replace(/[\u00a0\u202f\u2007]/g, ' ')
+        .replace(/[\t\r\n ]+/g, ' ')
+        .trim();
+    if (normalizeMarkerText(marker.textContent) !== normalizeMarkerText(snapshotNode.textContent)) {
         logger.warn("Elavult AI-javaslat: a megjel?lt sz?vegtartalom t?nylegesen megv?ltozott.", "SearchManager");
         return false;
     }
