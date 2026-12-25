@@ -1775,9 +1775,11 @@ ${providerSpecificOutputRules}
                     // must be returned exactly once; otherwise the suggestion is rejected.
                     if ((mode === 'format' || mode === 'proofread') && imageMap.size > 0) {
                         const countToken = (source: string, token: string) => source.split(token).length - 1;
-                        const alteredProtectedToken = Array.from(imageMap.keys()).find(token =>
-                            countToken(chunk, token) !== countToken(cleanedSuggested, token)
-                        );
+                        const alteredProtectedToken = Array.from(imageMap.keys()).find(token => {
+                            // Presentation attributes may be changed at slider minimum; media remains protected.
+                            if (allowFormatWordChanges && /^\[SA_ATTR:/i.test(token)) return false;
+                            return countToken(chunk, token) !== countToken(cleanedSuggested, token);
+                        });
                         if (alteredProtectedToken) {
                             logger.warn(`[AIText] Formázási javaslat elutasítva: a modell módosította vagy kihagyta a védett média-/attribútumhelyőrzőt (${alteredProtectedToken.substring(0, 80)}).`, 'AIText');
                             if (persistRejectedEditSuggestion({ ...item, originalSnippet: originalRaw, suggestedSnippet: cleanedSuggested }, 'protected-placeholder-mismatch', i + resIdx, finalChunks.length, mode, projectId)) totalRejectedSuggestions++;
