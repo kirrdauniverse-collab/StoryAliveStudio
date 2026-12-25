@@ -536,9 +536,9 @@ export const getAIEditSuggestions = async (
     const preserveSafiDialogueIndent = settings?.dialogueIndent === true;
     const preserveBlankFirstPage = settings?.blankFirstPage === true;
     const configuredFormatStrictness = Number(settings?.validationStrictness);
-    // Formatting is never allowed to delete, add or rewrite manuscript words.
-    // The lowest tier relaxes punctuation/spacing only; lexical edits belong in Fix.
-    const allowFormatWordChanges = false;
+    // Lowest validation tier allows lexical differences for explicit user review.
+    // Higher tiers keep every manuscript word immutable.
+    const allowFormatWordChanges = mode === 'format' && Number.isFinite(configuredFormatStrictness) && configuredFormatStrictness > 0 && configuredFormatStrictness <= 33;
     const allowFormatPunctuationChanges = mode === 'format' && (
         (Number.isFinite(configuredFormatStrictness) && configuredFormatStrictness > 0 && configuredFormatStrictness <= 33) ||
         (/(?:id\u00e9z\u0151jel|gondolatjel|\u00edr\u00e1sjel|k\u00f6t\u0151jel|quotation|quotes?|punctuation|en dash|em dash|hyphen)/i.test(userAdditionalInstruction) &&

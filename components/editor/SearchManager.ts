@@ -300,7 +300,20 @@ const htmlReplace = (container: HTMLElement, originalHtml: string, newHtml: stri
         const startBlock = closestBlock(range.startContainer);
         const endBlock = closestBlock(range.endContainer);
         if (startBlock !== endBlock) {
-            logger.warn("Formázási javaslat elutasítva: a forrás több HTML-blokkot érint, biztonságos blokkszintű csere nélkül.", "SearchManager");
+            // Whole-document formatting naturally spans multiple blocks. Replace atomically
+            // only when the original and current manuscript still have identical word sequences.
+            const words = (value: string) => value.match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu) || [];
+            const sourceWords = words(plainOriginal);
+            const currentWords = words(container.textContent || '');
+            const sameManuscriptWords = sourceWords.length > 0 && sourceWords.length === currentWords.length &&
+                sourceWords.every((word, index) => word === currentWords[index]);
+            if (sameManuscriptWords) {
+                container.innerHTML = sanitizeEditorHtml(newHtml);
+                container.normalize();
+                logger.info('Teljes dokumentum formázása: több HTML-blokk biztonságos, atomi cseréje; a kézirat szavai változatlanok.', 'SearchManager');
+                return true;
+            }
+            logger.warn('Formázási javaslat elutasítva: a kézirat szavai az AI-kérés óta megváltoztak.', 'SearchManager');
             return false;
         }
         logger.info("Megtaláltuk a formázandó szöveget egyetlen HTML-blokkon belül.", "SearchManager");

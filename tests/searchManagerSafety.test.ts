@@ -116,3 +116,12 @@ test('accepts formatting when editor-only DOM attributes changed but manuscript 
     assert.equal(smartReplace(container, original, '<h1>Új cím</h1><p>Formázott szöveg.</p>'), true);
     assert.equal(container.querySelector('h1')?.textContent, 'Új cím');
 });
+
+test('accepts full-document formatting across blocks when only punctuation/spacing serialization differs', () => {
+    const container = document.createElement('div');
+    const original = '<p>Anna bement a boltba.</p><p>Péter várta őt.</p>';
+    container.innerHTML = '<p>Anna bement a boltba!</p><p>Péter várta őt.</p>';
+    const formatted = '<h1>Anna története</h1><p>Anna bement a boltba!</p><p>Péter várta őt.</p>';
+    assert.equal(smartReplace(container, original, formatted), true);
+    assert.equal(container.querySelector('h1')?.textContent, 'Anna története');
+});

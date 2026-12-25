@@ -41,6 +41,12 @@ describe('validateEditSuggestions',()=>{
   const result=validateEditSuggestionsTiered([item],source,'format','lenient',{allowFormattingPunctuationChanges:true});
   expect(result.accepted).toHaveLength(1);
  });
+ test('lowest format tier permits word-level differences for explicit user review',()=>{
+  const source='Anna bement a boltba.';
+  const item={originalSnippet:source,suggestedSnippet:'Anna gyorsan bement a boltba.',explanation:'Formázási javaslat.'};
+  const result=validateEditSuggestionsTiered([item],source,'format','lenient',{allowFormattingPunctuationChanges:true,allowFormattingWordChanges:true});
+  expect(result.accepted).toHaveLength(1);
+ });
  test('formatting must preserve every manuscript word even at the lowest slider setting',()=>{
   const source='Anna bement a boltba.';
   const item={originalSnippet:source,suggestedSnippet:'Anna gyorsan bement a boltba.',explanation:'Formázás.'};
