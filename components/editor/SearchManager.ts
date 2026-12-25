@@ -726,7 +726,36 @@ export const markSuggestionsInDom = (container: HTMLElement, suggestions: AIFixS
                     const startBlock = closestTextBlock(range.startContainer);
                     const endBlock = closestTextBlock(range.endContainer);
                     if (startBlock && endBlock && startBlock !== endBlock) {
-                        logger.debug(`Több blokkot átfogó javaslat: marker nélkül marad, a szöveg-DOM változatlan (${s.id}).`, "SearchManager");
+                        // Only wrap complete sibling blocks; partial paragraphs stay untouched.
+                        const startPrefix = document.createRange();
+                        startPrefix.selectNodeContents(startBlock);
+                        startPrefix.setEnd(range.startContainer, range.startOffset);
+                        const endSuffix = document.createRange();
+                        endSuffix.selectNodeContents(endBlock);
+                        endSuffix.setStart(range.endContainer, range.endOffset);
+                        const parent = startBlock.parentNode;
+                        if (!parent || parent !== endBlock.parentNode || startPrefix.toString().trim() || endSuffix.toString().trim()) return;
+                        const selectedBlocks: Node[] = [];
+                        let current: Node | null = startBlock;
+                        while (current) {
+                            selectedBlocks.push(current);
+                            if (current === endBlock) break;
+                            current = current.nextSibling;
+                        }
+                        if (selectedBlocks[selectedBlocks.length - 1] !== endBlock || selectedBlocks.some(node => node.nodeType !== Node.ELEMENT_NODE || !['P','DIV','H1','H2','H3','BLOCKQUOTE','LI'].includes((node as Element).tagName))) return;
+                        const insertionPoint = endBlock.nextSibling;
+                        const extracted = range.extractContents();
+                        // Range extraction empties fully selected blocks; remove those shells
+                        // so accepting the replacement cannot leave blank paragraphs behind.
+                        selectedBlocks.forEach(block => { if (block.parentNode === parent) parent.removeChild(block); });
+                        const wrapper = document.createElement('div');
+                        wrapper.setAttribute('data-suggestion-id', s.id);
+                        wrapper.className = 'suggestion-marker block-marker';
+                        wrapper.appendChild(extracted);
+                        if (insertionPoint && insertionPoint.parentNode === parent) parent.insertBefore(wrapper, insertionPoint);
+                        else parent.appendChild(wrapper);
+                        stampSuggestionMarker(wrapper, s.id);
+                        logger.debug('Marked complete paragraph range for suggestion ' + s.id, 'SearchManager');
                         return;
                     }
 

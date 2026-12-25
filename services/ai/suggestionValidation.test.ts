@@ -35,6 +35,19 @@ describe('validateEditSuggestions',()=>{
   const result=validateEditSuggestionsTiered([item],source,'format','balanced',{allowFormattingPunctuationChanges:true});
   expect(result.accepted).toHaveLength(1);
  });
+ test('format mode at lenient tier permits punctuation and whitespace changes but preserves every word',()=>{
+  const source='<p>Hol voltál ilyen sokáig? - kérdezte Péter tele szájjal.</p><p>– A boltban – mondta Anna.</p>';
+  const item={originalSnippet:source,suggestedSnippet:'<p>„Hol voltál ilyen sokáig? – kérdezte Péter tele szájjal.”</p>\n<p>— A boltban — mondta Anna.</p>',explanation:'Párbeszédjelek és bekezdéstörések egységesítése.'};
+  const result=validateEditSuggestionsTiered([item],source,'format','lenient',{allowFormattingPunctuationChanges:true});
+  expect(result.accepted).toHaveLength(1);
+ });
+ test('lenient formatting still rejects a changed, added, or removed manuscript word',()=>{
+  const source='Anna bement a boltba.';
+  const item={originalSnippet:source,suggestedSnippet:'Anna gyorsan bement a boltba.',explanation:'Formázás.'};
+  const result=validateEditSuggestionsTiered([item],source,'format','lenient',{allowFormattingPunctuationChanges:true});
+  expect(result.accepted).toHaveLength(0);
+  expect(result.rejected[0]?.reason).toBe('format-changed-manuscript-words');
+ });
  test('format mode rejects unrequested quote and punctuation changes',()=>{
   const source='\u201eSz\u00e9p est\u00e9t!\u201d';
   const item={originalSnippet:source,suggestedSnippet:'"Sz\u00e9p est\u00e9t!"',explanation:'Form?z?s.'};

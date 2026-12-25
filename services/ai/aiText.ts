@@ -535,9 +535,13 @@ export const getAIEditSuggestions = async (
     const userAdditionalInstruction = typeof settings?.customInstruction === 'string' ? settings.customInstruction.trim() : '';
     const preserveSafiDialogueIndent = settings?.dialogueIndent === true;
     const preserveBlankFirstPage = settings?.blankFirstPage === true;
-    const allowFormatPunctuationChanges = mode === 'format' &&
-        /(?:id\u00e9z\u0151jel|gondolatjel|\u00edr\u00e1sjel|k\u00f6t\u0151jel|quotation|quotes?|punctuation|en dash|em dash|hyphen)/i.test(userAdditionalInstruction) &&
-        /(?:cser\u00e9l|m\u00f3dos\u00edt|alak\u00edt|haszn\u00e1l|egys\u00e9ges\u00edt|replace|change|convert|use|switch|standardize)/i.test(userAdditionalInstruction);
+    const configuredFormatStrictness = Number(settings?.validationStrictness);
+    // Lowest tier permits punctuation typography and whitespace changes, but never word changes.
+    const allowFormatPunctuationChanges = mode === 'format' && (
+        (Number.isFinite(configuredFormatStrictness) && configuredFormatStrictness > 0 && configuredFormatStrictness <= 33) ||
+        (/(?:id\u00e9z\u0151jel|gondolatjel|\u00edr\u00e1sjel|k\u00f6t\u0151jel|quotation|quotes?|punctuation|en dash|em dash|hyphen)/i.test(userAdditionalInstruction) &&
+         /(?:cser\u00e9l|m\u00f3dos\u00edt|alak\u00edt|haszn\u00e1l|egys\u00e9ges\u00edt|replace|change|convert|use|switch|standardize)/i.test(userAdditionalInstruction))
+    );
     if (languageToolEnabled && !resolveLanguageToolCode(contentLang)) {
         logger.warn(`[AIText] A LanguageTool nem kínál ellenőrzést ehhez a tartalmi nyelvhez: ${contentLang}. A javító modell ettől függetlenül a kézirat nyelvén dolgozik.`, "AIText");
     }
