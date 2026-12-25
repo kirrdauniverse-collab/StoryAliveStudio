@@ -176,7 +176,7 @@ export function isLikelyForeignLanguageReplacement(
 }
 
 /** Returns null when a suggestion is safe to keep; otherwise a diagnostic reason. */
-export function getEditSuggestionValidationReason(item: any, source: string, mode: string, options: { allowFormattingPunctuationChanges?: boolean; allowExplicitUserRequestedExpansion?: boolean } = {}): string | null {
+export function getEditSuggestionValidationReason(item: any, source: string, mode: string, options: { allowFormattingPunctuationChanges?: boolean; allowFormattingWordChanges?: boolean; allowExplicitUserRequestedExpansion?: boolean } = {}): string | null {
  if (!item || typeof item !== 'object') return 'invalid-item';
  const original = String(item.originalSnippet ?? '').trim();
  const suggested = String(item.suggestedSnippet ?? '').trim();
@@ -213,8 +213,8 @@ export function getEditSuggestionValidationReason(item: any, source: string, mod
    const sourceWords = wordSequence(original);
   const suggestedWords = wordSequence(suggested);
   if (!sourceWords || !suggestedWords) return 'html-parser-unavailable';
-  if (sourceWords.length !== suggestedWords.length ||
-      sourceWords.some((word, index) => word !== suggestedWords[index])) return 'format-changed-manuscript-words';
+  if (!options.allowFormattingWordChanges && (sourceWords.length !== suggestedWords.length ||
+      sourceWords.some((word, index) => word !== suggestedWords[index]))) return 'format-changed-manuscript-words';
   const sourcePunctuation = punctuationSequence(original);
   const suggestedPunctuation = punctuationSequence(suggested);
   if (!options.allowFormattingPunctuationChanges && !sameSequence(sourcePunctuation, suggestedPunctuation)) return 'format-changed-punctuation';
@@ -288,7 +288,7 @@ export function getEditSuggestionValidationReason(item: any, source: string, mod
  }
  return null;
 }
-export function validateEditSuggestions(items: any[], source: string, mode: string, options: { allowFormattingPunctuationChanges?: boolean; allowExplicitUserRequestedExpansion?: boolean } = {}): any[] {
+export function validateEditSuggestions(items: any[], source: string, mode: string, options: { allowFormattingPunctuationChanges?: boolean; allowFormattingWordChanges?: boolean; allowExplicitUserRequestedExpansion?: boolean } = {}): any[] {
  if (!Array.isArray(items)) return [];
  if (mode !== 'format' && mode !== 'fix' && mode !== 'proofread') return items;
  return items
@@ -417,7 +417,7 @@ export function salvageSuggestion(item: any, source: string): any {
 }
 
 export interface TieredValidationResult { accepted: any[]; rejected: { item: any; reason: string }[]; }
-export function validateEditSuggestionsTiered(items: any[], source: string, mode: string, validationMode: 'lenient'|'balanced'|'strict' = 'balanced', options: { allowFormattingPunctuationChanges?: boolean; allowExplicitUserRequestedExpansion?: boolean } = {}): TieredValidationResult {
+export function validateEditSuggestionsTiered(items: any[], source: string, mode: string, validationMode: 'lenient'|'balanced'|'strict' = 'balanced', options: { allowFormattingPunctuationChanges?: boolean; allowFormattingWordChanges?: boolean; allowExplicitUserRequestedExpansion?: boolean } = {}): TieredValidationResult {
  const accepted: any[] = []; const rejected: { item: any; reason: string }[] = [];
  if (!Array.isArray(items)) return { accepted, rejected };
  for (const raw of items) {

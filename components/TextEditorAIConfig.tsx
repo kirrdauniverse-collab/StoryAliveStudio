@@ -697,7 +697,7 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                             </div>
                             <input aria-label="Javaslatellen?rz?s szigor?s?ga" type="range" min="1" max="100" value={aiSettings.validationStrictness ?? 40} onChange={(e) => setAiSettings({ ...aiSettings, validationStrictness: parseInt(e.target.value) })} className="w-full h-2 bg-zinc-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer accent-indigo-600" />
                             <div className="flex justify-between text-[10px] text-zinc-500"><span>Enged?keny</span><span>Norm?l</span><span>Szigor?</span></div>
-                            <p className="text-[10px] text-zinc-500">Az enged?keny m?d figyelmeztet?ssel ?tengedhet vitathat? javaslatokat; a k?zirat v?delm?t ?s a k?telez? mez?k ellen?rz?s?t nem kapcsolja ki.</p>
+                            <p className="text-[10px] text-zinc-500">1%-on minden formázási javaslat megjelenik ellenőrzésre, akár szövegváltozással is. Semmi nem kerül automatikusan elfogadásra; a média- és szerkezeti védelmek aktívak.</p>
                         </div>
                     )}
 
