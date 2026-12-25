@@ -706,8 +706,11 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                         <textarea
                             className="w-full h-16 p-2 bg-zinc-50 dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-600 rounded text-xs text-zinc-800 dark:text-white resize-none focus:ring-1 focus:ring-indigo-500 outline-none"
                             placeholder={translate('editor.ai.customPrompt.placeholder')}
-                            value={aiSettings.customInstruction || ''}
-                            onChange={(e) => setAiSettings({ ...aiSettings, customInstruction: e.target.value })}
+                            value={aiConfigMode ? (aiSettings.customInstructionsByMode?.[aiConfigMode] || '') : ''}
+                            onChange={(e) => {
+                                if (!aiConfigMode) return;
+                                setAiSettings({ ...aiSettings, customInstructionsByMode: { ...(aiSettings.customInstructionsByMode || {}), [aiConfigMode]: e.target.value } });
+                            }}
                         />
                     </div>
                 </div>

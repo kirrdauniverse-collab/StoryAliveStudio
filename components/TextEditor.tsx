@@ -513,7 +513,13 @@ const TextEditor: React.FC<TextEditorProps> = ({
             const raw = localStorage.getItem(AI_EDIT_SETTINGS_KEY);
             if (!raw) return defaults;
             const stored = JSON.parse(raw);
-            return { ...defaults, ...stored };
+            const merged: AIEditSettings = { ...defaults, ...stored };
+            // Migrate the former shared prompt only to the task that was active when saved.
+            if (!stored.customInstructionsByMode && typeof stored.customInstruction === 'string' && stored.customInstruction.trim()) {
+                const legacyMode = ['fix', 'expand', 'continue', 'proofread', 'format'].includes(stored.mode) ? stored.mode : 'fix';
+                merged.customInstructionsByMode = { [legacyMode]: stored.customInstruction };
+            }
+            return merged;
         } catch {
             return defaults;
         }
@@ -3625,6 +3631,8 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         const effectiveModel = modelRoute.modelId === 'auto' ? (mainTextModel || 'auto') : modelRoute.modelId;
         const effectiveSettings: AIEditSettings = {
             ...aiSettings,
+            // Each AI assistant receives only its own additional instruction.
+            customInstruction: aiSettings.customInstructionsByMode?.[mode as 'fix' | 'expand' | 'continue' | 'proofread' | 'format'] || '',
             blankFirstPage: !!(config.blankFirstPage || project.bookSettings?.blankFirstPage),
             forcedModel: effectiveModel
         };

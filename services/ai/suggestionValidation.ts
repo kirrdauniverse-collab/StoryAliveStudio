@@ -208,7 +208,9 @@ export function getEditSuggestionValidationReason(item: any, source: string, mod
  }
 
  if (mode === 'format') {
-  const sourceWords = wordSequence(original);
+   // Reject no-op formatting suggestions; whitespace serialization noise is not an edit.
+   if (String(original).replace(/\s+/g, ' ').trim() === String(suggested).replace(/\s+/g, ' ').trim()) return 'unchanged-format';
+   const sourceWords = wordSequence(original);
   const suggestedWords = wordSequence(suggested);
   if (!sourceWords || !suggestedWords) return 'html-parser-unavailable';
   if (sourceWords.length !== suggestedWords.length ||
@@ -305,7 +307,8 @@ const HARD_REASONS = new Set([
  'invalid-item',
  'missing-required-field',
  'unchanged-snippet',
- 'source-quote-not-exact',
+  'unchanged-format',
+  'source-quote-not-exact',
  'foreign-language-replacement',
  'suggestion-changed-image-placeholder',
  'suggestion-changed-image',

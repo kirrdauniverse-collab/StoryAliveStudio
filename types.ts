@@ -839,6 +839,8 @@ export interface AIEditSettings {
     removeEmptyLines: boolean;
     forcedModel: string;
     nightShift?: boolean;
+    /** Separate additional instructions per editor AI task; legacy customInstruction is migrated on load. */
+    customInstructionsByMode?: Partial<Record<'fix' | 'expand' | 'continue' | 'proofread' | 'format', string>>;
     customInstruction?: string;
 }
 

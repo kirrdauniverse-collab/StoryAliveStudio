@@ -21,6 +21,10 @@ describe('format suggestion validation', () => {
         };
         expect(validateEditSuggestions([item], source, 'format')).toHaveLength(0);
     });
+    test('rejects a no-op formatting suggestion even when the model invents an explanation', () => {
+        const item = { originalSnippet: '<p>Változatlan szöveg.</p>', suggestedSnippet: '<p>Változatlan szöveg.</p>', explanation: 'A felesleges szóközök javítva.' };
+        expect(validateEditSuggestions([item], item.originalSnippet, 'format')).toHaveLength(0);
+    });
     test('rejects removal of an existing image or instruction marker', () => {
         const item = { originalSnippet: source, suggestedSnippet: '<p>Árnyék borult a régi házra.</p>', explanation: 'Formázás.' };
         expect(validateEditSuggestions([item], source, 'format')).toHaveLength(0);
