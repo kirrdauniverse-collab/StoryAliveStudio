@@ -43,12 +43,12 @@ describe('HTML suggestion replacement safety', () => {
 
         container.innerHTML = original;
         const chunk = '<p>Alpha paragraph.</p><p>Middle paragraph must survive.</p>';
-        const unchanged = container.innerHTML;
-        assert.equal(smartReplace(container, chunk, '<p>Reformatted chunk</p>'), false);
-        assert.equal(container.innerHTML, unchanged);
+        assert.equal(smartReplace(container, chunk, '<p>Reformatted chunk</p>'), true);
+        assert.equal(container.innerHTML, '<p>Reformatted chunk</p><p>Omega paragraph.</p>');
         assert.equal(before, original);
         assert.equal(smartReplace(container, 'Alpha paragraph.\nMiddle paragraph must survive.', 'Replaced text'), false);
-        assert.equal(container.innerHTML, original);
+        assert.equal(container.innerHTML.includes('Reformatted chunk'), true);
+        assert.equal(container.textContent?.includes('Omega paragraph.'), true);
     });
 
     test('rejects stale full-document formatting after an in-place edit', () => {
@@ -124,4 +124,19 @@ test('accepts full-document formatting across blocks when only punctuation/spaci
     const formatted = '<h1>Anna története</h1><p>Anna bement a boltba!</p><p>Péter várta őt.</p>';
     assert.equal(smartReplace(container, original, formatted), true);
     assert.equal(container.querySelector('h1')?.textContent, 'Anna története');
+});
+test('rebases a later multi-paragraph formatting chunk after an earlier full-document format was accepted', () => {
+    const container = document.createElement('div');
+    container.innerHTML = '<p>Alpha paragraph.</p><p>Middle paragraph.</p><p>Omega paragraph.</p>';
+    assert.equal(smartReplace(container,
+        '<p>Alpha paragraph.</p><p>Middle paragraph.</p><p>Omega paragraph.</p>',
+        '<h1>Formatted title</h1><p>Alpha paragraph.</p><p>Middle paragraph.</p><p>Omega paragraph.</p>'), true);
+
+    // This held-back chunk was generated from the pre-format manuscript. Its exact source
+    // paragraphs still exist, so only those blocks may be replaced; the accepted title stays.
+    assert.equal(smartReplace(container,
+        '<p>Middle paragraph.</p><p>Omega paragraph.</p>',
+        '<p>Middle paragraph, formatted.</p><p>Omega paragraph, formatted.</p>'), true);
+    assert.equal(container.querySelector('h1')?.textContent, 'Formatted title');
+    assert.equal(container.textContent, 'Formatted titleAlpha paragraph.Middle paragraph, formatted.Omega paragraph, formatted.');
 });

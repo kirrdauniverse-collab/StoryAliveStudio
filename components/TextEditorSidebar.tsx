@@ -164,7 +164,7 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                                 {formatType(s.type)}
                             </span>
                             <div className="flex gap-1">
-                                <button onClick={() => scrollToSuggestion(s)} className="p-1 text-blue-500 hover:bg-blue-50 rounded" title="Mutasd a helyét"><Eye className="w-4 h-4" /></button>
+                                {!(String(s.type) === 'format' || String(s.type) === 'Formatting' || String(s.type) === 'Formázás' || String(s.type) === 'Formatálás') && <button onClick={() => scrollToSuggestion(s)} className="p-1 text-blue-500 hover:bg-blue-50 rounded" title="Mutasd a helyét"><Eye className="w-4 h-4" /></button>}
                                 <button onClick={() => rejectSuggestion(s)} className="p-1 text-red-500 hover:bg-red-50 rounded" title="Elutasítás"><X className="w-4 h-4" /></button>
                                 <button 
                                     onClick={(e) => {
@@ -319,7 +319,7 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                                     </details>
                                 ) : null}
                                 <div className="flex flex-wrap gap-3 pt-1">
-                                    <button className="text-[9px] font-black text-blue-600 underline" onClick={() => scrollToSuggestion(r)}>Mutasd a helyét</button>
+                                    {!(r.type === 'format' || r.type === 'Formatting' || r.type === 'Formázás' || r.type === 'Formatálás') && <button className="text-[9px] font-black text-blue-600 underline" onClick={() => scrollToSuggestion(r)}>Mutasd a helyét</button>}
                                     <button className="text-[9px] font-black text-indigo-600 underline" onClick={() => {
                                         updateRejected(rejected.filter((x: any) => x.id !== r.id));
                                         setSuggestions([...suggestions, { ...r, validationWarning: r.validationWarning }]);

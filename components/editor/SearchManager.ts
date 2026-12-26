@@ -282,6 +282,23 @@ const htmlReplace = (container: HTMLElement, originalHtml: string, newHtml: stri
         container.normalize();
         return true;
     }
+    // A full-document formatting response may adjust punctuation/spacing. If the
+    // complete manuscript still has the same ordered word sequence, replace it atomically.
+    const documentWords = (value: string): string[] => {
+        const matches = value.match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu);
+        return matches ? Array.from(matches) : [];
+    };
+    const sourceDocumentWords = documentWords(plainOriginal);
+    const currentDocumentWords = documentWords(container.textContent || '');
+    const sameWholeDocumentWords = sourceDocumentWords.length > 0 &&
+        sourceDocumentWords.length === currentDocumentWords.length &&
+        sourceDocumentWords.every((word, index) => word.toLocaleLowerCase() === currentDocumentWords[index].toLocaleLowerCase());
+    if (sameWholeDocumentWords) {
+        logger.info('Teljes dokumentum formázása: a teljes kézirat szó-sorrendje változatlan; írásjel- és térközkülönbségek mellett is biztonságos csere.', 'SearchManager');
+        container.innerHTML = sanitizeEditorHtml(newHtml);
+        container.normalize();
+        return true;
+    }
     // Chunk-level HTML replacement is permitted only inside one existing block.
     // A cross-block Range may delete whole paragraphs/lists between its endpoints.
     const range = findTextRange(container, plainOriginal);
@@ -300,20 +317,58 @@ const htmlReplace = (container: HTMLElement, originalHtml: string, newHtml: stri
         const startBlock = closestBlock(range.startContainer);
         const endBlock = closestBlock(range.endContainer);
         if (startBlock !== endBlock) {
-            // Whole-document formatting naturally spans multiple blocks. Replace atomically
-            // only when the original and current manuscript still have identical word sequences.
-            const words = (value: string) => value.match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu) || [];
-            const sourceWords = words(plainOriginal);
-            const currentWords = words(container.textContent || '');
-            const sameManuscriptWords = sourceWords.length > 0 && sourceWords.length === currentWords.length &&
-                sourceWords.every((word, index) => word === currentWords[index]);
-            if (sameManuscriptWords) {
-                container.innerHTML = sanitizeEditorHtml(newHtml);
+            // A chunk can span several paragraphs. Rebase it against the current document:
+            // replace only the exact contiguous source blocks, never the whole manuscript.
+            const words = (value: string): string[] => { const matches = value.match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu); return matches ? Array.from(matches) : []; };
+            const selectedWords = words(range.toString());
+            const expectedWords = words(plainOriginal);
+            const sameSourceWords = selectedWords.length > 0 && selectedWords.length === expectedWords.length &&
+                selectedWords.every((word, index) => word.toLocaleLowerCase() === expectedWords[index].toLocaleLowerCase());
+            const parent = startBlock?.parentNode;
+            const sameParent = !!parent && parent === endBlock?.parentNode;
+            const startsAtBlockBeginning = !!startBlock && (() => {
+                const prefix = document.createRange();
+                prefix.selectNodeContents(startBlock);
+                prefix.setEnd(range.startContainer, range.startOffset);
+                return prefix.toString().trim().length === 0;
+            })();
+            const endsAtBlockEnd = !!endBlock && (() => {
+                const suffix = document.createRange();
+                suffix.setStart(range.endContainer, range.endOffset);
+                suffix.setEnd(endBlock, endBlock.childNodes.length);
+                return suffix.toString().trim().length === 0;
+            })();
+            let contiguous = sameParent && !!startBlock && !!endBlock;
+            if (contiguous) {
+                let node: Node | null = startBlock!.nextSibling;
+                while (node && node !== endBlock) {
+                    if (node.nodeType === Node.ELEMENT_NODE && !['P','DIV','H1','H2','H3','H4','H5','H6','BLOCKQUOTE','LI'].includes((node as Element).tagName)) contiguous = false;
+                    if (node.nodeType === Node.TEXT_NODE && (node.textContent || '').trim()) contiguous = false;
+                    node = node.nextSibling;
+                }
+                if (node !== endBlock) contiguous = false;
+            }
+            if (sameSourceWords && startsAtBlockBeginning && endsAtBlockEnd && contiguous && parent) {
+                const fragmentHost = document.createElement('div');
+                fragmentHost.innerHTML = sanitizeEditorHtml(newHtml);
+                const fragment = document.createDocumentFragment();
+                while (fragmentHost.firstChild) fragment.appendChild(fragmentHost.firstChild);
+                const insertionPoint = startBlock!;
+                const removeNodes: Node[] = [];
+                let node: Node | null = insertionPoint;
+                while (node) {
+                    const next: Node | null = node.nextSibling;
+                    removeNodes.push(node);
+                    if (node === endBlock) break;
+                    node = next;
+                }
+                parent.insertBefore(fragment, insertionPoint);
+                removeNodes.forEach(item => item.parentNode?.removeChild(item));
                 container.normalize();
-                logger.info('Teljes dokumentum formázása: több HTML-blokk biztonságos, atomi cseréje; a kézirat szavai változatlanok.', 'SearchManager');
+                logger.info('Formázási csomag újraalapozva: csak az érintett, pontosan egyező bekezdésblokkok cserélve.', 'SearchManager');
                 return true;
             }
-            logger.warn('Formázási javaslat elutasítva: a kézirat szavai az AI-kérés óta megváltoztak.', 'SearchManager');
+            logger.warn('Formázási csomag elutasítva: a forrásblokk már módosult, vagy nem biztonságosan körülhatárolható.', 'SearchManager');
             return false;
         }
         logger.info("Megtaláltuk a formázandó szöveget egyetlen HTML-blokkon belül.", "SearchManager");
