@@ -621,6 +621,7 @@ export const executeLayout = (
             const newMT = computeRequiredMarginTop(child, nextPageTop);
             if (newMT > (parseFloat(child.style.marginTop) || 0)) {
                 child.style.marginTop = `${newMT}px`;
+                applyBlockMirrorMargin(child, dims);
                 void child.offsetHeight;
             }
         }
@@ -633,6 +634,7 @@ export const executeLayout = (
             const newMT = computeRequiredMarginTop(nextChild, nextPageTop);
             if (newMT > (parseFloat(nextChild.style.marginTop) || 0)) {
                 nextChild.style.marginTop = `${newMT}px`;
+                applyBlockMirrorMargin(nextChild, dims);
                 void nextChild.offsetHeight;
             }
         }
@@ -987,6 +989,7 @@ export const executeLayout = (
                 const newMT = computeRequiredMarginTop(child, needsPushTo);
                 if (newMT >= (parseFloat(child.style.marginTop) || 0) + TOL) {
                     child.style.marginTop = `${newMT}px`;
+                    applyBlockMirrorMargin(child, dims);
                     void child.offsetHeight;
                 }
             }
@@ -1009,6 +1012,7 @@ export const executeLayout = (
                 const desired = pIdx * cycleHeight + mTopR;
                 const newMT = computeRequiredMarginTop(child, desired);
                 child.style.marginTop = `${newMT}px`;
+                applyBlockMirrorMargin(child, dims);
                 void child.offsetHeight;
                 hardened = true;
             }
@@ -1023,6 +1027,16 @@ export const executeLayout = (
         void contentEl.offsetHeight;
         for (let corrIter = 0; corrIter < 8; corrIter++) {
             let corrected = false;
+
+            // Re-evaluate mirror margins on every correction pass: vertical movement
+            // can move a block onto the opposite (mirrored) page.
+            if (mirrorMargins) {
+                const before = Array.from(contentEl.children) as HTMLElement[];
+                const oldMargins = before.map(child => child.style.marginLeft + '|' + child.style.marginRight);
+                applyMirrorMargins(contentEl, mLeft, mRight, gutter, cycleHeight, startPageNumber, symmetricPad);
+                void contentEl.offsetHeight;
+                if (before.some((child, index) => oldMargins[index] !== child.style.marginLeft + '|' + child.style.marginRight)) corrected = true;
+            }
             const corrChildren = Array.from(contentEl.children) as HTMLElement[];
             for (let ci = 0; ci < corrChildren.length; ci++) {
                 const child = corrChildren[ci];
@@ -1037,10 +1051,12 @@ export const executeLayout = (
                     const newMT = computeRequiredMarginTop(child, desired);
                     if (newMT > (parseFloat(child.style.marginTop) || 0) + 1) {
                         child.style.marginTop = `${newMT}px`;
+                        applyBlockMirrorMargin(child, dims);
                         void child.offsetHeight;
                         corrected = true;
                     } else if (newMT < (parseFloat(child.style.marginTop) || 0) - 1) {
                         child.style.marginTop = `${newMT}px`;
+                        applyBlockMirrorMargin(child, dims);
                         void child.offsetHeight;
                         corrected = true;
                     }
@@ -1052,6 +1068,7 @@ export const executeLayout = (
                     const newMT = computeRequiredMarginTop(child, desired);
                     if (newMT > (parseFloat(child.style.marginTop) || 0) + 1) {
                         child.style.marginTop = `${newMT}px`;
+                        applyBlockMirrorMargin(child, dims);
                         void child.offsetHeight;
                         corrected = true;
                     }
