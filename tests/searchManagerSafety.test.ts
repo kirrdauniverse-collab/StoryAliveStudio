@@ -140,3 +140,20 @@ test('rebases a later multi-paragraph formatting chunk after an earlier full-doc
     assert.equal(container.querySelector('h1')?.textContent, 'Formatted title');
     assert.equal(container.textContent, 'Formatted titleAlpha paragraph.Middle paragraph, formatted.Omega paragraph, formatted.');
 });
+
+test('strips AI-supplied page geometry while preserving typography and dialogue punctuation', () => {
+    const container = document.createElement('div');
+    container.innerHTML = '<p>– Jó reggelt! – mondta Anna.</p>';
+    const formatted = '<p style="margin-left: 180px; padding-left: 90px; text-indent: 70px; transform: translateX(120px); position: relative; left: 40px; text-align: center; font-weight: bold;">– Jó reggelt! – mondta Anna.</p>';
+    assert.equal(smartReplace(container, '<p>– Jó reggelt! – mondta Anna.</p>', formatted), true);
+    const paragraph = container.querySelector('p')!;
+    assert.equal(paragraph.style.marginLeft, '');
+    assert.equal(paragraph.style.paddingLeft, '');
+    assert.equal(paragraph.style.textIndent, '');
+    assert.equal(paragraph.style.transform, '');
+    assert.equal(paragraph.style.position, '');
+    assert.equal(paragraph.style.left, '');
+    assert.equal(paragraph.style.textAlign, 'center');
+    assert.equal(paragraph.style.fontWeight, 'bold');
+    assert.equal(paragraph.textContent, '– Jó reggelt! – mondta Anna.');
+});

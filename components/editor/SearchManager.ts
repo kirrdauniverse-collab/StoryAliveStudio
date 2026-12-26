@@ -257,7 +257,37 @@ export const isSameDocumentContent = (container: HTMLElement, originalHtml: stri
     }
 };
 
-// --- HTML CSERE (Formázáshoz - biztonságos teljes dokumentum csere) ---
+// AI formatting may control typography and alignment, but never page geometry.
+// Strip model-supplied offsets/sizing/transforms so it cannot move content outside
+// the editor's immutable text area. Preserve typographic styles and paragraph alignment.
+const sanitizeFormattingHtml = (html: string): string => {
+    const host = document.createElement('div');
+    host.innerHTML = sanitizeEditorHtml(html);
+    const geometry = [
+        'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+        'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+        'text-indent', 'position', 'top', 'right', 'bottom', 'left', 'inset',
+        'transform', 'translate', 'width', 'min-width', 'max-width', 'height',
+        'min-height', 'max-height', 'float', 'clear', 'white-space',
+        'overflow', 'overflow-x', 'overflow-y', 'column-count', 'column-width'
+    ];
+    const elements = [host, ...Array.from(host.querySelectorAll('*'))] as HTMLElement[];
+    elements.forEach(el => {
+        geometry.forEach(property => el.style.removeProperty(property));
+        el.removeAttribute('data-layout-shift-l');
+        el.removeAttribute('data-layout-shift-r');
+        el.removeAttribute('data-layout-split');
+        el.removeAttribute('data-layout-fits');
+        if (el.style.length === 0) el.removeAttribute('style');
+        if (el.tagName === 'IMG' || el.tagName === 'TABLE') {
+            el.style.maxWidth = '100%';
+            el.style.boxSizing = 'border-box';
+        }
+    });
+    return host.innerHTML;
+};
+
+// --- HTML CSERE
 const htmlReplace = (container: HTMLElement, originalHtml: string, newHtml: string): boolean => {
     logger.info("HTML alapú csere indítása (Formázás mód)...", "SearchManager");
 
@@ -278,7 +308,7 @@ const htmlReplace = (container: HTMLElement, originalHtml: string, newHtml: stri
         .trim();
     if (normalizeText(container.textContent || '') === normalizeText(plainOriginal)) {
         logger.info("Teljes dokumentumcsere: a kézirat szöveges pillanatképe egyezik.", "SearchManager");
-        container.innerHTML = sanitizeEditorHtml(newHtml);
+        container.innerHTML = sanitizeFormattingHtml(newHtml);
         container.normalize();
         return true;
     }
@@ -295,7 +325,7 @@ const htmlReplace = (container: HTMLElement, originalHtml: string, newHtml: stri
         sourceDocumentWords.every((word, index) => word.toLocaleLowerCase() === currentDocumentWords[index].toLocaleLowerCase());
     if (sameWholeDocumentWords) {
         logger.info('Teljes dokumentum formázása: a teljes kézirat szó-sorrendje változatlan; írásjel- és térközkülönbségek mellett is biztonságos csere.', 'SearchManager');
-        container.innerHTML = sanitizeEditorHtml(newHtml);
+        container.innerHTML = sanitizeFormattingHtml(newHtml);
         container.normalize();
         return true;
     }
@@ -350,7 +380,7 @@ const htmlReplace = (container: HTMLElement, originalHtml: string, newHtml: stri
             }
             if (sameSourceWords && startsAtBlockBeginning && endsAtBlockEnd && contiguous && parent) {
                 const fragmentHost = document.createElement('div');
-                fragmentHost.innerHTML = sanitizeEditorHtml(newHtml);
+                fragmentHost.innerHTML = sanitizeFormattingHtml(newHtml);
                 const fragment = document.createDocumentFragment();
                 while (fragmentHost.firstChild) fragment.appendChild(fragmentHost.firstChild);
                 const insertionPoint = startBlock!;
@@ -373,7 +403,7 @@ const htmlReplace = (container: HTMLElement, originalHtml: string, newHtml: stri
         }
         logger.info("Megtaláltuk a formázandó szöveget egyetlen HTML-blokkon belül.", "SearchManager");
         range.deleteContents();
-        const newFragment = document.createRange().createContextualFragment(sanitizeEditorHtml(newHtml));
+        const newFragment = document.createRange().createContextualFragment(sanitizeFormattingHtml(newHtml));
         range.insertNode(newFragment);
         container.normalize();
         return true;
