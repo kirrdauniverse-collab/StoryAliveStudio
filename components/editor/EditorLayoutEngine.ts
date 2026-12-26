@@ -514,6 +514,24 @@ export const executeLayout = (
         child.style.transform = '';
         child.removeAttribute('data-layout-fits');
         applyBlockMirrorMargin(child, dims);
+        // Hard page-text-area clamp: intrinsic content and browser defaults must not
+        // expand a formatted block beyond the printable width.
+        child.style.boxSizing = 'border-box';
+        child.style.minWidth = '0';
+        child.style.maxWidth = '100%';
+        child.style.overflowWrap = 'anywhere';
+        child.querySelectorAll('img, table, video, svg, canvas').forEach(media => {
+            const item = media as HTMLElement;
+            item.style.boxSizing = 'border-box';
+            item.style.minWidth = '0';
+            item.style.maxWidth = '100%';
+        });
+        child.querySelectorAll('pre').forEach(pre => {
+            (pre as HTMLElement).style.whiteSpace = 'pre-wrap';
+            (pre as HTMLElement).style.overflowWrap = 'anywhere';
+            (pre as HTMLElement).style.maxWidth = '100%';
+            (pre as HTMLElement).style.boxSizing = 'border-box';
+        });
 
         // Ensure images fit within a single page content area without destroying custom styles
         // T2 (2026-11-08): sablon-konténerben (naptár/újság/forgatókönyv) az

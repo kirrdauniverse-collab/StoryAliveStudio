@@ -621,6 +621,8 @@ const TextEditor: React.FC<TextEditorProps> = ({
     const historyRef = useRef<{ content: string; bookSettings?: any }[]>([]);
     const historyIndexRef = useRef<number>(-1);
     const isHistoryChange = useRef(false);
+    // Pending editor-authored HTML must win over stale project props during the debounce window.
+    const pendingEditorContentSync = useRef<string | null>(null);
     const isEnterPressed = useRef(false);
     const enterTimeout = useRef<NodeJS.Timeout | null>(null);
     const savedBlockInfo = useRef<{ index: number; offsetInBlock: number } | null>(null);
@@ -1125,6 +1127,7 @@ const TextEditor: React.FC<TextEditorProps> = ({
         // Ha új projekt vagy még nem volt betöltve, inicializáljuk
         if (!initialContentSet.current || project.id !== lastProjectId.current) {
             lastProjectId.current = project.id;
+            pendingEditorContentSync.current = null;
             // BIZTONSÁG (2026-12-11): a .story tartalom sanitize-olva kerül a DOM-ba.
             // Korábban a nyers project.content előbb bekerült az innerHTML-be
             // (ott az <img onerror> AZONNAL lefutott), és csak utána tisztult.
@@ -1173,7 +1176,11 @@ const TextEditor: React.FC<TextEditorProps> = ({
         // MEGOLDÁS: ha a modal nyitva van, NE szinkronizáljuk a DOM-ot kifelé —
         // a felhasználó épp az utasítást szerkeszti, a külső tartalom-változás
         // várhat a modal bezárásáig.
-        if (!isFocused && !isHistoryChange.current && project.content && project.content !== contentRef.current.innerHTML && !showInstructionModal) {
+        const hasPendingEditorContent = pendingEditorContentSync.current !== null;
+        if (hasPendingEditorContent && project.content === pendingEditorContentSync.current) {
+            pendingEditorContentSync.current = null;
+        }
+        if (!hasPendingEditorContent && !isFocused && !isHistoryChange.current && project.content && project.content !== contentRef.current.innerHTML && !showInstructionModal) {
             logger.info("Tartalom külső szinkronizálása a DOM-ba...", "Editor");
             isProgrammaticUpdate.current = true;
             // BIZTONSÁG (2026-12-11): sanite előbb, innerHTML utána — a nyers
@@ -1694,6 +1701,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         }
 
         const html = contentRef.current.innerHTML;
+        pendingEditorContentSync.current = html;
         // Stats azonnal frissül — ez olcsó (M12: közös robusztus számító)
         refreshStats();
 
