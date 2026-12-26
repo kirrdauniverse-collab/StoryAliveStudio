@@ -44,7 +44,9 @@ describe('HTML suggestion replacement safety', () => {
         container.innerHTML = original;
         const chunk = '<p>Alpha paragraph.</p><p>Middle paragraph must survive.</p>';
         assert.equal(smartReplace(container, chunk, '<p>Reformatted chunk</p>'), true);
-        assert.equal(container.innerHTML, '<p>Reformatted chunk</p><p>Omega paragraph.</p>');
+        assert.equal(container.querySelector('p')?.textContent, 'Reformatted chunk');
+        assert.equal(container.querySelector('p')?.style.maxWidth, '100%');
+        assert.equal(container.querySelectorAll('p')[1]?.textContent, 'Omega paragraph.');
         assert.equal(before, original);
         assert.equal(smartReplace(container, 'Alpha paragraph.\nMiddle paragraph must survive.', 'Replaced text'), false);
         assert.equal(container.innerHTML.includes('Reformatted chunk'), true);
@@ -139,6 +141,39 @@ test('rebases a later multi-paragraph formatting chunk after an earlier full-doc
         '<p>Middle paragraph, formatted.</p><p>Omega paragraph, formatted.</p>'), true);
     assert.equal(container.querySelector('h1')?.textContent, 'Formatted title');
     assert.equal(container.textContent, 'Formatted titleAlpha paragraph.Middle paragraph, formatted.Omega paragraph, formatted.');
+});
+
+test('removes AI layout classes and constrains semantic blocks to the text area', () => {
+    const container = document.createElement('div');
+    container.innerHTML = '<p>Safe paragraph.</p>';
+    const formatted = '<blockquote class="ai-indent" style="margin-left: 220px; width: 900px;"><p class="ai-wide">Quoted text.</p></blockquote><ul class="ai-list"><li>List item.</li></ul>';
+    assert.equal(smartReplace(container, '<p>Safe paragraph.</p>', formatted), true);
+    const quote = container.querySelector('blockquote')!;
+    const list = container.querySelector('ul')!;
+    assert.equal(quote.hasAttribute('class'), false);
+    assert.equal(quote.style.marginLeft, '0px');
+    assert.equal(quote.style.maxWidth, '100%');
+    assert.equal(quote.style.paddingLeft, '1.5em');
+    assert.equal(quote.querySelector('p')!.hasAttribute('class'), false);
+    assert.equal(quote.querySelector('p')!.style.maxWidth, '100%');
+    assert.equal(list.hasAttribute('class'), false);
+    assert.equal(list.style.paddingLeft, '1.5em');
+    assert.equal(list.style.listStylePosition, 'inside');
+});
+
+test('rebases a later formatting chunk across separate editor page wrappers', () => {
+    const container = document.createElement('div');
+    container.innerHTML = '<div class="page"><p>Alpha paragraph.</p></div><div class="page"><p>Middle paragraph.</p></div><div class="page"><p>Omega paragraph.</p></div>';
+    assert.equal(smartReplace(container,
+        '<p>Alpha paragraph.</p><p>Middle paragraph.</p><p>Omega paragraph.</p>',
+        '<h1>Formatted title</h1><p>Alpha paragraph.</p><p>Middle paragraph.</p><p>Omega paragraph.</p>'), true);
+    container.innerHTML = '<h1>Formatted title</h1><div class="page"><p>Alpha paragraph.</p></div><div class="page"><p>Middle paragraph.</p></div><div class="page"><p>Omega paragraph.</p></div>';
+    assert.equal(smartReplace(container,
+        '<p>Middle paragraph.</p><p>Omega paragraph.</p>',
+        '<p>Middle paragraph, formatted.</p><p>Omega paragraph, formatted.</p>'), true);
+    assert.equal(container.querySelector('h1')?.textContent, 'Formatted title');
+    assert.equal(container.textContent, 'Formatted titleAlpha paragraph.Middle paragraph, formatted.Omega paragraph, formatted.');
+    assert.equal(container.querySelectorAll('.page').length, 3);
 });
 
 test('strips AI-supplied page geometry while preserving typography and dialogue punctuation', () => {

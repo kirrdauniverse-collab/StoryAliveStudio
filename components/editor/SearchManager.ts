@@ -278,11 +278,33 @@ const sanitizeFormattingHtml = (html: string): string => {
         el.removeAttribute('data-layout-shift-r');
         el.removeAttribute('data-layout-split');
         el.removeAttribute('data-layout-fits');
-        if (el.style.length === 0) el.removeAttribute('style');
+        // AI-provided classes can activate application CSS with hidden layout offsets.
+        // Formatting HTML keeps semantic tags and inline typography, not external layout classes.
+        el.removeAttribute('class');
+        if (['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'UL', 'OL', 'LI', 'TABLE', 'IMG', 'FIGURE'].includes(el.tagName)) {
+            el.style.maxWidth = '100%';
+            el.style.minWidth = '0';
+            el.style.boxSizing = 'border-box';
+        }
+        // Browser default blockquote/list indentation is also page geometry.
+        if (el.tagName === 'BLOCKQUOTE') {
+            el.style.marginLeft = '0';
+            el.style.marginRight = '0';
+            el.style.paddingLeft = '1.5em';
+            el.style.paddingRight = '0';
+        }
+        if (el.tagName === 'UL' || el.tagName === 'OL') {
+            el.style.marginLeft = '0';
+            el.style.marginRight = '0';
+            el.style.paddingLeft = '1.5em';
+            el.style.paddingRight = '0';
+            el.style.listStylePosition = 'inside';
+        }
         if (el.tagName === 'IMG' || el.tagName === 'TABLE') {
             el.style.maxWidth = '100%';
             el.style.boxSizing = 'border-box';
         }
+        if (el.style.length === 0) el.removeAttribute('style');
     });
     return host.innerHTML;
 };
@@ -354,8 +376,6 @@ const htmlReplace = (container: HTMLElement, originalHtml: string, newHtml: stri
             const expectedWords = words(plainOriginal);
             const sameSourceWords = selectedWords.length > 0 && selectedWords.length === expectedWords.length &&
                 selectedWords.every((word, index) => word.toLocaleLowerCase() === expectedWords[index].toLocaleLowerCase());
-            const parent = startBlock?.parentNode;
-            const sameParent = !!parent && parent === endBlock?.parentNode;
             const startsAtBlockBeginning = !!startBlock && (() => {
                 const prefix = document.createRange();
                 prefix.selectNodeContents(startBlock);
@@ -368,34 +388,28 @@ const htmlReplace = (container: HTMLElement, originalHtml: string, newHtml: stri
                 suffix.setEnd(endBlock, endBlock.childNodes.length);
                 return suffix.toString().trim().length === 0;
             })();
-            let contiguous = sameParent && !!startBlock && !!endBlock;
-            if (contiguous) {
-                let node: Node | null = startBlock!.nextSibling;
-                while (node && node !== endBlock) {
-                    if (node.nodeType === Node.ELEMENT_NODE && !['P','DIV','H1','H2','H3','H4','H5','H6','BLOCKQUOTE','LI'].includes((node as Element).tagName)) contiguous = false;
-                    if (node.nodeType === Node.TEXT_NODE && (node.textContent || '').trim()) contiguous = false;
-                    node = node.nextSibling;
-                }
-                if (node !== endBlock) contiguous = false;
-            }
-            if (sameSourceWords && startsAtBlockBeginning && endsAtBlockEnd && contiguous && parent) {
+
+            // Editor pagination may place adjacent paragraphs under different page wrappers.
+            // Compare the ordered block sequence in the live DOM instead of requiring one parent.
+            const blockTags = ['P','DIV','H1','H2','H3','H4','H5','H6','BLOCKQUOTE','LI'];
+            const allBlocks = Array.from(container.querySelectorAll(blockTags.join(',')))
+                .filter(block => !block.querySelector(blockTags.join(',')));
+            const startIndex = startBlock ? allBlocks.indexOf(startBlock) : -1;
+            const endIndex = endBlock ? allBlocks.indexOf(endBlock) : -1;
+            const orderedBlocks = startIndex >= 0 && endIndex >= startIndex
+                ? allBlocks.slice(startIndex, endIndex + 1)
+                : [];
+            const contiguous = orderedBlocks.length > 0 &&
+                orderedBlocks[0] === startBlock && orderedBlocks[orderedBlocks.length - 1] === endBlock;
+            if (sameSourceWords && startsAtBlockBeginning && endsAtBlockEnd && contiguous) {
                 const fragmentHost = document.createElement('div');
                 fragmentHost.innerHTML = sanitizeFormattingHtml(newHtml);
                 const fragment = document.createDocumentFragment();
                 while (fragmentHost.firstChild) fragment.appendChild(fragmentHost.firstChild);
-                const insertionPoint = startBlock!;
-                const removeNodes: Node[] = [];
-                let node: Node | null = insertionPoint;
-                while (node) {
-                    const next: Node | null = node.nextSibling;
-                    removeNodes.push(node);
-                    if (node === endBlock) break;
-                    node = next;
-                }
-                parent.insertBefore(fragment, insertionPoint);
-                removeNodes.forEach(item => item.parentNode?.removeChild(item));
+                startBlock!.parentNode?.insertBefore(fragment, startBlock!);
+                orderedBlocks.forEach(block => block.parentNode?.removeChild(block));
                 container.normalize();
-                logger.info('Formázási csomag újraalapozva: csak az érintett, pontosan egyező bekezdésblokkok cserélve.', 'SearchManager');
+                logger.info('Formatting chunk rebased across editor page wrappers; only exact source blocks replaced.', 'SearchManager');
                 return true;
             }
             logger.warn('Formázási csomag elutasítva: a forrásblokk már módosult, vagy nem biztonságosan körülhatárolható.', 'SearchManager');
