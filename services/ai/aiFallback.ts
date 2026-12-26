@@ -11,7 +11,7 @@ import {
     classifyProviderError,
     createAbortError
 } from './providerError';
-import { decideFallbackAction, selectNextNightShiftModel, shouldExhaustNightShiftModelOnTransient, shouldRetryNightShiftInvalidJson, shouldRetryNightShiftRefusal, shouldSwitchModelAfterNightShiftRefusals, shouldSwitchNightShiftModelOnTransient } from './fallbackPolicy';
+import { decideFallbackAction, selectNextNightShiftModel, shouldRetryNightShiftInvalidJson, shouldRetryNightShiftRefusal, shouldSwitchModelAfterNightShiftRefusals, shouldSwitchNightShiftModelOnTransient } from './fallbackPolicy';
 
 // --- Session-szintű feketelista TTL-lel (Map alapú, 5 perc) ---------------------
 const SESSION_BLACKLIST_TTL_MS = 5 * 60 * 1000;
@@ -515,22 +515,6 @@ const runWithFallbackInternal = async <T>(
                         continue;
                     }
                     logger.warn(`[NIGHT SHIFT] Nincs elérhető fallback modell; folytatás ugyanazzal: ${activeModelId}`, 'Fallback');
-                }
-                if (shouldExhaustNightShiftModelOnTransient(consecutiveTransientFailures)) {
-                    exhaustedModelsThisRun.add(activeModelId);
-                    const nextModel = canSwitchModel ? pickNextNightModel(activeModelId) : null;
-                    if (nextModel) {
-                        logger.system(`[NIGHT SHIFT] A modell elérte az átmeneti hibák kemény korlátját (${consecutiveTransientFailures}/6): ${activeModelId} -> ${nextModel}`, 'Fallback');
-                        sessionFailedModels.add(activeModelId);
-                        activeModelId = nextModel;
-                        retryCount = 0;
-                        refusalCount = 0;
-                        consecutiveTransientFailures = 0;
-                        lastErrorCode = undefined;
-                        continue;
-                    }
-                    logger.error(`[NIGHT SHIFT] Biztonságos leállás: ${activeModelId} ${consecutiveTransientFailures} egymást követő átmeneti hibát adott; nincs használható másik modell.`, 'Fallback');
-                    throw permanentStopError(err, activeModelId);
                 }
                 const decision = decideFallbackAction(err, {
                     nightShift: true,

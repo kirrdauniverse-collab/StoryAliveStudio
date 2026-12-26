@@ -62,7 +62,7 @@ import { stripIntroducedMarkdownEmphasis } from './mistralOutputSanitizer';
 import { getLanguageToolGuidance, resolveLanguageToolCode } from './languageTool';
 import { getHunspellGuidance } from './hunspell';
 import { findOversizedChunk, resolveAdaptiveChunkPlan } from './adaptiveChunking';
-import { aggregateFormatSuggestions, mergeFormatChunkItems } from './formatSuggestionAggregation';
+import { aggregateFormatSuggestions, resolveFormatChunkResult } from './formatSuggestionAggregation';
 
 /**
  * HIBA JAVÍTÁS (2026-10-04): Kombinált AbortSignal — egyesíti a külső
@@ -1726,7 +1726,7 @@ ${providerSpecificOutputRules}
                         return;
                     }
                     if (chunkRes.length === 0) return;
-                    const mergedChunk = mergeFormatChunkItems(chunk, chunkRes);
+                    const mergedChunk = resolveFormatChunkResult(chunk, chunkRes);
                     if (!mergedChunk) {
                         failedChunks++;
                         logger.warn('[AIText] Formázási csomag elutasítva: a modell részjavaslatai nem illeszthetők össze veszteség és átfedés nélkül (csomag ' + (i + resIdx + 1) + '/' + finalChunks.length + ').', 'AIText');
@@ -1915,7 +1915,9 @@ ${providerSpecificOutputRules}
             }
 
             // Sikeres futás regisztrálása az automatikus beállításokhoz
-            recordModelSuccess(targetModelId, { chunkSize, concurrency: concurrencyLimit });
+            if (mode !== 'format' && batchSuccessful > 0) {
+                recordModelSuccess(targetModelId, { chunkSize, concurrency: concurrencyLimit });
+            }
 
             // Throttling / Delay between batches
             // JAVÍTÁS (2026-11-01, Pollinations 30mp hiba): Pollinations esetén
@@ -1952,6 +1954,9 @@ ${providerSpecificOutputRules}
                 allSuggestions, textOrHtml, failedChunks, finalChunks.length,
                 finalChunks.map(chunk => restoreImages(chunk, imageMap))
             );
+            if (failedChunks === 0) {
+                recordModelSuccess(targetModelId, { chunkSize, concurrency: concurrencyLimit });
+            }
             if (failedChunks > 0 || (allSuggestions.length > 0 && finalSuggestions.length === 0)) {
                 logger.warn(`[AIText] Részleges formázás: ${failedChunks}/${finalChunks.length} csomag sikertelen. A teljes formázási eredmény nem adható át, mert legalább egy csomag nem ellenőrizhető.`, 'AIText');
             }

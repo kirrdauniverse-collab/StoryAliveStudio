@@ -36,6 +36,7 @@ import { PROJECT_TEMPLATES, getTemplateById } from './ProjectTemplates.ts';
 import { EditorRuler } from './EditorRuler.tsx';
 import { TextEditorSidebar } from './TextEditorSidebar.tsx';
 import { executeLayout, applyBlockMirrorMargin, roundLayoutDimensions, emergencyAlignToGrid, detectMarginViolation, LayoutDimensions } from './editor/EditorLayoutEngine.ts';
+import { normalizeEditableRoot, needsBlankFirstPageRepair } from './editor/utils/editorDomIntegrity.ts';
 import { sanitizeContent, cleanPasteHtml, wrapRangeWithInstruction } from './editor/ContentSanitizer.ts';
 import { sanitizeEditorHtml, stripSuggestionMarkers } from './editor/HtmlSanitizer.ts';
 import { executeSearch, executeReplace, clearSearchHighlights, persistSearchHighlightStyles, getSearchMatches, scrollToMatch, smartReplace, markSuggestionsInDom, replaceByMarker, hasSuggestionMarker, SearchMatchInfo } from './editor/SearchManager.ts';
@@ -1679,6 +1680,26 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
 
     const handleInput = useCallback(() => {
         if (!contentRef.current || isProgrammaticUpdate.current) return;
+
+        // Native Delete/Backspace can leave contentEditable with a bare text node
+        // or no block at all. The paginator only lays out root element children.
+        // Normalize that DOM shape and restore blank-first-page pagination before
+        // the next keystroke can place text on the deliberately empty page.
+        const editorRoot = contentRef.current;
+        normalizeEditableRoot(editorRoot);
+        if (!isEnterPressed.current && needsBlankFirstPageRepair(editorRoot, dims)) {
+            isProgrammaticUpdate.current = true;
+            saveSelection();
+            try {
+                executeLayoutClamped(editorRoot, syncPageCount);
+                restoreSelectionPreferOffsets();
+                mutationObserver.current?.takeRecords();
+            } catch (layoutError) {
+                logger.error("Delete/Backspace layout repair failed: " + layoutError, "TextEditor");
+            } finally {
+                isProgrammaticUpdate.current = false;
+            }
+        }
 
         // Ha Enter leütése történt, a böngésző klónozza az előző elem inline stílusait (pl. marginTop).
         // Azonnal megtisztítjuk az új sort az örökölt margótól és tördelési flag-ektől,

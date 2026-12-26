@@ -41,6 +41,26 @@ export const mergeFormatChunkItems = (
 };
 
 /**
+ * FORMAT prompts request one complete-chunk replacement. For this one-item
+ * shape, the echoed source quote may be truncated or normalized by a provider.
+ * Bind the candidate to the captured source chunk; the downstream integrity
+ * validator still checks every manuscript word, punctuation mark and token.
+ * Multi-item responses still require exact, unique and non-overlapping quotes.
+ */
+export const resolveFormatChunkResult = (
+    sourceChunk: string,
+    items: Array<{ originalSnippet?: unknown; suggestedSnippet?: unknown }>
+): FormatChunkMergeResult | null => {
+    if (!Array.isArray(items) || items.length === 0) return null;
+    if (items.length === 1) {
+        const suggestedSnippet = items[0]?.suggestedSnippet;
+        if (typeof suggestedSnippet !== 'string' || !suggestedSnippet.trim()) return null;
+        return { suggestedSnippet };
+    }
+    return mergeFormatChunkItems(sourceChunk, items);
+};
+
+/**
  * Build exactly one whole-document replacement. Missing suggestions mean that
  * the model explicitly made no change to that chunk, so its original content
  * is retained. Any failed chunk blocks the whole-document result.
