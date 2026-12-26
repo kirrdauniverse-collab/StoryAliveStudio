@@ -3,7 +3,7 @@
 // enum sehol nem volt használatban. Az SDK amúgy is ki van véve a hívási
 // útvonalból (aiBase, 2026-10) — ezzel a bundle-be sem húzódik bele többé.
 import { getPuter } from './puterLoader';
-import { GeneratedContent, AIFixSuggestion, AIEditSettings } from "../../types.ts";
+import { GeneratedContent, AIFixSuggestion, AIEditSettings, SuggestionDiagnosticChunk } from "../../types.ts";
 import { logger } from '../loggerService';
 import {
     getAiClient, getAIResponse, getProviderSettings, getBestModelForTask,
@@ -62,7 +62,7 @@ import { stripIntroducedMarkdownEmphasis } from './mistralOutputSanitizer';
 import { getLanguageToolGuidance, resolveLanguageToolCode } from './languageTool';
 import { getHunspellGuidance } from './hunspell';
 import { findOversizedChunk, resolveAdaptiveChunkPlan } from './adaptiveChunking';
-import { aggregateFormatSuggestions } from './formatSuggestionAggregation';
+import { aggregateFormatSuggestions, mergeFormatChunkItems } from './formatSuggestionAggregation';
 
 /**
  * HIBA JAVÍTÁS (2026-10-04): Kombinált AbortSignal — egyesíti a külső
@@ -774,6 +774,10 @@ export const getAIEditSuggestions = async (
         startRun(mode, targetModelId, finalChunks.length);
 
         let allSuggestions: AIFixSuggestion[] = [];
+        // Temporary formatting diagnostic only: full raw model responses are
+        // kept with the resulting suggestion for an explicit JSON download.
+        // They are never added to the normal run log.
+        const chunkDiagnostics = new Map<number, SuggestionDiagnosticChunk>();
         // A checkpoint a KORÁBBI futásban már befejezett csomagok száma.
         // Ezt a számot a folytatás alatt soha nem módosítjuk: különben az
         // első kihagyott batch után a következő, még feldolgozatlan csomagokat
@@ -1590,6 +1594,19 @@ ${providerSpecificOutputRules}
                         } catch { /* a kivonat készítése nem állíthatja le a munkát */ }
                     }
 
+                    if (mode === 'format') {
+                        chunkDiagnostics.set(globalIdx, {
+                            chunkIndex: globalIdx,
+                            chunkCount: finalChunks.length,
+                            mode,
+                            providerId,
+                            modelId,
+                            capturedAt: new Date().toISOString(),
+                            sourceChunk: chunk,
+                            rawModelResponse,
+                            parsedModelResponse: resultJson,
+                        });
+                    }
                     return resultJson;
                 }, targetModelId, signal, (nsProgress) => {
                     // Az éjjeli műszak részletes üzenetét is a közös státuszba
@@ -1699,6 +1716,26 @@ ${providerSpecificOutputRules}
                 const chunk = batch[resIdx] || '';
                 if (!chunkRes) return; // Skip skipped chunks
 
+                // Formatting is atomic per source chunk. Multiple model edits are
+                // merged only when every quoted source range is exact and non-overlapping.
+                // Explicit [] means no change: the aggregator will retain this source chunk.
+                if (mode === 'format') {
+                    if (!Array.isArray(chunkRes)) {
+                        failedChunks++;
+                        logger.warn('[AIText] Formázási csomag elutasítva: a modell nem strukturált javaslatlistát adott.', 'AIText');
+                        return;
+                    }
+                    if (chunkRes.length === 0) return;
+                    const mergedChunk = mergeFormatChunkItems(chunk, chunkRes);
+                    if (!mergedChunk) {
+                        failedChunks++;
+                        logger.warn('[AIText] Formázási csomag elutasítva: a modell részjavaslatai nem illeszthetők össze veszteség és átfedés nélkül (csomag ' + (i + resIdx + 1) + '/' + finalChunks.length + ').', 'AIText');
+                        return;
+                    }
+                    if (mergedChunk.suggestedSnippet === chunk) return;
+                    chunkRes = [{ originalSnippet: chunk, suggestedSnippet: mergedChunk.suggestedSnippet, explanation: 'A teljes forráscsomag formázása.' }];
+                }
+
                 // JAVÍTÁS (2026-11-01, Gemini specifikáció): Ha a modell elfelejti a
                 // JSON tömböt és sima szöveggel válaszol (continue mód), a formatContinuationSnippet
                 // fallback-ként bekezdésekre bontja és beilleszthető javaslattá alakítja.
@@ -1756,6 +1793,7 @@ ${providerSpecificOutputRules}
                         if (persistRejectedEditSuggestion(tiered.rejected[0]?.item || item, reason, i + resIdx, finalChunks.length, mode, projectId)) {
                             totalRejectedSuggestions++;
                         }
+                        if (mode === 'format') failedChunks++;
                         return;
                     }
                     item = tiered.accepted[0];
@@ -1839,7 +1877,10 @@ ${providerSpecificOutputRules}
                         explanation: cleanRawTextSnippet(localizedExplanation.text.replace(/<[^>]*>/g, "")),
                         modelExplanationOriginal: localizedExplanation.original,
                         validationWarning: item.validationWarning || localizedExplanation.warning,
-                        type: safeSuggestionText(item.type) || mode
+                        type: safeSuggestionText(item.type) || mode,
+                        diagnosticExport: mode === 'format' && chunkDiagnostics.has(i + resIdx)
+                            ? { version: 1, temporary: true, chunks: [chunkDiagnostics.get(i + resIdx)!] }
+                            : undefined
                     };
                     const duplicateFromResume = Number.isInteger(suggestion.chunkIndex) && allSuggestions.some(existing =>
                         Number.isInteger(existing.chunkIndex) &&
@@ -1854,6 +1895,7 @@ ${providerSpecificOutputRules}
                         batchSuggestions.push(suggestion);
                     }
                   } catch (itemError: any) {
+                    if (mode === 'format') failedChunks++;
                     if (persistRejectedEditSuggestion(rawItem, 'invalid-suggestion', i + resIdx, finalChunks.length, mode, projectId)) totalRejectedSuggestions++;
                     logger.warn(`[AIText] Hibás javaslat félretéve ellenőrzésre (a futás folytatódik): ${itemError?.message || String(itemError)}`, "AIText");
                   }
@@ -1867,8 +1909,10 @@ ${providerSpecificOutputRules}
             // felülírta az állapotot a legutóbbi batch-tel, ami miatt a korábbi javaslatok
             // "eltűntek" a UI-ról, és úgy tűnt, csak a szöveg egy részéről jöttek javaslatok.
             reportProgress('Következő batch előkészítése');
-            saveRunCheckpoint(allSuggestions, completedCount, finalChunks.length, projectId);
-            if (onBatchComplete) await onBatchComplete(allSuggestions, completedCount);
+            if (mode !== 'format') {
+                saveRunCheckpoint(allSuggestions, completedCount, finalChunks.length, projectId);
+                if (onBatchComplete) await onBatchComplete(allSuggestions, completedCount);
+            }
 
             // Sikeres futás regisztrálása az automatikus beállításokhoz
             recordModelSuccess(targetModelId, { chunkSize, concurrency: concurrencyLimit });
@@ -1904,10 +1948,17 @@ ${providerSpecificOutputRules}
         if (mode === 'format') {
             // A whole-document replacement is valid only when every source chunk succeeded.
             // Partial results stay chunk-scoped; failed source regions must never disappear.
-            finalSuggestions = aggregateFormatSuggestions(allSuggestions, textOrHtml, failedChunks, finalChunks.length);
-            if (failedChunks > 0 && allSuggestions.length > 0) {
-                logger.warn(`[AIText] Részleges formázás: ${failedChunks}/${finalChunks.length} csomag sikertelen. A sikeres részek külön javaslatként maradnak; teljes dokumentumcsere nem készül.`, 'AIText');
+            finalSuggestions = aggregateFormatSuggestions(
+                allSuggestions, textOrHtml, failedChunks, finalChunks.length,
+                finalChunks.map(chunk => restoreImages(chunk, imageMap))
+            );
+            if (failedChunks > 0 || (allSuggestions.length > 0 && finalSuggestions.length === 0)) {
+                logger.warn(`[AIText] Részleges formázás: ${failedChunks}/${finalChunks.length} csomag sikertelen. A teljes formázási eredmény nem adható át, mert legalább egy csomag nem ellenőrizhető.`, 'AIText');
             }
+        }
+
+        if (mode === 'format' && (failedChunks > 0 || (allSuggestions.length > 0 && finalSuggestions.length === 0))) {
+            throw new Error('A teljes dokumentum formázása biztonsági okból leállt: ' + (failedChunks || 1) + ' csomag nem adott veszteség nélkül összeállítható eredményt. A kézirat nem változott meg; ellenőrizd a modellt vagy csökkentsd a csomagméretet, majd próbáld újra.');
         }
 
         // HIBA 3 JAVÍTÁS: Végösszesítő napló a teljes futásról.

@@ -931,6 +931,27 @@ export interface ToastMessage {
   message: string;
 }
 
+export interface SuggestionDiagnosticChunk {
+  chunkIndex: number;
+  chunkCount: number;
+  mode: string;
+  providerId: string;
+  modelId: string;
+  capturedAt: string;
+  /** Exact HTML/text chunk sent through the formatting pipeline. */
+  sourceChunk: string;
+  /** Complete, untruncated text returned by the model for this chunk. */
+  rawModelResponse: string;
+  /** Parsed/normalized suggestion payload derived from rawModelResponse. */
+  parsedModelResponse: unknown;
+}
+
+export interface SuggestionDiagnosticExport {
+  version: 1;
+  temporary: true;
+  chunks: SuggestionDiagnosticChunk[];
+}
+
 export interface AIFixSuggestion {
     chunkIndex?: number;
     chunkCount?: number;
@@ -944,6 +965,8 @@ export interface AIFixSuggestion {
   /** Original model explanation kept only when it ignored the StoryAlive UI language. */
   modelExplanationOriginal?: string;
   layoutProps?: { margin?: string; pageSize?: string; orientation?: string; };
+  /** Temporary formatting diagnostic; never written to the normal run log. */
+  diagnosticExport?: SuggestionDiagnosticExport;
 }
 
 export interface GeneratedContent {

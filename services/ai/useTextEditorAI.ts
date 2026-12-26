@@ -298,7 +298,7 @@ export const useTextEditorAI = (
         const currentSettings = lastSettingsRef.current;
         const currentCompletedCount = lastCompletedCountRef.current;
         const currentTotalCount = lastTotalCountRef.current;
-        const currentSuggestions = currentSuggestionsRef.current;
+        const currentSuggestions = currentMode === 'format' ? [] : currentSuggestionsRef.current;
 
         if (currentSuggestions.length > 0 && currentMode) {
             const html = contentRef.current?.innerHTML || "";
@@ -466,6 +466,9 @@ export const useTextEditorAI = (
                     lastTotalCountRef.current = tot;
                 },
                 async (partialSuggestions, count) => {
+                    // Formatting is a whole-document transaction: never expose or
+                    // persist partial chunk suggestions that could be accepted alone.
+                    if (mode === 'format') return;
                     if (contentRef.current) {
                         const scrollTop = contentRef.current.scrollTop;
                         setSuggestions([...partialSuggestions]);

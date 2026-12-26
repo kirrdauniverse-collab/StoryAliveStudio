@@ -6,6 +6,7 @@ import { AIFixSuggestion, BookConfiguration } from '../types';
 import { LayoutDimensions } from './editor/EditorLayoutEngine';
 import { sanitizeSnippetHtml } from './editor/HtmlSanitizer';
 import { logger } from '../services/loggerService';
+import { downloadSuggestionDiagnosticExport } from '../services/ai/suggestionDiagnosticExport';
 
 interface TextEditorSidebarProps {
     suggestions: AIFixSuggestion[];
@@ -156,7 +157,31 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                     </button>
                 </div>
             </div>
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-4 custom-scrollbar">
+            {suggestions.length > 0 && (
+                <button
+                    type="button"
+                    data-testid="suggestion-diagnostic-download-header"
+                    data-diagnostic-build="diag-2026-12-26-header"
+                    style={{ display: 'block', width: '100%', padding: '10px 12px', background: '#f59e0b', color: '#111827', fontWeight: 900, fontSize: '12px', border: 0, cursor: 'pointer' }}
+                    title="Ideiglenes diagnosztika: teljes modellválasz és HTML-elemek JSON-fájlban"
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        const filename = downloadSuggestionDiagnosticExport(suggestions[0]);
+                        logger.info(`SIDEBAR: Ideiglenes javaslat-diagnosztika letöltve (${filename}).`, 'UI');
+                    }}
+                >
+                    DIAGNOSZTIKA LETÖLTÉSE (új build)
+                </button>
+            )}
+            <div
+                data-testid="suggestion-panel-scroll"
+                role="region"
+                aria-label="Görgethető AI javaslatok"
+                tabIndex={0}
+                className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4 custom-scrollbar"
+                style={{ minHeight: 0, overflowY: 'auto', overflowX: 'hidden', overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch', scrollbarGutter: 'stable' }}
+            >
                 {suggestions.map(s => (
                     <div key={s.id} className="p-3 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 shadow-sm hover:border-indigo-300 transition-colors">
                         <div className="flex justify-between items-start mb-2">
@@ -181,6 +206,24 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                                 </button>
                             </div>
                         </div>
+                        {/* A diagnosztika gomb szándékosan a kártya tetején, az
+                            előnézet előtt van: a hosszú formázási előnézet alatt
+                            görgetés nélkül elérhetetlen volt. */}
+                        <button
+                            type="button"
+                            data-testid="suggestion-diagnostic-download"
+                            aria-label="Diagnosztika letöltése"
+                            className="mb-2 w-full rounded bg-amber-100 px-2 py-2 text-[10px] font-black text-amber-900 hover:bg-amber-200 dark:bg-amber-900/40 dark:text-amber-100 dark:hover:bg-amber-900/60"
+                            title="Ideiglenes diagnosztika: teljes modellválasz és HTML-elemek JSON-fájlban"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                e.preventDefault();
+                                const filename = downloadSuggestionDiagnosticExport(s);
+                                logger.info(`SIDEBAR: Ideiglenes javaslat-diagnosztika letöltve (${filename}).`, 'UI');
+                            }}
+                        >
+                            Diagnosztika letöltése{s.diagnosticExport?.chunks?.length ? ' (teljes modellválasszal)' : ''}
+                        </button>
                         {s.type === 'Formázás' || s.type === 'Formatálás' ? (
                             <div
                                 className="relative group rounded-lg bg-indigo-50/10 mb-2 transition-colors duration-300"
@@ -199,8 +242,8 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                                         maxHeight: '40vh',
                                         minHeight: '220px',
                                         overflowY: 'auto',
-                                        overflowX: 'hidden',
-                                        overscrollBehavior: 'contain',
+                                        overflowX: 'auto',
+                                        overscrollBehavior: 'auto',
                                         WebkitOverflowScrolling: 'touch',
                                         scrollbarGutter: 'stable'
                                     }}
@@ -210,7 +253,11 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                                         style={{
                                             width: '100%',
                                             minHeight: '100%',
-                                            height: 'auto',
+                                            height: '100%',
+                                            columnWidth: '240px',
+                                            columnGap: '16px',
+                                            columnFill: 'auto',
+                                            columnRule: '1px solid #e4e4e7',
                                             padding: '14px 16px',
                                             fontSize: '11px',
                                             lineHeight: 1.45,
@@ -237,7 +284,15 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                                     </button>
                                 </div>                                <div className="p-2 bg-zinc-50 dark:bg-zinc-900/30 rounded-b-lg border-t dark:border-zinc-700">
                                     <div className="text-[7px] uppercase font-bold text-zinc-400 mb-1">Eredeti (Formázatlan):</div>
-                                    <div className="text-[9px] text-zinc-400 line-through italic opacity-60 max-h-20 overflow-y-auto custom-scrollbar editor-content pointer-events-none" dangerouslySetInnerHTML={{ __html: sanitizeSnippetHtml(s.originalSnippet) }}></div>
+                                    <div
+                                        data-testid="suggestion-original-scroll"
+                                        role="region"
+                                        aria-label="Görgethető eredeti szöveg"
+                                        tabIndex={0}
+                                        className="text-[9px] text-zinc-400 line-through italic opacity-60 overflow-y-auto custom-scrollbar editor-content"
+                                        style={{ height: '220px', maxHeight: '40vh', minHeight: '120px', overflowY: 'auto', overflowX: 'auto', overscrollBehavior: 'auto', WebkitOverflowScrolling: 'touch', scrollbarGutter: 'stable', pointerEvents: 'auto', columnWidth: '220px', columnGap: '12px', columnFill: 'auto', columnRule: '1px solid #e4e4e7', boxSizing: 'border-box', padding: '8px' }}
+                                        dangerouslySetInnerHTML={{ __html: sanitizeSnippetHtml(s.originalSnippet) }}
+                                    ></div>
                                 </div>
                             </div>
                         ) : s.type === 'Kép' ? (

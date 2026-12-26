@@ -205,7 +205,7 @@ export const smartReplace = (container: HTMLElement, originalText: string, newHt
         range.deleteContents();
         const tempDiv = document.createElement('div');
         // BIZTONSÁG (2026-12-11): az AI-válasz HTML-je tisztítva kerül a DOM-ba.
-        tempDiv.innerHTML = sanitizeEditorHtml(newHtml);
+        tempDiv.innerHTML = sanitizeFormattingHtml(newHtml);
         const fragment = document.createDocumentFragment();
         while (tempDiv.firstChild) fragment.appendChild(tempDiv.firstChild);
         range.insertNode(fragment);
@@ -260,16 +260,33 @@ export const isSameDocumentContent = (container: HTMLElement, originalHtml: stri
 // AI formatting may control typography and alignment, but never page geometry.
 // Strip model-supplied offsets/sizing/transforms so it cannot move content outside
 // the editor's immutable text area. Preserve typographic styles and paragraph alignment.
-const sanitizeFormattingHtml = (html: string): string => {
+const sanitizeFormattingHtml = (html: string, wrapTopLevelBlocks = false): string => {
     const host = document.createElement('div');
     host.innerHTML = sanitizeEditorHtml(html);
     const geometry = [
         'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+        'margin-inline', 'margin-inline-start', 'margin-inline-end',
+        'margin-block', 'margin-block-start', 'margin-block-end',
         'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+        'padding-inline', 'padding-inline-start', 'padding-inline-end',
+        'padding-block', 'padding-block-start', 'padding-block-end',
         'text-indent', 'position', 'top', 'right', 'bottom', 'left', 'inset',
-        'transform', 'translate', 'width', 'min-width', 'max-width', 'height',
-        'min-height', 'max-height', 'float', 'clear', 'white-space',
-        'overflow', 'overflow-x', 'overflow-y', 'column-count', 'column-width'
+        'inset-inline', 'inset-inline-start', 'inset-inline-end',
+        'inset-block', 'inset-block-start', 'inset-block-end',
+        'transform', 'translate', 'rotate', 'scale', 'zoom',
+        'width', 'min-width', 'max-width', 'height',
+        'min-height', 'max-height', 'inline-size', 'min-inline-size', 'max-inline-size',
+        'block-size', 'min-block-size', 'max-block-size', 'aspect-ratio',
+        'float', 'clear', 'white-space', 'display',
+        'flex', 'flex-basis', 'flex-direction', 'flex-flow', 'flex-grow', 'flex-shrink', 'flex-wrap',
+        'grid', 'grid-area', 'grid-auto-columns', 'grid-auto-flow', 'grid-auto-rows',
+        'grid-column', 'grid-column-end', 'grid-column-start', 'grid-row', 'grid-row-end', 'grid-row-start',
+        'grid-template', 'grid-template-areas', 'grid-template-columns', 'grid-template-rows',
+        'gap', 'row-gap', 'column-gap', 'justify-content', 'justify-items', 'justify-self',
+        'align-content', 'align-items', 'align-self', 'order',
+        'overflow', 'overflow-x', 'overflow-y', 'column-count', 'column-width',
+        'direction', 'writing-mode', 'text-orientation', 'unicode-bidi',
+        'letter-spacing', 'word-spacing', 'text-size-adjust'
     ];
     const elements = [host, ...Array.from(host.querySelectorAll('*'))] as HTMLElement[];
     elements.forEach(el => {
@@ -280,7 +297,11 @@ const sanitizeFormattingHtml = (html: string): string => {
         el.removeAttribute('data-layout-fits');
         // AI-provided classes can activate application CSS with hidden layout offsets.
         // Formatting HTML keeps semantic tags and inline typography, not external layout classes.
-        el.removeAttribute('class');
+        const safeClasses = Array.from(el.classList).filter(name =>
+            ['instruction-highlight', 'instruction-video', 'author', 'note'].includes(name));
+        if (safeClasses.length) el.className = safeClasses.join(' ');
+        else el.removeAttribute('class');
+        ['width', 'height', 'align', 'dir', 'nowrap', 'cellpadding', 'cellspacing'].forEach(attr => el.removeAttribute(attr));
         if (['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'UL', 'OL', 'LI', 'TABLE', 'IMG', 'FIGURE'].includes(el.tagName)) {
             el.style.maxWidth = '100%';
             el.style.minWidth = '0';
@@ -304,8 +325,29 @@ const sanitizeFormattingHtml = (html: string): string => {
             el.style.maxWidth = '100%';
             el.style.boxSizing = 'border-box';
         }
+        if (el.tagName === 'IMG') el.style.display = 'block';
         if (el.style.length === 0) el.removeAttribute('style');
     });
+    if (wrapTopLevelBlocks) {
+        const blockTags = ['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'UL', 'OL', 'LI', 'TABLE', 'FIGURE', 'HR', 'PRE', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER'];
+        let paragraph: HTMLParagraphElement | null = null;
+        Array.from(host.childNodes).forEach(node => {
+            const isBlock = node.nodeType === Node.ELEMENT_NODE && blockTags.includes((node as Element).tagName);
+            if (isBlock) {
+                paragraph = null;
+                return;
+            }
+            if (!paragraph) {
+                if (node.nodeType === Node.TEXT_NODE && !(node.textContent || '').trim()) return;
+                paragraph = document.createElement('p');
+                paragraph.style.maxWidth = '100%';
+                paragraph.style.minWidth = '0';
+                paragraph.style.boxSizing = 'border-box';
+                host.insertBefore(paragraph, node);
+            }
+            paragraph.appendChild(node);
+        });
+    }
     return host.innerHTML;
 };
 
@@ -330,7 +372,7 @@ const htmlReplace = (container: HTMLElement, originalHtml: string, newHtml: stri
         .trim();
     if (normalizeText(container.textContent || '') === normalizeText(plainOriginal)) {
         logger.info("Teljes dokumentumcsere: a kézirat szöveges pillanatképe egyezik.", "SearchManager");
-        container.innerHTML = sanitizeFormattingHtml(newHtml);
+        container.innerHTML = sanitizeFormattingHtml(newHtml, true);
         container.normalize();
         return true;
     }
@@ -347,7 +389,7 @@ const htmlReplace = (container: HTMLElement, originalHtml: string, newHtml: stri
         sourceDocumentWords.every((word, index) => word.toLocaleLowerCase() === currentDocumentWords[index].toLocaleLowerCase());
     if (sameWholeDocumentWords) {
         logger.info('Teljes dokumentum formázása: a teljes kézirat szó-sorrendje változatlan; írásjel- és térközkülönbségek mellett is biztonságos csere.', 'SearchManager');
-        container.innerHTML = sanitizeFormattingHtml(newHtml);
+        container.innerHTML = sanitizeFormattingHtml(newHtml, true);
         container.normalize();
         return true;
     }
@@ -403,7 +445,7 @@ const htmlReplace = (container: HTMLElement, originalHtml: string, newHtml: stri
                 orderedBlocks[0] === startBlock && orderedBlocks[orderedBlocks.length - 1] === endBlock;
             if (sameSourceWords && startsAtBlockBeginning && endsAtBlockEnd && contiguous) {
                 const fragmentHost = document.createElement('div');
-                fragmentHost.innerHTML = sanitizeFormattingHtml(newHtml);
+                fragmentHost.innerHTML = sanitizeFormattingHtml(newHtml, true);
                 const fragment = document.createDocumentFragment();
                 while (fragmentHost.firstChild) fragment.appendChild(fragmentHost.firstChild);
                 startBlock!.parentNode?.insertBefore(fragment, startBlock!);
@@ -946,9 +988,19 @@ export const replaceByMarker = (container: HTMLElement, suggestionId: string, ne
     }
     try {
         const tempDiv = document.createElement('div');
-        // Tisztítás: ha a newHtml tartalmaz kósza \n-eket a tagek között, távolítsuk el
-        // BIZTONSÁG (2026-12-11): az AI suggestedSnippet tisztítva kerül a szerkesztőbe.
-        tempDiv.innerHTML = sanitizeEditorHtml(newHtml.replace(/>\s+</g, '><').trim());
+        // Marker acceptance must use the same page-geometry wall as htmlReplace.
+        // Previously this path preserved AI margins/transforms/classes, so an
+        // accepted formatting chunk could cross the blue text-column guide even
+        // though the identical smartReplace path was constrained.
+        const markerBlock = marker.tagName === 'SPAN'
+            ? marker.closest('p, div, h1, h2, h3, blockquote')
+            : null;
+        const markerCoversBlock = !!markerBlock &&
+            (marker.textContent || '').trim() === (markerBlock.textContent || '').trim();
+        const wrapTopLevelBlocks = marker.parentNode === container ||
+            (!!markerBlock && markerBlock.parentNode === container &&
+                (markerCoversBlock || /<\s*(p|div|h[1-6]|blockquote|ul|ol|table|figure|pre)\b/i.test(newHtml)));
+        tempDiv.innerHTML = sanitizeFormattingHtml(newHtml.replace(/>\s+</g, '><').trim(), wrapTopLevelBlocks);
 
         // Ha a marker egy blokk, és a javaslat is az, akkor a markert magát cseréljük
         // Segít elkerülni a <p><p>...</p></p> jellegű beágyazódást

@@ -89,6 +89,181 @@ export const roundLayoutDimensions = (d: LayoutDimensions): LayoutDimensions => 
     gutter: Math.round(d.gutter),
 });
 
+export interface HorizontalTextBounds {
+    left: number;
+    right: number;
+    width: number;
+}
+
+/**
+ * The blue guide / printable text column for one physical page.
+ * Odd pages put the gutter on the left; even mirrored pages put it on the
+ * right. Without mirroring the gutter always stays on the left.
+ */
+export const getHorizontalTextBounds = (
+    dims: LayoutDimensions,
+    pageIndex: number
+): HorizontalTextBounds => {
+    const pageWidth = Math.round(dims.pageWidthPx);
+    const mLeft = Math.round(dims.mLeft);
+    const mRight = Math.round(dims.mRight);
+    const gutter = Math.round(dims.gutter);
+    const absolutePage = dims.startPageNumber + Math.max(0, pageIndex);
+    const isEven = absolutePage % 2 === 0;
+    const left = dims.mirrorMargins && isEven ? mRight : mLeft + gutter;
+    const right = pageWidth - (dims.mirrorMargins && isEven ? mLeft + gutter : mRight);
+    return { left, right, width: Math.max(0, right - left) };
+};
+
+/**
+ * Final horizontal wall. Vertical pagination alone cannot guarantee the
+ * blue guide: a late vertical push can move a block to the opposite mirrored
+ * page, and nested formatted content can carry margins/transforms/widths
+ * that the direct-child clamp never sees. Crossing the guide is not the
+ * only failure either: Gemini formatting was seen shifted INSIDE the guide
+ * as a narrower column starting far right of the exact left edge, which a
+ * crossing-only clamp leaves untouched. This pass therefore runs after all
+ * vertical corrections and normalizes every direct block to the exact left
+ * edge and exact column width of its final page (differential mirror
+ * margins, width:auto, no padding/transform/position/float), and does the
+ * same for nested column blocks that deviate from that exact geometry.
+ * Template/TOC internals keep their deliberate grids; their direct wrapper
+ * is still held to the exact column. Multi-column mode keeps the old
+ * crossing-only behaviour, because there a block legitimately occupies
+ * one column instead of the full text width.
+ */
+export const enforceHorizontalTextWall = (
+    contentEl: HTMLDivElement,
+    dims: LayoutDimensions
+): boolean => {
+    let changed = false;
+    const cycleHeight = Math.round(dims.pageHeightPx) + GAP_SIZE;
+    const containerRect = contentEl.getBoundingClientRect();
+    const scale = contentEl.offsetWidth > 0 && containerRect.width > 0
+        ? containerRect.width / contentEl.offsetWidth
+        : 1;
+    const TOL = 2;
+
+    const exactColumn = !(dims.columns && dims.columns > 1);
+    // Deliberate indent layouts (screenplay/resume/author/note) keep their
+    // own horizontal placement; only the crossing clamp applies to them.
+    const hasDeliberateIndent = (el: HTMLElement) =>
+        Array.from(el.classList).some(name =>
+            name.startsWith('screenplay-') || name.startsWith('resume-') ||
+            name === 'author' || name === 'note');
+
+    const clampElement = (el: HTMLElement, bounds: HorizontalTextBounds, directChild: boolean) => {
+        const before = el.style.cssText;
+        el.style.boxSizing = 'border-box';
+        el.style.minWidth = '0';
+        el.style.maxWidth = directChild ? `${bounds.width}px` : '100%';
+        el.style.overflowWrap = 'anywhere';
+        if (!directChild) {
+            el.style.marginLeft = '0';
+            el.style.marginRight = '0';
+            el.style.paddingLeft = '0';
+            el.style.paddingRight = '0';
+            // text-indent is typography (first-line indent), not column
+            // geometry; it never shifts the block box, so it stays.
+            el.style.transform = 'none';
+            el.style.position = 'static';
+            el.style.left = 'auto';
+            el.style.right = 'auto';
+            el.style.float = 'none';
+            el.style.width = 'auto';
+        }
+        if (el.style.cssText !== before) changed = true;
+    };
+
+    // Exact left edge + exact column width for one direct block. The
+    // container padding already sits at the symmetric pad (mirror) or at
+    // mLeft+gutter/mRight (no mirror), so differential margins place the
+    // block precisely on bounds.left and width:auto stretches it precisely
+    // to bounds.right. Any AI-supplied width/padding/transform/position/
+    // float that shifted or narrowed the column is removed, not merely
+    // clamped when it crosses.
+    const normalizeDirectChild = (child: HTMLElement, bounds: HorizontalTextBounds) => {
+        const before = child.style.cssText;
+        applyBlockMirrorMargin(child, dims, child.offsetTop);
+        if (!dims.mirrorMargins && !hasDeliberateIndent(child)) {
+            child.style.marginLeft = '0';
+            child.style.marginRight = '0';
+        }
+        child.style.width = 'auto';
+        if (!['UL', 'OL', 'BLOCKQUOTE'].includes(child.tagName)) {
+            child.style.paddingLeft = '0';
+            child.style.paddingRight = '0';
+        }
+        child.style.transform = 'none';
+        child.style.position = 'static';
+        child.style.left = 'auto';
+        child.style.right = 'auto';
+        child.style.float = 'none';
+        clampElement(child, bounds, true);
+        if (child.style.cssText !== before) changed = true;
+    };
+
+    (Array.from(contentEl.children) as HTMLElement[]).forEach(child => {
+        if (child.offsetHeight === 0 && child.offsetWidth === 0) return;
+        const pageIndex = Math.floor(child.offsetTop / cycleHeight);
+        const bounds = getHorizontalTextBounds(dims, pageIndex);
+        const directCrosses = child.offsetLeft < bounds.left - TOL ||
+            child.offsetLeft + child.offsetWidth > bounds.right + TOL;
+        const directDeviates = Math.abs(child.offsetLeft - bounds.left) > TOL ||
+            Math.abs(child.offsetWidth - bounds.width) > TOL;
+        const hasInlineGeometry = /(?:^|;)\s*(?:margin-(?:left|right)|padding-(?:left|right)|width|max-width|min-width|transform|position|left|right|float)\s*:/i.test(child.style.cssText);
+        if (exactColumn && !hasDeliberateIndent(child) &&
+            !['IMG', 'VIDEO', 'CANVAS', 'SVG', 'TABLE', 'FIGURE'].includes(child.tagName) &&
+            (directCrosses || directDeviates || hasInlineGeometry)) {
+            // Only normalize when geometry is actually wrong or explicitly
+            // supplied inline. Clean blocks already on the guide stay untouched.
+            normalizeDirectChild(child, bounds);
+        } else if (directCrosses || (exactColumn && directDeviates &&
+            !hasDeliberateIndent(child))) {
+            normalizeDirectChild(child, bounds);
+        }
+
+        if (child.classList.contains('story-template-container') ||
+            child.classList.contains('story-toc-container')) return;
+
+        child.querySelectorAll('blockquote,ul,ol,li,table,pre,figure,img,video,svg,canvas,hr,div,p,h1,h2,h3,h4,h5,h6,section,article,header,footer,[style],[class]').forEach(node => {
+            const el = node as HTMLElement;
+            if (el.closest('.story-template-container, .story-toc-container')) return;
+            const rect = el.getBoundingClientRect();
+            if (rect.width === 0 && rect.height === 0) return;
+            const left = (rect.left - containerRect.left) / scale;
+            const right = (rect.right - containerRect.left) / scale;
+            const width = rect.width / scale;
+            const crosses = left < bounds.left - TOL || right > bounds.right + TOL;
+            // A nested column block (paragraph/div/heading inside a wrapper)
+            // must sit on the exact left edge at the exact column width,
+            // not merely somewhere inside the guide. Blocks inside lists,
+            // quotes, tables, figures or pre keep their semantic indent.
+            const isColumnBlock = exactColumn &&
+                ['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER'].includes(el.tagName) &&
+                !el.closest('blockquote,ul,ol,table,figure,pre') &&
+                !hasDeliberateIndent(el);
+            const deviates = isColumnBlock &&
+                (Math.abs(left - bounds.left) > TOL || Math.abs(width - bounds.width) > TOL);
+            if (crosses || deviates) {
+                clampElement(el, bounds, false);
+                if (deviates) {
+                    // The shift may live on a wrapper ancestor (padding or
+                    // margin on the div around the paragraph); normalize
+                    // every ancestor up to the direct child as well, or
+                    // clamping the paragraph alone cannot move it back.
+                    let ancestor = el.parentElement;
+                    while (ancestor && ancestor !== child && ancestor !== contentEl) {
+                        clampElement(ancestor as HTMLElement, bounds, false);
+                        ancestor = ancestor.parentElement;
+                    }
+                }
+            }
+        });
+    });
+    return changed;
+};
+
 // Helper: Find the DOM text node and offset for a character position within an element
 const findNodeAndOffset = (root: Node, target: number): { node: Node; offset: number } | null => {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -115,8 +290,8 @@ export const applyBlockMirrorMargin = (
         el.removeAttribute('data-layout-shift-r');
         return;
     }
-    const { mLeft, mRight, gutter, pageHeightPx, startPageNumber } = dims;
-    const symmetricPad = (mLeft + gutter + mRight) / 2;
+    const { mLeft, mRight, gutter, pageHeightPx } = dims;
+    const symmetricPad = Math.round((mLeft + gutter + mRight) / 2);
     const cycleHeight = Math.round(pageHeightPx) + GAP_SIZE;
 
     let y = typeof targetOffsetTop === 'number' ? targetOffsetTop : el.offsetTop;
@@ -126,14 +301,9 @@ export const applyBlockMirrorMargin = (
     }
 
     const pageIndex = Math.floor(y / cycleHeight);
-    const absPageNum = startPageNumber + pageIndex;
-    const isEven = absPageNum % 2 === 0;
-
-    const targetL = isEven ? mRight : (mLeft + gutter);
-    const targetR = isEven ? (mLeft + gutter) : mRight;
-
-    const diffL = targetL - symmetricPad;
-    const diffR = targetR - symmetricPad;
+    const bounds = getHorizontalTextBounds(dims, pageIndex);
+    const diffL = bounds.left - symmetricPad;
+    const diffR = (Math.round(dims.pageWidthPx) - bounds.right) - symmetricPad;
 
     el.style.marginLeft = `${diffL}px`;
     el.style.marginRight = `${diffR}px`;
@@ -292,20 +462,26 @@ const applyMirrorMargins = (
 ) => {
     void contentEl.offsetHeight; // Force reflow so positions are accurate
 
+    const roundedSymmetricPad = Math.round(symmetricPad);
     (Array.from(contentEl.children) as HTMLElement[]).forEach(child => {
         const pageIndex = Math.floor(child.offsetTop / cycleHeight);
-        const absPageNum = startPageNumber + pageIndex;
-        const isEven = absPageNum % 2 === 0;
-
-        // Odd page: spine on LEFT (larger left margin)
-        // Even page: spine on RIGHT (larger right margin)
-        const targetL = isEven ? mRight : (mLeft + gutter);
-        const targetR = isEven ? (mLeft + gutter) : mRight;
+        const bounds = getHorizontalTextBounds({
+            pageWidthPx: contentEl.offsetWidth,
+            pageHeightPx: cycleHeight - GAP_SIZE,
+            mTop: 0,
+            mBottom: 0,
+            mLeft,
+            mRight,
+            gutter,
+            mirrorMargins: true,
+            startPageNumber,
+            blankFirstPage: false,
+        }, pageIndex);
 
         // Differential margins: shift text block left or right without changing width.
         // May be slightly negative on the wider side — this is valid in CSS.
-        const diffL = targetL - symmetricPad;
-        const diffR = targetR - symmetricPad;
+        const diffL = bounds.left - roundedSymmetricPad;
+        const diffR = (contentEl.offsetWidth - bounds.right) - roundedSymmetricPad;
 
         child.style.marginLeft = `${diffL}px`;
         child.style.marginRight = `${diffR}px`;
@@ -520,6 +696,17 @@ export const executeLayout = (
         child.style.minWidth = '0';
         child.style.maxWidth = '100%';
         child.style.overflowWrap = 'anywhere';
+        if (!child.classList.contains('story-template-container') &&
+            !child.classList.contains('story-toc-container')) {
+            child.querySelectorAll('*').forEach(node => {
+                const el = node as HTMLElement;
+                if (el.closest('.story-template-container, .story-toc-container')) return;
+                el.style.boxSizing = 'border-box';
+                el.style.minWidth = '0';
+                el.style.maxWidth = '100%';
+                el.style.overflowWrap = 'anywhere';
+            });
+        }
         child.querySelectorAll('img, table, video, svg, canvas').forEach(media => {
             const item = media as HTMLElement;
             item.style.boxSizing = 'border-box';
@@ -1195,6 +1382,55 @@ export const executeLayout = (
         }
     }
 
+    // ===== 7f. HORIZONTAL TEXT-COLUMN WALL =====
+    // This must be the last geometry pass. Earlier vertical corrections can
+    // move a block to the opposite mirrored page; without refreshing mirror
+    // margins here, that block keeps the previous page's left/right shift and
+    // crosses the blue guide. Horizontal clamping can also rewrap text and
+    // change height, so mirror refresh, horizontal clamp and the vertical
+    // margin clamp repeat together until the final state is stable.
+    for (let wallIter = 0; wallIter < 8; wallIter++) {
+        let wallChanged = false;
+        if (mirrorMargins) {
+            const before = Array.from(contentEl.children) as HTMLElement[];
+            const oldMargins = before.map(child => child.style.marginLeft + '|' + child.style.marginRight);
+            applyMirrorMargins(contentEl, mLeft, mRight, gutter, cycleHeight, startPageNumber, symmetricPad);
+            void contentEl.offsetHeight;
+            if (before.some((child, index) => oldMargins[index] !== child.style.marginLeft + '|' + child.style.marginRight)) {
+                wallChanged = true;
+            }
+        }
+        if (enforceHorizontalTextWall(contentEl, dims)) wallChanged = true;
+        void contentEl.offsetHeight;
+
+        const wallChildren = Array.from(contentEl.children) as HTMLElement[];
+        for (let ci = 0; ci < wallChildren.length; ci++) {
+            const child = wallChildren[ci];
+            if (child.offsetHeight === 0) continue;
+            const rTop = child.offsetTop;
+            const rBot = rTop + child.offsetHeight;
+            const pIdx = Math.floor(rTop / cycleHeight);
+            const pEnd = pIdx * cycleHeight + pageH - mBottom;
+            const pTop = pIdx * cycleHeight + mTopR;
+            const relTop = rTop % cycleHeight;
+            let desired = -1;
+            if (relTop < mTopR - TOL) desired = pTop;
+            else if (rBot > pEnd + TOL && Math.abs(rTop - pTop) > TOL) {
+                desired = (pIdx + 1) * cycleHeight + mTopR;
+            }
+            if (desired !== -1) {
+                const newMT = computeRequiredMarginTop(child, desired);
+                if (newMT > (parseFloat(child.style.marginTop) || 0) + 1) {
+                    child.style.marginTop = `${newMT}px`;
+                    applyBlockMirrorMargin(child, dims, desired);
+                    void child.offsetHeight;
+                    wallChanged = true;
+                }
+            }
+        }
+        if (!wallChanged) break;
+    }
+
     // ===== 8. FINAL PAGE COUNT =====
     void contentEl.offsetHeight;
     // Calculate page count from actual element positions (more accurate than scrollHeight)
@@ -1302,6 +1538,23 @@ export const detectMarginViolation = (
             const pEnd = pIdx * cycleHeight + pageH - mBottom;
             const relTop = rTop % cycleHeight;
             if (relTop < mTopR - TOL) return true;                    // felső margóba lóg
+            const bounds = getHorizontalTextBounds(dims, pIdx);
+            if (child.offsetLeft < bounds.left - TOL) return true;    // bal kék vezetővonalon kívül
+            if (child.offsetLeft + child.offsetWidth > bounds.right + TOL) return true; // jobb kék vezetővonalon kívül
+            // Pontos oszlop: a vezetővonalon BELÜLRE tolódott, keskenyebb
+            // szövegoszlop (Gemini-formázás után látott hiba) is sértés,
+            // nem csak az átlógás. Szándékosan keskeny/eltolt elemek
+            // (kép, táblázat, ábra, forgatókönyv-behúzás, többhasábos mód)
+            // kivételek.
+            const exactColumn = !(dims.columns && dims.columns > 1);
+            const deliberate = Array.from(child.classList).some(name =>
+                name.startsWith('screenplay-') || name.startsWith('resume-') ||
+                name === 'author' || name === 'note');
+            if (exactColumn && !deliberate &&
+                !['IMG', 'VIDEO', 'CANVAS', 'SVG', 'TABLE', 'FIGURE'].includes(child.tagName)) {
+                if (Math.abs(child.offsetLeft - bounds.left) > TOL) return true;   // nem a pontos bal szélen áll
+                if (Math.abs(child.offsetWidth - bounds.width) > TOL) return true; // nem a pontos oszlopszélesség
+            }
             if (rBot > pEnd + TOL) return true;                       // alsó margóba / következő lap területére lóg
             if (relTop > pageH - mBottom + TOL && relTop < cycleHeight - 2) return true; // lapok közti résben lakik
         }

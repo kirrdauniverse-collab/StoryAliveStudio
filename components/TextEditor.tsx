@@ -81,7 +81,7 @@ const TextEditor: React.FC<TextEditorProps> = ({
     listFileBackups,
     restoreFileBackup
 }) => {
-    
+
     // 1. Refs and Basic State
     const contentRef = useRef<HTMLDivElement>(null);
     const [showLiveSuggestions, setShowLiveSuggestions] = useState(false);
@@ -634,14 +634,14 @@ const TextEditor: React.FC<TextEditorProps> = ({
             const prev = historyRef.current[historyIndexRef.current];
             if (prev.content === content && JSON.stringify(prev.bookSettings) === JSON.stringify(settings)) return;
         }
-        
+
         // Truncate future history if we were in the middle of the stack
         const newHistory = historyRef.current.slice(0, historyIndexRef.current + 1);
         newHistory.push({ content, bookSettings: settings ? JSON.parse(JSON.stringify(settings)) : undefined });
-        
+
         // Limit history size to 50
         if (newHistory.length > 50) newHistory.shift();
-        
+
         historyRef.current = newHistory;
         historyIndexRef.current = newHistory.length - 1;
         logger.debug(`History pushed. Index: ${historyIndexRef.current}`, "History");
@@ -1123,7 +1123,7 @@ const TextEditor: React.FC<TextEditorProps> = ({
 
     useEffect(() => {
         if (!contentRef.current) return;
-        
+
         // Ha új projekt vagy még nem volt betöltve, inicializáljuk
         if (!initialContentSet.current || project.id !== lastProjectId.current) {
             lastProjectId.current = project.id;
@@ -1283,7 +1283,7 @@ const TextEditor: React.FC<TextEditorProps> = ({
 
         mutationObserver.current = new MutationObserver((mutations) => {
             if (isProgrammaticUpdate.current || isEnterPressed.current) return;
-            
+
             let shouldLayout = false;
             let hasStructuralChange = false;
             mutations.forEach(m => {
@@ -1303,7 +1303,7 @@ const TextEditor: React.FC<TextEditorProps> = ({
                     shouldLayout = true;
                 }
             });
-            
+
             if (shouldLayout && hasStructuralChange) triggerLayout();
         });
 
@@ -1390,7 +1390,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                     contextText = 'Hagyományos könyv illusztráció';
                 }
             }
-            
+
             const prompt = await generateImagePrompt(contextText, imageGenStyle, '', '', '', promptModelId === 'auto' ? undefined : promptModelId, controller.signal, adultThemes, customInstruction || imageCustomInstruction);
             setImagePrompt(prompt);
             showToast("Kép prompt sikeresen elkészítve az AI által.", "success");
@@ -1423,7 +1423,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
             if (imageUrl && (imageUrl.startsWith('http') || imageUrl.startsWith('data:image'))) {
                 const imgId = 'img_' + Date.now();
                 const safeAlt = (imagePrompt || "AI Illustration").replace(/"/g, '&quot;').substring(0, 100);
-                
+
                 const img = document.createElement('img');
                 img.src = imageUrl;
                 img.alt = safeAlt;
@@ -1450,7 +1450,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                 if (selection && selection.rangeCount > 0 && contentRef.current?.contains(selection.anchorNode)) {
                     const range = selection.getRangeAt(0);
                     range.deleteContents();
-                    
+
                     // Find the nearest block parent (usually a P)
                     let blockParent = range.commonAncestorContainer as HTMLElement;
                     while (blockParent && blockParent !== contentRef.current && 
@@ -1470,7 +1470,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                         range.insertNode(nextP);
                         range.insertNode(img);
                     }
-                    
+
                     // Move cursor to the new paragraph for continued typing
                     const newRange = document.createRange();
                     newRange.setStart(nextP, 0);
@@ -1779,7 +1779,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         projectContentTimeout.current = setTimeout(() => {
             updateProject({ ...project, content: html, lastModified: Date.now(), isProofread: false });
         }, 300);
-        
+
         // Debounced history push
         if (historyTimeout.current) clearTimeout(historyTimeout.current);
         historyTimeout.current = setTimeout(() => {
@@ -1846,7 +1846,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                 triggerLayout();
             }, 300);
         }
-        
+
         // Manual Undo/Redo Shortcuts
         if (e.ctrlKey || e.metaKey) {
             if (e.key.toLowerCase() === 'z') {
@@ -1934,6 +1934,12 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
 
     // 9. Suggestions & Formatting Handlers
     const applySuggestion = (s: AIFixSuggestion) => {
+
+        if (['Form?z?s', 'Format?l?s', 'Formatting', 'format'].includes(String(s.type)) &&
+            String(s.validationWarning || '').startsWith('Nem teljes dokumentum:')) {
+            showToast("Ez csak r?szleges form?z?si el?n?zet; a teljes dokumentum nem fogadhat? el.", "error");
+            return;
+        }
         if (!contentRef.current) return;
         if (s.type === 'LAYOUT_UPDATE' && s.layoutProps) {
             const newSettings = { ...config };
@@ -1967,14 +1973,14 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
             img.style.margin = '1.5em auto';
             img.style.borderRadius = '8px';
             img.setAttribute('crossorigin', 'anonymous');
-            
+
             restoreSelection();
             const selection = window.getSelection();
             if (selection && selection.rangeCount > 0 && contentRef.current?.contains(selection.anchorNode)) {
                 const range = selection.getRangeAt(0);
                 range.deleteContents();
                 range.insertNode(img);
-                
+
                 // Move cursor after
                 range.setStartAfter(img);
                 range.setEndAfter(img);
@@ -2017,6 +2023,14 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
 
     const acceptAllSuggestions = async () => {
         if (!contentRef.current || suggestions.length === 0) return;
+        const hasIncompleteFormat = suggestions.some(x =>
+            ['Form?z?s', 'Format?l?s', 'Formatting', 'format'].includes(String(x.type)) &&
+            String(x.validationWarning || '').startsWith('Nem teljes dokumentum:')
+        );
+        if (hasIncompleteFormat) {
+            showToast("A form?z?s nem teljes: legal?bb egy csomag hi?nyzik. A dokumentumot ?gy nem lehet elfogadni.", "error");
+            return;
+        }
         const warned = suggestions.filter(x => x.validationWarning);
         const includeWarned = warned.length === 0 || window.confirm(`${warned.length} javaslat ellenőrzési figyelmeztetéssel érkezett. Ezeket is elfogadod? (Mégse = csak a figyelmeztetés nélkülieket fogadom el.)`);
         // One history checkpoint before the batch makes the whole AI acceptance
@@ -4030,7 +4044,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
     const renderedPages = useMemo(() => {
         return Array.from({ length: pageCount }).map((_, i) => {
             if (i < visibleRange[0] || i > visibleRange[1]) return null;
-            
+
             const pageIndex = i;
             const absolutePageNum = (config.startPageNumber || 1) + pageIndex;
             const isEvenPage = absolutePageNum % 2 === 0;
@@ -4168,7 +4182,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                                     takeSnapshot(true);
                                     if (contentRef.current) contentRef.current.innerHTML = '';
                                     await clearPendingWork(); setSuggestions([]);
-                                    
+
                                     if (clearOptions.apiKeys) {
                                         localforage.removeItem('ai_provider_settings');
                                         setProviderSettings({ 
@@ -4465,7 +4479,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                 handleUndo={handleUndo}
                 handleRedo={handleRedo}
             />
-            
+
             <div className="flex flex-1 overflow-hidden relative">
                 {/* Rulers & Editor */}
                 <div className="sticky left-0 top-0 z-[50] bg-[var(--workspace-bg)] border-r" style={{ width: '16px' }}>
