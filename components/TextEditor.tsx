@@ -41,6 +41,7 @@ import { sanitizeContent, cleanPasteHtml, wrapRangeWithInstruction } from './edi
 import { sanitizeEditorHtml, stripSuggestionMarkers } from './editor/HtmlSanitizer.ts';
 import { executeSearch, executeReplace, clearSearchHighlights, persistSearchHighlightStyles, getSearchMatches, scrollToMatch, smartReplace, markSuggestionsInDom, replaceByMarker, hasSuggestionMarker, SearchMatchInfo } from './editor/SearchManager.ts';
 import { ProviderSettings, BookConfiguration, Project, AIFixSuggestion } from '../types.ts';
+import { preserveAcceptedAiFormatting } from '../services/ai/aiFormatDom';
 import { t as translate } from '../services/i18n';
 
 interface TextEditorProps {
@@ -2024,11 +2025,13 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
 
         // Capture the exact pre-AI-edit state synchronously. The normal handleInput
         // history push is debounced, so a fast Undo otherwise may lack a pre-edit entry.
+        const isFormattingSuggestion = /^(formázás|formatálás|formatting|format)$/i.test(String(s.type).trim());
         pushToHistory(stripSuggestionMarkers(contentRef.current.innerHTML), project.bookSettings);
         const success = hasSuggestionMarker(contentRef.current, s.id)
             ? replaceByMarker(contentRef.current, s.id, s.suggestedSnippet)
             : smartReplace(contentRef.current, s.originalSnippet, s.suggestedSnippet);
         if (success) {
+            if (isFormattingSuggestion) preserveAcceptedAiFormatting(contentRef.current);
             setSuggestions(prev => {
                 const newS = prev.filter(x => x.id !== s.id);
                 if (newS.length === 0) clearPendingWork();
@@ -2062,6 +2065,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         setLoadingMessage("Minden javaslat elfogadása...");
         let appliedCount = 0;
         const queue = suggestions.filter(x => includeWarned || !x.validationWarning).reverse();
+        let formattingApplied = false;
         const remaining = [...suggestions];
 
         for (const s of queue) {
@@ -2070,6 +2074,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                 : smartReplace(contentRef.current!, s.originalSnippet, s.suggestedSnippet);
             if (success) {
                 appliedCount++;
+                if (/^(formázás|formatálás|formatting|format)$/i.test(String(s.type).trim())) formattingApplied = true;
                 const idx = remaining.findIndex(x => x.id === s.id);
                 if (idx !== -1) remaining.splice(idx, 1);
                 // A k?teg visszafel? dolgozik; k?ztes layout/input/?jramark?roz?s
@@ -2079,6 +2084,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         }
         setLoading(false);
         if (appliedCount > 0) {
+            if (formattingApplied) preserveAcceptedAiFormatting(contentRef.current);
             setSuggestions(remaining);
             updateProject({ ...project, suggestions: remaining });
             if (remaining.length === 0) clearPendingWork();
@@ -3689,8 +3695,19 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         const effectiveModel = modelRoute.modelId === 'auto' ? (mainTextModel || 'auto') : modelRoute.modelId;
         const effectiveSettings: AIEditSettings = {
             ...aiSettings,
+            // AI formatting takes ownership of paragraph/dialogue typography. Keep the
+            // user's saved preferences intact, but do not pass conflicting legacy rules.
+            ...(mode === 'format' ? {
+                autoHyphenate: false,
+                dialogueIndent: false,
+                keepEmptyLines: false,
+                autoParagraphs: false,
+                insertEmptyLines: false,
+                removeEmptyLines: false
+            } : {}),
             // Each AI assistant receives only its own additional instruction.
             customInstruction: aiSettings.customInstructionsByMode?.[mode as 'fix' | 'expand' | 'continue' | 'proofread' | 'format'] || '',
+            // Page geometry remains application-owned, including the intentional blank first page.
             blankFirstPage: !!(config.blankFirstPage || project.bookSettings?.blankFirstPage),
             forcedModel: effectiveModel
         };
@@ -4519,7 +4536,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                                 <div className="absolute inset-0 pointer-events-none">{renderedPages}</div>
                                 <div
                                     ref={contentRef} contentEditable suppressContentEditableWarning onInput={handleInput} onMouseUp={handleSelectionChange} onKeyDown={handleKeyDown} onKeyUp={handleKeyUp} onPaste={handlePaste} onSelect={() => saveSelection()} onClick={handleEditorClick}
-                                    className={`relative z-10 outline-none editor-content cursor-${config.cursorStyle || 'neon'} ${config.publicationType?.toLowerCase() || 'book'} ${config.hyphenation ? 'hyphenate' : ''} ${config.dropCaps ? 'drop-caps' : ''}`}
+                                    className={`relative z-10 outline-none editor-content cursor-${config.cursorStyle || 'neon'} ${config.publicationType?.toLowerCase() || 'book'} ${config.hyphenation ? 'hyphenate' : ''} ${project.content?.includes('data-ai-format-block="true"') ? 'ai-formatted' : ''} ${config.dropCaps ? 'drop-caps' : ''}`}
                                     style={{ 
                                         padding: `${dims.mTop}px ${config.mirrorMargins ? (dims.mLeft + dims.gutter + dims.mRight) / 2 : dims.mRight}px ${dims.mBottom}px ${config.mirrorMargins ? (dims.mLeft + dims.gutter + dims.mRight) / 2 : (dims.mLeft + dims.gutter)}px`, 
                                         width: `${dims.pageWidthPx}px`, 

@@ -5,6 +5,7 @@ import { TOOLTIPS } from './tooltips';
 import { AIFixSuggestion, BookConfiguration } from '../types';
 import { LayoutDimensions } from './editor/EditorLayoutEngine';
 import { sanitizeEditorHtml, sanitizeSnippetHtml } from './editor/HtmlSanitizer';
+import { preserveAcceptedAiFormatting } from '../services/ai/aiFormatDom';
 import { logger } from '../services/loggerService';
 import { downloadSuggestionDiagnosticExport } from '../services/ai/suggestionDiagnosticExport';
 
@@ -30,6 +31,20 @@ const readRejectedSuggestions = (projectId: string): any[] => {
         const value = JSON.parse(window.localStorage.getItem(rejectedSuggestionsKey(projectId)) || '[]');
         return Array.isArray(value) ? value : [];
     } catch { return []; }
+};
+
+const isFormattingSuggestionType = (type: unknown): boolean =>
+    /^(formázás|formatálás|formatting|format)$/i.test(String(type || '').trim());
+
+// The preview and accepted editor content pass through the same safe, block-level
+// typography preservation so the two views cannot disagree about inline styles.
+const prepareFormattingPreviewHtml = (html: string): string => {
+    const safeHtml = sanitizeEditorHtml(html);
+    if (typeof document === 'undefined') return safeHtml;
+    const wrapper = document.createElement('div');
+    wrapper.innerHTML = safeHtml;
+    preserveAcceptedAiFormatting(wrapper);
+    return wrapper.innerHTML;
 };
 
 export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
@@ -224,7 +239,7 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                         >
                             Diagnosztika letöltése{s.diagnosticExport?.chunks?.length ? ' (teljes modellválasszal)' : ''}
                         </button>
-                        {s.type === 'Formázás' || s.type === 'Formatálás' ? (
+                        {isFormattingSuggestionType(s.type) ? (
                             <div
                                 className="relative group rounded-lg bg-indigo-50/10 mb-2 transition-colors duration-300"
                             >
@@ -249,7 +264,7 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                                     }}
                                 >
                                     <div
-                                        className="editor-content book select-none"
+                                        className="editor-content book ai-formatted select-none"
                                         style={{
                                             width: '100%',
                                             minHeight: '100%',
@@ -259,14 +274,15 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                                             columnFill: 'auto',
                                             columnRule: '1px solid #e4e4e7',
                                             padding: '14px 16px',
-                                            fontSize: '11px',
-                                            lineHeight: 1.45,
+                                            fontFamily: config?.fontFamily || 'Times New Roman',
+                                            fontSize: `${config?.fontSize || 12}pt`,
+                                            lineHeight: config?.lineSpacing || 1.5,
                                             overflowWrap: 'anywhere',
                                             backgroundColor: config?.paperColor || '#ffffff',
                                             color: '#111827',
                                             boxSizing: 'border-box'
                                         }}
-                                        dangerouslySetInnerHTML={{ __html: sanitizeEditorHtml(s.suggestedSnippet) }}
+                                        dangerouslySetInnerHTML={{ __html: prepareFormattingPreviewHtml(s.suggestedSnippet) }}
                                     />
                                 </div>
                                 <div className="mt-1 flex justify-center pb-2">

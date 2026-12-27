@@ -329,6 +329,43 @@ html[data-ui-density="compact"] .ui-density-area .p-4 {
     -webkit-hyphens: auto !important; 
 }
 
+/* AI-formatted blocks carry their own typography. Page geometry remains in the
+   paginator, but automatic browser hyphenation must not rewrite the model's layout. */
+.editor-content.ai-formatted {
+    hyphens: none !important;
+    -webkit-hyphens: none !important;
+}
+
+/* Semantic book roles are the baseline; explicit AI inline styles take precedence. */
+.editor-content.book h1.book-title {
+    text-align: center;
+    margin-top: 2em !important;
+    margin-bottom: 1em !important;
+}
+.editor-content.book .book-subtitle {
+    display: block;
+    text-align: center;
+    font-size: 1.2em !important;
+    font-style: italic;
+    margin: 0 auto 1.5em;
+    text-indent: 0 !important;
+}
+.editor-content.book .book-author {
+    display: block;
+    text-align: center;
+    font-style: italic;
+    margin: 1em auto 3em;
+    text-indent: 0 !important;
+}
+.editor-content.book h2.chapter-title {
+    text-align: center;
+    margin-top: 2em !important;
+    margin-bottom: 1em !important;
+}
+.editor-content.book p.dialogue {
+    text-indent: 0 !important;
+}
+
 .editor-content { 
     text-align: justify; 
     /* B7 (2026-11-07): a !important ELTÁVOLÍTVA — eddig ez a szabály FELÜLÍRTA

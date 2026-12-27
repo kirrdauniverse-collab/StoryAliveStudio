@@ -593,9 +593,11 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                                 </div>
                             )}
                             <div>
-                                <div className="mb-4 p-3 bg-indigo-50 dark:bg-indigo-900/30 rounded-lg text-xs text-indigo-800 dark:text-indigo-200">
-                                    <strong>Figyelem:</strong> A formázás módosítja a szöveget (H1, H2, gondolatjelek). Az AI nem írja át a tartalmat.
-                                </div>
+                                {aiConfigMode === 'format' && (
+                                    <div className="mb-4 p-3 bg-indigo-50 dark:bg-indigo-900/30 rounded-lg text-xs text-indigo-800 dark:text-indigo-200">
+                                        <strong>Figyelem – AI-formázás:</strong> Elfogadáskor a jelenlegi kézi bekezdés- és tipográfiai formázást az AI eredménye váltja fel. Az AI-val formázott blokkokban a Safi-szabály, az automatikus első soros behúzás, a szóelválasztás és az üres sorok automatikus kezelése nem érvényesül. Az eredeti beállításaidat nem módosítjuk. A margók, oldalméret és az üres első oldal továbbra is az alkalmazás beállítása szerint működik. Később továbbra is formázhatsz kézzel.
+                                    </div>
+                                )}
                                 {/* C1: AI-NÉLKÜLI gyorsformázás — azonnal, ingyen, offline */}
                                 {aiConfigMode === 'format' && handleLocalFormat && (
                                     <div className="mb-4 p-3 bg-emerald-50 dark:bg-emerald-900/30 border border-emerald-200 dark:border-emerald-800 rounded-lg">
@@ -623,19 +625,19 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                             {/* VISSZATETT OPCIÓK */}
                             <div className="space-y-2 pt-2 border-t dark:border-zinc-700">
                                 <label className="flex items-center gap-2 cursor-pointer" title="Eltávolítja a felesleges elválasztó üres sorokat a bekezdések közül">
-                                    <input type="checkbox" checked={aiSettings.removeEmptyLines} onChange={e => setAiSettings({ ...aiSettings, removeEmptyLines: e.target.checked })} className="rounded text-indigo-600" />
+                                    <input type="checkbox" checked={aiConfigMode === 'format' ? false : aiSettings.removeEmptyLines} disabled={aiConfigMode === 'format'} onChange={e => setAiSettings({ ...aiSettings, removeEmptyLines: e.target.checked })} className="rounded text-indigo-600" />
                                     <span className="text-sm text-zinc-700 dark:text-zinc-300">Üres sorok eltávolítása</span>
                                 </label>
                                 <label className="flex items-center gap-2 cursor-pointer" title="Üres sorokat szúr be a párbeszédek közé a jobb olvashatóságért">
-                                    <input type="checkbox" checked={aiSettings.insertEmptyLines} onChange={e => setAiSettings({ ...aiSettings, insertEmptyLines: e.target.checked })} className="rounded text-indigo-600" />
+                                    <input type="checkbox" checked={aiConfigMode === 'format' ? false : aiSettings.insertEmptyLines} disabled={aiConfigMode === 'format'} onChange={e => setAiSettings({ ...aiSettings, insertEmptyLines: e.target.checked })} className="rounded text-indigo-600" />
                                     <span className="text-sm text-zinc-700 dark:text-zinc-300">Sorközök beszúrása (Párbeszéd)</span>
                                 </label>
                                 <label className="flex items-center gap-2 cursor-pointer" title="Az AI megpróbálja elhelyezni a kötőjeleket a sorok végén">
-                                    <input type="checkbox" checked={aiSettings.autoHyphenate} onChange={e => setAiSettings({ ...aiSettings, autoHyphenate: e.target.checked })} className="rounded text-indigo-600" />
+                                    <input type="checkbox" checked={aiConfigMode === 'format' ? false : aiSettings.autoHyphenate} disabled={aiConfigMode === 'format'} onChange={e => setAiSettings({ ...aiSettings, autoHyphenate: e.target.checked })} className="rounded text-indigo-600" />
                                     <span className="text-sm text-zinc-700 dark:text-zinc-300">{translate('editor.settings.layout.hyphenation')} (Hyphen)</span>
                                 </label>
                                 <label className="flex items-center gap-2 cursor-pointer" title="Speciális tördelési szabály: Párbeszédek belsőbb behúzása">
-                                    <input type="checkbox" checked={aiSettings.dialogueIndent} onChange={e => setAiSettings({ ...aiSettings, dialogueIndent: e.target.checked })} className="rounded text-indigo-600" />
+                                    <input type="checkbox" checked={aiConfigMode === 'format' ? false : aiSettings.dialogueIndent} disabled={aiConfigMode === 'format'} onChange={e => setAiSettings({ ...aiSettings, dialogueIndent: e.target.checked })} className="rounded text-indigo-600" />
                                     <span className="text-sm text-zinc-700 dark:text-zinc-300">Safi szabály (Párbeszéd)</span>
                                 </label>
                             </div>
@@ -750,7 +752,10 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                             </button>
                         )}
 
-                        <button onClick={() => handleAIAction(aiConfigMode!, aiSettings)} className="px-6 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-sm font-bold shadow-lg flex items-center gap-2">
+                        <button onClick={() => {
+                            if (aiConfigMode === 'format' && !window.confirm('Az AI-formázás felülírhatja a dokumentum jelenlegi kézi formázását, beleértve a bekezdésbehúzásokat, a párbeszédek tagolását és az üres sorokat. A margók, oldalméret és az üres első oldal beállítása megmarad. A manuális formázás később továbbra is használható. Folytatod?')) return;
+                            handleAIAction(aiConfigMode!, aiSettings);
+                        }} className="px-6 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-sm font-bold shadow-lg flex items-center gap-2">
                             <Wand2 className="w-4 h-4" /> {(aiConfigMode === 'proofread' || aiConfigMode === 'format') ? translate('common.start') : translate('common.start')}
                         </button>
                     </div>

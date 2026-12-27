@@ -108,6 +108,8 @@ export const applyBlockMirrorMargin = (
     dims: LayoutDimensions,
     targetOffsetTop?: number
 ) => {
+    // Without mirrored page margins, preserve AI-authored block spacing/indentation.
+    if (el.getAttribute('data-ai-format-block') === 'true' && !dims.mirrorMargins) return;
     if (!dims.mirrorMargins) {
         el.style.marginLeft = '';
         el.style.marginRight = '';
@@ -328,9 +330,14 @@ const applyTypography = (contentEl: HTMLDivElement, indentFirstLine: boolean) =>
         // T2: sablon-konténerben (naptár/újság rács) NINICS szövegbehúzás —
         // az öröklődő text-indent minden cellaszöveget eltolna.
         const isTemplate = child.classList.contains('story-template-container');
+        const isAiFormatted = child.getAttribute('data-ai-format-block') === 'true';
 
-        child.style.textIndent = (indentFirstLine && !isCentered && !isHeading && !isSplit && !isSpecialClass && !isImageOnly && !isTemplate)
-            ? '1.5em' : '0';
+        // Accepted AI typography is document content, not a temporary preview:
+        // never replace its explicit indentation with the editor's global default.
+        if (!isAiFormatted) {
+            child.style.textIndent = (indentFirstLine && !isCentered && !isHeading && !isSplit && !isSpecialClass && !isImageOnly && !isTemplate)
+                ? '1.5em' : '0';
+        }
     });
 };
 
@@ -342,6 +349,9 @@ export const executeLayout = (
     const { pageWidthPx, pageHeightPx, mTop, mBottom: rawMBottom, mLeft, mRight, gutter,
         mirrorMargins, startPageNumber, blankFirstPage, columns, columnGapMm, hyphenation,
         chapterNewPage } = dims;
+    const hasAiFormattedBlocks = Array.from(contentEl.children).some(
+        child => child.getAttribute('data-ai-format-block') === 'true'
+    );
     // Round all dimension values to integers to prevent cumulative subpixel drifting
     const roundPx = (v: number) => Math.round(v);
     const mBottom = roundPx(rawMBottom);
@@ -400,7 +410,7 @@ export const executeLayout = (
         contentEl.style.columnGap = 'unset';
     }
 
-    if (hyphenation) {
+    if (hyphenation && !hasAiFormattedBlocks) {
         contentEl.setAttribute('lang', 'hu');
         contentEl.style.hyphens = 'auto';
         const styleAny = contentEl.style as any;
@@ -501,18 +511,22 @@ export const executeLayout = (
     // pontkészlettel számoljanak (belív/PDF/belövő klónok ugyanezt öröklik
     // → WYSIWYG marad). A csúszka (hyphenationForce 0–100) a
     // minimum-betűszabályt vezérli; 0 = kikapcsolva.
-    if (hyphenation && (dims.hyphenationForce ?? 0) > 0) {
+    if (!hasAiFormattedBlocks && hyphenation && (dims.hyphenationForce ?? 0) > 0) {
         applyForcedHyphenation(contentEl, dims.hyphenationForce!);
     }
 
     // ===== 3. RESET ALL ELEMENT MARGINS TO CLEAN STATE =====
     const allChildren = Array.from(contentEl.children) as HTMLElement[];
     allChildren.forEach((child, idx) => {
-        child.style.marginTop = idx === 0 ? '0px' : '';
-        child.style.marginBottom = '';
-        child.style.textIndent = '';
+        const isAiFormatted = child.getAttribute('data-ai-format-block') === 'true';
+        if (!isAiFormatted) {
+            child.style.marginTop = idx === 0 ? '0px' : '';
+            child.style.marginBottom = '';
+            child.style.textIndent = '';
+        }
         child.style.transform = '';
         child.removeAttribute('data-layout-fits');
+        // The application still owns page margins and mirrored inner/outer shifts.
         applyBlockMirrorMargin(child, dims);
         // Hard page-text-area clamp: intrinsic content and browser defaults must not
         // expand a formatted block beyond the printable width.
