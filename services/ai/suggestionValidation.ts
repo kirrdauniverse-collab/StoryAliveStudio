@@ -1,11 +1,61 @@
 /** Deterministic guardrails for AI editing suggestions. Rejections are reason-coded; explanation wording alone never invalidates a real edit. */
 
 const normalize = (s: string) => String(s ?? '')
- .replace(/[\u00AD\u2060]/g, '')
+ .replace(/[\u00AD\u200B\u2060\uFEFF]/g, '')
  .replace(/\s+/g, ' ')
  .replace(/[“”„]/g, '"')
  .replace(/[’‘]/g, "'")
+ .replace(/[‐‑‒–—―−]/g, '-')
  .trim();
+
+/** Find a quoted source passage despite harmless serialization differences.
+ * Returns the exact source slice so downstream replacement remains anchored
+ * to the document, never to the model's normalized approximation. */
+const findNormalizedSourceQuote = (source: string, quote: string): string | null => {
+ const canonicalSource: string[] = [];
+ const starts: number[] = [];
+ const ends: number[] = [];
+ let pendingWhitespaceStart = -1;
+ let pendingWhitespaceEnd = -1;
+ const flushWhitespace = () => {
+  if (pendingWhitespaceStart < 0) return;
+  if (canonicalSource.length > 0) {
+   canonicalSource.push(' ');
+   starts.push(pendingWhitespaceStart);
+   ends.push(pendingWhitespaceEnd);
+  }
+  pendingWhitespaceStart = -1;
+  pendingWhitespaceEnd = -1;
+ };
+ for (let index = 0; index < source.length;) {
+  const codePoint = source.codePointAt(index)!;
+  const char = String.fromCodePoint(codePoint);
+  const nextIndex = index + char.length;
+  if (/[\u00AD\u200B\u2060\uFEFF]/u.test(char)) { index = nextIndex; continue; }
+  if (/\s/u.test(char)) {
+   if (pendingWhitespaceStart < 0) pendingWhitespaceStart = index;
+   pendingWhitespaceEnd = nextIndex;
+   index = nextIndex;
+   continue;
+  }
+  flushWhitespace();
+  const canonicalChar = /[“”„]/u.test(char) ? '"' : /[’‘]/u.test(char) ? "'" : /[‐‑‒–—―−]/u.test(char) ? '-' : char;
+  canonicalSource.push(canonicalChar);
+  for (let unit = 0; unit < canonicalChar.length; unit++) {
+   starts.push(index);
+   ends.push(nextIndex);
+  }
+  index = nextIndex;
+ }
+ // Trailing whitespace is intentionally omitted, matching normalize().
+ const haystack = canonicalSource.join('');
+ const needle = normalize(quote);
+ if (!needle) return null;
+ const first = haystack.indexOf(needle);
+ if (first < 0 || haystack.indexOf(needle, first + 1) >= 0) return null;
+ const last = first + needle.length - 1;
+ return source.slice(starts[first], ends[last]);
+};
 
 const htmlDocument = (html: string): Document | null => {
  if (typeof DOMParser === 'undefined') return null;
@@ -186,7 +236,8 @@ export function getEditSuggestionValidationReason(item: any, source: string, mod
  // Every editing mode must point to a real source passage. This is especially
  // important for expand/continue, where a fabricated anchor could otherwise
  // make an unrelated insertion look applicable.
- if (!String(source ?? '').includes(original)) return 'source-quote-not-exact';
+ const sourceText = String(source ?? '');
+ if (!findNormalizedSourceQuote(sourceText, original)) return 'source-quote-not-exact';
 
  // All non-format editor operations must preserve the document language.
  // Use the entire chunk as language evidence so short Hungarian sentences
@@ -244,7 +295,34 @@ export function getEditSuggestionValidationReason(item: any, source: string, mod
    if (existingIndex >= 0) remainingOriginalWords.splice(existingIndex, 1);
    else addedTokens.push(token);
   }
-  if (!options.allowExplicitUserRequestedExpansion && addedTokens.length > 2) return 'fix-added-content';
+  const unmatchedRemoved = [...remainingOriginalWords];
+  const unmatchedAdded = [...addedTokens];
+  // Hungarian preverbs (igekötők) and verbs are written together when they
+  // stand directly before one another. Treat an exact adjacent two-word join
+  // or split as an orthographic correction, not as an unrelated word swap.
+  for (let addedIndex = unmatchedAdded.length - 1; addedIndex >= 0; addedIndex--) {
+   const joined = unmatchedAdded[addedIndex].toLocaleLowerCase();
+   const pairIndex = unmatchedRemoved.findIndex((word, index) =>
+    index < unmatchedRemoved.length - 1 &&
+    (word + unmatchedRemoved[index + 1]).toLocaleLowerCase() === joined
+   );
+   if (pairIndex >= 0) {
+    unmatchedRemoved.splice(pairIndex, 2);
+    unmatchedAdded.splice(addedIndex, 1);
+   }
+  }
+  for (let removedIndex = unmatchedRemoved.length - 1; removedIndex >= 0; removedIndex--) {
+   const joined = unmatchedRemoved[removedIndex].toLocaleLowerCase();
+   const pairIndex = unmatchedAdded.findIndex((word, index) =>
+    index < unmatchedAdded.length - 1 &&
+    (word + unmatchedAdded[index + 1]).toLocaleLowerCase() === joined
+   );
+   if (pairIndex >= 0) {
+    unmatchedAdded.splice(pairIndex, 2);
+    unmatchedRemoved.splice(removedIndex, 1);
+   }
+  }
+  if (!options.allowExplicitUserRequestedExpansion && unmatchedAdded.length > 2) return 'fix-added-content';
 
   // A single replacement can still be a hallucinated synonym (e.g. "k?r?l?s"
   // -> "k?noz?s"). Hungarian inflection/typo corrections usually retain a
@@ -263,8 +341,7 @@ export function getEditSuggestionValidationReason(item: any, source: string, mod
    }
    return previous[b.length];
   };
-  const unmatchedRemoved = [...remainingOriginalWords];
-  for (const added of addedTokens) {
+  for (const added of unmatchedAdded) {
    if (added.length < 6 || unmatchedRemoved.length === 0) continue;
    let bestIndex = -1;
    let bestSimilarity = -1;
@@ -407,11 +484,8 @@ export function salvageSuggestion(item: any, source: string): any {
  const original = out.originalSnippet.trim();
  const src = String(source ?? '');
  if (original && !src.includes(original)) {
-  const words = original.split(/\s+/).filter(Boolean).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  if (words.length >= 2) {
-   const m = src.match(new RegExp(words.join('\\s+')));
-   if (m) out.originalSnippet = m[0];
-  }
+  const recovered = findNormalizedSourceQuote(src, original);
+  if (recovered) out.originalSnippet = recovered;
  }
  return out;
 }

@@ -13,6 +13,27 @@ describe('validateEditSuggestions',()=>{
   const item={originalSnippet:source,suggestedSnippet:'A robot a m\u00e1rv\u00e1nyasztalon tette.',explanation:'Ragjav?t?s.'};
   expect(validateEditSuggestions([item],source,'fix')).toHaveLength(1);
  });
+ test('recovers an exact source anchor across line breaks, nonbreaking spaces and dash variants',()=>{
+  const source='Hol voltál ilyen sokáig?\u00A0–\u2060 kérdezte Péter tele szájjal.';
+  const item={originalSnippet:'Hol voltál ilyen sokáig? - kérdezte Péter tele szájjal.',suggestedSnippet:'Hol voltál ilyen sokáig? – kérdezte Péter tele szájjal.',explanation:'A gondolatjel és a szóköz egységesítése.'};
+  const result=validateEditSuggestionsTiered([item],source,'format','balanced',{allowFormattingPunctuationChanges:true});
+  expect(result.accepted).toHaveLength(1);
+  expect(result.accepted[0].originalSnippet).toBe(source);
+ });
+ test('still rejects ambiguous normalized source anchors',()=>{
+  const source='Anna hazament.\nAnna\u00A0hazament.';
+  const item={originalSnippet:'Anna hazament.',suggestedSnippet:'Anna hazament!',explanation:'Írásjel javítása.'};
+  const result=validateEditSuggestionsTiered([item],source,'fix','balanced');
+  expect(result.accepted).toHaveLength(0);
+  expect(result.rejected[0]?.reason).toBe('source-quote-not-exact');
+ });
+ test('allows exact Hungarian preverb and verb joining in fix mode',()=>{
+  const source='Anna előre ment a peronon, de valahogy mégis hátra haladt.';
+  const item={originalSnippet:source,suggestedSnippet:'Anna előrement a peronon, de valahogy mégis hátrahaladt.',explanation:'Az igekötős igék helyesírásának javítása.'};
+  const result=validateEditSuggestionsTiered([item],source,'fix','balanced');
+  expect(result.accepted).toHaveLength(1);
+  expect(result.rejected).toHaveLength(0);
+ });
  test('fix mode allows a clearly user-requested content addition without weakening source and language checks',()=>{
   const source='A robot megállt a kapunál.';
   const item={originalSnippet:source,suggestedSnippet:'A robot megállt a kapunál, majd lassan visszafordult és belépett az udvarra.',explanation:'A kért kiegészítés.'};
