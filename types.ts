@@ -819,6 +819,19 @@ export interface GameState {
   items?: GameItem[];
 }
 
+export interface AIFormattingRoleStyle {
+    enabled: boolean;
+    fontFamily?: string;
+    fontSize?: number;
+    bold?: boolean;
+    italic?: boolean;
+    underline?: boolean;
+    color?: string;
+    alignment?: 'left' | 'center' | 'right' | 'justify';
+}
+
+export type AIFormattingProfile = Partial<Record<'bookTitle' | 'subtitle' | 'author' | 'chapterTitle' | 'sectionTitle' | 'body' | 'dialogue' | 'quote', AIFormattingRoleStyle>>;
+
 export interface AIEditSettings {
     creativity: number;
     strictness?: number;
@@ -844,6 +857,8 @@ export interface AIEditSettings {
     /** Separate additional instructions per editor AI task; legacy customInstruction is migrated on load. */
     customInstructionsByMode?: Partial<Record<'fix' | 'expand' | 'continue' | 'proofread' | 'format', string>>;
     customInstruction?: string;
+    /** Optional semantic-role typography profile used only by AI book formatting. */
+    formattingProfile?: AIFormattingProfile;
 }
 
 export interface StoryBibleCharacter {

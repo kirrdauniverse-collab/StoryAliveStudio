@@ -4,7 +4,7 @@ import { ModelManager } from './ModelManager';
 import { SmartInfo } from './SmartInfo';
 import { CounterInput } from './CounterInput';
 import { PROOFREAD_FORMATS } from './EditorConstants';
-import { AIEditSettings, ProviderSettings, Project } from '../types';
+import { AIEditSettings, AIFormattingRoleStyle, ProviderSettings, Project } from '../types';
 import { getProviderSettings, getAvailableModels, refreshAvailableModels, saveProviderSettings, testConnection, getModelFetchStatus, resetSessionBlacklist, registerModelProvider, inferProviderFromModelId } from '../services/ai/aiBase';
 import { suggestLargeContextModel } from '../services/ai/providerMeta';
 import { t as translate } from '../services/i18n';
@@ -24,6 +24,17 @@ interface TextEditorAIConfigProps {
     providerSettings: ProviderSettings;
     setProviderSettings: (s: ProviderSettings) => void;
 }
+
+const FORMAT_PROFILE_ROLES: Array<{ key: keyof NonNullable<AIEditSettings['formattingProfile']>; label: string; defaultSize: number; defaultAlign: AIFormattingRoleStyle['alignment'] }> = [
+    { key: 'bookTitle', label: 'Főcím', defaultSize: 28, defaultAlign: 'center' },
+    { key: 'subtitle', label: 'Alcím', defaultSize: 18, defaultAlign: 'center' },
+    { key: 'author', label: 'Szerző', defaultSize: 14, defaultAlign: 'center' },
+    { key: 'chapterTitle', label: 'Fejezetcím', defaultSize: 20, defaultAlign: 'center' },
+    { key: 'sectionTitle', label: 'Alfejezetcím', defaultSize: 16, defaultAlign: 'left' },
+    { key: 'body', label: 'Normál szöveg', defaultSize: 12, defaultAlign: 'justify' },
+    { key: 'dialogue', label: 'Párbeszéd', defaultSize: 12, defaultAlign: 'left' },
+    { key: 'quote', label: 'Idézet', defaultSize: 11, defaultAlign: 'left' }
+];
 
 export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
     project, updateProject, aiConfigMode, setAiConfigMode, aiSettings, setAiSettings, handleAIAction, handleLocalFormat, markProofreadManual, providerSettings, setProviderSettings
@@ -56,6 +67,28 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
         try {
             localStorage.setItem('provider_settings', JSON.stringify(newSettings));
         } catch {}
+    };
+
+    const updateFormattingRole = (key: keyof NonNullable<AIEditSettings['formattingProfile']>, patch: Partial<AIFormattingRoleStyle>) => {
+        const role = FORMAT_PROFILE_ROLES.find(item => item.key === key);
+        const current = aiSettings.formattingProfile?.[key];
+        const defaults: AIFormattingRoleStyle = {
+            enabled: false,
+            fontFamily: 'Times New Roman',
+            fontSize: role?.defaultSize || 12,
+            bold: false,
+            italic: false,
+            underline: false,
+            color: '#222222',
+            alignment: role?.defaultAlign || 'left'
+        };
+        setAiSettings({
+            ...aiSettings,
+            formattingProfile: {
+                ...(aiSettings.formattingProfile || {}),
+                [key]: { ...defaults, ...(current || {}), ...patch }
+            }
+        });
     };
 
     const handleRefreshSystem = async () => {
@@ -621,6 +654,38 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                                     {PROOFREAD_FORMATS.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
                                 </select>
                             </div>
+
+                            {aiConfigMode === 'format' && aiSettings.formatType === 'book' && (
+                                <details className="mt-3 rounded-lg border border-violet-200 dark:border-violet-800 bg-violet-50/50 dark:bg-violet-950/20">
+                                    <summary className="cursor-pointer select-none px-3 py-2 text-xs font-bold text-violet-800 dark:text-violet-200">Könyv tipográfiája — opcionális szerepstílusok</summary>
+                                    <div className="px-3 pb-3 space-y-2">
+                                        <p className="text-[10px] text-zinc-600 dark:text-zinc-400">Csak a bekapcsolt szerepekre adunk kötelező tipográfiai mintát. A kikapcsolt elemeket a modell a kézirat alapján formázza. A méret pontban (pt) értendő.</p>
+                                        {FORMAT_PROFILE_ROLES.map(role => {
+                                            const style = aiSettings.formattingProfile?.[role.key] || { enabled: false };
+                                            return (
+                                                <details key={role.key} className="rounded border border-zinc-200 dark:border-zinc-700 bg-white/70 dark:bg-zinc-900/50">
+                                                    <summary className="flex items-center gap-2 px-2 py-2 cursor-pointer text-[11px] font-semibold text-zinc-700 dark:text-zinc-200">
+                                                        <input type="checkbox" checked={style.enabled === true} onClick={e => e.stopPropagation()} onChange={e => updateFormattingRole(role.key, { enabled: e.target.checked })} className="rounded text-indigo-600" />
+                                                        {role.label}
+                                                        <span className="ml-auto text-[9px] font-normal text-zinc-400">{style.enabled ? 'Aktív' : 'Automatikus'}</span>
+                                                    </summary>
+                                                    <div className="grid grid-cols-2 gap-2 p-2 pt-0">
+                                                        <label className="text-[9px] text-zinc-500">Betűméret (pt)<input type="number" min="6" max="72" value={style.fontSize ?? role.defaultSize} onChange={e => updateFormattingRole(role.key, { fontSize: Math.min(72, Math.max(6, Number(e.target.value) || role.defaultSize)) })} className="mt-1 w-full rounded border p-1 text-xs bg-white dark:bg-zinc-800 dark:border-zinc-600 dark:text-white" /></label>
+                                                        <label className="text-[9px] text-zinc-500">Betűtípus<input type="text" value={style.fontFamily ?? 'Times New Roman'} onChange={e => updateFormattingRole(role.key, { fontFamily: e.target.value })} className="mt-1 w-full rounded border p-1 text-xs bg-white dark:bg-zinc-800 dark:border-zinc-600 dark:text-white" /></label>
+                                                        <label className="text-[9px] text-zinc-500">Szín<input type="color" value={style.color ?? '#222222'} onChange={e => updateFormattingRole(role.key, { color: e.target.value })} className="mt-1 block h-7 w-full rounded border bg-white dark:bg-zinc-800 dark:border-zinc-600" /></label>
+                                                        <label className="text-[9px] text-zinc-500">Igazítás<select value={style.alignment ?? role.defaultAlign} onChange={e => updateFormattingRole(role.key, { alignment: e.target.value as AIFormattingRoleStyle['alignment'] })} className="mt-1 w-full rounded border p-1 text-xs bg-white dark:bg-zinc-800 dark:border-zinc-600 dark:text-white"><option value="left">Balra</option><option value="center">Középre</option><option value="right">Jobbra</option><option value="justify">Sorkizárt</option></select></label>
+                                                        <div className="col-span-2 flex flex-wrap gap-3">
+                                                            <label className="flex items-center gap-1 text-[10px]"><input type="checkbox" checked={style.bold === true} onChange={e => updateFormattingRole(role.key, { bold: e.target.checked })} /> Félkövér</label>
+                                                            <label className="flex items-center gap-1 text-[10px]"><input type="checkbox" checked={style.italic === true} onChange={e => updateFormattingRole(role.key, { italic: e.target.checked })} /> Dőlt</label>
+                                                            <label className="flex items-center gap-1 text-[10px]"><input type="checkbox" checked={style.underline === true} onChange={e => updateFormattingRole(role.key, { underline: e.target.checked })} /> Aláhúzott</label>
+                                                        </div>
+                                                    </div>
+                                                </details>
+                                            );
+                                        })}
+                                    </div>
+                                </details>
+                            )}
 
                             {/* VISSZATETT OPCIÓK */}
                             <div className="space-y-2 pt-2 border-t dark:border-zinc-700">
