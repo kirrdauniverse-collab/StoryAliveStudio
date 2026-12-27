@@ -8,6 +8,14 @@ const normalize = (s: string) => String(s ?? '')
  .replace(/[‐‑‒–—―−]/g, '-')
  .trim();
 
+// Used only to detect no-op edits. Unlike source-quote matching, this must
+// preserve meaningful punctuation variants (hyphen vs en/em dash, quote style),
+// because normalizing those away hides genuine typography corrections.
+const normalizeForNoOp = (s: string) => String(s ?? '')
+ .replace(/[\u00AD\u200B\u2060\uFEFF]/g, '')
+ .replace(/\s+/g, ' ')
+ .trim();
+
 /** Find a quoted source passage despite harmless serialization differences.
  * Returns the exact source slice so downstream replacement remains anchored
  * to the document, never to the model's normalized approximation. */
@@ -260,7 +268,7 @@ export function getEditSuggestionValidationReason(item: any, source: string, mod
 
  if (mode === 'format') {
    // Reject no-op formatting suggestions; whitespace serialization noise is not an edit.
-   if (String(original).replace(/\s+/g, ' ').trim() === String(suggested).replace(/\s+/g, ' ').trim()) return 'unchanged-format';
+   if (normalizeForNoOp(original) === normalizeForNoOp(suggested)) return 'unchanged-format';
    const sourceWords = wordSequence(original);
   const suggestedWords = wordSequence(suggested);
   if (!sourceWords || !suggestedWords) return 'html-parser-unavailable';
@@ -278,7 +286,7 @@ export function getEditSuggestionValidationReason(item: any, source: string, mod
  // but they still must keep the original-language source anchor.
  if (mode === 'expand' || mode === 'continue') return null;
  if (mode !== 'fix' && mode !== 'proofread') return null;
- if (original === suggested || normalize(original) === normalize(suggested)) return 'unchanged-snippet';
+ if (normalizeForNoOp(original) === normalizeForNoOp(suggested)) return 'unchanged-snippet';
 
  // Explanation wording is not evidence that the suggested text is unchanged.
  if (mode === 'fix') {

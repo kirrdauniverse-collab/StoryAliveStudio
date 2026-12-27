@@ -15,7 +15,7 @@ describe('validateEditSuggestions',()=>{
  });
  test('recovers an exact source anchor across line breaks, nonbreaking spaces and dash variants',()=>{
   const source='Hol voltál ilyen sokáig?\u00A0–\u2060 kérdezte Péter tele szájjal.';
-  const item={originalSnippet:'Hol voltál ilyen sokáig? - kérdezte Péter tele szájjal.',suggestedSnippet:'Hol voltál ilyen sokáig? – kérdezte Péter tele szájjal.',explanation:'A gondolatjel és a szóköz egységesítése.'};
+  const item={originalSnippet:'Hol voltál ilyen sokáig? - kérdezte Péter tele szájjal.',suggestedSnippet:'Hol voltál ilyen sokáig? — kérdezte Péter tele szájjal.',explanation:'A gondolatjel és a szóköz egységesítése.'};
   const result=validateEditSuggestionsTiered([item],source,'format','balanced',{allowFormattingPunctuationChanges:true});
   expect(result.accepted).toHaveLength(1);
   expect(result.accepted[0].originalSnippet).toBe(source);
@@ -33,6 +33,20 @@ describe('validateEditSuggestions',()=>{
   const result=validateEditSuggestionsTiered([item],source,'fix','balanced');
   expect(result.accepted).toHaveLength(1);
   expect(result.rejected).toHaveLength(0);
+ });
+ test('keeps dash typography changes as real edits in fix mode',()=>{
+  const source='- Hol voltál ilyen sokáig? - kérdezte Péter.';
+  const item={originalSnippet:source,suggestedSnippet:'– Hol voltál ilyen sokáig? – kérdezte Péter.',explanation:'A párbeszéd gondolatjeleinek egységesítése.'};
+  const result=validateEditSuggestionsTiered([item],source,'fix','balanced');
+  expect(result.accepted).toHaveLength(1);
+  expect(result.rejected).toHaveLength(0);
+ });
+ test('still rejects a whitespace-only no-op in fix mode',()=>{
+  const source='Anna hazament.';
+  const item={originalSnippet:source,suggestedSnippet:'Anna  hazament.',explanation:'A szóközök egységesítése.'};
+  const result=validateEditSuggestionsTiered([item],source,'fix','balanced');
+  expect(result.accepted).toHaveLength(0);
+  expect(result.rejected[0]?.reason).toBe('unchanged-snippet');
  });
  test('fix mode allows a clearly user-requested content addition without weakening source and language checks',()=>{
   const source='A robot megállt a kapunál.';
