@@ -4,7 +4,7 @@ import { Sparkles, CheckCircle, Trash2, X, Eye, Check } from './Icons';
 import { TOOLTIPS } from './tooltips';
 import { AIFixSuggestion, BookConfiguration } from '../types';
 import { LayoutDimensions } from './editor/EditorLayoutEngine';
-import { sanitizeSnippetHtml } from './editor/HtmlSanitizer';
+import { sanitizeEditorHtml, sanitizeSnippetHtml } from './editor/HtmlSanitizer';
 import { logger } from '../services/loggerService';
 import { downloadSuggestionDiagnosticExport } from '../services/ai/suggestionDiagnosticExport';
 
@@ -249,12 +249,12 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                                     }}
                                 >
                                     <div
-                                        className="editor-content select-none"
+                                        className="editor-content book select-none"
                                         style={{
                                             width: '100%',
                                             minHeight: '100%',
                                             height: '100%',
-                                            columnWidth: '240px',
+                                            columnWidth: 'auto',
                                             columnGap: '16px',
                                             columnFill: 'auto',
                                             columnRule: '1px solid #e4e4e7',
@@ -266,7 +266,7 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                                             color: '#111827',
                                             boxSizing: 'border-box'
                                         }}
-                                        dangerouslySetInnerHTML={{ __html: sanitizeSnippetHtml(s.suggestedSnippet) }}
+                                        dangerouslySetInnerHTML={{ __html: sanitizeEditorHtml(s.suggestedSnippet) }}
                                     />
                                 </div>
                                 <div className="mt-1 flex justify-center pb-2">
