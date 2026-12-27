@@ -125,20 +125,20 @@ export const ensureStoryOutline = async (
         : text;
 
     const settings = getProviderSettings();
-    const prompt = `Készíts TÖMÖR vázlatot az alábbi magyar történetről, hogy egy szövegszerkesztő AI minden részletnél értse a nagy egészet.
+    const prompt = `Create a CONCISE outline of the following story so that an AI manuscript editor can understand the overall narrative and retain context across separate editing chunks.
 
-Válaszolj KIZÁRÓLAG érvényes JSON objektummal (nincs markdown, nincs próza), pontosan ezzel a szerkezettel:
+Return ONLY a valid JSON object (no Markdown, no prose) with exactly this structure:
 {
-  "logline": "1-2 mondat: miről szól a mű",
-  "theme": "téma + hangnem + műfaj, 1 mondat",
-  "style": "stílusjegyek (narratíva, időkezelés, nyelvi jellemzők), 1 mondat",
-  "characters": ["Név: 1 mondat a szerepéről", "... max 6 karakter"],
-  "plotPoints": ["esemény, időrendben", "... max 8 pont"],
-  "chapterSummaries": ["fejezet: 1 mondat", "... max 10 sor, ha vannak fejezetek"]
+  "logline": "1-2 sentences describing what the work is about",
+  "theme": "theme, tone and genre in one sentence",
+  "style": "narrative style, time handling and language characteristics in one sentence",
+  "characters": ["Name: one sentence describing the character's role", "... maximum 6 characters"],
+  "plotPoints": ["event in chronological order", "... maximum 8 points"],
+  "chapterSummaries": ["chapter: one-sentence summary", "... maximum 10 entries, only if chapters exist"]
 }
-Ha egy mezőhöz nincs elég információ, üres tömb vagy üres string legyen — NE találmány!
+If a field is not supported by the source, use an empty array or empty string. NEVER invent details.
 
-${headings.length > 0 ? 'FEJEZETCÍMEK:\n' + headings.map(h => '- ' + h).join('\n') + '\n\n' : ''}A MŰ KEZDETE ÉS VÉGE (rövidítve):
+${headings.length > 0 ? 'CHAPTER HEADINGS:\n' + headings.map(h => '- ' + h).join('\n') + '\n\n' : ''}BEGINNING AND END OF THE WORK (excerpted):
 """
 ${excerpt}
 """`;
@@ -146,7 +146,7 @@ ${excerpt}
     logger.info(`[AIOutline] Vázlat generálása indul (${modelId || 'auto'}, ${text.length} karakter alapján)...`, "AIOutline");
     const reply = await getAIResponse(prompt, {
         modelId: modelId || undefined,
-        systemPrompt: 'Te egy magyar irodalmi elemző asszisztens vagy. Kizárólag érvényes JSON-nal válaszolsz, magyar nyelven, tömören.',
+        systemPrompt: 'You are a professional literary analysis assistant. Return only a valid JSON object, concisely and without Markdown or commentary. Preserve source-language names and facts; never invent details.',
         signal,
         temperature: 0.2,
         maxTokens: settings.maxTokens ?? 2048
