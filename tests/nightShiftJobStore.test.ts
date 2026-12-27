@@ -55,6 +55,13 @@ describe('nightShiftJobStore', () => {
         expect(shouldAutoResumeGeneration(data, null)).toBe(true);
     });
 
+    test('manual intervention checkpoint restores without auto-resume even when Night Shift is active', () => {
+        const data = buildPendingWorkPayload('p1', '<p>x</p>', [{ id: 'a' }], 'format', { nightShiftEnabled: true }, 2, false, 5);
+        data.manualInterventionRequired = true;
+        expect(shouldRestoreSuggestions(data, null)).toBe(true);
+        expect(shouldAutoResumeGeneration(data, null)).toBe(false);
+    });
+
     test('normal mode incomplete work restores suggestions but does not auto-resume', () => {
         const data = buildPendingWorkPayload('p1', '<p>x</p>', [{ id: 'a' }], 'fix', { nightShiftEnabled: false }, 1, false, 5);
         expect(data.nightShift).toBe(false);

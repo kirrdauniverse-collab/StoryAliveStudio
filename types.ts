@@ -857,6 +857,8 @@ export interface AIEditSettings {
     /** Separate additional instructions per editor AI task; legacy customInstruction is migrated on load. */
     customInstructionsByMode?: Partial<Record<'fix' | 'expand' | 'continue' | 'proofread' | 'format', string>>;
     customInstruction?: string;
+    /** Opt-in model rotation for formatting when Night Shift is active and global fallback is off. */
+    formatRecoveryEnabled?: boolean;
     /** Optional semantic-role typography profile used only by AI book formatting. */
     formattingProfile?: AIFormattingProfile;
 }

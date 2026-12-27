@@ -30,6 +30,7 @@ export const useTextEditorAI = (
     triggerLayout: () => void
 ) => {
     const [loading, setLoading] = useState(false);
+    const [pausedFormatWork, setPausedFormatWork] = useState<any>(null);
     const [suggestions, setSuggestions] = useState<AIFixSuggestion[]>([]);
     const [progress, setProgress] = useState<AIProgress | null>(null);
     const [activeAiMode, setActiveAiMode] = useState<'fix' | 'expand' | 'continue' | 'proofread' | 'format' | null>(null);
@@ -120,7 +121,13 @@ export const useTextEditorAI = (
                 // Szigorúan projekt-specifikus tárolás
                 const data: any = await localforage.getItem(pendingWorkKey(project.id));
                 if (loadGeneration !== loadStateGenerationRef.current) return;
-                if (data && data.suggestions && data.suggestions.length > 0 && shouldRestoreSuggestions(data, stoppedFlag)) {
+                if (data?.manualInterventionRequired === true && data.mode === 'format' && Array.isArray(data.suggestions)) {
+                    setPausedFormatWork(data);
+                    lastSettingsRef.current = data.settings || null;
+                    lastCompletedCountRef.current = getTrustedResumeCheckpoint(data.completedCount, data.checkpointVersion, Number(data.totalCount) || 0);
+                    lastTotalCountRef.current = Number(data.totalCount) || 0;
+                    logger.warn('[RESUME] A formázás emberi beavatkozásra vár; a részjavaslatok rejtve maradnak.', 'useTextEditorAI');
+                } else if (data && data.suggestions && data.suggestions.length > 0 && shouldRestoreSuggestions(data, stoppedFlag)) {
                     const dataAge = Date.now() - (data.timestamp || 0);
                     // 2026-12-17: nincs 24 órás lejárat és nincs STOP/completed
                     // miatti eldobás — a javaslatok elfogadásig/elutasításig
@@ -229,6 +236,7 @@ export const useTextEditorAI = (
 
     const clearPendingWork = useCallback(async () => {
         reviewPersistRef.current = false;
+        setPausedFormatWork(null);
         await localforage.removeItem(pendingWorkKey(project.id));
         // Biztonság kedvéért a régi globális kulcsot is töröljük egyszer, ha létezik
         await localforage.removeItem('pending_ai_work');
@@ -383,6 +391,7 @@ export const useTextEditorAI = (
         // `settings: {}`-t mentett, ami miatt újraindítás után az auto-resume
         // üres settings-szel indult és a default modellt használta.
         lastSettingsRef.current = settings;
+        if (resumeState?.manualInterventionRequired === true && mode === 'format') setPausedFormatWork(null);
         const trustedResumeCount = getTrustedResumeCheckpoint(
             resumeState?.completedCount,
             resumeState?.checkpointVersion,
@@ -406,6 +415,7 @@ export const useTextEditorAI = (
                 // releváns. Ha ezt nem tennénk, egy korábbi STOP miatt soha
                 // nem indulna el az új (crash-utáni) auto-resume.
                 try { localStorage.removeItem(stoppedFlagKey(project.id)); } catch {}
+                currentSuggestionsRef.current = [];
                 setSuggestions([]); // Régi javaslatok törlése
             }
 
@@ -465,10 +475,17 @@ export const useTextEditorAI = (
                         : cur;
                     lastTotalCountRef.current = tot;
                 },
-                async (partialSuggestions, count) => {
+                async (partialSuggestions, count, actualChunkSize) => {
                     // Formatting is a whole-document transaction: never expose or
                     // persist partial chunk suggestions that could be accepted alone.
-                    if (mode === 'format') return;
+                    if (mode === 'format') {
+                        currentSuggestionsRef.current = [...partialSuggestions];
+                        const pending = buildPendingWorkPayload(project.id, html, partialSuggestions, mode, settings, count, false, lastTotalCountRef.current);
+                        pending.manualInterventionRequired = false;
+                        pending.chunkSize = Number(actualChunkSize) || getProviderSettings().aiChunkSize || 4000;
+                        await localforage.setItem(pendingWorkKey(project.id), pending);
+                        return;
+                    }
                     if (contentRef.current) {
                         const scrollTop = contentRef.current.scrollTop;
                         setSuggestions([...partialSuggestions]);
@@ -550,9 +567,22 @@ export const useTextEditorAI = (
                 alert(`⚠️ AZ AI ELUTASÍTOTTA A KÉRÉST!\n\nAz AI szolgáltató nem hajlandó feldolgozni ezt a szövegrészt.\n\nIndoklás:\n"${refusalReason}"\n\nJavaslat: Próbálkozz más szöveggel, vagy engedélyezd a 18+ módot az AI beállításoknál.`);
             } else if (errorMsg.includes("PUTER_AUTH_REQUIRED")) {
                 alert("Bejelentkezés szükséges a Puter.js használatához! Kattints a Puter ikonra a bejelentkezéshez.");
+            } else if (mode === 'format' && settings.formatRecoveryEnabled === true && getProviderSettings().nightShiftEnabled !== false && getProviderSettings().enableAutoFallback === false) {
+                try {
+                    const saved: any = await localforage.getItem(pendingWorkKey(project.id));
+                    const checkpoint = saved && saved.mode === 'format'
+                        ? { ...saved, manualInterventionRequired: true, completed: false, settings }
+                        : { ...buildPendingWorkPayload(project.id, contentRef.current?.innerHTML || project.content || '', currentSuggestionsRef.current, mode, settings, lastCompletedCountRef.current, false, lastTotalCountRef.current), manualInterventionRequired: true, chunkSize: getProviderSettings().aiChunkSize || 4000 };
+                    if (checkpoint) {
+                        await localforage.setItem(pendingWorkKey(project.id), checkpoint);
+                        setPausedFormatWork(checkpoint);
+                        logger.warn('[FORMAT RECOVERY] Minden automatikus helyreállítás kimerült. Részjavaslatok mentve; emberi beavatkozásra vár.', 'useTextEditorAI');
+                        showToast('A formázás megállt. A részfeladatok mentve; módosítsd a beállításokat, majd folytasd.', 'info');
+                    } else { logger.error('AI hiba: ' + err.message, 'useTextEditorAI'); showToast('AI Hiba: ' + err.message, 'error'); }
+                } catch (checkpointError) { logger.error('[FORMAT RECOVERY] Checkpoint mentési hiba: ' + (checkpointError?.message || checkpointError), 'useTextEditorAI'); showToast('A folytatási pont mentése nem sikerült. Ne zárd be az oldalt.', 'error'); }
             } else {
-                logger.error(`AI hiba: ${err.message}`, "useTextEditorAI");
-                showToast(`AI Hiba: ${err.message}`, "error");
+                logger.error('AI hiba: ' + err.message, 'useTextEditorAI');
+                showToast('AI Hiba: ' + err.message, 'error');
             }
         } finally {
             // HIBA 4 JAVÍTÁS: Új feladat indítása befejeződött — jöhet a takarítás trigger.
@@ -648,6 +678,7 @@ export const useTextEditorAI = (
         progress, setProgress,
         activeAiMode, setActiveAiMode,
         handleAIAction, stopAI, clearPendingWork,
+        pausedFormatWork,
         markWorkCompleted,
         abortControllerRef
     };

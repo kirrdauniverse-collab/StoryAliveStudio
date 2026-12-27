@@ -169,7 +169,7 @@ describe('AI-segéd néma hiba regresszió', () => {
             }), { status: 200, headers: { 'Content-Type': 'application/json' } });
         }) as any;
         try {
-            const result = await getAIEditSuggestions(INPUT, 'format', { ...settings, mode: 'format' });
+            const result = await getAIEditSuggestions(INPUT, 'format', { ...settings, mode: 'format', formatRecoveryEnabled: true });
             expect(mistralCalls).toBeGreaterThanOrEqual(3);
             expect(deepseekCalls).toBe(1);
             expect(openaiCalls).toBeGreaterThan(0);

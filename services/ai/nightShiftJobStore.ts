@@ -31,6 +31,10 @@ export interface PendingAiWork {
     projectId?: string;
     /** Explicit éjjeli jelölés (settings.nightShiftEnabled is elég, de snapshot). */
     nightShift?: boolean;
+    /** Formatting run exhausted automatic recovery and is waiting for user action. */
+    manualInterventionRequired?: boolean;
+    /** Actual effective chunk size used to validate a later resume checkpoint. */
+    chunkSize?: number;
 }
 
 export function pendingWorkKey(projectId: string): string {
@@ -73,6 +77,7 @@ export function shouldAutoResumeGeneration(
     nightShiftEnabledFromUi?: boolean
 ): boolean {
     if (!hasResumableSuggestions(data)) return false;
+    if (data!.manualInterventionRequired === true) return false;
     if (stoppedFlag) return false;
     if (data!.completed === true) return false;
     if (!data!.mode || !data!.settings) return false;

@@ -384,7 +384,7 @@ const TextEditor: React.FC<TextEditorProps> = ({
     const {
         loading, setLoading, suggestions, setSuggestions, progress, setProgress,
         activeAiMode, setActiveAiMode, handleAIAction: executeAIAction, stopAI, clearPendingWork,
-        abortControllerRef: aiAbortRef
+        abortControllerRef: aiAbortRef, pausedFormatWork
     } = useTextEditorAI(contentRef, project, updateProject, showToast, triggerLayout);
      const imageGenerationAbortRef = useRef<AbortController | null>(null);
      const stopEditorAI = () => {
@@ -493,6 +493,7 @@ const TextEditor: React.FC<TextEditorProps> = ({
         }
     };
     const [aiConfigMode, setAiConfigMode] = useState<'fix' | 'proofread' | 'format' | 'expand' | 'continue' | null>(null);
+    useEffect(() => { if (pausedFormatWork) setAiConfigMode('format'); }, [pausedFormatWork]);
     // HIBA JAVÍTÁS (2026-11-16, „újraindítás után nem a beállított modell
     // volt kiválasztva"): az aiSettings (így a forcedModel is) eddig CSAK
     // React state volt — oldal/frissítés után visszapest 'auto'-ra, és a
@@ -3668,7 +3669,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         finally { setRefreshingModels(false); }
     };
 
-    const handleAIAction = (mode: any) => {
+    const handleAIAction = (mode: any, requestedSettings: AIEditSettings, resumeState?: any) => {
         // A toolbarról megnyitott AI-beállító ablak elveszi a fókuszt a
         // szerkesztőtől. A toolbar megnyitásakor mentett kijelölést most
         // visszaállítjuk, hogy a hook még az AI indítása előtt kiolvashassa.
@@ -3694,7 +3695,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         });
         const effectiveModel = modelRoute.modelId === 'auto' ? (mainTextModel || 'auto') : modelRoute.modelId;
         const effectiveSettings: AIEditSettings = {
-            ...aiSettings,
+            ...requestedSettings,
             // AI formatting takes ownership of paragraph/dialogue typography. Keep the
             // user's saved preferences intact, but do not pass conflicting legacy rules.
             ...(mode === 'format' ? {
@@ -3706,13 +3707,13 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                 removeEmptyLines: false
             } : {}),
             // Each AI assistant receives only its own additional instruction.
-            customInstruction: aiSettings.customInstructionsByMode?.[mode as 'fix' | 'expand' | 'continue' | 'proofread' | 'format'] || '',
+            customInstruction: requestedSettings.customInstructionsByMode?.[mode as 'fix' | 'expand' | 'continue' | 'proofread' | 'format'] || '',
             // Page geometry remains application-owned, including the intentional blank first page.
             blankFirstPage: !!(config.blankFirstPage || project.bookSettings?.blankFirstPage),
             forcedModel: effectiveModel
         };
         logger.info(`[MODEL ROUTE] Feladat: ${mode} | Modell: ${effectiveModel} | Forrás: ${modelRoute.source}.`, 'TextEditor');
-        executeAIAction(mode, effectiveSettings);
+        executeAIAction(mode, effectiveSettings, resumeState);
     };
 
     // ─── C1 (2026-11-08): HELYI (AI-NÉLKÜLI) GYORSFORMÁZÁS ─────────────
@@ -4428,6 +4429,8 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                 providerSettings={providerSettings} 
                 setProviderSettings={setProviderSettings} 
                 markProofreadManual={() => updateProject({ ...project, isProofread: true })}
+                pausedFormatWork={pausedFormatWork}
+                onDiscardPausedFormat={clearPendingWork}
             />
             <TextEditorToolbar 
                 stats={{ ...stats, pages: pageCount }} 

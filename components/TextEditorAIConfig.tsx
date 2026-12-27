@@ -16,7 +16,9 @@ interface TextEditorAIConfigProps {
     setAiConfigMode: (mode: 'fix' | 'expand' | 'continue' | 'proofread' | 'format' | null) => void;
     aiSettings: AIEditSettings;
     setAiSettings: (settings: AIEditSettings) => void;
-    handleAIAction: (mode: string, settings: AIEditSettings) => void;
+    handleAIAction: (mode: string, settings: AIEditSettings, resumeState?: any) => void;
+    pausedFormatWork?: any;
+    onDiscardPausedFormat?: () => void;
     /** C1 (2026-11-08): helyi (AI-hívás nélküli) gyorsformázás — azonnal,
      * ingyen, offline. A formázás módban jelenik meg másodlagos gombként. */
     handleLocalFormat?: () => void;
@@ -37,7 +39,7 @@ const FORMAT_PROFILE_ROLES: Array<{ key: keyof NonNullable<AIEditSettings['forma
 ];
 
 export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
-    project, updateProject, aiConfigMode, setAiConfigMode, aiSettings, setAiSettings, handleAIAction, handleLocalFormat, markProofreadManual, providerSettings, setProviderSettings
+    project, updateProject, aiConfigMode, setAiConfigMode, aiSettings, setAiSettings, handleAIAction, handleLocalFormat, markProofreadManual, providerSettings, setProviderSettings, pausedFormatWork, onDiscardPausedFormat
 }) => {
     const [availableModels, setAvailableModels] = useState<any[]>([]);
     const [refreshing, setRefreshing] = useState(false);
@@ -688,7 +690,21 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                             )}
 
                             {/* VISSZATETT OPCIÓK */}
-                            <div className="space-y-2 pt-2 border-t dark:border-zinc-700">
+                            {aiConfigMode === 'format' && providerSettings.nightShiftEnabled !== false && providerSettings.enableAutoFallback === false && (
+                        <div className="p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/20 space-y-2">
+                            <div className="flex items-center justify-between gap-3">
+                                <div><h4 className="text-sm font-bold text-amber-900 dark:text-amber-200">Intelligens formázási helyreállítás</h4>
+                                <p className="text-[10px] text-amber-800 dark:text-amber-300 mt-1">Hibás JSON után másik használható modellre válthat. Ha minden modell kimerült, megáll és beavatkozásra vár.</p></div>
+                                <label className="relative inline-flex items-center cursor-pointer flex-shrink-0">
+                                    <input type="checkbox" className="sr-only peer" checked={aiSettings.formatRecoveryEnabled === true} onChange={e => setAiSettings({ ...aiSettings, formatRecoveryEnabled: e.target.checked })} />
+                                    <div className="w-9 h-5 bg-zinc-300 rounded-full peer peer-checked:bg-amber-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4"></div>
+                                </label>
+                            </div>
+                            {pausedFormatWork && <p className="text-xs font-semibold text-amber-800 dark:text-amber-200">A formázás biztonságos folytatási ponton várakozik. Módosítsd a modellt, promptot vagy csomagméretet, majd folytasd.</p>}
+                        </div>
+                    )}
+
+                    <div className="space-y-2 pt-2 border-t dark:border-zinc-700">
                                 <label className="flex items-center gap-2 cursor-pointer" title="Eltávolítja a felesleges elválasztó üres sorokat a bekezdések közül">
                                     <input type="checkbox" checked={aiConfigMode === 'format' ? false : aiSettings.removeEmptyLines} disabled={aiConfigMode === 'format'} onChange={e => setAiSettings({ ...aiSettings, removeEmptyLines: e.target.checked })} className="rounded text-indigo-600" />
                                     <span className="text-sm text-zinc-700 dark:text-zinc-300">Üres sorok eltávolítása</span>
@@ -808,6 +824,10 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                     <div className="flex gap-3">
                         <button onClick={() => setAiConfigMode(null)} className="px-4 py-2 text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-white font-bold text-sm">{translate('common.cancel')}</button>
 
+                        {pausedFormatWork && aiConfigMode === 'format' && onDiscardPausedFormat && (
+                            <button onClick={() => { if (window.confirm('Végleg leállítod ezt a formázási munkát és törlöd a mentett folytatási pontot? A kézirat változatlan marad.')) { onDiscardPausedFormat(); setAiConfigMode(null); } }} className="px-3 py-2 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg text-xs font-bold">Leállítás és mentett folytatási pont törlése</button>
+                        )}
+
                         {aiConfigMode === 'proofread' && (
                             <button
                                 onClick={() => { markProofreadManual(); setAiConfigMode(null); }}
@@ -819,9 +839,9 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
 
                         <button onClick={() => {
                             if (aiConfigMode === 'format' && !window.confirm('Az AI-formázás felülírhatja a dokumentum jelenlegi kézi formázását, beleértve a bekezdésbehúzásokat, a párbeszédek tagolását és az üres sorokat. A margók, oldalméret és az üres első oldal beállítása megmarad. A manuális formázás később továbbra is használható. Folytatod?')) return;
-                            handleAIAction(aiConfigMode!, aiSettings);
+                            handleAIAction(aiConfigMode!, aiSettings, pausedFormatWork || undefined);
                         }} className="px-6 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-sm font-bold shadow-lg flex items-center gap-2">
-                            <Wand2 className="w-4 h-4" /> {(aiConfigMode === 'proofread' || aiConfigMode === 'format') ? translate('common.start') : translate('common.start')}
+                            <Wand2 className="w-4 h-4" /> {pausedFormatWork && aiConfigMode === 'format' ? 'Folytatás' : translate('common.start')}
                         </button>
                     </div>
                 </div>

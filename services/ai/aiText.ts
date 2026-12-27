@@ -519,7 +519,7 @@ export const getAIEditSuggestions = async (
     mode: 'fix' | 'expand' | 'continue' | 'proofread' | 'format',
     settings?: AIEditSettings,
     onProgress?: (current: number, total: number, message?: string, requestId?: number, resumeCheckpoint?: number) => void,
-    onBatchComplete?: (suggestions: AIFixSuggestion[], completedCount: number) => void | Promise<void>,
+    onBatchComplete?: (suggestions: AIFixSuggestion[], completedCount: number, chunkSize?: number) => void | Promise<void>,
     signal?: AbortSignal,
     resumeState?: any,
     onConfirmNeeded?: (message: string) => Promise<boolean>,
@@ -831,11 +831,13 @@ export const getAIEditSuggestions = async (
         // jelölhették. Csak az új, 2-es verziójú checkpoint tekinthető
         // bizonyítottan sikeres folytatási pontnak; régi mentésnél újra
         // ellenőrizzük a teljes bemenetet, és megtartjuk a korábbi javaslatokat.
-        const resumeCompletedCount = getTrustedResumeCheckpoint(
+        const resumeChunkSizeChanged = mode === 'format' && Number.isFinite(Number(resumeState?.chunkSize)) && Number(resumeState.chunkSize) !== chunkSize;
+        const resumeCompletedCount = resumeChunkSizeChanged ? 0 : getTrustedResumeCheckpoint(
             resumeState?.completedCount,
             resumeState?.checkpointVersion,
             finalChunks.length
         );
+        if (resumeChunkSizeChanged) logger.warn('[RESUME] A csomagméret megváltozott; a korábbi csomaghatárok nem használhatók, ezért a formázás biztonságosan elölről ellenőrzi a dokumentumot.', 'AIText');
         // Csak az új futásban készre jelentett, de még nem folytonos
         // indexeket tároljuk itt. A completedCount mindig a dokumentum elejétől
         // megszakítás nélkül befejezett csomagok száma marad.
@@ -871,7 +873,7 @@ export const getAIEditSuggestions = async (
         let lastModelId: string | null = null;
 
         // Resume logikája: betöltjük a korábbi javaslatokat, ha vannak
-        if (resumeState && resumeState.suggestions) {
+        if (resumeState && resumeState.suggestions && !resumeChunkSizeChanged) {
             allSuggestions = [...resumeState.suggestions];
             logger.info(`[RESUME] Folytatás: ${resumeCompletedCount}/${finalChunks.length} korábban befejezett csomag; a következő feldolgozandó csomag: ${resumeCompletedCount + 1}.`, "AIText");
         }
@@ -1663,7 +1665,7 @@ ${providerSpecificOutputRules}
                     if (onProgress) {
                         reportProgress(nsProgress.message || '\u00c9jjeli feldolgoz\u00e1s');
                     }
-                }, { allowInvalidJsonModelRecovery: mode === 'format' });
+                }, { allowInvalidJsonModelRecovery: mode === 'format' && settings?.formatRecoveryEnabled === true });
                         if (qualityPassIndex === 0) { result = passResult; }
                         else if (mode === 'format') {
                             if (!Array.isArray(passResult) || passResult.length === 0) break;
@@ -1996,10 +1998,8 @@ ${providerSpecificOutputRules}
             // felülírta az állapotot a legutóbbi batch-tel, ami miatt a korábbi javaslatok
             // "eltűntek" a UI-ról, és úgy tűnt, csak a szöveg egy részéről jöttek javaslatok.
             reportProgress('Következő batch előkészítése');
-            if (mode !== 'format') {
-                saveRunCheckpoint(allSuggestions, completedCount, finalChunks.length, projectId);
-                if (onBatchComplete) await onBatchComplete(allSuggestions, completedCount);
-            }
+            if (mode !== 'format') saveRunCheckpoint(allSuggestions, completedCount, finalChunks.length, projectId);
+            if (onBatchComplete) await onBatchComplete(allSuggestions, completedCount, chunkSize);
 
             // Sikeres futás regisztrálása az automatikus beállításokhoz
             if (mode !== 'format' && batchSuccessful > 0) {
