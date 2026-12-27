@@ -63,6 +63,7 @@ import { getLanguageToolGuidance, resolveLanguageToolCode } from './languageTool
 import { getHunspellGuidance } from './hunspell';
 import { findOversizedChunk, resolveAdaptiveChunkPlan } from './adaptiveChunking';
 import { aggregateFormatSuggestions, resolveFormatChunkResult } from './formatSuggestionAggregation';
+import { mergeNonOverlappingQualitySuggestions } from './qualityPass';
 
 /**
  * HIBA JAVÍTÁS (2026-10-04): Kombinált AbortSignal — egyesíti a külső
@@ -950,7 +951,12 @@ export const getAIEditSuggestions = async (
                             logger.warn(`[AIText] LanguageTool nem érhető el; a modell nyelvi támpont nélkül folytatja: ${languageToolError?.message || languageToolError}`, "AIText");
                         }
                     }
-                    const result = await runWithFallback(async (modelId, rc, _opSignal, attemptInfo) => {
+                    let result: any[] = [];
+                    const qualityPassCount = (mode === 'fix' || mode === 'proofread' || mode === 'format') ? Math.max(1, Math.min(3, Math.round(Number(settings?.qualityPasses) || 1))) : 1;
+                    for (let qualityPassIndex = 0; qualityPassIndex < qualityPassCount; qualityPassIndex++) {
+                        if (qualityPassIndex > 0 && (!Array.isArray(result) || result.length === 0)) break;
+                        try {
+                    const passResult = await runWithFallback(async (modelId, rc, _opSignal, attemptInfo) => {
                         if (signal?.aborted) throw new Error("ABORTED");
                         // HIBA JAVÍTÁS (2026-11-01, PROVIDER FELISMERÉS): A korábbi
                         // kód CSAK az inferProviderFromModelId-t használta, ami a
@@ -1092,6 +1098,7 @@ Only perform the specific operation defined by the task. If no required change e
                         mode === 'proofread' ? 0.1 :
                         mode === 'fix' ? 0.2 :
                         strategy.temperature;
+                    const passTemperature = mode === 'format' ? 0 : Math.min(0.45, effectiveTemperature + qualityPassIndex * (mode === 'proofread' ? 0.05 : 0.08));
 
                     const sourceMaterialRule =
                         mode === 'fix'
@@ -1190,7 +1197,12 @@ ${providerSpecificOutputRules}
                     const schemaInstruction = mode === 'format'
                         ? 'OUTPUT SHAPE (return actual data, not this example): [{"originalSnippet":"EXACT INPUT TEXT","suggestedSnippet":"FORMATTED HTML OF THAT SAME TEXT","explanation":"Short explanation in the UI language"}]. Return one item for this complete chunk, or [] only if no formatting change is needed.'
                         : `SCHEMA: ${JSON.stringify(schema)}`;
-                    const fullPrompt = `${strategy.context}${customInstructionContext}${continuityContext}${outlineContext}${languageGuidanceContext}${retryFormatRepair}\n\n${schemaInstruction}\n\nINPUT TEXT:\n"""${chunk}"""`;
+                    const qualityReviewInstruction = qualityPassIndex > 0
+                        ? (mode === 'format'
+                            ? '\n\nQUALITY REVIEW PASS ' + (qualityPassIndex + 1) + '/' + qualityPassCount + ': Review the previous complete formatting result against the original input. Improve only real typography/layout defects. Preserve every source word, punctuation mark, protected placeholder and their order. Return a complete chunk only if demonstrably better; otherwise return [].\nPREVIOUS SUCCESSFUL FORMATTING RESULT:\n' + JSON.stringify(result)
+                            : '\n\nQUALITY REVIEW PASS ' + (qualityPassIndex + 1) + '/' + qualityPassCount + ': Independently review the ORIGINAL INPUT TEXT. The first-pass accepted corrections below are already done: do not repeat, undo, weaken or overlap them. Find only additional clear errors. Preserve meaning, voice and correct wording. Every originalSnippet must be an exact, unique quote from the ORIGINAL INPUT TEXT. If no additional independent correction is certain, return [].\nPREVIOUS SUCCESSFUL CORRECTIONS (do not repeat):\n' + JSON.stringify(result))
+                        : '';
+                    const fullPrompt = strategy.context + customInstructionContext + continuityContext + outlineContext + languageGuidanceContext + retryFormatRepair + '\n\n' + schemaInstruction + '\n\nINPUT TEXT:\n"""' + chunk + '"""' + qualityReviewInstruction;
                     let resultJson: any[] = [];
                     let rawModelResponse = '';
                     // Keep the raw reply in memory only; diagnostics store rejection reasons, not manuscript text.
@@ -1207,7 +1219,7 @@ ${providerSpecificOutputRules}
                                 responseMimeType: 'application/json',
                                 responseSchema: schema,
                                 // HIBA 2: A hőmérséklet a feladat típusához igazodik
-                                temperature: effectiveTemperature,
+                                temperature: passTemperature,
                                 // Gondolkodó modelleknek legalább 16384 kimeneti token.
                                 maxOutputTokens: isThinkingModelId(modelId) ? 16_384 : undefined
                             }
@@ -1258,7 +1270,7 @@ ${providerSpecificOutputRules}
                                 { role: 'system', content: fullSystemInstruction },
                                 { role: 'user', content: fullPrompt }
                             ],
-                            temperature: effectiveTemperature,
+                            temperature: passTemperature,
                             // 4. kör (2. rész): a Pollinations ingyenes szintjén a
                             // token-keret felső korlátja 8192 (a nagyobb érték 400-at ad).
                             maxTokens: resolveEditingTokenBudget(modelConfig.maxTokens, isThinkingModelId(modelId), 8_192),
@@ -1348,7 +1360,7 @@ ${providerSpecificOutputRules}
                                 { role: 'system', content: fullSystemInstruction },
                                 { role: 'user', content: fullPrompt }
                             ],
-                            temperature: effectiveTemperature,
+                            temperature: passTemperature,
                             maxTokens: resolveEditingTokenBudget(modelConfig.maxTokens, isThinkingModelId(modelId), adaptiveMaxOutputTokens),
                             signal,
                             timeoutMs: localTimeout * 1000
@@ -1440,7 +1452,7 @@ ${providerSpecificOutputRules}
                             const body: any = {
                                 model: stripProviderPrefix(modelId),
                                 messages: isLocalEditEndpoint ? withLocalNoThink(editMessages, modelId) : editMessages,
-                                temperature: effectiveTemperature,
+                                temperature: passTemperature,
                                 // Helyi végponton a 16384-es gondolkodó-minimum lassú
                                 // gépen órákig tartana; plafon 8192 + no-think.
                                 max_tokens: isLocalEditEndpoint ? resolveLocalMaxTokens(budget) : budget,
@@ -1616,14 +1628,35 @@ ${providerSpecificOutputRules}
                         reportProgress(nsProgress.message || 'Éjjeli feldolgozás');
                     }
                 });
+                        if (qualityPassIndex === 0) { result = passResult; }
+                        else if (mode === 'format') {
+                            if (!Array.isArray(passResult) || passResult.length === 0) break;
+                            const candidate = resolveFormatChunkResult(chunk, passResult); if (!candidate) break;
+                            const candidateItem = { originalSnippet: chunk, suggestedSnippet: candidate.suggestedSnippet, explanation: 'Második minőségi ellenőrzés.' };
+                            const configuredValidation = Number(settings?.validationStrictness);
+                            const vMode = Number.isFinite(configuredValidation) && configuredValidation > 0 ? (configuredValidation <= 33 ? 'lenient' : configuredValidation <= 66 ? 'balanced' : 'strict') : resolveValidationMode(globalSettings.suggestionValidationMode, targetModelId.startsWith('local:'));
+                            const checked = validateEditSuggestionsTiered([candidateItem], chunk, mode, vMode, { allowFormattingPunctuationChanges: allowFormatPunctuationChanges, allowFormattingWordChanges: allowFormatWordChanges, allowExplicitUserRequestedExpansion });
+                            if (checked.accepted.length === 0 || checked.accepted[0].suggestedSnippet === result[0]?.suggestedSnippet) break;
+                            result = [checked.accepted[0]];
+                        } else {
+                            const configuredValidation = Number(settings?.validationStrictness);
+                            const vMode = Number.isFinite(configuredValidation) && configuredValidation > 0 ? (configuredValidation <= 33 ? 'lenient' : configuredValidation <= 66 ? 'balanced' : 'strict') : resolveValidationMode(globalSettings.suggestionValidationMode, targetModelId.startsWith('local:'));
+                            const validatedAdditions = (Array.isArray(passResult) ? passResult : []).flatMap((candidate: any) => validateEditSuggestionsTiered([candidate], chunk, mode, vMode, { allowFormattingPunctuationChanges: allowFormatPunctuationChanges, allowFormattingWordChanges: allowFormatWordChanges, allowExplicitUserRequestedExpansion }).accepted);
+                            const merged = mergeNonOverlappingQualitySuggestions(chunk, result as any[], validatedAdditions as any[]);
+                            if (merged.addedCount === 0) break;
+                            result = merged.suggestions as any[];
+                            logger.info('[AIText] ' + (globalIdx + 1) + '. csomag: ' + merged.addedCount + ' további javítás hozzáadva a ' + (qualityPassIndex + 1) + '. minőségi körben.', 'AIText');
+                        }
+                        if (qualityPassIndex + 1 < qualityPassCount) reportProgress('Minőségellenőrzés ' + (qualityPassIndex + 1) + '/' + qualityPassCount + ' sikeres');
+                        } catch (qualityPassError: any) {
+                            if (qualityPassIndex === 0) throw qualityPassError;
+                            if (qualityPassError?.message?.includes('ABORTED') || qualityPassError?.name === 'AbortError' || signal?.aborted) throw qualityPassError;
+                            logger.warn('[AIText] További minőségi kör sikertelen; az előző sikeres eredményt megtartjuk: ' + (qualityPassError?.message || qualityPassError), 'AIText');
+                            break;
+                        }
+                    }
 
-                    // HIBA JAVÍTÁS (2026-10-03): Sikeres válasz után töröljük az
-                    // eredeti modellt a sessionFailedModels-ből, hogy a következő
-                    // csomag újra az eredeti modellel induljon — ne a kényszerített
-                    // váltással. A felhasználó kérése: "sikeres válasz után ismét
-                    // álljon vissza a modellek beállítása a kényszer változtatás
-                    // előtti beállításokra és úgy folytassa a munkát!"
-                    if (targetModelId && targetModelId !== 'auto') {
+                    // After successful work, clear the selected model from the session failure set\n                    // so the next chunk starts from the configured model again.\n                    if (targetModelId && targetModelId !== 'auto') {
                         sessionFailedModels.delete(targetModelId);
                     }
 

@@ -824,6 +824,8 @@ export interface AIEditSettings {
     strictness?: number;
     /** 1-33 enged?keny, 34-66 norm?l, 67-100 szigor? javaslatvalid?ci?. */
     validationStrictness?: number;
+    /** Number of successful editorial quality-review passes (1-3). Defaults to 1. */
+    qualityPasses?: number;
     depth: number;
     formatType?: string;
     mode: 'fix' | 'expand' | 'continue' | 'proofread' | 'format';

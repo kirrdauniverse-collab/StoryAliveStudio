@@ -690,7 +690,18 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                     )}
 
                     {(aiConfigMode === "fix" || aiConfigMode === "format" || aiConfigMode === "proofread") && (
-                        <div className="space-y-2 rounded-lg border border-indigo-200 dark:border-indigo-900 p-3">
+                        <div className="space-y-3 rounded-lg border border-indigo-200 dark:border-indigo-900 p-3">
+
+                            <div>
+                                <div className="flex justify-between items-center mb-1">
+                                    <label className="text-sm font-bold text-zinc-700 dark:text-zinc-300">Minőségi ellenőrzési körök</label>
+                                    <span className="text-xs font-mono text-indigo-500">{aiSettings.qualityPasses || 1} / 3</span>
+                                </div>
+                                <input aria-label="Minőségi ellenőrzési körök" type="range" min="1" max="3" step="1" value={aiSettings.qualityPasses || 1} onChange={(e) => setAiSettings({ ...aiSettings, qualityPasses: parseInt(e.target.value) })} className="w-full h-2 bg-zinc-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer accent-indigo-600" />
+                                <div className="flex justify-between text-[10px] text-zinc-500"><span>1 - Alap</span><span>2 - Ellenőrzés</span><span>3 - Alapos</span></div>
+                                <p className="text-[10px] text-zinc-500 mt-1">A további körök csak sikeres első eredmény után indulnak. A javítás/korrektúra újabb, különálló hibákat keres; a formázás a teljes eredményt ellenőrzi újra. Sikertelen kör esetén az előző sikeres eredmény megmarad.</p>
+                            </div>
+
                             <div className="flex justify-between items-center">
                                 <label className="text-sm font-bold text-zinc-700 dark:text-zinc-300">Javaslatellen?rz?s szigor?s?ga</label>
                                 <span className="text-xs font-mono text-indigo-500">{aiSettings.validationStrictness ?? 40}%</span>
