@@ -20,7 +20,7 @@ import {
     createEmptyResponseError,
     getRetryAfterMs
 } from '../services/ai/providerError';
-import { decideFallbackAction, selectNextNightShiftModel, shouldRetryNightShiftInvalidJson, shouldRetryNightShiftRefusal, shouldSwitchModelAfterNightShiftRefusals, shouldSwitchNightShiftModelOnTransient } from '../services/ai/fallbackPolicy';
+import { decideFallbackAction, selectNextNightShiftModel, shouldAllowInvalidJsonModelRecovery, shouldRetryNightShiftInvalidJson, shouldRetryNightShiftRefusal, shouldSwitchModelAfterNightShiftRefusals, shouldSwitchNightShiftModelOnTransient } from '../services/ai/fallbackPolicy';
 
 const night = (fallbackEnabled: boolean, attempt = 1) => ({
     nightShift: true,
@@ -246,6 +246,14 @@ test('Night Shift retries invalid JSON only once before exhausting that model', 
     assert.equal(shouldRetryNightShiftInvalidJson(1), true);
     assert.equal(shouldRetryNightShiftInvalidJson(2), false);
     assert.equal(shouldRetryNightShiftInvalidJson(3), false);
+});
+
+test('Night Shift may rotate models to recover malformed JSON even when general fallback is disabled', () => {
+    assert.equal(shouldAllowInvalidJsonModelRecovery(true, false, true), true);
+    assert.equal(shouldAllowInvalidJsonModelRecovery(true, false), false);
+    assert.equal(shouldAllowInvalidJsonModelRecovery(true, true, true), true);
+    assert.equal(shouldAllowInvalidJsonModelRecovery(false, false, true), false);
+    assert.equal(shouldAllowInvalidJsonModelRecovery(false, true, true), true);
 });
 
 test('Night Shift keeps retrying transient failures indefinitely when automatic model fallback is disabled', () => {

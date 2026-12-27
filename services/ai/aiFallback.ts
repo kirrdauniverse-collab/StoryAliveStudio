@@ -11,7 +11,7 @@ import {
     classifyProviderError,
     createAbortError
 } from './providerError';
-import { decideFallbackAction, selectNextNightShiftModel, shouldRetryNightShiftInvalidJson, shouldRetryNightShiftRefusal, shouldSwitchModelAfterNightShiftRefusals, shouldSwitchNightShiftModelOnTransient } from './fallbackPolicy';
+import { decideFallbackAction, selectNextNightShiftModel, shouldAllowInvalidJsonModelRecovery, shouldRetryNightShiftInvalidJson, shouldRetryNightShiftRefusal, shouldSwitchModelAfterNightShiftRefusals, shouldSwitchNightShiftModelOnTransient } from './fallbackPolicy';
 
 // --- Session-szintű feketelista TTL-lel (Map alapú, 5 perc) ---------------------
 const SESSION_BLACKLIST_TTL_MS = 5 * 60 * 1000;
@@ -156,9 +156,13 @@ export interface AIProgressCallback {
     }): void;
 }
 
-/** Próbálkozási környezet: a stratégia-váltás CSAK valódi megtagadás után
- * jár (2026-12-16). Érvénytelen JSON / üres válasz / átmeneti hiba után a
- * refusalCount nem nő, így a hívó ugyanazt a stratégiát tartja. */
+/** Optional task-specific recovery controls. */
+export interface FallbackRunOptions {
+    /** Allow a specific structured-output task to rotate models in Night Shift even when global fallback is off. */
+    allowInvalidJsonModelRecovery?: boolean;
+}
+
+/** Context passed to retry attempts for refusal and strategy handling. */
 export interface FallbackAttemptInfo {
     refusalCount: number;
     lastErrorWasRefusal: boolean;
@@ -169,7 +173,8 @@ const runWithFallbackInternal = async <T>(
     operation: (modelId: string, retryCount: number, signal?: AbortSignal, attemptInfo?: FallbackAttemptInfo) => Promise<T>,
     requestedModelId: string = 'auto',
     signal?: AbortSignal,
-    onProgress?: AIProgressCallback
+    onProgress?: AIProgressCallback,
+    options?: FallbackRunOptions
 ): Promise<T> => {
     const settings = getProviderSettings();
     const isFallbackEnabled = settings.enableAutoFallback !== false;
@@ -356,11 +361,11 @@ const runWithFallbackInternal = async <T>(
             );
         };
 
-        const permanentStopError = (err: ProviderError, modelId: string): ProviderError => {
+        const permanentStopError = (err: ProviderError, modelId: string, canTryAnotherModel = isFallbackEnabled): ProviderError => {
             clearNightShiftStatus();
             const reason = err.kind === 'refusal' ? 'tartalom-megtagadás' : 'végleges hiba';
-            const fallbackNote = isFallbackEnabled
-                ? 'Nem található másik próbálható modell.'
+            const fallbackNote = canTryAnotherModel
+                ? 'Nincs tovabbi kiprobalhato modell.'
                 : 'Az Automatikus Tartalékrendszer ki van kapcsolva, ezért a rendszer nem vált modellt.';
             const message = `[NIGHT SHIFT] Leállás: ${reason} a(z) ${modelId} modellnél (${err.code}${err.status ? `, HTTP ${err.status}` : ''}). ${fallbackNote} Eredeti hiba: ${err.message}`;
             logger.error(message, 'Fallback');
@@ -416,9 +421,11 @@ const runWithFallbackInternal = async <T>(
                         continue;
                     }
                     exhaustedModelsThisRun.add(activeModelId);
-                    const nextModel = canSwitchModel ? pickNextNightModel(activeModelId) : null;
+                    // Only formatting opts into this narrow exception; other tasks honor global fallback.
+                    const canRecoverInvalidJson = shouldAllowInvalidJsonModelRecovery(isNightShift, isFallbackEnabled, options?.allowInvalidJsonModelRecovery === true);
+                    const nextModel = canRecoverInvalidJson ? pickNextNightModel(activeModelId) : null;
                     if (!nextModel) {
-                        throw permanentStopError(err, activeModelId);
+                        throw permanentStopError(err, activeModelId, canRecoverInvalidJson);
                     }
                     logger.system(`[NIGHT SHIFT] Modell kizárva hibás JSON miatt: ${activeModelId} -> ${nextModel}`, 'Fallback');
                     activeModelId = nextModel;
@@ -677,7 +684,8 @@ export const runWithFallback = async <T>(
  operation: (modelId: string, retryCount: number, signal?: AbortSignal, attemptInfo?: FallbackAttemptInfo) => Promise<T>,
  requestedModelId: string = 'auto',
  externalSignal?: AbortSignal,
- onProgress?: AIProgressCallback
+ onProgress?: AIProgressCallback,
+    options?: FallbackRunOptions
 ): Promise<T> => {
  const controller = new AbortController();
  const abortFromCaller = () => controller.abort();
@@ -685,7 +693,7 @@ export const runWithFallback = async <T>(
  const unregister = registerActiveGeneration(controller, requestedModelId, resolveNightShiftEnabled(getProviderSettings().nightShiftEnabled));
  try {
   if (controller.signal.aborted) throw createAbortError();
-  return await raceWithAbort(runWithFallbackInternal(operation, requestedModelId, controller.signal, onProgress), controller.signal);
+  return await raceWithAbort(runWithFallbackInternal(operation, requestedModelId, controller.signal, onProgress, options), controller.signal);
  } catch (error) {
   if (isNormalModeBudgetExceeded(error)) controller.abort();
   throw error;

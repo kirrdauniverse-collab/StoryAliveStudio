@@ -1661,9 +1661,9 @@ ${providerSpecificOutputRules}
                     // fűzzük, hogy ne tüntesse el az aktív csomagokat,
                     // siker/hiba számlálókat és a már elkészült javaslatokat.
                     if (onProgress) {
-                        reportProgress(nsProgress.message || 'Éjjeli feldolgozás');
+                        reportProgress(nsProgress.message || '\u00c9jjeli feldolgoz\u00e1s');
                     }
-                });
+                }, { allowInvalidJsonModelRecovery: mode === 'format' });
                         if (qualityPassIndex === 0) { result = passResult; }
                         else if (mode === 'format') {
                             if (!Array.isArray(passResult) || passResult.length === 0) break;

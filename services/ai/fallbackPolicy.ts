@@ -36,6 +36,14 @@ export const shouldSwitchModelAfterNightShiftRefusals = (strategy: NightShiftRef
 export const shouldRetryNightShiftInvalidJson = (consecutiveFailures: number): boolean =>
     consecutiveFailures < 2;
 
+/** Night Shift may rotate models for malformed structured output even when
+ * general automatic fallback is disabled. This is a narrow recovery path. */
+export const shouldAllowInvalidJsonModelRecovery = (
+    nightShiftEnabled: boolean,
+    automaticFallbackEnabled: boolean,
+    taskSpecificRecoveryEnabled = false
+): boolean => automaticFallbackEnabled || (nightShiftEnabled && taskSpecificRecoveryEnabled);
+
 export const shouldSwitchNightShiftModelOnTransient = (
     fallbackEnabled: boolean,
     consecutiveFailures: number,
