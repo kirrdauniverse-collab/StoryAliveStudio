@@ -479,8 +479,9 @@ export const useTextEditorAI = (
                     // Formatting is a whole-document transaction: never expose or
                     // persist partial chunk suggestions that could be accepted alone.
                     if (mode === 'format') {
-                        currentSuggestionsRef.current = [...partialSuggestions];
-                        const pending = buildPendingWorkPayload(project.id, html, partialSuggestions, mode, settings, count, false, lastTotalCountRef.current);
+                        const safeFormatSuggestions = partialSuggestions.filter(suggestion => Number.isInteger(suggestion.chunkIndex) && (suggestion.chunkIndex as number) < count);
+                        currentSuggestionsRef.current = [...safeFormatSuggestions];
+                        const pending = buildPendingWorkPayload(project.id, html, safeFormatSuggestions, mode, settings, count, false, lastTotalCountRef.current);
                         pending.manualInterventionRequired = false;
                         pending.chunkSize = Number(actualChunkSize) || getProviderSettings().aiChunkSize || 4000;
                         await localforage.setItem(pendingWorkKey(project.id), pending);
