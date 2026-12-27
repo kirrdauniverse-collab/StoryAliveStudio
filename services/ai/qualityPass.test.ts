@@ -1,6 +1,10 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeNonOverlappingQualitySuggestions } from './qualityPass';
+import {
+    filterObjectiveQualitySuggestions,
+    mergeNonOverlappingQualitySuggestions,
+    scoreFormattingQuality
+} from './qualityPass';
 
 describe('quality-pass suggestion merge', () => {
     test('adds new exact non-overlapping corrections without replacing accepted work', () => {
@@ -38,5 +42,34 @@ describe('quality-pass suggestion merge', () => {
         );
         assert.equal(result.addedCount, 0);
         assert.equal(result.suggestions, existing);
+    });
+
+    test('allows one-character spelling repair and rejects paraphrase/style suggestions', () => {
+        const source = 'A könyel mellett; többi többi nap is eljött.';
+        const result = filterObjectiveQualitySuggestions(source, [
+            { type: 'fix', originalSnippet: 'könyel', suggestedSnippet: 'könyvel' },
+            { type: 'fix', originalSnippet: 'többi többi nap', suggestedSnippet: 'többi nap' },
+            { type: 'style', originalSnippet: 'többi többi nap', suggestedSnippet: 'többi nap' },
+            { type: 'style', originalSnippet: 'A könyel mellett', suggestedSnippet: 'A könyvel közelében' },
+            { type: 'fix', originalSnippet: 'A könyel mellett', suggestedSnippet: 'A könyvel közelében' }
+        ]);
+        assert.equal(result.accepted.length, 3);
+        assert.equal(result.rejectedCount, 2);
+    });
+
+    test('rejects non-unique source quotes in later passes', () => {
+        const result = filterObjectiveQualitySuggestions('könyel és könyel', [
+            { type: 'fix', originalSnippet: 'könyel', suggestedSnippet: 'könyvel' }
+        ]);
+        assert.equal(result.accepted.length, 0);
+        assert.equal(result.rejectedCount, 1);
+    });
+
+    test('formatting score rewards semantic blocks and penalizes redundant breaks', () => {
+        const plain = '<p>Első.</p><p>Második.</p>';
+        const structured = '<h1>Cím</h1><p>Első.</p><blockquote><p>Második.</p></blockquote>';
+        const noisy = '<p>Első.<br><br></p><p></p>';
+        assert.ok(scoreFormattingQuality(structured) > scoreFormattingQuality(plain));
+        assert.ok(scoreFormattingQuality(plain) > scoreFormattingQuality(noisy));
     });
 });

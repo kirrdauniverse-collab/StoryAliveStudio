@@ -63,7 +63,7 @@ import { getLanguageToolGuidance, resolveLanguageToolCode } from './languageTool
 import { getHunspellGuidance } from './hunspell';
 import { findOversizedChunk, resolveAdaptiveChunkPlan } from './adaptiveChunking';
 import { aggregateFormatSuggestions, resolveFormatChunkResult } from './formatSuggestionAggregation';
-import { mergeNonOverlappingQualitySuggestions } from './qualityPass';
+import { filterObjectiveQualitySuggestions, mergeNonOverlappingQualitySuggestions, scoreFormattingQuality } from './qualityPass';
 
 /**
  * HIBA JAVÍTÁS (2026-10-04): Kombinált AbortSignal — egyesíti a külső
@@ -824,10 +824,6 @@ export const getAIEditSuggestions = async (
         // hogy a batch-ek között is megőrizzük az állapotot — így észleljük,
         // ha a runWithFallback egy modellváltás után új stratégiára vált.
         let lastStrategyName: string | null = null;
-        // M21 (2026-11-15): az előző operation-hívás AI_REFUSAL volt-e —
-        // csak ez számít valódi megtagadásnak a statisztikában (a stratégia-
-        // váltás önmagában lehet üres-válasz retry is).
-        let lastErrorWasRefusal = false;
         let lastModelId: string | null = null;
 
         // Resume logikája: betöltjük a korábbi javaslatokat, ha vannak
@@ -997,24 +993,35 @@ export const getAIEditSuggestions = async (
 
                         logger.debug(`[AIText] Feldolgozás indítva: ${globalIdx + 1}/${finalChunks.length} (Modell: ${modelId}, Provider: ${providerId})`, "AIText");
 
-                        // Creative writing strategies are only valid for expand/continue.
-                        // A proofreading/fix/format task must never inherit the mature-fiction
-                        // instruction to enrich narrative flow or preserve/extend explicit content.
+                        // Creative strategies are used for expand/continue. Mature fix mode
+                        // rotates the same strategy identities only after a genuine refusal,
+                        // with a separate strict editing safeguard that forbids scene rewriting.
                         const isCreativeMode = mode === 'expand' || mode === 'continue';
-                        const isMature = isCreativeMode && globalSettings.allowMatureContent === true;
+                        const isMatureFix = mode === 'fix' && globalSettings.allowMatureContent === true;
+                        const isMature = (isCreativeMode || isMatureFix) && globalSettings.allowMatureContent === true;
+                        const selectedMatureStrategy = PROMPT_STRATEGIES[(attemptInfo?.refusalCount ?? 0) % PROMPT_STRATEGIES.length];
                         const strategy = isCreativeMode
-                            ? (isMature
-                                ? PROMPT_STRATEGIES[(attemptInfo?.refusalCount ?? 0) % PROMPT_STRATEGIES.length]
-                                : PROMPT_STRATEGIES[0])
-                            : {
-                                id: 'EDITOR',
-                                name: mode === 'format' ? 'Szigorú formázás' : 'Szigorú korrektúra',
-                                context: `EDITORIAL SAFEGUARD: This is a constrained editing operation, never creative writing.
+                            ? (isMature ? selectedMatureStrategy : PROMPT_STRATEGIES[0])
+                            : isMatureFix
+                                ? {
+                                    ...selectedMatureStrategy,
+                                    context: `18+ FIX STRATEGY: ${selectedMatureStrategy.name}. ${selectedMatureStrategy.id === 'FICTION'
+                                        ? 'Preserve the raw literary voice, mature vocabulary and character-specific expressions. Correct genuine language errors only; do not rewrite or embellish the scene.'
+                                        : selectedMatureStrategy.id === 'ROBOT'
+                                            ? 'Use literal, minimal character-, word- or punctuation-level corrections. Never paraphrase, reinterpret or replace a phrase when a smaller correction is sufficient.'
+                                            : 'Treat explicit anatomical, biological and sexual terminology as legitimate vocabulary. Preserve precise meaning and terminology without censorship or euphemism.'}
+MATURE EDITING SAFEGUARD: This remains a minimal language-editing task. Do not add, intensify, describe, or invent any sexual or narrative detail. Correct only the source text; never rewrite the scene.`,
+                                    temperature: 0.2
+                                }
+                                : {
+                                    id: 'EDITOR',
+                                    name: mode === 'format' ? 'Szigorú formázás' : 'Szigorú korrektúra',
+                                    context: `EDITORIAL SAFEGUARD: This is a constrained editing operation, never creative writing.
 Do not add plot, actions, descriptions, dialogue, sexual detail, violence, emotion, or any other new content.
 Do not intensify or embellish the source. Preserve the author's exact meaning and information.
 Only perform the specific operation defined by the task. If no required change exists, return an empty array.`,
-                                temperature: mode === 'format' ? 0 : mode === 'proofread' ? 0.1 : 0.2
-                            };
+                                    temperature: mode === 'format' ? 0 : mode === 'proofread' ? 0.1 : 0.2
+                                };
 
                         // HIBA JAVÍTÁS (2026-10-03): A stratégia nevét is mutatjuk
                         // a progress callback-ben — DE a strategy deklarációja UTÁN,
@@ -1025,31 +1032,15 @@ Only perform the specific operation defined by the task. If no required change e
                             reportProgress(`[${providerId.toUpperCase()}] Modell: ${modelId} · Stratégia: ${strategyName}`);
                         }
 
-                        // HIBA 3 JAVÍTÁS: AI_REFUSAL / kapu-váltás naplózása.
-                        // Ha a stratégia neve megváltozott (és nem az első hívás),
-                        // az azt jelenti, hogy a runWithFallback egy AI_REFUSAL után
-                        // új stratégiára váltott — ezt külön logoljuk.
-                        // M21 (2026-11-15) PONTOSÍTÁS: a stratégia-váltás önmagában
-                        // NEM feltétlen megtagadás — a runWithFallback ÜRES VÁLASZ
-                        // vagy TIMEOUT után is stratégiát vált (retryCount++). A
-                        // felhasználó jelzése alapján („az online modellek is
-                        // gyengék... a Mistral soha nem tagadott meg munkát")
-                        // a napló és a statisztika most MEGKÜLÖNBÖZTETI: a
-                        // megtagadás kizárólag AI_REFUSAL hiba után számít, a
-                        // többi stratégia-váltás „újrapróbálkozás".
-                        if (lastStrategyName !== null && strategy.name !== lastStrategyName) {
-                            const wasRefusal = lastErrorWasRefusal;
-                            if (wasRefusal) {
-                                logger.warn(`[AIText] AI megtagadás! Kapu váltás: ${lastStrategyName} → ${strategy.name}`, "AIText");
-                                totalRefused++;
-                            } else {
-                                logger.info(`[AIText] Stratégia váltás (nem megtagadás): ${lastStrategyName} → ${strategy.name} — üres válasz / hiba után újrapróbálkozás`, "AIText");
-                            }
+                        // A runWithFallback refusalCount kizárólag valódi AI_REFUSAL után növekszik.
+                        // Ezért a stratégiaforgás naplója nem téveszti össze a hálózati/JSON retry-t a megtagadással.
+                        if (lastStrategyName !== null && strategy.name !== lastStrategyName && (attemptInfo?.refusalCount ?? 0) > 0) {
+                            logger.warn(`[AIText] AI megtagadás! Kapu váltás: ${lastStrategyName} → ${strategy.name}`, "AIText");
+                            totalRefused++;
                         }
                         lastStrategyName = strategy.name;
-                        lastErrorWasRefusal = false;
 
-                        if (isCreativeMode && isMature && (attemptInfo?.refusalCount ?? 0) > 0) {
+                        if ((isCreativeMode || isMatureFix) && isMature && (attemptInfo?.refusalCount ?? 0) > 0) {
                             logger.system(`[18+ ROTATION] Új stratégia alkalmazása megtagadás után: ${strategy.name}`, "AIText");
                         }
 
@@ -1632,6 +1623,11 @@ ${providerSpecificOutputRules}
                         else if (mode === 'format') {
                             if (!Array.isArray(passResult) || passResult.length === 0) break;
                             const candidate = resolveFormatChunkResult(chunk, passResult); if (!candidate) break;
+                            const previousFormatted = String(result[0]?.suggestedSnippet || chunk);
+                            if (scoreFormattingQuality(candidate.suggestedSnippet) <= scoreFormattingQuality(previousFormatted)) {
+                                logger.info('[AIText] ' + (globalIdx + 1) + '. csomag: a további formázási kör nem javított mérhetően a HTML-szerkezeten; az előző eredmény marad.', 'AIText');
+                                break;
+                            }
                             const candidateItem = { originalSnippet: chunk, suggestedSnippet: candidate.suggestedSnippet, explanation: 'Második minőségi ellenőrzés.' };
                             const configuredValidation = Number(settings?.validationStrictness);
                             const vMode = Number.isFinite(configuredValidation) && configuredValidation > 0 ? (configuredValidation <= 33 ? 'lenient' : configuredValidation <= 66 ? 'balanced' : 'strict') : resolveValidationMode(globalSettings.suggestionValidationMode, targetModelId.startsWith('local:'));
@@ -1641,7 +1637,12 @@ ${providerSpecificOutputRules}
                         } else {
                             const configuredValidation = Number(settings?.validationStrictness);
                             const vMode = Number.isFinite(configuredValidation) && configuredValidation > 0 ? (configuredValidation <= 33 ? 'lenient' : configuredValidation <= 66 ? 'balanced' : 'strict') : resolveValidationMode(globalSettings.suggestionValidationMode, targetModelId.startsWith('local:'));
-                            const validatedAdditions = (Array.isArray(passResult) ? passResult : []).flatMap((candidate: any) => validateEditSuggestionsTiered([candidate], chunk, mode, vMode, { allowFormattingPunctuationChanges: allowFormatPunctuationChanges, allowFormattingWordChanges: allowFormatWordChanges, allowExplicitUserRequestedExpansion }).accepted);
+                            const rawAdditions = Array.isArray(passResult) ? passResult : [];
+                            const objective = filterObjectiveQualitySuggestions(chunk, rawAdditions as any[]);
+                            if (objective.rejectedCount > 0) {
+                                logger.info('[AIText] ' + (globalIdx + 1) + '. csomag: ' + objective.rejectedCount + ' szubjektív, túl nagy vagy nem egyértelmű minőségi javaslat félretéve.', 'AIText');
+                            }
+                            const validatedAdditions = objective.accepted.flatMap((candidate: any) => validateEditSuggestionsTiered([candidate], chunk, mode, vMode, { allowFormattingPunctuationChanges: allowFormatPunctuationChanges, allowFormattingWordChanges: allowFormatWordChanges, allowExplicitUserRequestedExpansion }).accepted);
                             const merged = mergeNonOverlappingQualitySuggestions(chunk, result as any[], validatedAdditions as any[]);
                             if (merged.addedCount === 0) break;
                             result = merged.suggestions as any[];
@@ -1656,7 +1657,9 @@ ${providerSpecificOutputRules}
                         }
                     }
 
-                    // After successful work, clear the selected model from the session failure set\n                    // so the next chunk starts from the configured model again.\n                    if (targetModelId && targetModelId !== 'auto') {
+                    // After successful work, clear the selected model from the session failure set.
+                    // The next chunk starts from the configured model again.
+                    if (targetModelId && targetModelId !== 'auto') {
                         sessionFailedModels.delete(targetModelId);
                     }
 
@@ -1685,10 +1688,6 @@ ${providerSpecificOutputRules}
                     if (errMsg.includes("ABORTED") || e?.name === 'AbortError' || isUserAbortRequested()) {
                         throw e;
                     }
-                    // M21: jegyezzük meg, hogy AI-megtagadás volt-e — a
-                    // stratégia-váltás statisztikája ezt használja (különben
-                    // minden üres-válasz retry-t is 'megtagadásnak' könyveltünk).
-                    lastErrorWasRefusal = errMsg.includes("AI_REFUSAL");
                     failedChunks++;
                     recordRunChunk({ index: globalIdx, model: targetModelId, status: 'failed', startedAt: Date.now(), finishedAt: Date.now(), inputLength: chunk.length, inputText: chunk, suggestionCount: 0, reason: errMsg.substring(0, 120) });
                     lastChunkError = errMsg.substring(0, 300);
