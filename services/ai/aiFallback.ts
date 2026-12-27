@@ -328,6 +328,7 @@ const runWithFallbackInternal = async <T>(
         // Invalid structured output is deterministic model non-compliance, not a transient network fault.
         // Allow one same-model retry; after the second malformed result, exhaust this model for this run.
         let consecutiveInvalidJsonFailures = 0;
+        let invalidJsonRecoveryActive = false;
         let lastErrorCode: string | undefined;
         // Per-run exhaustion prevents an all-failed model pool from cycling forever.
         // This does NOT limit transient retries on the current model.
@@ -340,7 +341,17 @@ const runWithFallbackInternal = async <T>(
          * Sorrend: nightShiftFallbackModels → modelsToTry → összes elérhető modell.
          * Kihagyja az aktuálisat, a feketelistázottakat és a nyitott áramkörű providereket.
          */
-        const pickNextNightModel = (current: string): string | null => {
+        const hasRecoveryCredentials = (modelId: string): boolean => {
+            const provider = resolveProvider(modelId);
+            if (provider === 'local' || provider === 'pollinations' || provider === 'puter' || provider.startsWith('custom-')) return true;
+            try {
+                return Boolean(getRawApiKey(provider));
+            } catch {
+                return false;
+            }
+        };
+
+        const pickNextNightModel = (current: string, requireCredentials = false): string | null => {
             const candidates: string[] = [];
             const push = (id: string | null | undefined) => {
                 if (!id) return;
@@ -357,7 +368,8 @@ const runWithFallbackInternal = async <T>(
             return selectNextNightShiftModel(candidates, current, id =>
                 exhaustedModelsThisRun.has(id) ||
                 sessionFailedModels.has(id) ||
-                providerCircuitBreaker.isOpen(resolveProvider(id))
+                providerCircuitBreaker.isOpen(resolveProvider(id)) ||
+                (requireCredentials && !hasRecoveryCredentials(id))
             );
         };
 
@@ -423,10 +435,11 @@ const runWithFallbackInternal = async <T>(
                     exhaustedModelsThisRun.add(activeModelId);
                     // Only formatting opts into this narrow exception; other tasks honor global fallback.
                     const canRecoverInvalidJson = shouldAllowInvalidJsonModelRecovery(isNightShift, isFallbackEnabled, options?.allowInvalidJsonModelRecovery === true);
-                    const nextModel = canRecoverInvalidJson ? pickNextNightModel(activeModelId) : null;
+                    const nextModel = canRecoverInvalidJson ? pickNextNightModel(activeModelId, true) : null;
                     if (!nextModel) {
                         throw permanentStopError(err, activeModelId, canRecoverInvalidJson);
                     }
+                    invalidJsonRecoveryActive = canRecoverInvalidJson;
                     logger.system(`[NIGHT SHIFT] Modell kizárva hibás JSON miatt: ${activeModelId} -> ${nextModel}`, 'Fallback');
                     activeModelId = nextModel;
                     retryCount = 0;
@@ -454,17 +467,18 @@ const runWithFallbackInternal = async <T>(
                         throw permanentStopError(err, activeModelId);
                     }
 
+                    const canSwitchForRecovery = canSwitchModel || invalidJsonRecoveryActive;
                     const decision = decideFallbackAction(err, {
                         nightShift: true,
-                        fallbackEnabled: canSwitchModel,
+                        fallbackEnabled: canSwitchForRecovery,
                         attempt: totalAttempts,
                         retryIntervalMs,
                         backoffSchedule
                     });
-                    if (decision.action === 'stop') throw permanentStopError(err, activeModelId);
+                    if (decision.action === 'stop') throw permanentStopError(err, activeModelId, canSwitchForRecovery);
 
-                    const nextModel = pickNextNightModel(activeModelId);
-                    if (!nextModel) throw permanentStopError(err, activeModelId);
+                    const nextModel = pickNextNightModel(activeModelId, invalidJsonRecoveryActive);
+                    if (!nextModel) throw permanentStopError(err, activeModelId, canSwitchForRecovery);
 
                     logger.system(`[NIGHT SHIFT] VÁLTÁS (megtagadás): ${activeModelId} -> ${nextModel}`, 'Fallback');
                     exhaustedModelsThisRun.add(activeModelId);
@@ -481,17 +495,18 @@ const runWithFallbackInternal = async <T>(
                     consecutiveTransientFailures = 0;
                     logger.warn(`[NIGHT SHIFT] Végleges hiba (${activeModelId}): ${err.code}${err.status ? ` HTTP ${err.status}` : ''} — ${err.message.substring(0, 160)}`, 'Fallback');
 
+                    const canSwitchForRecovery = canSwitchModel || invalidJsonRecoveryActive;
                     const decision = decideFallbackAction(err, {
                         nightShift: true,
-                        fallbackEnabled: canSwitchModel,
+                        fallbackEnabled: canSwitchForRecovery,
                         attempt: totalAttempts,
                         retryIntervalMs,
                         backoffSchedule
                     });
-                    if (decision.action === 'stop') throw permanentStopError(err, activeModelId);
+                    if (decision.action === 'stop') throw permanentStopError(err, activeModelId, canSwitchForRecovery);
 
-                    const nextModel = pickNextNightModel(activeModelId);
-                    if (!nextModel) throw permanentStopError(err, activeModelId);
+                    const nextModel = pickNextNightModel(activeModelId, invalidJsonRecoveryActive);
+                    if (!nextModel) throw permanentStopError(err, activeModelId, canSwitchForRecovery);
 
                     logger.system(`[NIGHT SHIFT] VÁLTÁS: ${activeModelId} -> ${nextModel}`, 'Fallback');
                     exhaustedModelsThisRun.add(activeModelId);

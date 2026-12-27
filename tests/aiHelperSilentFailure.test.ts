@@ -122,6 +122,65 @@ describe('AI-segéd néma hiba regresszió', () => {
         }
     });
 
+    test('Night Shift skips an unauthorized fallback model after malformed formatting JSON and continues to a valid model', async () => {
+        const current = JSON.parse(localStorage.getItem('provider_settings') || '{}');
+        localStorage.setItem('provider_settings', JSON.stringify({
+            ...current,
+            nightShiftEnabled: true,
+            nightShiftMaxRetries: 0,
+            enableAutoFallback: false,
+            nightShiftFallbackModels: 'deepseek-chat,gpt-4o'
+        }));
+        localStorage.setItem('api_key_deepseek', 'teszt-deepseek-kulcs');
+        localStorage.setItem('api_key_openai', 'teszt-openai-kulcs');
+        let mistralCalls = 0;
+        let deepseekCalls = 0;
+        let openaiCalls = 0;
+        const schema = {
+            type: 'OBJECT',
+            properties: {
+                originalSnippet: { type: 'STRING' },
+                suggestedSnippet: { type: 'STRING' }
+            }
+        };
+        globalThis.fetch = (async (input: any) => {
+            const url = String(input);
+            if (url.includes('mistral')) {
+                mistralCalls++;
+                return new Response(JSON.stringify({
+                    choices: [{ message: { content: JSON.stringify(schema) }, finish_reason: 'stop' }]
+                }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+            }
+            if (url.includes('deepseek')) {
+                deepseekCalls++;
+                return new Response(JSON.stringify({ error: { message: 'Unauthorized' } }), {
+                    status: 401,
+                    headers: { 'Content-Type': 'application/json' }
+                });
+            }
+            openaiCalls++;
+            const formatted = [{
+                originalSnippet: INPUT,
+                suggestedSnippet: "<p style='text-align: center;'>A kapit\u00e1ny csendessen \u00e1llt a fed\u00e9lzeten.</p>",
+                explanation: 'Typography formatting only.'
+            }];
+            return new Response(JSON.stringify({
+                choices: [{ message: { content: JSON.stringify(formatted) }, finish_reason: 'stop' }]
+            }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }) as any;
+        try {
+            const result = await getAIEditSuggestions(INPUT, 'format', { ...settings, mode: 'format' });
+            expect(mistralCalls).toBeGreaterThanOrEqual(3);
+            expect(deepseekCalls).toBe(1);
+            expect(openaiCalls).toBeGreaterThan(0);
+            expect(result).toHaveLength(1);
+        } finally {
+            globalThis.fetch = realFetch;
+            localStorage.setItem('provider_settings', JSON.stringify({ ...current, nightShiftEnabled: false }));
+            localStorage.removeItem('api_key_deepseek');
+            localStorage.removeItem('api_key_openai');
+        }
+    });
     test('explicit [] válasz érvényes üres eredmény, hiba nélkül', async () => {
         globalThis.fetch = (async () => new Response(
             JSON.stringify({
