@@ -9,7 +9,7 @@ describe('literary translation prompt', () => {
     expect(prompt.userPrompt).toContain('publication-quality literary prose');
     expect(prompt.userPrompt).toContain('Dialogue must sound natural when read aloud');
     expect(prompt.userPrompt).toContain('<source_manuscript>');
-    expect(prompt.systemPrompt).toContain('selected target language overrides');
+    expect(prompt.systemPrompt).toContain('overrides all default content-language settings');
   });
 
   test('applies each selected translation register instead of ignoring it', () => {
