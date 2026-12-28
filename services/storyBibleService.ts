@@ -77,7 +77,7 @@ export const mergeStoryBible = (
     const characters: StoryBibleCharacter[] = oldCharacters
         .filter(c => c && clean(c.name))
         .map(c => ({ ...c, id: clean(c.id) || makeId('character', c.name, 0) }));
-    const characterIndex = new Map(characters.map((c, i) => [keyOf(c.name), i]));
+    const characterIndex = new Map<string, number>(characters.map((c, i) => [keyOf(c.name), i] as const));
     newCharacters.forEach((raw, index) => {
         if (!raw || !clean(raw.name)) return;
         const name = clean(raw.name);
@@ -112,7 +112,7 @@ export const mergeStoryBible = (
     const locations: StoryBibleLocation[] = oldLocations
         .filter(l => l && clean(l.name))
         .map(l => ({ ...l, id: clean(l.id) || makeId('location', l.name, 0) }));
-    const locationIndex = new Map(locations.map((l, i) => [keyOf(l.name), i]));
+    const locationIndex = new Map<string, number>(locations.map((l, i) => [keyOf(l.name), i] as const));
     newLocations.forEach((raw, index) => {
         if (!raw || !clean(raw.name)) return;
         const name = clean(raw.name);
