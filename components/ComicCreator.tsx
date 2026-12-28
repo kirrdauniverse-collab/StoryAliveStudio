@@ -523,6 +523,8 @@ const ComicCreator: React.FC<ComicCreatorProps> = ({ project, updateProject, sho
                   '',
                   characterContext,
                   undefined,
+                  undefined,
+                  undefined,
                   bubblePrompt
               );
           } catch (promptError) {
