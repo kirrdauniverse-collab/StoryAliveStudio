@@ -102,6 +102,15 @@ describe('Story Bible safe merge', () => {
     expect(merged.plotPoints[1].status).toBe('planned');
   });
 
+  test('accumulates new world notes from later manuscript chunks without replacing old notes', () => {
+    const merged = mergeStoryBible(
+      { characters: [], locations: [], plotPoints: [], notes: 'A hajók fénysebességnél lassabban utaznak.' },
+      { notes: 'A Tau-Ceti állomás a külső pályán kering.' }
+    );
+    expect(merged.notes).toContain('A hajók fénysebességnél lassabban utaznak.');
+    expect(merged.notes).toContain('A Tau-Ceti állomás a külső pályán kering.');
+  });
+
   test('does not mutate the source Bible', () => {
     const before = structuredClone(existing);
     mergeStoryBible(existing, { characters: [{ name: 'Új szereplő', description: 'Leírás.' }] as any });
