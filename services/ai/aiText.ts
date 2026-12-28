@@ -184,7 +184,7 @@ export const generateComplexContent = async (
     const isTranslation = mode === 'TRANSLATION';
     const translationTarget = String(params.targetLanguage || '').trim() || 'English';
     const translationPrompt = isTranslation
-        ? buildTranslationPrompt(translationTarget, String(params.transStyle || 'Irodalmi'), contextText, String(params.customInstruction || ''), String(params.translationContext || ''))
+        ? buildTranslationPrompt(translationTarget, String(params.transStyle || 'Irodalmi'), contextText, String(params.customInstruction || ''), String(params.translationContext || ''), params.translationPhase || 'translate', String(params.translationDraft || ''), attemptInfo?.refusalCount || 0)
         : null;
     const systemPrompt = `
 ROLE: ${isTranslation ? 'Professional literary translator and cultural adaptation specialist' : 'Professional AI Writer and Creative Assistant'}.
