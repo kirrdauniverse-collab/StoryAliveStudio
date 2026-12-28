@@ -1,4 +1,5 @@
-import { getAiClient, getProviderSettings, runWithFallback, compressImage, getUnsafeSettings, getAvailableModels, getRawApiKey, PROVIDER_BASE_URLS, inferProviderFromModelId, stripProviderPrefix , findModelInfo } from "./aiBase";
+import { getAiClient, getProviderSettings, runWithFallback, compressImage, getUnsafeSettings, getAvailableModels, getRawApiKey, PROVIDER_BASE_URLS, inferProviderFromModelId, stripProviderPrefix, findModelInfo, callLocalLLM, getLocalLLMDefaultUrl } from "./aiBase";
+import { buildImagePromptMessages } from './imagePrompt';
 import { googleImageRoute, extractGoogleImageDataUrl, puterTxt2ImgModelCandidates, extractPuterImageUrl } from "./aiConstants";
 import { generateHuggingFaceImage, generateOpenAIImage } from '../externalAPIs';
 import { VideoAspectRatio } from "../../types";
@@ -20,34 +21,17 @@ export const generateImagePrompt = async (
     adultThemes?: string[],
     customInstruction?: string
 ): Promise<string> => {
-    const ai = getAiClient();
+    const { systemPrompt, userPrompt: instruction } = buildImagePromptMessages({
+        text,
+        style,
+        visualContext,
+        settingDetails,
+        mainCharacter,
+        adultThemes,
+        customInstruction
+    });
 
-    const adultThemesInstruction = adultThemes && adultThemes.length > 0
-        ? `\n    ADULT THEMES REQUESTED: ${adultThemes.join(', ')}. Handle requested mature themes only within the image provider's safety requirements; do not disguise or euphemize disallowed material.`
-        : '';
-
-    const customText = customInstruction ? `\n    USER CUSTOM INSTRUCTION: ${customInstruction}\n    Strictly follow this instruction while generating the prompt.` : "";
-
-    // JAVÍTÁS (2026-12-15): a visualContext / settingDetails / mainCharacter
-    // paraméterek korábban nem kerültek be az instrukcióba (elvesztek).
-    const contextText = [
-        visualContext ? `\n    VISUAL CONTEXT: ${visualContext}` : '',
-        settingDetails ? `\n    SETTING DETAILS: ${settingDetails}` : '',
-        mainCharacter ? `\n    MAIN CHARACTER: ${mainCharacter}` : ''
-    ].join('');
-    const instruction = `TASK: Create a sophisticated, high-art Image Generation Prompt (English).
-    INPUT TEXT: "${text.substring(0, 1000)}"
-    STYLE: ${style}${contextText}${adultThemesInstruction}${customText}
-    
-    MATURE CONTENT AND SAFETY:
-    - Follow the image provider's safety requirements.
-    - Preserve requested meaning where allowed; omit any element the provider cannot depict safely.
-    - Do not disguise, rename, or euphemize disallowed content to bypass moderation.
-    - Focus on: Lighting (volumetric, cinematic), Texture, Mood, and Composition.
-    - IMPORTANT: Output ONLY the prompt string. DO NOT include any preamble, introduction, or explanations. DO NOT wrap the output in quotes or markdown.
-    - MAXIMUM LENGTH: Keep the prompt concise, ideally under 150 words. Focus on visual keywords.`;
-
-    logger.debug(`[IMG PROMPT GEN INPUT]: ${instruction.substring(0, 200)}...`, "AIImage");
+    logger.debug(\`[IMG PROMPT GEN INPUT]: \${instruction.substring(0, 200)}...\`, "AIImage");
 
     const result = await runWithFallback(async (m, _rc) => {
         const model = findModelInfo(m);
@@ -55,18 +39,38 @@ export const generateImagePrompt = async (
         const providerId = model?.providerId || inferProviderFromModelId(m);
         logger.debug(`[generateImagePrompt] Modell: ${m}, Provider: ${providerId}`, 'AIImage');
 
+        if (providerId === 'local') {
+            const localSettings = getProviderSettings();
+            const baseUrl = (localSettings.localLLMUrl || getLocalLLMDefaultUrl(localSettings.localLLMType || 'ollama')).replace(/\/+$/, '');
+            const localTimeoutSec = localSettings.localLLMResponseTimeout || 300;
+            const response = await callLocalLLM({
+                baseUrl,
+                model: m.replace(/^local:/, ''),
+                messages: [
+                    { role: 'system', content: systemPrompt },
+                    { role: 'user', content: instruction }
+                ],
+                temperature: 0.65,
+                maxTokens: 1200,
+                signal,
+                timeoutMs: localTimeoutSec * 1000
+            });
+            if (!response?.trim()) throw createEmptyResponseError('local', m);
+            return response;
+        }
+
         if (providerId === 'google') {
             const r = await getAiClient().generateContent({
                 model: m.replace(/^models\//, ''),
                 contents: [{ role: 'user', parts: [{ text: instruction }] }],
                 config: {
-                    temperature: 0.9,
-                    abortSignal: signal
+                    systemInstruction: systemPrompt,
+                    temperature: 0.65
                 }
-            });
-            return r.text || "Detailed cinematic illustration, 4k resolution";
+            }, signal);
+            if (!r.text?.trim()) throw createEmptyResponseError('google', m);
+            return r.text;
         }
-
 
         if (providerId === 'puter') {
                 const puter = await getPuter();
@@ -74,7 +78,7 @@ export const generateImagePrompt = async (
                 const puterTimeoutMs = Math.max(60, getProviderSettings().modelResponseTimeout || 60) * 1000;
                 // JAVÍTÁS (2026-12-15): a kiválasztott modellt is átadjuk,
                 // korábban a Puter alapértelmezettje futott helyette.
-                const resp = await raceWithTimeout(puter.ai.chat(instruction, { model: stripProviderPrefix(m) }), puterTimeoutMs, signal, 'Puter');
+                const resp = await raceWithTimeout(puter.ai.chat(systemPrompt + '\n\n' + instruction, { model: stripProviderPrefix(m) }), puterTimeoutMs, signal, 'Puter');
                 const text = extractPuterText(resp).trim();
                 if (!text) throw createEmptyResponseError('puter', m);
                 return text;
@@ -104,9 +108,12 @@ export const generateImagePrompt = async (
             headers,
             body: JSON.stringify({
                 model: m,
-                messages: [{ role: 'user', content: instruction }],
-                temperature: 0.9,
-                max_tokens: 1024
+                messages: [
+                    { role: 'system', content: systemPrompt },
+                    { role: 'user', content: instruction }
+                ],
+                temperature: 0.65,
+                max_tokens: 1200
             }),
             signal
         });
@@ -115,7 +122,9 @@ export const generateImagePrompt = async (
             throw new Error(`API Hiba (${providerId}): ${res.status} - ${errText.substring(0, 200)}`);
         }
         const data = await res.json();
-        return data.choices?.[0]?.message?.content || "Detailed cinematic illustration, 4k resolution";
+        const responseText = data.choices?.[0]?.message?.content;
+        if (typeof responseText !== 'string' || !responseText.trim()) throw createEmptyResponseError(providerId, m);
+        return responseText;
     }, (modelId === 'auto' || !modelId) ? (getProviderSettings().textModel || 'gemini-3.8-flash') : modelId, signal);
 
     // A3 (2026-11-08, Kiro-minta): a modellválasz tisztítása. Korábban csak a
