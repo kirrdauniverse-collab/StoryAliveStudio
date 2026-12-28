@@ -478,7 +478,7 @@ export const generateGameCode = async (content: string, genre: DigitalGenre, mod
     const settings = getProviderSettings();
     const isMatureAllowed = settings.allowMatureContent || false;
     const storySample = sampleNarrativeForCreativeAI(content, 12000);
-    const modelId = model || settings.coderModel || settings.textModel || 'gemini-3.8-flash';
+    const modelId = model && String(model) !== 'auto' ? model : settings.coderModel || settings.textModel || 'auto';
     const gamePrompt = [
         'ROLE: Senior HTML5 game engineer and narrative game designer.',
         'TASK: Build a complete, playable, self-contained HTML5 game based on the supplied story context.',
