@@ -129,10 +129,10 @@ async function callAIWithModel(modelId: string, prompt: string, signal?: AbortSi
 /**
  * Analyzes the text and extracts characters, locations, and plot points to build a StoryBible.
  */
-export const analyzeStoryForBible = async (text: string, currentBible?: StoryBible, customInstruction?: string, signal?: AbortSignal): Promise<StoryBible> => {
+export const analyzeStoryForBible = async (text: string, currentBible?: StoryBible, customInstruction?: string, signal?: AbortSignal, modelOverride?: string): Promise<StoryBible> => {
     const sourceText = String(text || '').trim();
     const settings = getProviderSettings();
-    const requestedModel = settings.textModel || settings.activeModelId || 'auto';
+    const requestedModel = modelOverride && modelOverride !== 'auto' ? modelOverride : settings.textModel || settings.activeModelId || 'auto';
     if (!sourceText) return mergeStoryBible(currentBible, null);
 
     // Analyze the COMPLETE manuscript in structure-safe chunks. The previous
