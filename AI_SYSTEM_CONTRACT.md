@@ -189,3 +189,18 @@ Before changing a routine:
 | `services/ai/languageTool.ts` | Optional external advisory spelling hints | Disabled by default; failures must not block AI editing |
 
 This contract is normative guidance, not a claim that every listed invariant is already implemented. Current implementation and test status must be checked before each change.
+
+
+## 13. Creative generation, Story Bible, and visual continuity
+
+- Story Bible extraction must inspect the complete manuscript in bounded, structure-safe chunks. It must not silently truncate the source to its opening section.
+- Every Story Bible chunk uses the shared Night Shift/Fallback path, receives cancellation, and is validated before aggregation.
+- Story Bible aggregation is additive and non-destructive: preserve existing IDs, user-authored descriptions, classifications, statuses, notes, and reference images. AI may add new entities or fill genuinely empty fields; it must not replace curated facts with a partial extraction.
+- Long-form story generation must create a compact narrative plan before drafting, then generate bounded sequential segments. Every plan/draft request uses the shared reliability path. A failed or cancelled segment must not be presented as a complete story.
+- Story generation prompts must explicitly carry the requested word count, genre, mood, style, author instructions, Story Bible continuity, and continuation state. Continuation segments must not restart, recap, or prematurely resolve the whole work.
+- Visual prompt preparation must preserve established character identity, clothing, setting, props, action, spatial relationships, and source-supported facts. It must not invent unsupported characters or story events.
+- Text models used for image-prompt preparation must support the configured local provider as well as online providers, with cancellation and shared fallback behavior.
+- Audiobook character and paragraph analysis must cover the complete manuscript in bounded batches; never silently analyze only the first fixed number of paragraphs or characters.
+- Audiobook storyboard selection must sample the beginning, middle, and end of the complete chapter, retaining original passage indices.
+- Movie screenplay generation must cover the complete manuscript in bounded chunks and preserve scene order and Story Bible continuity.
+- Existing book-cover prompt behavior, cover rendering, interior layout, editor core, export, backup, and user-authored project content remain outside this creative-AI scope unless the user explicitly authorizes a separate change.
