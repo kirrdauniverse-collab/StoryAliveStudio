@@ -202,79 +202,81 @@ export const analyzeStoryForBible = async (text: string, currentBible?: StoryBib
  */
 export const generateMovieScriptFromBible = async (text: string, bible: StoryBible, mood: string, style: string, signal?: AbortSignal): Promise<MovieScene[]> => {
     const settings = getProviderSettings();
-    
-    const bibleContext = `
-KARAKTEREK:
-${bible.characters.map(c => `- ${c.name}: ${c.visualDescription || c.description}`).join('\n')}
+    const chunks = splitIntoParagraphChunks(String(text || ''), 7000);
+    if (chunks.length === 0) throw new Error('Nincs feldolgozható történetszöveg a filmforgatókönyvhöz.');
 
-HELYSZÍNEK:
-${bible.locations.map(l => `- ${l.name}: ${l.visualDescription || l.description}`).join('\n')}
-`;
+    const bibleContext = buildStoryBibleContext(bible).slice(0, 9000);
+    const allScenes: MovieScene[] = [];
 
-    const prompt = `Készíts egy profi film forgatókönyvet (jelenetlistát) a következő történetből.
-Használd a megadott karaktereket és helyszíneket; tartsd meg a fejezetcímeket és a jelenetek fejezethez tartozását.
-A szövegben lévő [[VIDEO: ...]] jelölések vizuális/kamera instrukciók: a megfelelő jelenetben értelmezd és alkalmazd őket, de ne kezeld őket történetbeli párbeszédként. A [[AUDIO: ...]] jelölés felolvasási instrukció, ne kerüljön a jelenet párbeszédébe.
+    for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
+        if (signal?.aborted) throw new DOMException('Movie script generation cancelled', 'AbortError');
+        const prompt = [
+            'ROLE: Professional screenwriter and cinematic storyboard planner.',
+            'TASK: Adapt this manuscript segment into a faithful, visually clear sequence of film scenes.',
+            'OUTPUT: Return ONLY a valid JSON array. Do not wrap it in Markdown.',
+            'Each object must contain: sceneNumber, title, chapterId, chapterTitle, description, visualPrompt, characters, location, mood, camera, audio, duration.',
+            'SCENE RULES:',
+            '- Preserve every important event, reveal, decision, relationship and cause-and-effect connection in this segment. Do not summarize away meaningful action.',
+            '- Do not invent plot events, dialogue, characters, locations, technology or props that are not supported by the source.',
+            '- Keep character names and location names exactly consistent with the Story Bible.',
+            '- Use a separate scene when the location, time, dramatic objective or continuous action changes.',
+            '- Keep scene descriptions, titles and mood in the manuscript language.',
+            '- Write visualPrompt in concise, concrete English suitable for a cinematic image/video model. Describe only what is visible in the scene.',
+            '- Include camera framing, movement, lighting and atmosphere only when they serve the actual scene.',
+            '- Do not add dialogue or captions to visualPrompt. AUDIO/VIDEO inline markers are production instructions, not story dialogue.',
+            '- Keep scenes in source order. sceneNumber should start at ' + (allScenes.length + 1) + ' for this chunk.',
+            '- Use chapterId/chapterTitle only when supported by the manuscript headings.',
+            'MOOD: ' + mood,
+            'VISUAL STYLE: ' + style,
+            'STORY BIBLE (authoritative continuity reference):\n' + bibleContext,
+            'MANUSCRIPT CHUNK ' + (chunkIndex + 1) + ' OF ' + chunks.length + ':',
+            '<source_text>',
+            chunks[chunkIndex],
+            '</source_text>'
+        ].join('\n');
 
-Hangulat: ${mood}
-Stílus: ${style}
+        const extracted = await runWithFallback(async (modelId: string) => {
+            logger.info('Movie screenplay chunk ' + (chunkIndex + 1) + '/' + chunks.length + ' (' + modelId + ')...', 'StoryAnalyzer');
+            const rawText = await callAIWithModel(modelId, prompt, signal, true);
+            const parsed = extractJson(rawText || '[]');
+            if (!Array.isArray(parsed) || parsed.length === 0) {
+                throw createInvalidJsonResponseError(inferProviderFromModelId(modelId), modelId, 'Movie screenplay chunk returned no scene array.');
+            }
+            return parsed;
+        }, settings.textModel || settings.activeModelId || 'auto', signal);
 
-JSON formátumban válaszolj:
-[
-  {
-    "sceneNumber": 1,
-    "title": "Jelenet címe",
-    "chapterId": "chapter-1",
-    "chapterTitle": "Forrásfejezet címe",
-    "description": "A jelenet részletes leírása (mi történik)",
-    "visualPrompt": "Rövid, konkrét angol nyelvű képkocka-forgatókönyv és vizuális instrukciók",
-    "characters": ["Karakter 1", "Karakter 2"],
-    "location": "Helyszín neve",
-    "mood": "Jelenet hangulata (pl. Feszült, Romantikus, Akció)",
-    "camera": "Kamera mozgás/szög (pl. Close-up, Panning, Drone shot)",
-    "audio": "Hangeffektek és zene (pl. Esőcseppek, Drámai vonósok)",
-    "duration": 5
-  }
-]
-
-TÖRTÉNET BIBLE KIVONAT:
-${bibleContext}
-
-TÖRTÉNET:
-${text.substring(0, 10000)}
-`;
-
-    return await runWithFallback(async (modelId: string) => {
-        logger.info(`Forgatókönyv generálása Bible alapján (${modelId})...`, "StoryAnalyzer");
-        const rawText = await callAIWithModel(modelId, prompt, signal, true);
-        
-        const extracted = extractJson(rawText || "[]");
-        if (!Array.isArray(extracted)) throw new Error("Nem megfelelő JSON formátum (tömböt vártam).");
-        
-        return extracted.map((scene: any, idx: number) => {
-            const chapterTitle = typeof scene.chapterTitle === 'string' ? scene.chapterTitle.trim() : '';
-            const chapterId = typeof scene.chapterId === 'string' && scene.chapterId.trim()
+        const normalizedScenes = extracted.map((scene: any, index: number) => {
+            const chapterTitle = typeof scene?.chapterTitle === 'string' ? scene.chapterTitle.trim() : '';
+            const chapterId = typeof scene?.chapterId === 'string' && scene.chapterId.trim()
                 ? scene.chapterId.trim()
                 : chapterTitle
-                    ? `chapter-${chapterTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
+                    ? 'chapter-' + chapterTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-')
                     : undefined;
             return {
-            id: `scene-${Date.now()}-${idx}`,
-            sceneNumber: scene.sceneNumber || idx + 1,
-            title: scene.title || `Jelenet ${idx + 1}`,
-            chapterId,
-            chapterTitle: chapterTitle || undefined,
-            description: scene.description || '',
-            visualPrompt: typeof scene.visualPrompt === 'string' ? scene.visualPrompt : undefined,
-            characters: Array.isArray(scene.characters) ? scene.characters : [],
-            location: scene.location || '',
-            mood: scene.mood || mood,
-            camera: scene.camera || 'Cinematic shot',
-            audio: scene.audio || 'Ambient sounds',
-            duration: scene.duration || 5,
-            status: 'pending'
+                id: 'scene-' + Date.now() + '-' + (allScenes.length + index),
+                sceneNumber: allScenes.length + index + 1,
+                title: typeof scene?.title === 'string' && scene.title.trim() ? scene.title.trim() : 'Jelenet ' + (allScenes.length + index + 1),
+                chapterId,
+                chapterTitle: chapterTitle || undefined,
+                description: typeof scene?.description === 'string' ? scene.description.trim() : '',
+                visualPrompt: typeof scene?.visualPrompt === 'string' ? scene.visualPrompt.trim() : undefined,
+                characters: Array.isArray(scene?.characters) ? scene.characters.filter((name: any) => typeof name === 'string' && name.trim()).map((name: string) => name.trim()) : [],
+                location: typeof scene?.location === 'string' ? scene.location.trim() : '',
+                mood: typeof scene?.mood === 'string' && scene.mood.trim() ? scene.mood.trim() : mood,
+                camera: typeof scene?.camera === 'string' && scene.camera.trim() ? scene.camera.trim() : 'Cinematic shot',
+                audio: typeof scene?.audio === 'string' && scene.audio.trim() ? scene.audio.trim() : 'Ambient sounds',
+                duration: Math.max(2, Math.min(30, Number(scene?.duration) || 5)),
+                status: 'pending' as const
             };
-        });
-    }, settings.textModel || settings.activeModelId || 'auto', signal);
+        }).filter((scene: MovieScene) => scene.description || scene.visualPrompt);
+
+        if (normalizedScenes.length === 0) {
+            throw new Error('A(z) ' + (chunkIndex + 1) + '. filmforgatókönyv-csomag nem tartalmaz használható jelenetet.');
+        }
+        allScenes.push(...normalizedScenes);
+    }
+
+    return allScenes;
 };
 
 /**
