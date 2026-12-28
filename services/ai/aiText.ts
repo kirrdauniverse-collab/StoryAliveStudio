@@ -275,6 +275,39 @@ RULES:
         userPromptBase = `TASK: Analyze text. Input: "${contextText}". Type: ${analysisPrompt}.${customInstructionText}`;
     }
 
+    // Optional target-language QA for multi-pass translation. The first pass creates
+    // the draft; LanguageTool can then provide advisory diagnostics to the refine/verify
+    // pass. It never edits the translation or sends text unless the user enabled it.
+    let translationLanguageGuidance = '';
+    if (
+        isTranslation &&
+        aiSettings.languageToolEnabled === true &&
+        String(params.translationDraft || '').trim() &&
+        (params.translationPhase === 'refine' || params.translationPhase === 'verify') &&
+        resolveLanguageToolCode(translationTarget)
+    ) {
+        try {
+            const guidance = await getLanguageToolGuidance(
+                String(params.translationDraft),
+                translationTarget,
+                {
+                    enabled: true,
+                    baseUrl: aiSettings.languageToolBaseUrl,
+                    username: aiSettings.languageToolUsername,
+                    apiKey: aiSettings.languageToolApiKey
+                },
+                signal
+            );
+            if (guidance.hints.length) {
+                translationLanguageGuidance = `\\n\\nOPTIONAL TARGET-LANGUAGE QA (LanguageTool, ${guidance.language}; advisory only):\\nThese diagnostics refer to the current translation draft. Compare each finding with the source meaning, character voice, names, dialect and literary context. Do not apply a suggestion blindly; preserve correct and intentional phrasing.\\n${guidance.hints.join('\\n')}\\n`;
+                logger.info(`[AIText] Translation LanguageTool: ${guidance.hints.length} célnyelvi támpont (${guidance.language}).`, 'AIText');
+            }
+        } catch (error: any) {
+            if (signal?.aborted || error?.name === 'AbortError') throw error;
+            logger.warn(`[AIText] Fordítási LanguageTool-ellenőrzés nem érhető el; a fordítás folytatódik: ${error?.message || error}`, 'AIText');
+        }
+    }
+
     const outerSignal = signal;
     return await runWithFallback(async (modelId, retryCount, opSignal, attemptInfo) => {
         const signal = opSignal || outerSignal;
@@ -288,7 +321,7 @@ RULES:
         const currentContext = activeTranslationPrompt
             ? activeTranslationPrompt.systemPrompt
             : `${systemPrompt}\n${isMatureAllowed ? strategy.context : defaultStrategy.context}`;
-        const currentUserPrompt = activeTranslationPrompt ? activeTranslationPrompt.userPrompt : userPromptBase;
+        const currentUserPrompt = (activeTranslationPrompt ? activeTranslationPrompt.userPrompt : userPromptBase) + translationLanguageGuidance;
         const requestTemperature = isTranslation ? 0.25 : strategy.temperature;
 
         const model = findModelInfo(modelId);
