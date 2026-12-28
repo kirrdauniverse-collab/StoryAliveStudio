@@ -226,10 +226,16 @@ RULES:
         const outlineBlock = params.storyOutline
             ? '\nAPPROVED STORY PLAN (follow its sequence and preserve its unresolved threads):\n' + String(params.storyOutline)
             : '';
-        const continuationBlock = continuationMode
-            ? '\nPART ' + storyPartIndex + ' OF ' + storyPartCount +
-              ': This is a continuation segment of one larger work. Advance the next planned events; do not restart the story, recap previous events, resolve the whole plot early, or add a new opening.'
+        const continuationBlock = storyPartCount > 1
+            ? '\nPART ' + storyPartIndex + ' OF ' + storyPartCount + ': This is one segment of a larger planned work. ' +
+              (continuationMode
+                  ? 'Continue immediately from the previous segment; do not restart, recap or repeat it.'
+                  : 'Begin the work and develop only the opening beats in the approved plan; do not rush through later chapters.') +
+              (storyPartIndex < storyPartCount
+                  ? ' Keep major conflicts and planned resolutions open for later segments; do not resolve the whole story yet.'
+                  : ' This is the final segment: complete the planned climax and provide a satisfying resolution without introducing a new major plot thread.')
             : '\nSTORY STRUCTURE: Establish a compelling opening, clear character goals, meaningful stakes, causal scene progression, rising tension, and a satisfying development appropriate to the requested length. Avoid generic filler, repeated explanations, abrupt resolutions and convenient coincidences.';
+
         userPromptBase = [
             'TASK: Write original literary fiction in HTML.',
             'CONTENT LANGUAGE: ' + contentLang + '.',
