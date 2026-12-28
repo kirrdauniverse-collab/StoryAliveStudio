@@ -8,7 +8,8 @@ import { CounterInput } from './CounterInput';
 import { logger } from '../services/loggerService';
 import { inferProviderFromModelId } from '../services/ai/aiBase';
 import { splitIntoParagraphChunks } from '../services/ai/aiUtils';
-import { resolveTranslationChunkSize } from '../services/ai/translationPrompt';
+import { prepareTranslationSource, resolveTranslationChunkSize } from '../services/ai/translationPrompt';
+import { simplifyHtmlForAI } from '../services/ai/aiUtils';
 import { beginNormalModeBudget, endNormalModeBudget } from '../services/ai/normalModeBudget';
 import { t as translate } from '../services/i18n';
 
@@ -49,6 +50,23 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
         transStyle: TRANS_STYLES[0],
         analysisType: ANALYSIS_TYPES[0]
     });
+    const [translationOptions, setTranslationOptions] = useState(() => {
+        try {
+            const saved = JSON.parse(localStorage.getItem('sa_translation_options') || '{}');
+            return {
+                passes: Math.min(3, Math.max(1, Number(saved.passes) || 2)),
+                removeHyphenation: saved.removeHyphenation !== false,
+                stripFormatting: saved.stripFormatting !== false,
+                chunkMode: saved.chunkMode === 'manual' ? 'manual' : 'auto',
+                chunkSize: Math.min(30000, Math.max(200, Number(saved.chunkSize) || Number(providerSettings?.aiChunkSize) || 2000))
+            };
+        } catch {
+            return { passes: 2, removeHyphenation: true, stripFormatting: true, chunkMode: 'auto' as const, chunkSize: Number(providerSettings?.aiChunkSize) || 2000 };
+        }
+    });
+    useEffect(() => {
+        try { localStorage.setItem('sa_translation_options', JSON.stringify(translationOptions)); } catch {}
+    }, [translationOptions]);
     const [loading, setLoading] = useState(false);
     // HIBA JAVÍTÁS (2026-10-04): A selectedModel induláskor a
     // providerSettings.textModel-ből inicializálódjon — ne 'auto'-ból.
@@ -241,23 +259,39 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
             };
             let result: Awaited<ReturnType<typeof generateComplexContent>>;
             if (mode === 'TRANSLATION') {
-                const sourceText = String(project.content || '');
-                const chunks = splitIntoParagraphChunks(sourceText, resolveTranslationChunkSize(selectedModel));
+                let sourceText = String(project.content || '');
+                if (translationOptions.removeHyphenation) sourceText = prepareTranslationSource(sourceText, true);
+                if (translationOptions.stripFormatting) {
+                    try { sourceText = simplifyHtmlForAI(sourceText); }
+                    catch { logger.warn('A formázás egyszerűsítése nem sikerült; az eredeti HTML-szerkezetet használjuk.', 'AIGenerator'); }
+                }
+                const autoChunkSize = resolveTranslationChunkSize(selectedModel);
+                const chunkSize = translationOptions.chunkMode === 'manual' ? translationOptions.chunkSize : autoChunkSize;
+                const chunks = splitIntoParagraphChunks(sourceText, chunkSize);
                 if (!chunks.length) throw new Error('Nincs lefordítható szöveg a szerkesztőben.');
                 const translatedParts: string[] = [];
                 let previousTranslationContext = '';
                 for (let index = 0; index < chunks.length; index++) {
                     if (abortControllerRef.current?.signal.aborted) throw new DOMException('Translation cancelled', 'AbortError');
-                    showToast(`Fordítás folyamatban: ${index + 1}/${chunks.length}. csomag`, 'info');
-                    const part = await generateComplexContent('TRANSLATION', {
-                        ...generationParams,
-                        contextText: chunks[index],
-                        translationContext: previousTranslationContext
-                    }, abortControllerRef.current.signal);
-                    translatedParts.push(part.content);
-                    previousTranslationContext = part.content.slice(-1800);
+                    let draft = '';
+                    for (let pass = 1; pass <= translationOptions.passes; pass++) {
+                        if (abortControllerRef.current?.signal.aborted) throw new DOMException('Translation cancelled', 'AbortError');
+                        const phase = pass === 1 ? 'translate' : pass === 2 ? 'refine' : 'verify';
+                        showToast(`Fordítás: ${index + 1}/${chunks.length}. csomag · ${pass}/${translationOptions.passes}. kör`, 'info');
+                        const part = await generateComplexContent('TRANSLATION', {
+                            ...generationParams,
+                            contextText: chunks[index],
+                            translationContext: previousTranslationContext,
+                            translationPhase: phase,
+                            translationDraft: draft
+                        }, abortControllerRef.current.signal);
+                        draft = part.content;
+                    }
+                    if (!draft.trim()) throw new Error(`A(z) ${index + 1}. fordítási csomag üres eredményt adott. A teljes fordítás nem készült el.`);
+                    translatedParts.push(draft);
+                    previousTranslationContext = draft.slice(-1800);
                 }
-                result = { title: 'AI Translation', content: translatedParts.join('\n') };
+                result = { title: 'AI Translation', content: translatedParts.join('\\n') };
             } else {
                 result = await generateComplexContent(mode, generationParams, abortControllerRef.current.signal);
             }
@@ -603,6 +637,29 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
                                         {TRANS_STYLES.map(s => <option key={s} value={s}>{s}</option>)}
                                     </select>
                                 </div>
+                            </div>
+                            <div className="md:col-span-2 rounded-xl border border-slate-200 dark:border-slate-700 p-4 space-y-4">
+                                <h4 className="font-bold text-slate-800 dark:text-slate-200">Fordítási minőség és bemenet</h4>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                    <label className="text-sm font-medium text-slate-700 dark:text-slate-300">Fordítási körök
+                                        <select className="mt-1 w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" value={translationOptions.passes} onChange={e => setTranslationOptions(o => ({ ...o, passes: Number(e.target.value) }))}>
+                                            <option value={1}>1 – Alapfordítás</option><option value={2}>2 – Irodalmi finomítás</option><option value={3}>3 – Finomítás és ellenőrzés</option>
+                                        </select>
+                                    </label>
+                                    <label className="text-sm font-medium text-slate-700 dark:text-slate-300">Csomagméret
+                                        <select className="mt-1 w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" value={translationOptions.chunkMode} onChange={e => setTranslationOptions(o => ({ ...o, chunkMode: e.target.value as 'auto' | 'manual' }))}>
+                                            <option value="auto">Automatikus – modellhez igazítva</option><option value="manual">Kézi méret</option>
+                                        </select>
+                                    </label>
+                                </div>
+                                {translationOptions.chunkMode === 'manual' && <label className="block text-sm text-slate-700 dark:text-slate-300">Kézi csomagméret (karakter)
+                                    <input type="number" min={200} max={30000} step={100} value={translationOptions.chunkSize} onChange={e => setTranslationOptions(o => ({ ...o, chunkSize: Math.min(30000, Math.max(200, Number(e.target.value) || 200)) }))} className="mt-1 w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" />
+                                </label>}
+                                <div className="flex flex-col gap-2 text-sm text-slate-700 dark:text-slate-300">
+                                    <label className="flex items-center gap-2"><input type="checkbox" checked={translationOptions.removeHyphenation} onChange={e => setTranslationOptions(o => ({ ...o, removeHyphenation: e.target.checked }))} /> Szóelválasztások eltávolítása a fordítás idejére</label>
+                                    <label className="flex items-center gap-2"><input type="checkbox" checked={translationOptions.stripFormatting} onChange={e => setTranslationOptions(o => ({ ...o, stripFormatting: e.target.checked }))} /> Formázás egyszerűsítése a fordítás idejére</label>
+                                </div>
+                                <p className="text-xs text-slate-500 dark:text-slate-400">A csomagok mondathatáron kerekülnek. A tisztítás csak ideiglenes fordítási példányon történik; az eredeti kézirat változatlan marad.</p>
                             </div>
                         )}
 
