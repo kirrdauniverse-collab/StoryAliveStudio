@@ -7,6 +7,8 @@ import { ModelManager } from './ModelManager';
 import { CounterInput } from './CounterInput';
 import { logger } from '../services/loggerService';
 import { inferProviderFromModelId } from '../services/ai/aiBase';
+import { splitIntoParagraphChunks } from '../services/ai/aiUtils';
+import { resolveTranslationChunkSize } from '../services/ai/translationPrompt';
 import { beginNormalModeBudget, endNormalModeBudget } from '../services/ai/normalModeBudget';
 import { t as translate } from '../services/i18n';
 
@@ -219,13 +221,12 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
                 return;
             }
 
-            const result = await generateComplexContent(mode, {
+            const generationParams = {
                 prompt: effectivePrompt,
                 genre: settings.genre,
                 mood: settings.mood,
                 style: settings.style,
-                // JAVÍTÁS (2026-11-02): STORY módban a useEditorAsBasis határozza meg,
-                // hogy a szerkesztő tartalom (project.content) elküldésre kerül-e.
+                // STORY módban a useEditorAsBasis határozza meg, hogy a szerkesztő tartalom elküldésre kerül-e.
                 // TRANSLATION/ANALYSIS módok mindig a szerkesztő tartalmat használják.
                 contextText: (mode === 'STORY' && !useEditorAsBasis) ? undefined : project.content,
                 targetLanguage: extraParams.targetLanguage,
@@ -237,7 +238,29 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
                 customInstruction: settings.customInstruction,
                 modelId: selectedModel,
                 storyBible: project.storyBible
-            }, abortControllerRef.current.signal);
+            };
+            let result: Awaited<ReturnType<typeof generateComplexContent>>;
+            if (mode === 'TRANSLATION') {
+                const sourceText = String(project.content || '');
+                const chunks = splitIntoParagraphChunks(sourceText, resolveTranslationChunkSize(selectedModel));
+                if (!chunks.length) throw new Error('Nincs lefordítható szöveg a szerkesztőben.');
+                const translatedParts: string[] = [];
+                let previousTranslationContext = '';
+                for (let index = 0; index < chunks.length; index++) {
+                    if (abortControllerRef.current?.signal.aborted) throw new DOMException('Translation cancelled', 'AbortError');
+                    showToast(`Fordítás folyamatban: ${index + 1}/${chunks.length}. csomag`, 'info');
+                    const part = await generateComplexContent('TRANSLATION', {
+                        ...generationParams,
+                        contextText: chunks[index],
+                        translationContext: previousTranslationContext
+                    }, abortControllerRef.current.signal);
+                    translatedParts.push(part.content);
+                    previousTranslationContext = part.content.slice(-1800);
+                }
+                result = { title: 'AI Translation', content: translatedParts.join('\\n') };
+            } else {
+                result = await generateComplexContent(mode, generationParams, abortControllerRef.current.signal);
+            }
             onGenerate(result.content, result.title);
             showToast(translate('toast.success'), 'success');
         } catch (err: any) {
