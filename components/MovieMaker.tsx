@@ -11,7 +11,6 @@ import {
 } from './Icons';
 import { ModelManager } from './ModelManager';
 import { t as translate } from '../services/i18n';
-import { isLocalComfyUIEnabled } from '../services/comfyUiGeneration';
 import { generateMovieMP4 } from '../services/mediaExport';
 import { saveFile } from '../services/fileService';
 
