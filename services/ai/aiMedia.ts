@@ -490,7 +490,7 @@ export const generateGameCode = async (content: string, genre: DigitalGenre, mod
         '- Keep the game self-contained; avoid external libraries, remote assets and network dependencies.',
         '- Use robust state handling and prevent repeated input from breaking the game.',
         '- Provide clear visual feedback and readable UI at common screen sizes.',
-        '- Use the story's established characters, locations, conflicts and motifs as game content. Preserve names and world facts.',
+        "- Use the story's established characters, locations, conflicts and motifs as game content. Preserve names and world facts.",
         '- Do not reproduce long passages of the manuscript as game text. Convert story elements into original gameplay.',
         isMatureAllowed ? 'Preserve mature tone only where permitted by the selected provider safety requirements. Do not disguise disallowed content.' : '',
         'STORY CONTEXT (representative beginning, middle and ending samples of one complete work):',

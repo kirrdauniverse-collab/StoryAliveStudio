@@ -689,6 +689,7 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
                         )}
 
                         {mode === 'TRANSLATION' && (
+                            <>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                                 <div>
                                     <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">Célnyelv</label>
@@ -726,6 +727,7 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
                                 </div>
                                 <p className="text-xs text-slate-500 dark:text-slate-400">A csomagok mondathatáron kerekülnek. A tisztítás csak ideiglenes fordítási példányon történik; az eredeti kézirat változatlan marad.</p>
                             </div>
+                            </>
                         )}
 
                         {mode === 'ANALYSIS' && (

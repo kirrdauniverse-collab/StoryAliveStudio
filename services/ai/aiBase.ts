@@ -688,17 +688,28 @@ export const getAiClient = (providerId: string = 'google'): any => {
 
                     // KRITIKUS: Ha nem található a modell v1-en, próbáljuk v1beta-n!
                     if (res.status === 404 && version === 'v1') {
-                        logger.warn(`[Google API] Model ${cleanModel} not found on v1. Trying v1beta...`, "AIBase");
-                        return fetchWithRetry(retries, 0, 'v1beta');
+                        logger.warn(`[Google API] Model ${cleanModel} not found on v1. Trying v1beta without resetting retry backoff...`, "AIBase");
+                        // The API-version fallback is not a new retry budget. Preserve
+                        // the current delay so a following 429 cannot become a 0ms loop.
+                        return fetchWithRetry(retries, delay, 'v1beta');
                     }
 
                     if (res.status === 429) {
                         if (retries > 0) {
-                            logger.warn(`[Google API] 429 Quota limit (Project: ${providerId}). Retrying in ${delay}ms...`, "AIBase");
+                            const retryAfter = res.headers.get('Retry-After');
+                            const retryAfterNumber = retryAfter ? Number(retryAfter) : NaN;
+                            const retryAfterDate = retryAfter ? Date.parse(retryAfter) : NaN;
+                            const retryAfterMs = Number.isFinite(retryAfterNumber)
+                                ? Math.max(0, retryAfterNumber * 1000)
+                                : Number.isFinite(retryAfterDate)
+                                    ? Math.max(0, retryAfterDate - Date.now())
+                                    : 0;
+                            const waitMs = Math.max(delay, retryAfterMs);
+                            logger.warn(`[Google API] 429 Quota limit (Project: ${providerId}). Retrying in ${waitMs}ms...`, "AIBase");
                             // Várakozás közben is reagálunk a külső abortra.
                             await new Promise((resolve, reject) => {
                                 if (signal?.aborted) return reject(new DOMException('Aborted', 'AbortError'));
-                                const t = setTimeout(resolve, delay);
+                                const t = setTimeout(resolve, waitMs);
                                 signal?.addEventListener('abort', () => {
                                     clearTimeout(t);
                                     reject(new DOMException('Aborted', 'AbortError'));

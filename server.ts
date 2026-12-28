@@ -1800,7 +1800,7 @@ async function startServer() {
       server: {
         middlewareMode: true,
         hmr: false,
-        watch: null, // Kikapcsoljuk a fájlnézőt — nem kell dev módban újraindítani
+        watch: {}, // Keep Vite's file watcher active while HMR remains disabled; source changes must be served by a fresh module graph.
       },
       appType: "spa",
       optimizeDeps: { noDiscovery: false },

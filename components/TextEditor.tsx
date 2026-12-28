@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import localforage from 'localforage';
-import { Minus, Plus, RotateCw, RefreshCw, Trash2, Loader2, AlertTriangle, StopCircle, Bot, Check, X } from './Icons.tsx';
+import { Minus, Plus, RotateCw, RefreshCw, Trash2, Loader2, AlertTriangle, StopCircle, Bot, Check, X, Eye } from './Icons.tsx';
 import { AIEditSettings, generateIllustration, generateImagePrompt } from '../services/geminiService.ts';
 import { saveStoryFile, exportToDocx, importFile, exportToTextFile, exportToRtf, exportToOdt } from '../services/fileService.ts';
 import { generateEPUB } from '../services/ebookExport';
@@ -4395,6 +4395,9 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                                             <div className="flex items-center justify-between gap-2 text-[10px] font-bold text-indigo-600 dark:text-indigo-300">
                                                 <span>{suggestion.type || 'Javaslat'}</span>
                                                 <span>{suggestion.chunkIndex !== undefined && suggestion.chunkCount ? `${suggestion.chunkIndex + 1}/${suggestion.chunkCount}. csomag` : ''}</span>
+                                                <button type="button" onClick={() => scrollToSuggestion(suggestion)} title="Mutasd a helyét" aria-label="Mutasd a javaslat helyét" className="p-1 text-blue-500 hover:bg-blue-50 rounded">
+                                                    <Eye className="w-3 h-3" />
+                                                </button>
                                             </div>
                                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-1">
                                                 <div>

@@ -57,7 +57,7 @@ import {
 } from './responseFinish';
 import { generateOpenRouterText } from '../externalAPIs';
 import { startRun, recordRunChunk, finishRun, saveRunCheckpoint } from './runLog';
-import { validateEditSuggestions, getEditSuggestionValidationReason, isExplicitEmptySuggestionArray, isLikelyForeignLanguageReplacement, validateEditSuggestionsTiered, resolveValidationMode, safeSuggestionText, localizeSuggestionExplanation } from './suggestionValidation';
+import { validateEditSuggestions, getEditSuggestionValidationReason, isExplicitEmptySuggestionArray, isLikelyForeignLanguageReplacement, validateEditSuggestionsTiered, resolveValidationMode, safeSuggestionText, localizeSuggestionExplanation, restoreFormattingSourceWords } from './suggestionValidation';
 import { getTrustedResumeCheckpoint, isChunkBeforeResumeCheckpoint, recordChunkOutcome } from './chunkProgress';
 import { stripIntroducedMarkdownEmphasis } from './mistralOutputSanitizer';
 import { getLanguageToolGuidance, resolveLanguageToolCode } from './languageTool';
@@ -1080,7 +1080,7 @@ export const getAIEditSuggestions = async (
                         }
                     }
                     let result: any[] = [];
-                    const qualityPassCount = (mode === 'fix' || mode === 'proofread' || mode === 'format') ? Math.max(1, Math.min(3, Math.round(Number(settings?.qualityPasses) || 1))) : 1;
+                    const qualityPassCount = (mode === 'format') ? Math.max(1, Math.min(2, Math.round(Number(settings?.qualityPasses) || 1))) : (mode === 'fix' || mode === 'proofread') ? Math.max(1, Math.min(3, Math.round(Number(settings?.qualityPasses) || 1))) : 1;
                     for (let qualityPassIndex = 0; qualityPassIndex < qualityPassCount; qualityPassIndex++) {
                         if (qualityPassIndex > 0 && (!Array.isArray(result) || result.length === 0)) break;
                         try {
@@ -1187,8 +1187,8 @@ Only perform the specific operation defined by the task. If no required change e
                     let schema = EDIT_SUGGESTION_SCHEMA;
 
                     if (mode === 'fix') {
-                        taskDescription = `CONTENT-FAITHFUL LANGUAGE EDITING: Correct spelling, grammar and punctuation, and improve awkward, unnatural or repetitive phrasing with light, natural stylistic polishing where it clearly improves readability. This is an editing task, not unrestricted rewriting. Preserve the story's meaning, events, facts, character intentions, point of view, authorial voice, character-specific speech, humor, dialect and tone. Preserve profanity, vulgarity, sexual wording and deliberately raw expressions; never censor, soften, omit or replace them with euphemisms. Do not add new narrative facts or events unless the user's additional instruction explicitly requests that change.`;
-                        strictModeRules = `Correct genuine language errors and make restrained stylistic improvements when they clearly improve fluency or remove awkward repetition. Do not change meaning, event order, facts, character intentions, relationships, point of view or the author's distinctive voice. Preserve names, dialect, unusual but intentional expressions, humor, and each character's vocabulary. NEVER censor, sanitize, soften, omit or euphemize profanity, vulgarity, sexual wording or other deliberately raw language. Do not add facts, actions, descriptions or dialogue unless the USER ADDITIONAL INSTRUCTION explicitly asks for them; when it does, carry out that request faithfully and only to the requested extent. originalSnippet must be an exact quote from INPUT TEXT. suggestedSnippet must preserve all unaffected source material. Explain the specific change in the UI language (${uiLang}). If uncertain whether a change preserves intent or voice, leave it unchanged.`;
+                        taskDescription = `CONSERVATIVE, CONTENT-FAITHFUL LANGUAGE EDITING: Correct only clear, objective spelling, grammar and punctuation errors. Improve awkward phrasing only when it is demonstrably incorrect or confusing; do not polish merely because another wording sounds smoother. Never replace a valid source word with a synonym, near-synonym or speculative correction. Before changing a word, verify that the source form is genuinely erroneous in context and that the replacement is unambiguously correct. Preserve unusual, paradoxical, contradictory, humorous, absurd, vulgar, dialectal and deliberately raw expressions exactly when they may be intentional authorial choices. Preserve the story's meaning, events, facts, character intentions, point of view, authorial voice, character-specific speech, humor, dialect and tone. Preserve profanity, vulgarity and sexual wording; never censor, soften, omit or replace them with euphemisms. Do not add new narrative facts or events unless the user's additional instruction explicitly requests that change.`;
+                        strictModeRules = `Make only high-confidence, objectively necessary language corrections. Do not make stylistic substitutions, synonym swaps or changes based on personal preference. A valid but unusual word or sentence is not an error merely because it looks unfamiliar. Preserve deliberate paradoxes, contradictions, absurd humour, irony, metaphor, dialect, character-specific speech and intentionally awkward literary phrasing. Do not change meaning, event order, facts, character intentions, relationships, point of view or the author's distinctive voice. Preserve names and each character's vocabulary. NEVER censor, sanitize, soften, omit or euphemize profanity, vulgarity, sexual wording or other deliberately raw language. Do not add facts, actions, descriptions or dialogue unless the USER ADDITIONAL INSTRUCTION explicitly asks for them; when it does, carry out that request faithfully and only to the requested extent. originalSnippet must be an exact quote from INPUT TEXT. suggestedSnippet must preserve all unaffected source material. Explain the specific, objective reason for each change in the UI language (${uiLang}). If uncertain whether a change is genuinely necessary and correct, leave it unchanged.`;
                     } else if (mode === 'proofread') {
                         taskDescription = `STRICT PROOFREADING: Correct only obvious typos, spelling, punctuation and unequivocal grammar errors. Do not alter style, vocabulary, sentence structure or formatting.`;
                         strictModeRules = `Minimal corrections only. No stylistic polish, synonyms, rewriting or subjective preferences. Respect literary phrasing, dialect, names and technical terms. originalSnippet must be exact source text. Explain briefly in the UI language (${uiLang}), regardless of the source language. If no genuine error exists, return no suggestion.`;
@@ -1329,6 +1329,7 @@ ${providerSpecificOutputRules}
                     const fullPrompt = strategy.context + customInstructionContext + continuityContext + outlineContext + languageGuidanceContext + retryFormatRepair + '\n\n' + schemaInstruction + '\n\nINPUT TEXT:\n"""' + chunk + '"""' + qualityReviewInstruction;
                     let resultJson: any[] = [];
                     let rawModelResponse = '';
+                    let modelFinishReason: string | undefined;
                     // Keep the raw reply in memory only; diagnostics store rejection reasons, not manuscript text.
                     // HIBA JAVÍTÁS (2026-11-01): reasoningExhausted flag — akkor
                     // igaz, ha a modell kifogyott a tokenekből (finish_reason: length)
@@ -1349,6 +1350,7 @@ ${providerSpecificOutputRules}
                             }
                         });
                         const googleFinish = (response as any).data?.candidates?.[0]?.finishReason;
+                        modelFinishReason = googleFinish;
                         const googleText = (response.text || '').trim();
                         if (!googleText) {
                             if (String(googleFinish || '').toUpperCase().includes('MAX_TOKENS')) {
@@ -1607,6 +1609,7 @@ ${providerSpecificOutputRules}
                             const data = await res.json();
                             const parts = readAssistantParts(data.choices?.[0]);
                             lastFinishReason = parts.finishReason;
+                            modelFinishReason = parts.finishReason;
                             reasoningOnly = !parts.content && !!parts.reasoning;
                             responseText = parts.content;
 
@@ -1673,8 +1676,10 @@ ${providerSpecificOutputRules}
                         }
                     }
                     if (inspectedResponse.status === 'invalid' || !hasEditSuggestionPayload(inspectedResponse.value)) {
+                        const rawPreview = String(rawModelResponse || '');
+                        logger.error(`[AIText] JSON-helyreállítás sikertelen | Feladat: ${mode} | Modell: ${modelId} | Provider: ${providerId} | Csomag: ${globalIdx + 1}/${finalChunks.length} | Válaszhossz: ${rawPreview.length} karakter | finish_reason: ${modelFinishReason || 'nincs adat'} | Kezdet: ${rawPreview.slice(0, 100).replace(/\s+/g, ' ')} | Vég: ${rawPreview.slice(-100).replace(/\s+/g, ' ')}`, 'AIText');
                         throw createInvalidJsonResponseError(providerId, modelId,
-                            `Csomag: ${chunk.length} karakter. A válasz nem szerkesztési javaslatok tömbje (a válaszstruktúra nem tartalmazott felismerhető szerkesztési mezőket).`);
+                            `Csomag: ${chunk.length} karakter; modellválasz: ${rawPreview.length} karakter; finish_reason: ${modelFinishReason || 'nincs adat'}. A JSON-helyreállítás nem talált biztonságosan használható szerkesztési javaslatot.`);
                     }
                     resultJson = inspectedResponse.value;
 
@@ -1859,7 +1864,7 @@ ${providerSpecificOutputRules}
                             completedChunkIndexes,
                             completedCount,
                             globalIdx,
-                            chunkSucceeded
+                            chunkSucceeded && mode !== 'format'
                         );
                         completedCount = outcome.resumeCheckpoint;
                         reportProgress('Következő csomag előkészítése');
@@ -1877,6 +1882,7 @@ ${providerSpecificOutputRules}
             // a 'chunk' változó NEM volt hatókörben (csak a fenti batch.map-ben
             // létezett) → ReferenceError, ha a continue-fallback ág valaha futott.
             // Most a forEach indexéből visszanyerjük az eredeti csomagszöveget.
+            const validatedFormatChunkIndexes = new Set<number>();
             batchResults.forEach((chunkRes, resIdx) => {
                 const chunk = batch[resIdx] || '';
                 if (!chunkRes) return; // Skip skipped chunks
@@ -1890,14 +1896,14 @@ ${providerSpecificOutputRules}
                         logger.warn('[AIText] Formázási csomag elutasítva: a modell nem strukturált javaslatlistát adott.', 'AIText');
                         return;
                     }
-                    if (chunkRes.length === 0) return;
+                    if (chunkRes.length === 0) { if (mode === 'format') validatedFormatChunkIndexes.add(i + resIdx); return; }
                     const mergedChunk = resolveFormatChunkResult(chunk, chunkRes);
                     if (!mergedChunk) {
                         failedChunks++;
                         logger.warn('[AIText] Formázási csomag elutasítva: a modell részjavaslatai nem illeszthetők össze veszteség és átfedés nélkül (csomag ' + (i + resIdx + 1) + '/' + finalChunks.length + ').', 'AIText');
                         return;
                     }
-                    if (mergedChunk.suggestedSnippet === chunk) return;
+                    if (mergedChunk.suggestedSnippet === chunk) { validatedFormatChunkIndexes.add(i + resIdx); return; }
                     chunkRes = [{ originalSnippet: chunk, suggestedSnippet: mergedChunk.suggestedSnippet, explanation: 'A teljes forráscsomag formázása.' }];
                 }
 
@@ -1930,6 +1936,7 @@ ${providerSpecificOutputRules}
                     return;
                 }
 
+                let formatChunkRejected = false;
                 chunkRes.forEach((rawItem: any) => {
                   // Egyetlen hibás javaslat SOHA nem állíthatja meg a futást
                   // (2026-12-16: a 6. csomag összeomlása miatt a 7–12. csomag
@@ -1950,9 +1957,18 @@ ${providerSpecificOutputRules}
                     // candidate to the exact source chunk captured before the AI request.
                     if (mode === 'format') {
                         item = { ...item, originalSnippet: chunk };
+                        const formattedText = safeSuggestionText(item.suggestedSnippet);
+                        const restoredWords = restoreFormattingSourceWords(chunk, formattedText);
+                        if (restoredWords && restoredWords.replacements > 0) {
+                            item = { ...item, suggestedSnippet: restoredWords.html };
+                            logger.warn(`[AIText] Formázási szóvédelem: ${restoredWords.replacements} modell által megváltoztatott kéziratszó visszaállítva az eredeti szövegből; a HTML-formázás megőrizve (csomag ${i + resIdx + 1}/${finalChunks.length}).`, 'AIText');
+                        } else if (!restoredWords) {
+                            logger.warn(`[AIText] Formázási szóvédelem: a kéziratszavak száma is megváltozott, ezért automatikus helyreállítás nem biztonságos (csomag ${i + resIdx + 1}/${finalChunks.length}); a javaslatot a szigorú ellenőrzés elbírálja.`, 'AIText');
+                        }
                     }
                     const tiered = validateEditSuggestionsTiered([item], chunk, mode, vMode, { allowFormattingPunctuationChanges: allowFormatPunctuationChanges, allowFormattingWordChanges: false, allowExplicitUserRequestedExpansion });
                     if (tiered.accepted.length === 0) {
+                        if (mode === 'format') formatChunkRejected = true;
                         const reason = tiered.rejected[0]?.reason || 'unknown';
                         logger.warn(`[AIText] Javaslat elutasítva (validáció: ${reason}, mód: ${vMode}) | Modell: ${targetModelId}`, "AIText");
                         if (persistRejectedEditSuggestion(tiered.rejected[0]?.item || item, reason, i + resIdx, finalChunks.length, mode, projectId)) {
@@ -1969,6 +1985,7 @@ ${providerSpecificOutputRules}
                             logger.warn(`[AIText] A formázási javaslat nem tartotta be a bekapcsolt tipográfiai profilt: ${reason}`, 'AIText');
                             if (persistRejectedEditSuggestion(item, reason, i + resIdx, finalChunks.length, mode, projectId)) totalRejectedSuggestions++;
                             failedChunks++;
+                            formatChunkRejected = true;
                             return;
                         }
                     }
@@ -2007,6 +2024,8 @@ ${providerSpecificOutputRules}
                         if (alteredProtectedToken) {
                             logger.warn(`[AIText] Formázási javaslat elutasítva: a modell módosította vagy kihagyta a védett média-/attribútumhelyőrzőt (${alteredProtectedToken.substring(0, 80)}).`, 'AIText');
                             if (persistRejectedEditSuggestion({ ...item, originalSnippet: originalRaw, suggestedSnippet: cleanedSuggested }, 'protected-placeholder-mismatch', i + resIdx, finalChunks.length, mode, projectId)) totalRejectedSuggestions++;
+                            if (mode === 'format') formatChunkRejected = true;
+                            if (mode === 'format') failedChunks++;
                             return;
                         }
                     }
@@ -2070,12 +2089,21 @@ ${providerSpecificOutputRules}
                         batchSuggestions.push(suggestion);
                     }
                   } catch (itemError: any) {
+                    if (mode === 'format') formatChunkRejected = true;
                     if (mode === 'format') failedChunks++;
                     if (persistRejectedEditSuggestion(rawItem, 'invalid-suggestion', i + resIdx, finalChunks.length, mode, projectId)) totalRejectedSuggestions++;
                     logger.warn(`[AIText] Hibás javaslat félretéve ellenőrzésre (a futás folytatódik): ${itemError?.message || String(itemError)}`, "AIText");
                   }
                 });
+                if (mode === 'format' && !formatChunkRejected) validatedFormatChunkIndexes.add(i + resIdx);
             });
+
+            if (mode === 'format') {
+                for (const validatedIndex of validatedFormatChunkIndexes) {
+                    const outcome = recordChunkOutcome(processedChunkIndexes, completedChunkIndexes, completedCount, validatedIndex, true);
+                    completedCount = outcome.resumeCheckpoint;
+                }
+            }
 
             // completedCount már a Promise-végi checkpoint frissítésével
             // a folytonos kész előtagot tükrözi.

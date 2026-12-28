@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { validateEditSuggestions, validateEditSuggestionsTiered, safeSuggestionText, isExplicitEmptySuggestionArray, isLikelyForeignLanguageReplacement } from './suggestionValidation';
+import { validateEditSuggestions, validateEditSuggestionsTiered, safeSuggestionText, isExplicitEmptySuggestionArray, isLikelyForeignLanguageReplacement, restoreFormattingSourceWords } from './suggestionValidation';
+import { extractJson, inspectJsonArray } from './aiUtils';
 describe('validateEditSuggestions',()=>{
  test('rejects an unrelated long-word substitution in fix mode',()=>{
   const source='A k\u00far\u00e1l\u00e1s ut\u00e1n t\u00e1vozott.';
@@ -76,11 +77,12 @@ describe('validateEditSuggestions',()=>{
   const result=validateEditSuggestionsTiered([item],source,'format','lenient',{allowFormattingPunctuationChanges:true});
   expect(result.accepted).toHaveLength(1);
  });
- test('lowest format tier permits word-level differences for explicit user review',()=>{
+ test('format mode never permits word-level differences, even with the legacy override',()=>{
   const source='Anna bement a boltba.';
   const item={originalSnippet:source,suggestedSnippet:'Anna gyorsan bement a boltba.',explanation:'Formázási javaslat.'};
   const result=validateEditSuggestionsTiered([item],source,'format','lenient',{allowFormattingPunctuationChanges:true,allowFormattingWordChanges:true});
-  expect(result.accepted).toHaveLength(1);
+  expect(result.accepted).toHaveLength(0);
+  expect(result.rejected[0]?.reason).toBe('format-changed-manuscript-words');
  });
  test('formatting must preserve every manuscript word even at the lowest slider setting',()=>{
   const source='Anna bement a boltba.';
@@ -184,5 +186,43 @@ describe('non-text suggestion fields (2026-12-16 local model log)',()=>{
   const r=validateEditSuggestionsTiered([item],item.originalSnippet,'fix','strict');
   expect(r.accepted).toHaveLength(0);
   expect(r.rejected[0]?.reason).toBe('fix-change-too-large');
+ });
+ test('restores changed manuscript words while preserving generated formatting',()=>{
+  const source='<p>A régi állomás titka.</p>';
+  const formatted='<h1>A modern állomás titka.</h1>';
+  const result=restoreFormattingSourceWords(source,formatted);
+  expect(result?.html).toBe('<h1>A régi állomás titka.</h1>');
+  expect(result?.replacements).toBe(1);
+ });
+ test('restores words across inline formatting elements without flattening markup',()=>{
+  const source='<p>Az öreg állomás.</p>';
+  const formatted='<p>A <em>régi</em> állomás.</p>';
+  const result=restoreFormattingSourceWords(source,formatted);
+  expect(result?.html).toBe('<p>Az <em>öreg</em> állomás.</p>');
+ });
+ test('refuses automatic word restoration when the model adds or drops words',()=>{
+  const result=restoreFormattingSourceWords('<p>A régi állomás.</p>','<p>A nagyon modern állomás.</p>');
+  expect(result).toBeNull();
+ });
+ test('JSON recovery keeps complete suggestions before a truncated final object',()=>{
+  const raw='[{"originalSnippet":"A {régi} állomás","suggestedSnippet":"<h1>A {régi} állomás</h1>","explanation":"Cím","meta":{"parts":[1,2]}},{"originalSnippet":"félbemaradt';
+  const result=extractJson(raw);
+  expect(result).toHaveLength(1);
+  expect(result[0].suggestedSnippet).toBe('<h1>A {régi} állomás</h1>');
+ });
+ test('JSON recovery repairs trailing commas in a complete suggestion object',()=>{
+  const raw='[{"originalSnippet":"A régi állomás.","suggestedSnippet":"<p>A régi állomás.</p>","explanation":"Formázás",}]';
+  const result=extractJson(raw);
+  expect(result).toHaveLength(1);
+  expect(result[0].explanation).toBe('Formázás');
+ });
+ test('JSON recovery respects nested braces and brackets inside quoted manuscript text',()=>{
+  const raw='[{"originalSnippet":"A {jel} [nem utasítás] marad.","suggestedSnippet":"<blockquote>A {jel} [nem utasítás] marad.</blockquote>","explanation":"Idézet","meta":{"nested":{"value":"x"}}}]';
+  const result=inspectJsonArray(raw);
+  expect(result.status).toBe('valid-data');
+  if (result.status === 'valid-data') {
+   expect(result.value).toHaveLength(1);
+   expect(result.value[0].originalSnippet).toBe('A {jel} [nem utasítás] marad.');
+  }
  });
 });

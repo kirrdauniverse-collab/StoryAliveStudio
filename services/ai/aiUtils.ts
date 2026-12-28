@@ -665,8 +665,6 @@ export const extractJson = (text: string): any[] => {
     const repairTruncatedArray = (raw: string): any[] | null => {
         const trimmed = raw.trim();
         if (!trimmed.startsWith('[')) return null;
-        // Keressük az utolsó STRINGEN KÍVÜLI '}' pozícióját — az utolsó
-        // teljes objektum vége. (A stringeken belüli '}' nem számít.)
         let inString = false, escape = false, lastObjEnd = -1;
         for (let i = 0; i < trimmed.length; i++) {
             const c = trimmed[i];
@@ -677,12 +675,67 @@ export const extractJson = (text: string): any[] => {
             if (c === '}') lastObjEnd = i;
         }
         if (lastObjEnd < 0) return null;
-        let candidate = trimmed.substring(0, lastObjEnd + 1) + ']';
-        candidate = candidate.replace(/,\s*\]$/, ']'); // felesleges záró vessző
+        const candidate = trimmed.substring(0, lastObjEnd + 1) + ']';
         try {
-            const parsed = safeJsonParse(candidate);
+            const parsed = safeJsonParse(candidate.replace(/,\s*\]$/, ']'));
             return Array.isArray(parsed) ? parsed : null;
         } catch { return null; }
+    };
+
+    // Salvage complete top-level objects from a damaged/truncated JSON array.
+    // Unlike the old object regex, this scanner understands nested objects,
+    // arrays, escaped quotes and braces inside manuscript strings.
+    const recoverCompleteArrayItems = (raw: string): any[] => {
+        const start = raw.indexOf('[');
+        if (start < 0) return [];
+        const recovered: any[] = [];
+        let objectStart = -1;
+        let objectDepth = 0;
+        let arrayDepth = 1;
+        let inString = false;
+        let escape = false;
+        for (let i = start + 1; i < raw.length; i++) {
+            const c = raw[i];
+            if (inString) {
+                if (escape) { escape = false; continue; }
+                if (c === '\\') { escape = true; continue; }
+                if (c === '"') inString = false;
+                continue;
+            }
+            if (c === '"') { inString = true; continue; }
+            if (c === '{') {
+                if (objectDepth === 0) objectStart = i;
+                objectDepth++;
+                continue;
+            }
+            if (c === '}') {
+                if (objectDepth > 0) objectDepth--;
+                if (objectDepth === 0 && objectStart >= 0) {
+                    const objectText = raw.slice(objectStart, i + 1);
+                    try {
+                        const parsed = safeJsonParse(objectText);
+                        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) recovered.push(parsed);
+                    } catch {
+                        // Only safe syntax repairs: line breaks inside strings and trailing commas.
+                        const repairedText = objectText
+                            .replace(/"([^"\\]*(?:\\.[^"\\]*)*)"/gs, match => match.replace(/\r?\n/g, '\\n'));
+                        try {
+                            const parsed = safeJsonParse(repairedText.replace(/,\s*([}\]])/g, '$1'));
+                            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) recovered.push(parsed);
+                        } catch { /* malformed object is skipped; earlier complete objects survive */ }
+                    }
+                    objectStart = -1;
+                }
+                continue;
+            }
+            if (objectDepth === 0 && c === ']') {
+                arrayDepth--;
+                if (arrayDepth <= 0) break;
+            } else if (objectDepth === 0 && c === '[') {
+                arrayDepth++;
+            }
+        }
+        return recovered;
     };
 
     // HIBA 6 JAVÍTÁS: Ha a modell wrapper objektumban adja vissza a tömböt
@@ -757,6 +810,11 @@ export const extractJson = (text: string): any[] => {
 
     candidates.push(...findBlocks(cleanText));
 
+    // Recover every complete object independently. This preserves earlier
+    // valid suggestions even when a later object or the closing array is broken.
+    const scannedItems = recoverCompleteArrayItems(cleanText);
+    if (scannedItems.length > 0) candidates.push(scannedItems);
+
     // M21: félbevágott tömb javítása — a regex-illesztések a levágott szövegből
     // csak AZ ELSŐ teljes objektumot nyerik ki (1 javaslat), miközben a
     // későbbi, szintén TELJES objektumok (a vágásig) elvesznének. A repair az
@@ -770,7 +828,20 @@ export const extractJson = (text: string): any[] => {
     }
 
     if (candidates.length > 0) {
-        return candidates.sort((a, b) => b.length - a.length)[0];
+        const payloadScore = (items: any[]) => items.reduce((score, item) => {
+            if (!item || typeof item !== 'object' || Array.isArray(item)) return score;
+            const hasOriginal = ['originalSnippet', 'originalText', 'original', 'sourceText', 'source', 'inputText', 'input']
+                .some(key => typeof item[key] === 'string');
+            const suggestedKeys = [
+                'suggestedSnippet', 'suggestedText', 'suggestedHtml', 'suggested',
+                'formattedHtml', 'formattedHTML', 'formatted_html', 'formattedText',
+                'formatted_content', 'newHtml', 'newHTML', 'replacement',
+                'resultHtml', 'result', 'html', 'output', 'content'
+            ];
+            const hasSuggested = suggestedKeys.some(key => typeof item[key] === 'string' && item[key].trim().length > 0);
+            return score + (hasSuggested ? 100 : 0) + (hasOriginal ? 20 : 0);
+        }, 0);
+        return candidates.sort((a, b) => payloadScore(b) - payloadScore(a) || b.length - a.length)[0];
     }
     return [];
 };

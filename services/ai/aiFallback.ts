@@ -356,7 +356,19 @@ const runWithFallbackInternal = async <T>(
             const push = (id: string | null | undefined) => {
                 if (!id) return;
                 const trimmed = id.trim();
-                if (trimmed.length > 0 && !candidates.includes(trimmed)) candidates.push(trimmed);
+                if (!trimmed) return;
+                // Invalid structured-output recovery must never route manuscript
+                // formatting to agent/tool, image, video, audio or other specialist models.
+                const capability = findModelInfo(trimmed) as any;
+                const taskType = String(capability?.testTask || '').toLowerCase();
+                const specialistModel = /(computer[-_ ]?use|antigravity|robotics|imagen|veo|tts|speech|audio|embedding|embed|music|(?:^|[-_])image(?:[-_]|$))/i.test(trimmed)
+                    || capability?.isVeo === true || capability?.isImagen === true || capability?.isTTS === true
+                    || ['image', 'video', 'audio'].includes(taskType);
+                if (requireCredentials && specialistModel) {
+                    logger.warn(`[NIGHT SHIFT] Nem megfelelő szöveges feladatra, tartalékmodell kihagyva: ${trimmed}`, 'Fallback');
+                    return;
+                }
+                if (!candidates.includes(trimmed)) candidates.push(trimmed);
             };
             fallbackModelList.forEach(push);
             modelsToTry.forEach(push);

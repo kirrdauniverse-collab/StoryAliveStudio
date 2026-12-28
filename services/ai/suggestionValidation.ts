@@ -92,6 +92,37 @@ const plainTextFromHtml = (html: string): string => {
 const wordSequence = (html: string): string[] =>
  plainTextFromHtml(html).match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu) || [];
 
+/**
+ * Restore the exact manuscript words inside model-generated formatting while
+ * keeping the model's HTML tags, attributes, whitespace and punctuation.
+ * This is permitted only when source and candidate contain the same number
+ * of word tokens. If a word was added/dropped, return null and fail closed.
+ */
+export const restoreFormattingSourceWords = (
+ sourceHtml: string,
+ formattedHtml: string
+): { html: string; replacements: number } | null => {
+ const sourceWords = wordSequence(sourceHtml);
+ const formattedWords = wordSequence(formattedHtml);
+ if (sourceWords.length !== formattedWords.length) return null;
+ const changed = sourceWords.some((word, index) => word !== formattedWords[index]);
+ if (!changed) return { html: formattedHtml, replacements: 0 };
+
+ let wordIndex = 0;
+ const restored = String(formattedHtml).replace(/<!--[\s\S]*?-->|<[^>]*>|[^<]+/g, segment => {
+  if (segment.startsWith('<')) return segment;
+  return segment.replace(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu, () => {
+   const replacement = sourceWords[wordIndex++];
+   return replacement ?? '';
+  });
+ });
+ if (wordIndex !== sourceWords.length) return null;
+ const restoredWords = wordSequence(restored);
+ if (restoredWords.length !== sourceWords.length ||
+     restoredWords.some((word, index) => word !== sourceWords[index])) return null;
+ return { html: restored, replacements: sourceWords.filter((word, index) => word !== formattedWords[index]).length };
+};
+
 const punctuationSequence = (html: string): string[] =>
  plainTextFromHtml(html).match(/[\p{P}]/gu) || [];
 
