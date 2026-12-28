@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { TOOLTIPS } from './tooltips';
-import { StorySettings, GENRES, MOODS, AI_STYLES, LENGTH_OPTIONS, TRANS_STYLES, ANALYSIS_TYPES, TARGET_LANGUAGES, ModelCapability } from '../types';
+import { StorySettings, GENRES, MOODS, AI_STYLES, LENGTH_OPTIONS, TRANS_STYLES, ANALYSIS_TYPES, TARGET_LANGUAGES, ModelCapability, ProjectUpdate } from '../types';
 import { generateComplexContent, getAvailableModels } from '../services/geminiService';
 import { Wand2, Loader2, ImagePlus, X, PenTool, BookOpen, AlertTriangle, StopCircle, Bot, Minus, Plus, Trash2, User, MapPin, RotateCw, Save } from './Icons';
 import { ModelManager } from './ModelManager';
@@ -15,7 +15,7 @@ import { t as translate } from '../services/i18n';
 
 interface AIGeneratorProps {
     project: any;
-    updateProject: (p: any) => void;
+    updateProject: ProjectUpdate;
     onGenerate: (text: string, title?: string) => void;
     showToast: (msg: string, type: 'success' | 'error' | 'info') => void;
     providerSettings: any;
@@ -232,8 +232,8 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
         try {
             if (mode === 'ANALYSIS' && extraParams.analysisType === 'Karakter és Helyszín kinyerés') {
                 const { analyzeStoryForBible } = await import('../services/geminiService');
-                const bible = await analyzeStoryForBible(project.content || effectivePrompt, project.storyBible, settings.customInstruction);
-                updateProject({ ...project, storyBible: bible });
+                const bible = await analyzeStoryForBible(project.content || effectivePrompt, project.storyBible, settings.customInstruction, abortControllerRef.current?.signal);
+                updateProject(prev => prev.id === project.id ? { ...prev, storyBible: bible } : prev);
                 setMode('BIBLE'); // Visszaváltunk a Bible nézetre, hogy lássa az eredményt
                 showToast("Adatbányászat kész! A Story Bible frissítve lett.", 'success');
                 return;
