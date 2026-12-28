@@ -292,6 +292,68 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
                     previousTranslationContext = draft.slice(-1800);
                 }
                 result = { title: 'AI Translation', content: translatedParts.join('\n') };
+            } else if (mode === 'STORY') {
+                const signal = abortControllerRef.current.signal;
+                const targetWords = Math.max(100, Math.min(40000, Math.round(Number(settings.customWordCount) || 1500)));
+
+                if (targetWords > 2500) {
+                    // Long-form fiction gets a planning pass first, then sequential
+                    // drafting segments. Nothing is applied until every segment succeeds.
+                    const chapterCount = Math.max(4, Math.min(24, Math.round(targetWords / 2000)));
+                    const storyBrief = [
+                        'Create a concise, structured plan for a complete literary work.',
+                        'Target total length: approximately ' + targetWords + ' words.',
+                        'Suggested chapter count: ' + chapterCount + '.',
+                        'Genre: ' + settings.genre + '.',
+                        'Mood: ' + settings.mood + '.',
+                        'Narrative style: ' + settings.style + '.',
+                        'Topic / author brief: ' + effectivePrompt,
+                        generationParams.contextText
+                            ? 'Existing manuscript context (continue from it; do not rewrite it):\n' + String(generationParams.contextText).slice(-8000)
+                            : 'This is a new work; plan a complete narrative arc.',
+                        settings.customInstruction ? 'Additional author instruction: ' + settings.customInstruction : ''
+                    ].filter(Boolean).join('\n');
+                    showToast('Történetterv készítése…', 'info');
+                    const planResult = await generateComplexContent('ANALYSIS', {
+                        ...generationParams,
+                        prompt: storyBrief,
+                        contextText: storyBrief,
+                        analysisType: 'Create a chapter-by-chapter story plan with the central conflict, character goals and arcs, causal scene beats, continuity rules, setup/payoff threads, escalation, climax and intended resolution. Keep it concise. Do not write the story prose.'
+                    }, signal);
+
+                    const isLocalPrimary = selectedModel.startsWith('local:') || inferProviderFromModelId(selectedModel) === 'local';
+                    const wordsPerPart = isLocalPrimary ? 600 : 1500;
+                    const totalParts = Math.ceil(targetWords / wordsPerPart);
+                    let accumulatedStory = '';
+                    for (let partIndex = 0; partIndex < totalParts; partIndex++) {
+                        if (signal.aborted) throw new DOMException('Story generation cancelled', 'AbortError');
+                        const partWords = Math.min(wordsPerPart, targetWords - partIndex * wordsPerPart);
+                        const combinedContext = [
+                            generationParams.contextText || '',
+                            accumulatedStory
+                        ].filter(Boolean).join('\n\n');
+                        showToast('Történetírás: ' + (partIndex + 1) + '/' + totalParts + '. rész · kb. ' + partWords + ' szó', 'info');
+                        const part = await generateComplexContent('STORY', {
+                            ...generationParams,
+                            contextText: combinedContext || undefined,
+                            wordCount: partWords,
+                            storyOutline: planResult.content,
+                            storyPartIndex: partIndex + 1,
+                            storyPartCount: totalParts,
+                            storyContinuation: partIndex > 0
+                        }, signal);
+                        if (!part.content || !part.content.trim()) {
+                            throw new Error('A történet ' + (partIndex + 1) + '. része üres eredményt adott. A teljes történetet nem adtam át.');
+                        }
+                        accumulatedStory += (accumulatedStory ? '\n\n' : '') + part.content.trim();
+                    }
+                    result = { title: 'AI Story', content: accumulatedStory };
+                } else {
+                    result = await generateComplexContent('STORY', {
+                        ...generationParams,
+                        wordCount: targetWords
+                    }, signal);
+                }
             } else {
                 result = await generateComplexContent(mode, generationParams, abortControllerRef.current.signal);
             }
