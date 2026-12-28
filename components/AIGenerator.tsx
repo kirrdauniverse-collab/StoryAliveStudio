@@ -57,7 +57,7 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
                 passes: Math.min(3, Math.max(1, Number(saved.passes) || 2)),
                 removeHyphenation: saved.removeHyphenation !== false,
                 stripFormatting: saved.stripFormatting !== false,
-                chunkMode: saved.chunkMode === 'manual' ? 'manual' : 'auto',
+                chunkMode: saved.chunkMode === 'manual' || (saved.chunkMode === undefined && providerSettings?.autoChunkSize === false) ? 'manual' : 'auto',
                 chunkSize: Math.min(30000, Math.max(200, Number(saved.chunkSize) || Number(providerSettings?.aiChunkSize) || 2000))
             };
         } catch {
