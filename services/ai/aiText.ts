@@ -206,20 +206,52 @@ RULES:
 `;
 
     if (mode === 'STORY') {
-        // JAVÍTÁS (2026-11-02, Prompt mód opció): A useEditorAsBasis határozza meg,
-        // hogy a szerkesztő tartalom (params.contextText) bekerül-e a promptba.
-        // - Ha params.contextText jelen van (szerkesztő-alapú mód): az AI a
-        //   meglévő tartalmat folytatja/bővíti. A contextText-et lecsökkentjük
-        //   az utolsó 8000 karakterre, hogy ne lépje túl a context window-t.
-        // - Ha params.contextText undefined (izolált mód): az AI csak a megadott
-        //   prompt alapján generál nulláról.
+        const requestedWords = Number(params.wordCount);
+        const targetWords = Number.isFinite(requestedWords) && requestedWords > 0
+            ? Math.max(100, Math.min(40000, Math.round(requestedWords)))
+            : 1500;
         const editorContext = params.contextText && typeof params.contextText === 'string' && params.contextText.trim().length > 0
             ? params.contextText.trim().substring(Math.max(0, params.contextText.length - 8000))
             : '';
+        const storyPartIndex = Math.max(1, Math.floor(Number(params.storyPartIndex) || 1));
+        const storyPartCount = Math.max(storyPartIndex, Math.floor(Number(params.storyPartCount) || 1));
+        const continuationMode = params.storyContinuation === true;
         const contextBlock = editorContext
-            ? `\n\nFOLYTATÁS/BŐVÍTÉS ALAPJA (a szerkesztőben lévő tartalom utolsó része):\n"""${editorContext}"""\n\nA fenti szöveg alapján folytasd vagy bővítsd a tartalmat a megadott témával/stílussal. Őrizd meg a hangnemet, stílust és a szereplőket.`
+            ? continuationMode
+                ? '\nPREVIOUS STORY CONTEXT (continuity reference only):\n' + editorContext +
+                  '\nContinue immediately after the final event and sentence shown. Do not repeat, summarize or rewrite this context.'
+                : '\nEXISTING MANUSCRIPT (authoritative starting point):\n' + editorContext +
+                  '\nContinue or expand from this exact point. Do not rewrite or repeat existing paragraphs.'
             : '';
-        userPromptBase = `TASK: Generate a story. GENRE: ${params.genre}. STYLE: ${params.style}. TOPIC: "${params.prompt || 'Freestyle'}".${contextBlock}${customInstructionText}`;
+        const outlineBlock = params.storyOutline
+            ? '\nAPPROVED STORY PLAN (follow its sequence and preserve its unresolved threads):\n' + String(params.storyOutline)
+            : '';
+        const continuationBlock = continuationMode
+            ? '\nPART ' + storyPartIndex + ' OF ' + storyPartCount +
+              ': This is a continuation segment of one larger work. Advance the next planned events; do not restart the story, recap previous events, resolve the whole plot early, or add a new opening.'
+            : '\nSTORY STRUCTURE: Establish a compelling opening, clear character goals, meaningful stakes, causal scene progression, rising tension, and a satisfying development appropriate to the requested length. Avoid generic filler, repeated explanations, abrupt resolutions and convenient coincidences.';
+        userPromptBase = [
+            'TASK: Write original literary fiction in HTML.',
+            'CONTENT LANGUAGE: ' + contentLang + '.',
+            'GENRE: ' + String(params.genre || 'Fiction') + '.',
+            'MOOD: ' + String(params.mood || 'Appropriate to the genre and story premise') + '.',
+            'NARRATIVE STYLE: ' + String(params.style || 'Natural, vivid literary prose') + '.',
+            'TARGET LENGTH: approximately ' + targetWords + ' words for this segment. Aim for 90–110% of the target when the model output limit permits. Do not pad with repetition.',
+            'TOPIC / CREATIVE BRIEF: ' + String(params.prompt || 'Develop an original story consistent with the supplied world.'),
+            continuationBlock,
+            'CRAFT REQUIREMENTS:',
+            '- Give each important character a clear motivation, agency and a distinct speaking voice.',
+            '- Let actions and dialogue reveal character; avoid explaining the same emotion or fact repeatedly.',
+            '- Keep chronology, geography, technology, relationships, names and established world rules internally consistent.',
+            '- Use concrete sensory details and varied sentence rhythm without overwriting every moment.',
+            '- Make scenes causally connected; each major event should change the situation or deepen the conflict.',
+            '- Preserve intentional ambiguity, subtext, humour and emotional tone when they serve the story.',
+            '- Do not introduce unrelated characters or subplots merely to increase length.',
+            '- Return only the story itself. No outline, planning notes, commentary or word-count report.',
+            contextBlock,
+            outlineBlock,
+            customInstructionText
+        ].filter(Boolean).join('\n');
     } else if (mode === 'TRANSLATION') {
         userPromptBase = translationPrompt!.userPrompt;
     } else {
@@ -278,14 +310,14 @@ RULES:
             const cleanModelId = modelId.replace(/^models\//, '');
             const response = await getAiClient().generateContent({
                 model: cleanModelId,
-                contents: [{ role: 'user', parts: [{ text: userPromptBase }] }],
+                contents: [{ role: 'user', parts: [{ text: currentUserPrompt }] }],
                 config: {
                     systemInstruction: currentContext,
                     temperature: requestTemperature,
                     // Gondolkodó modelleknek legalább 16384 kimeneti token kell.
                     maxOutputTokens: isThinkingModelId(modelId) ? 16_384 : 4_096
                 }
-            });
+            }, signal);
             const googleFinish = (response as any).data?.candidates?.[0]?.finishReason;
             accumulatedContent = response.text || "";
             if (!accumulatedContent.trim() && String(googleFinish || '').toUpperCase().includes('MAX_TOKENS')) {
