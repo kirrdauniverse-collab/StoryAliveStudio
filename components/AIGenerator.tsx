@@ -321,7 +321,10 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
                         analysisType: 'Create a chapter-by-chapter story plan with the central conflict, character goals and arcs, causal scene beats, continuity rules, setup/payoff threads, escalation, climax and intended resolution. Keep it concise. Do not write the story prose.'
                     }, signal);
 
-                    const isLocalPrimary = selectedModel.startsWith('local:') || inferProviderFromModelId(selectedModel) === 'local';
+                    const primaryStoryModel = selectedModel && selectedModel !== 'auto'
+                        ? selectedModel
+                        : providerSettings?.textModel || providerSettings?.activeModelId || 'auto';
+                    const isLocalPrimary = String(primaryStoryModel).startsWith('local:') || inferProviderFromModelId(String(primaryStoryModel)) === 'local';
                     const wordsPerPart = isLocalPrimary ? 600 : 1500;
                     const totalParts = Math.ceil(targetWords / wordsPerPart);
                     let accumulatedStory = '';
