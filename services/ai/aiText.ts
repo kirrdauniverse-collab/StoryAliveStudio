@@ -244,7 +244,10 @@ RULES:
         // Stratégia-váltás csak valódi megtagadás után (2026-12-16): érvénytelen
         // JSON / üres válasz / átmeneti hiba nem forgatja a stratégiát.
         const strategy = PROMPT_STRATEGIES[(attemptInfo?.refusalCount ?? 0) % PROMPT_STRATEGIES.length];
-        const currentContext = `${translationPrompt?.systemPrompt || systemPrompt}\n${isMatureAllowed ? strategy.context : defaultStrategy.context}`;
+        const currentContext = translationPrompt
+            ? translationPrompt.systemPrompt
+            : `${systemPrompt}\n${isMatureAllowed ? strategy.context : defaultStrategy.context}`;
+        const requestTemperature = isTranslation ? 0.25 : strategy.temperature;
 
         const model = findModelInfo(modelId);
         const providerId = model?.providerId || inferProviderFromModelId(modelId);
@@ -261,7 +264,7 @@ RULES:
                     { role: 'system', content: currentContext },
                     { role: 'user', content: userPromptBase }
                 ],
-                temperature: strategy.temperature,
+                temperature: requestTemperature,
                 maxTokens: isThinkingModelId(modelId) ? 16384 : 4096,
                 signal,
                 timeoutMs: localTimeoutSec * 1000
@@ -274,7 +277,7 @@ RULES:
                 contents: [{ role: 'user', parts: [{ text: userPromptBase }] }],
                 config: {
                     systemInstruction: currentContext,
-                    temperature: strategy.temperature,
+                    temperature: requestTemperature,
                     // Gondolkodó modelleknek legalább 16384 kimeneti token kell.
                     maxOutputTokens: isThinkingModelId(modelId) ? 16_384 : 4_096
                 }
@@ -317,7 +320,7 @@ RULES:
                     { role: 'system', content: currentContext },
                     { role: 'user', content: userPromptBase }
                 ],
-                temperature: strategy.temperature,
+                temperature: requestTemperature,
                 apiKey: polliKey,
                 signal,
             });
@@ -395,7 +398,7 @@ RULES:
                 body: JSON.stringify({
                     model: stripProviderPrefix(modelId),
                     messages: genMessages,
-                    temperature: strategy.temperature,
+                    temperature: requestTemperature,
                     ...(isLocalGenEndpoint ? { max_tokens: resolveLocalMaxTokens(undefined), ...localThinkingRequestFields(modelId) } : {})
                 }),
                 signal
