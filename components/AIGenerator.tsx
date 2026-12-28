@@ -232,7 +232,7 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
         try {
             if (mode === 'ANALYSIS' && extraParams.analysisType === 'Karakter és Helyszín kinyerés') {
                 const { analyzeStoryForBible } = await import('../services/geminiService');
-                const bible = await analyzeStoryForBible(project.content || effectivePrompt, project.storyBible, settings.customInstruction, abortControllerRef.current?.signal);
+                const bible = await analyzeStoryForBible(project.content || effectivePrompt, project.storyBible, settings.customInstruction, abortControllerRef.current?.signal, selectedModel);
                 updateProject(prev => prev.id === project.id ? { ...prev, storyBible: bible } : prev);
                 setMode('BIBLE'); // Visszaváltunk a Bible nézetre, hogy lássa az eredményt
                 showToast("Adatbányászat kész! A Story Bible frissítve lett.", 'success');
