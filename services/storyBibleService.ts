@@ -157,10 +157,16 @@ export const mergeStoryBible = (
         });
     });
 
+    const existingNotes = clean(existing?.notes);
+    const incomingNotes = clean(incoming?.notes);
+    const notes = existingNotes && incomingNotes && !keyOf(existingNotes).includes(keyOf(incomingNotes))
+        ? existingNotes + '\n' + incomingNotes
+        : existingNotes || incomingNotes;
+
     return {
         characters,
         locations,
         plotPoints,
-        notes: clean(existing?.notes) || clean(incoming?.notes)
+        notes
     };
 };
