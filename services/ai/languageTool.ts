@@ -22,7 +22,7 @@ export interface LanguageToolGuidance {
 const LANGUAGE_ALIASES: Record<string, string> = {
     hu: '', hungarian: '', magyar: '', 'magyar nyelv': '', latin: '',
     en: 'en-US', english: 'en-US', angol: 'en-US', 'english us': 'en-US', 'english (us)': 'en-US', 'american english': 'en-US',
-    'en-us': 'en-US', 'en-gb': 'en-GB', 'british english': 'en-GB', 'english uk': 'en-GB', 'angol brit': 'en-GB',
+    'en-us': 'en-US', 'en-gb': 'en-GB', 'british english': 'en-GB', 'english uk': 'en-GB', 'angol brit': 'en-GB', 'angol (brit)': 'en-GB', 'angol (amerikai)': 'en-US',
     'en-au': 'en-AU', 'en-ca': 'en-CA', 'en-nz': 'en-NZ', 'en-za': 'en-ZA',
     de: 'de-DE', german: 'de-DE', deutsch: 'de-DE', német: 'de-DE', nemet: 'de-DE', 'de-de': 'de-DE',
     'de-at': 'de-AT', 'de-ch': 'de-CH',
@@ -33,7 +33,7 @@ const LANGUAGE_ALIASES: Record<string, string> = {
     ru: 'ru', russian: 'ru', orosz: 'ru', русский: 'ru',
     pl: 'pl', polish: 'pl', lengyel: 'pl', polski: 'pl',
     pt: 'pt-PT', portuguese: 'pt-PT', portugál: 'pt-PT', portugal: 'pt-PT', português: 'pt-PT', portugues: 'pt-PT',
-    'pt-br': 'pt-BR', 'brazilian portuguese': 'pt-BR', 'brazilian portuguese (brazil)': 'pt-BR',
+    'pt-br': 'pt-BR', 'brazilian portuguese': 'pt-BR', 'brazilian portuguese (brazil)': 'pt-BR', 'portugál (brazil)': 'pt-BR', 'português (brasil)': 'pt-BR',
     nl: 'nl', dutch: 'nl', holland: 'nl', nederlands: 'nl',
     ca: 'ca', catalan: 'ca', katalán: 'ca', català: 'ca', catala: 'ca',
     da: 'da', danish: 'da', dán: 'da', dansk: 'da',
