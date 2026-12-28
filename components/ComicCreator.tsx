@@ -483,7 +483,7 @@ const ComicCreator: React.FC<ComicCreatorProps> = ({ project, updateProject, sho
                   fullPrompt,
                   style,
                   'Comic panel illustration from the established story',
-                  panel.location || '',
+                  '',
                   characterContext,
                   undefined,
                   bubblePrompt
