@@ -5,6 +5,7 @@ import { generateComicScript, generateImage } from '../services/geminiService';
 import { getAiClient, runWithFallback, extractJson, getProviderSettings } from '../services/geminiService';
 import { logger } from '../services/loggerService';
 import { buildStoryBibleContext } from '../services/storyBibleService';
+import { generateImagePrompt } from '../services/ai/aiImage';
 import { 
     Comic, Wand2, Loader2, Trash2, ArrowRight, Play, RefreshCw, 
     AlertTriangle, Settings, Check, Layout, Palette, Image as ImageIcon,
@@ -471,10 +472,27 @@ const ComicCreator: React.FC<ComicCreatorProps> = ({ project, updateProject, sho
           const bubblePrompt = BUBBLE_STYLES.find(b => b.id === bubbleStyle)?.prompt || '';
           const characterContext = buildCharacterContextForPanel(panel);
           // A stílus + panel leírás + buborékstílus + karakter kontextus összeállítása
-          const fullPrompt = `${style}. ${panel.description}. ${bubblePrompt}. ${characterContext}`.trim();
-          logger.info(`${translate('common.processing')} ${panelId} [bubble: ${bubbleStyle}]`, "ComicCreator");
+          const fullPrompt = (style + '. ' + panel.description + '. ' + bubblePrompt + '. ' + characterContext).trim();
+          logger.info(translate('common.processing') + ' ' + panelId + ' [bubble: ' + bubbleStyle + ']', "ComicCreator");
 
-          const base64Image = await generateImage(fullPrompt, '1:1');
+          // A scene-specific prompt pass keeps the generated panel consistent
+          // with the character references and avoids generic/invented visual details.
+          let finalImagePrompt = fullPrompt;
+          try {
+              finalImagePrompt = await generateImagePrompt(
+                  fullPrompt,
+                  style,
+                  'Comic panel illustration from the established story',
+                  panel.location || '',
+                  characterContext,
+                  undefined,
+                  bubblePrompt
+              );
+          } catch (promptError) {
+              logger.warn('Panel prompt refinement unavailable; using the validated script prompt.', 'ComicCreator');
+          }
+
+          const base64Image = await generateImage(finalImagePrompt || fullPrompt, '1:1');
 
           // Kis késleltetés a UI frissítéséhez
           await new Promise(r => setTimeout(r, 500));
