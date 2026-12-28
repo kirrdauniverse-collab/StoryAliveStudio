@@ -894,6 +894,12 @@ ${chaptersList}`;
                 narratorSegmentCount,
                 dialogueSegmentCount
             };
+            showToast(
+                heuristicChunks > 0
+                    ? 'Szöveg előkészítve; ' + heuristicChunks + ' csomagban az eredeti szöveget őriztük meg.'
+                    : 'Szöveg előkészítve.',
+                heuristicChunks > 0 ? 'info' : 'success'
+            );
             setPreparedText(parsed);
             // Ha van tisztított szöveg, beállítjuk override-ként
             if (parsed.cleaned && parsed.cleaned.length > 100) {
