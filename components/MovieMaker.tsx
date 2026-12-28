@@ -473,30 +473,34 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
           logger.info(`Keyframe generálása: ${sceneId} Prompt: ${fullPrompt}`, "MovieMaker");
           
           const imageUri = await generateImage(fullPrompt, aspectRatio, controller.signal);
-          const localVideoEnabled = isLocalComfyUIEnabled('video');
+          // A videógenerálás motorválasztását a szolgáltatási réteg végzi.
+          // A helyi ComfyUI kikapcsolt állapota NEM tilthatja le a távoli
+          // Veo/egyéb videó-backendeket.
           let videoUri: string | null = null;
           let videoErrorMessage = '';
-          if (localVideoEnabled) {
-              try {
-                  videoUri = await generateVideo(fullPrompt, controller.signal);
-              } catch (videoError: any) {
-                  if (videoError?.name === 'AbortError') { updateScene(sceneId, { status: 'success', imageUrl: imageUri }); showToast('A jelenet képe elkészült; a videó várakozása megszakadt, a távoli feladat még futhat.', 'info'); return; }
-                  videoErrorMessage = videoError?.message || String(videoError);
-                  logger.error(`Helyi videógenerálási hiba (${sceneId}): ${videoErrorMessage}`, "MovieMaker");
+          try {
+              videoUri = await generateVideo(fullPrompt, controller.signal);
+          } catch (videoError: any) {
+              if (videoError?.name === 'AbortError') {
+                  updateScene(sceneId, { status: 'success', imageUrl: imageUri });
+                  showToast('A jelenet képe elkészült; a videógenerálás várakozása megszakadt.', 'info');
+                  return;
               }
+              videoErrorMessage = videoError?.message || String(videoError);
+              logger.error(`Videógenerálási hiba (${sceneId}): ${videoErrorMessage}`, "MovieMaker");
           }
 
           updateScene(sceneId, {
               status: 'success',
               imageUrl: imageUri,
-              ...(localVideoEnabled ? { videoUrl: videoUri } : {})
+              ...(videoUri ? { videoUrl: videoUri } : {})
           });
           const sceneNumber = scenes.findIndex(s => s.id === sceneId) + 1;
           showToast(
-              localVideoEnabled && !videoUri
+              !videoUri
                   ? `${translate('movie.scene')} #${sceneNumber} képe kész, a videó nem sikerült: ${videoErrorMessage}`
                   : `${translate('movie.scene')} #${sceneNumber} kész!`,
-              localVideoEnabled && !videoUri ? 'info' : 'success'
+              !videoUri ? 'info' : 'success'
           );
       } catch (e: any) {
           const message = e?.message || String(e);
