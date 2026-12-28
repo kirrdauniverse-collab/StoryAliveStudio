@@ -1017,7 +1017,14 @@ export const LENGTH_OPTIONS = {
 };
 
 export const TARGET_LANGUAGES = [
-  'Angol', 'Német', 'Francia', 'Spanyol', 'Olasz', 'Orosz', 'Kínai', 'Japán', 'Latin', 'Magyar'
+  'Angol', 'Angol (brit)', 'Angol (amerikai)', 'Német', 'Francia', 'Spanyol', 'Olasz',
+  'Portugál', 'Portugál (brazil)', 'Orosz', 'Ukrán', 'Lengyel', 'Cseh', 'Szlovák',
+  'Szlovén', 'Horvát', 'Szerb', 'Román', 'Bolgár', 'Görög', 'Holland', 'Dán',
+  'Svéd', 'Norvég', 'Finn', 'Észt', 'Lett', 'Litván', 'Izlandi', 'Ír', 'Walesi',
+  'Albán', 'Magyar', 'Török', 'Arab', 'Héber', 'Perzsa', 'Hindi', 'Bengáli',
+  'Urdu', 'Tamil', 'Telugu', 'Kínai (egyszerűsített)', 'Kínai (hagyományos)',
+  'Japán', 'Koreai', 'Thai', 'Vietnámi', 'Indonéz', 'Maláj', 'Filippínó',
+  'Szuahéli', 'Afrikaans', 'Örmény', 'Grúz', 'Azerbajdzsáni', 'Baszk'
 ];
 
 export const TRANS_STYLES = [
