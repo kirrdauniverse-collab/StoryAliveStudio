@@ -16,6 +16,9 @@ describe('LanguageTool content-language mapping', () => {
         expect(resolveLanguageToolCode('Francia')).toBe('fr');
         expect(resolveLanguageToolCode('Spanyol')).toBe('es');
         expect(resolveLanguageToolCode('Olasz')).toBe('it');
+        expect(resolveLanguageToolCode('Angol (brit)')).toBe('en-GB');
+        expect(resolveLanguageToolCode('Angol (amerikai)')).toBe('en-US');
+        expect(resolveLanguageToolCode('Portugál (brazil)')).toBe('pt-BR');
     });
 
     test('preserves explicit English regional variants', () => {
