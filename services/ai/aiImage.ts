@@ -31,7 +31,7 @@ export const generateImagePrompt = async (
         customInstruction
     });
 
-    logger.debug(\`[IMG PROMPT GEN INPUT]: \${instruction.substring(0, 200)}...\`, "AIImage");
+    logger.debug('[IMG PROMPT GEN INPUT]: ' + instruction.substring(0, 200) + '...', "AIImage");
 
     const result = await runWithFallback(async (m, _rc) => {
         const model = findModelInfo(m);
