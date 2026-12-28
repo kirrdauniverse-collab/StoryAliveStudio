@@ -241,9 +241,7 @@ export const generateImage = async (prompt: string, aspectRatio: VideoAspectRati
                 // (ugyanaz a takarítás, mint korábban — ékezetes idézőjelek,
                 // backslash, pontosvessző, sortörések eltávolítása)
                 const safePrompt = prompt.substring(0, 1200)
-                    .replace(/Kéj/gi, 'Gyönyör')
-                    .replace(/Lust/gi, 'Beauty')
-                    .replace(/["'“”„«»\\;]/g, '') // Bővített idézőjel és szimbólum takarítás
+                    .replace(/["'“”„«»\\;]/g, '') // Remove URL-sensitive punctuation only; do not euphemize mature content.
                     .replace(/[\n\r\t]/g, ' ')
                     .trim();
 
