@@ -329,7 +329,7 @@ RULES:
             try {
                 const puterTimeoutMs = Math.max(60, getProviderSettings().modelResponseTimeout || 60) * 1000;
                 const resp = await raceWithTimeout(
-                    puter.ai.chat(`${currentContext}\n\n${userPromptBase}`, { model: stripProviderPrefix(modelId) }),
+                    puter.ai.chat(`${currentContext}\n\n${currentUserPrompt}`, { model: stripProviderPrefix(modelId) }),
                     puterTimeoutMs,
                     signal,
                     'Puter'
