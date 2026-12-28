@@ -572,7 +572,7 @@ const AudiobookCreator: React.FC<AudiobookCreatorProps> = ({ project, updateProj
                     logger.warn('Bekezdés-elemzési JSON-hiba a(z) ' + (startIndex + 1) + '. bekezdéscsoportnál; heurisztikus pótlás következik.', 'AudiobookAI');
                 }
 
-                const byIndex = new Map(batchResults.map(item => [item.index, item]));
+                const byIndex = new Map<number, ParagraphAnalysis>(batchResults.map(item => [item.index, item] as const));
                 batch.forEach((paragraph, localIndex) => {
                     const globalIndex = startIndex + localIndex;
                     parsed.push(byIndex.get(globalIndex) || {
