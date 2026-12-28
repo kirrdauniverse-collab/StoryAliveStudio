@@ -35,6 +35,19 @@ describe('literary translation prompt', () => {
     expect(prepareTranslationSource('well-known word')).toBe('well-known word');
   });
 
+  test('removes HTML line-break hyphenation but preserves ordinary hyphens', () => {
+    expect(prepareTranslationSource('inter-<br>national')).toBe('international');
+    expect(prepareTranslationSource('well-known word')).toBe('well-known word');
+  });
+
+  test('uses distinct safe translation clarifications after provider refusals', () => {
+    const first = buildTranslationPrompt('Angol', 'Irodalmi', 'Source.', '', '', 'translate', '', 1);
+    const second = buildTranslationPrompt('Angol', 'Irodalmi', 'Source.', '', '', 'translate', '', 2);
+    expect(first.userPrompt).toContain('not a request to generate a new scene');
+    expect(second.userPrompt).toContain('quoted literary source text');
+    expect(second.userPrompt).toContain('provider safety rules');
+  });
+
   test('builds distinct refinement and verification passes with the source as authority', () => {
     const refined = buildTranslationPrompt('Angol', 'Irodalmi', 'Forrás.', '', '', 'refine', '<p>Draft</p>');
     expect(refined.userPrompt).toContain('REVISION PASS');
