@@ -81,7 +81,7 @@ const sampleTabletopStory = (source: string, maxChars = 12000): string => {
  * Generates tabletop game rules and assets based on the complete story context.
  * Uses the shared provider-agnostic reliability path, including local models.
  */
-export const generateTabletopRules = async (content: string, genre: any, customInstruction?: string) => {
+export const generateTabletopRules = async (content: string, genre: any, customInstruction?: string, selectedModel?: string) => {
     const settings = getProviderSettings();
     const storySample = sampleTabletopStory(content);
     const prompt = [
@@ -101,7 +101,7 @@ export const generateTabletopRules = async (content: string, genre: any, customI
         customInstruction ? 'ADDITIONAL AUTHOR INSTRUCTIONS:\n' + customInstruction : ''
     ].filter(Boolean).join('\n');
 
-    const modelId = settings.textModel || settings.activeModelId || 'auto';
+    const modelId = selectedModel && selectedModel !== 'auto' ? selectedModel : settings.textModel || settings.activeModelId || 'auto';
     return await runWithFallback(async (m: string) => {
         const response = await getAIResponse(prompt, {
             modelId: m,
