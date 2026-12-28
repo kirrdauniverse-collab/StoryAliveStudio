@@ -403,7 +403,7 @@ const GameCreator: React.FC<GameCreatorProps> = ({ project, updateProject, showT
 
         try {
             const settings = getProviderSettings();
-            const modelId = (settings.coderModel || settings.textModel || selectedModel || 'gemini-3.8-flash') as string;
+            const modelId = (selectedModel && selectedModel !== 'auto' ? selectedModel : settings.coderModel || settings.textModel || 'auto') as string;
 
             const bibleCtx = buildStoryBibleContext(project.storyBible);
             const storySample = sampleStoryForGame(project.content, 15000);
@@ -747,7 +747,7 @@ const GameCreator: React.FC<GameCreatorProps> = ({ project, updateProject, showT
                 if (items.length > 0) addLog(`ITEMS ATTACHED: ${items.length}`);
                 addLog('CRAFTING RULES & MECHANICS...');
 
-                const results = await generateTabletopRules(project.content, gameState.analogGenre, augmentedInstruction);
+                const results = await generateTabletopRules(project.content, gameState.analogGenre, augmentedInstruction, selectedModel);
                 const result = results[0] || { rules: '', assets: [] };
 
                 addLog('ASSETS GENERATED.');
