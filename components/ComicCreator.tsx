@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Project, ComicState, ComicPanel, ComicDetectedCharacter as DetectedCharacter, ComicMoodAnalysis as MoodAnalysis, ComicBubbleStyle as BubbleStyle, ComicMoodType as MoodType, ProjectUpdate } from '../types';
 import { generateComicScript, generateImage } from '../services/geminiService';
-// Új AI-segítők importálása (a meglévő generateComicScript/generateImage NEM lettek módosítva)
+// Story Bible kontextus és folytonosságot őrző képprompt-finomítás.
 import { getAiClient, runWithFallback, extractJson, getProviderSettings } from '../services/geminiService';
 import { logger } from '../services/loggerService';
 import { buildStoryBibleContext } from '../services/storyBibleService';
