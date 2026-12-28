@@ -29,7 +29,7 @@ describe('literary translation prompt', () => {
   });
 
   test('preprocessing removes soft and line-break hyphenation only when enabled', () => {
-    const source = 'inter-\\nnational and soft\\u00ADhyphen';
+    const source = 'inter-\nnational and soft\u00ADhyphen';
     expect(prepareTranslationSource(source)).toBe('international and softhyphen');
     expect(prepareTranslationSource(source, false)).toBe(source);
     expect(prepareTranslationSource('well-known word')).toBe('well-known word');
