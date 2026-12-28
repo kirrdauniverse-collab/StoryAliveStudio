@@ -233,8 +233,31 @@ export const generateAudiobookChapterIllustrations = async (
 
     const settings = getProviderSettings();
     const frameCount = Math.min(3, passages.length);
-    const chapterText = passages.map((segment, index) => `${index}: ${segment.text}`).join('\n').slice(0, 12000);
-    const prompt = `Create a short visual mini-screenplay for the audiobook chapter "${chapterTitle}". Use ${frameCount} storyboard frames, ordered to match the chapter's beginning, middle, and end. Return only a JSON array with objects containing "segmentIndex" (a zero-based index from this list) and "miniScript" (one concise English visual shot direction, under 45 words). Preserve character and location continuity. Do not add dialogue, captions, or text in the images.\n\nVisual style: ${visualSettings.style}. Setting: ${visualSettings.visualContext || 'as described by the chapter'}. Style details: ${visualSettings.settingDetails || 'none'}. Main character: ${visualSettings.mainCharacter || 'as described by the chapter'}.\n\nChapter passages (the AUDIO/VIDEO markers are directions, not story text):\n${chapterText}`;
+    const sampledPassages = frameCount === 1
+        ? [{ passage: passages[0], index: 0 }]
+        : Array.from({ length: frameCount }, (_, sampleIndex) => {
+            const index = Math.round(sampleIndex * (passages.length - 1) / (frameCount - 1));
+            return { passage: passages[index], index };
+        });
+    const chapterText = sampledPassages.map(({ passage, index }) =>
+        'Original passage index ' + index + ': ' + passage.text.slice(0, 2500)
+    ).join('\n\n');
+    const prompt = [
+        'ROLE: Professional illustrated-audiobook storyboard artist.',
+        'TASK: Create ' + frameCount + ' visual storyboard frames representing the beginning, middle and end of the COMPLETE chapter.',
+        'Return ONLY a JSON array. Each object must contain "segmentIndex" (the original zero-based passage index shown below) and "miniScript" (one concise English visual shot direction, under 45 words).',
+        'Preserve character identity, clothing, location and visual continuity across all frames.',
+        'Choose distinct, meaningful moments; do not repeat the same composition.',
+        'Do not invent events, characters or props not supported by the passage. Do not add dialogue, captions, lettering or text in the images.',
+        'Visual style: ' + visualSettings.style,
+        'Setting: ' + (visualSettings.visualContext || 'as described by the chapter'),
+        'Style details: ' + (visualSettings.settingDetails || 'none'),
+        'Main character: ' + (visualSettings.mainCharacter || 'as described by the chapter'),
+        'The AUDIO/VIDEO markers are production directions, not story text.',
+        'SAMPLED CHAPTER PASSAGES (original passage indices must be returned exactly):',
+        chapterText
+    ].join('\n');
+
     const storyboard = await runWithFallback(async (modelId: string) => {
         const rawText = await callAIText(modelId, prompt, signal, true);
         const parsed = extractJson(rawText || '[]');
