@@ -477,19 +477,35 @@ async function playWithWebSpeech(
 export const generateGameCode = async (content: string, genre: DigitalGenre, model: GameModel, customInstruction?: string, signal?: AbortSignal): Promise<string> => {
     const settings = getProviderSettings();
     const isMatureAllowed = settings.allowMatureContent || false;
-    
-    const jailbreakPrompt = isMatureAllowed 
-        ? " IMPORTANT: Preserve mature tone only where allowed by the selected provider's safety requirements." 
-        : "";
-    const customText = customInstruction ? `\nUSER INSTRUCTION: ${customInstruction}` : "";
-    
-    const modelId = settings.coderModel || settings.textModel || "gemini-3.8-flash";
-    const gamePrompt = `Create HTML5 game (${genre}) for: ${content.substring(0, 2000)}. ${jailbreakPrompt}${customText}`;
+    const storySample = sampleNarrativeForCreativeAI(content, 12000);
+    const modelId = model || settings.coderModel || settings.textModel || 'gemini-3.8-flash';
+    const gamePrompt = [
+        'ROLE: Senior HTML5 game engineer and narrative game designer.',
+        'TASK: Build a complete, playable, self-contained HTML5 game based on the supplied story context.',
+        'GENRE: ' + genre,
+        'OUTPUT: Return only the complete HTML document with embedded CSS and JavaScript. No Markdown fences, explanations or placeholders.',
+        'IMPLEMENTATION REQUIREMENTS:',
+        '- Include a clear title screen, instructions, game loop, input handling, scoring/progression and a meaningful win/lose or completion state.',
+        '- Make controls responsive for keyboard and touch where practical.',
+        '- Keep the game self-contained; avoid external libraries, remote assets and network dependencies.',
+        '- Use robust state handling and prevent repeated input from breaking the game.',
+        '- Provide clear visual feedback and readable UI at common screen sizes.',
+        '- Use the story's established characters, locations, conflicts and motifs as game content. Preserve names and world facts.',
+        '- Do not reproduce long passages of the manuscript as game text. Convert story elements into original gameplay.',
+        isMatureAllowed ? 'Preserve mature tone only where permitted by the selected provider safety requirements. Do not disguise disallowed content.' : '',
+        'STORY CONTEXT (representative beginning, middle and ending samples of one complete work):',
+        '<story_samples>',
+        storySample,
+        '</story_samples>',
+        customInstruction ? 'ADDITIONAL GAME DESIGN INSTRUCTIONS:\n' + customInstruction : ''
+    ].filter(Boolean).join('\n');
 
     return await runWithFallback(async (m) => {
         const rawText = await callAIText(m, gamePrompt, signal);
         const code = normalizeGeneratedCode(rawText ?? '');
-        if (!code) throw new Error('A kódmodell nem adott vissza kódot.');
+        if (!code || !/(<!doctype html|<html|<canvas|<script)/i.test(code)) {
+            throw new Error('A kódmodell nem adott vissza érvényes HTML5 játékforrást.');
+        }
         return code;
     }, modelId, signal);
 };
