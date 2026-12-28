@@ -21,15 +21,35 @@ export const generateImagePrompt = async (
     adultThemes?: string[],
     customInstruction?: string
 ): Promise<string> => {
-    const { systemPrompt, userPrompt: instruction } = buildImagePromptMessages({
-        text,
-        style,
-        visualContext,
-        settingDetails,
-        mainCharacter,
-        adultThemes,
-        customInstruction
-    });
+    // Keep the existing book-cover prompt path stable; scene/storyboard prompts
+    // use the new continuity-first builder.
+    const isBookCoverPrompt = visualContext === 'Front cover composition' || visualContext === 'Back cover background';
+    const promptMessages = isBookCoverPrompt
+        ? {
+            systemPrompt: 'You are a professional book-cover image prompt writer. Return one concise English prompt only.',
+            userPrompt: [
+                'TASK: Create a sophisticated, high-art book-cover image generation prompt in English.',
+                'INPUT TEXT: "' + text.substring(0, 1000) + '"',
+                'STYLE: ' + style,
+                'VISUAL CONTEXT: ' + (visualContext || ''),
+                'SETTING DETAILS: ' + (settingDetails || ''),
+                'MAIN CHARACTER: ' + (mainCharacter || ''),
+                adultThemes?.length ? 'ADULT THEMES: ' + adultThemes.join(', ') : '',
+                customInstruction ? 'USER CUSTOM INSTRUCTION: ' + customInstruction : '',
+                'Focus on lighting, texture, mood and composition. Follow the image provider safety requirements.',
+                'Output only the prompt, ideally under 150 words.'
+            ].filter(Boolean).join('\n')
+        }
+        : buildImagePromptMessages({
+            text,
+            style,
+            visualContext,
+            settingDetails,
+            mainCharacter,
+            adultThemes,
+            customInstruction
+        });
+    const { systemPrompt, userPrompt: instruction } = promptMessages;
 
     logger.debug('[IMG PROMPT GEN INPUT]: ' + instruction.substring(0, 200) + '...', "AIImage");
 
