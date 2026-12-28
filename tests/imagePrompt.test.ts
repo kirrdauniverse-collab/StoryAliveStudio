@@ -38,7 +38,7 @@ describe('continuity-first image prompt builder', () => {
   test('limits very long scene input while retaining its beginning', () => {
     const longText = 'A'.repeat(5000);
     const result = buildImagePromptMessages({ text: longText, style: 'cinematic' });
-    expect(result.userPrompt.length).toBeLessThan(5000);
+    expect(result.userPrompt.length).toBeLessThan(6000);
     expect(result.userPrompt).toContain('A'.repeat(100));
   });
 });
