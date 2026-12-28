@@ -272,8 +272,10 @@ export function getEditSuggestionValidationReason(item: any, source: string, mod
    const sourceWords = wordSequence(original);
   const suggestedWords = wordSequence(suggested);
   if (!sourceWords || !suggestedWords) return 'html-parser-unavailable';
-  if (!options.allowFormattingWordChanges && (sourceWords.length !== suggestedWords.length ||
-      sourceWords.some((word, index) => word !== suggestedWords[index]))) return 'format-changed-manuscript-words';
+  // Formatting must preserve the exact manuscript word sequence at every validation tier.
+  // Keep the legacy option in the public shape for compatibility, but never let it bypass this invariant.
+  if (sourceWords.length !== suggestedWords.length ||
+      sourceWords.some((word, index) => word !== suggestedWords[index])) return 'format-changed-manuscript-words';
   const sourcePunctuation = punctuationSequence(original);
   const suggestedPunctuation = punctuationSequence(suggested);
   if (!options.allowFormattingPunctuationChanges && !sameSequence(sourcePunctuation, suggestedPunctuation)) return 'format-changed-punctuation';

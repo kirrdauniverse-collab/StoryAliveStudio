@@ -105,6 +105,9 @@ Future work: extend capability-aware chunking to other high-volume generation/an
 - Save/export paths must strip transient suggestion markers.
 
 ## 7. Chunk aggregation and validation
+- Formatting mode is typography/layout only: preserve every manuscript word and the exact word order at every validation tier. A lenient quality setting or legacy compatibility option must never bypass this hard integrity rule.
+- For fiction formatting, keep each speaker turn in its own paragraph, use the Hungarian en-dash dialogue convention when the source language is Hungarian, indent ordinary narration consistently, leave the first narration paragraph after a heading or existing scene break unindented, and preserve intentional scene breaks.
+
 
 - Every chunk has an identity, source range, and status.
 - A failed chunk cannot simply be omitted while the successful chunks are presented as a complete document rewrite.
