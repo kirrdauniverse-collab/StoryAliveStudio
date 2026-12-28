@@ -184,7 +184,7 @@ export const generateComplexContent = async (
     const isTranslation = mode === 'TRANSLATION';
     const translationTarget = String(params.targetLanguage || '').trim() || 'English';
     const translationPrompt = isTranslation
-        ? buildTranslationPrompt(translationTarget, String(params.transStyle || 'Irodalmi'), contextText, String(params.customInstruction || ''), String(params.translationContext || ''), params.translationPhase || 'translate', String(params.translationDraft || ''), attemptInfo?.refusalCount || 0)
+        ? buildTranslationPrompt(translationTarget, String(params.transStyle || 'Irodalmi'), contextText, String(params.customInstruction || ''), String(params.translationContext || ''), params.translationPhase || 'translate', String(params.translationDraft || ''))
         : null;
     const systemPrompt = `
 ROLE: ${isTranslation ? 'Professional literary translator and cultural adaptation specialist' : 'Professional AI Writer and Creative Assistant'}.
@@ -244,9 +244,13 @@ RULES:
         // Stratégia-váltás csak valódi megtagadás után (2026-12-16): érvénytelen
         // JSON / üres válasz / átmeneti hiba nem forgatja a stratégiát.
         const strategy = PROMPT_STRATEGIES[(attemptInfo?.refusalCount ?? 0) % PROMPT_STRATEGIES.length];
-        const currentContext = translationPrompt
-            ? translationPrompt.systemPrompt
+        const activeTranslationPrompt = isTranslation
+            ? buildTranslationPrompt(translationTarget, String(params.transStyle || 'Irodalmi'), contextText, String(params.customInstruction || ''), String(params.translationContext || ''), params.translationPhase || 'translate', String(params.translationDraft || ''), attemptInfo?.refusalCount || 0)
+            : null;
+        const currentContext = activeTranslationPrompt
+            ? activeTranslationPrompt.systemPrompt
             : `${systemPrompt}\n${isMatureAllowed ? strategy.context : defaultStrategy.context}`;
+        const currentUserPrompt = activeTranslationPrompt ? activeTranslationPrompt.userPrompt : userPromptBase;
         const requestTemperature = isTranslation ? 0.25 : strategy.temperature;
 
         const model = findModelInfo(modelId);
@@ -262,7 +266,7 @@ RULES:
                 model: modelId.replace(/^local:/, ''),
                 messages: [
                     { role: 'system', content: currentContext },
-                    { role: 'user', content: userPromptBase }
+                    { role: 'user', content: currentUserPrompt }
                 ],
                 temperature: requestTemperature,
                 maxTokens: isThinkingModelId(modelId) ? 16384 : 4096,
@@ -318,7 +322,7 @@ RULES:
                 model: stripProviderPrefix(modelId),
                 messages: [
                     { role: 'system', content: currentContext },
-                    { role: 'user', content: userPromptBase }
+                    { role: 'user', content: currentUserPrompt }
                 ],
                 temperature: requestTemperature,
                 apiKey: polliKey,
@@ -390,8 +394,8 @@ RULES:
             // + token-plafon. Felhős útvonal változatlan.
             const isLocalGenEndpoint = isLocalEndpointUrl(baseUrl);
             const genMessages = isLocalGenEndpoint
-                ? withLocalNoThink([{ role: "system" as const, content: currentContext }, { role: "user" as const, content: userPromptBase }], modelId)
-                : [{ role: "system", content: currentContext }, { role: "user", content: userPromptBase }];
+                ? withLocalNoThink([{ role: "system" as const, content: currentContext }, { role: "user" as const, content: currentUserPrompt }], modelId)
+                : [{ role: "system", content: currentContext }, { role: "user", content: currentUserPrompt }];
             const res = await fetch(`${baseUrl}/chat/completions`, {
                 method: "POST",
                 headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
