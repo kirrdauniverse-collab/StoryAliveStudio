@@ -476,7 +476,7 @@ const AudiobookCreator: React.FC<AudiobookCreatorProps> = ({ project, updateProj
                 });
             }
 
-            const parsedCharacters: DetectedCharacter[] = Array.from(mergedCharacters.values()).map((character, index) => ({
+            let parsedCharacters: DetectedCharacter[] = Array.from(mergedCharacters.values()).map((character, index) => ({
                 ...character,
                 id: 'char-' + Date.now() + '-' + index
             }));
