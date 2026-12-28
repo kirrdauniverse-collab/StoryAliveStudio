@@ -1024,7 +1024,11 @@ export const TARGET_LANGUAGES = [
   'Albán', 'Magyar', 'Török', 'Arab', 'Héber', 'Perzsa', 'Hindi', 'Bengáli',
   'Urdu', 'Tamil', 'Telugu', 'Kínai (egyszerűsített)', 'Kínai (hagyományos)',
   'Japán', 'Koreai', 'Thai', 'Vietnámi', 'Indonéz', 'Maláj', 'Filippínó',
-  'Szuahéli', 'Afrikaans', 'Örmény', 'Grúz', 'Azerbajdzsáni', 'Baszk'
+  'Szuahéli', 'Afrikaans', 'Örmény', 'Grúz', 'Azerbajdzsáni', 'Baszk', 'Latin',
+  'Fehérorosz', 'Macedón', 'Bosnyák', 'Kazah', 'Üzbég', 'Kirgiz', 'Tádzsik',
+  'Mongol', 'Nepáli', 'Maráthi', 'Gudzsaráti', 'Kannada', 'Malajálam', 'Pandzsábi',
+  'Pastu', 'Kurd', 'Szingaléz', 'Burmai', 'Khmer', 'Laoszi', 'Amhara', 'Joruba',
+  'Hausa', 'Zulu', 'Xhosza', 'Máltai', 'Luxemburgi', 'Feröeri'
 ];
 
 export const TRANS_STYLES = [
