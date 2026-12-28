@@ -203,4 +203,5 @@ This contract is normative guidance, not a claim that every listed invariant is 
 - Audiobook character and paragraph analysis must cover the complete manuscript in bounded batches; never silently analyze only the first fixed number of paragraphs or characters.
 - Audiobook storyboard selection must sample the beginning, middle, and end of the complete chapter, retaining original passage indices.
 - Movie screenplay generation must cover the complete manuscript in bounded chunks and preserve scene order and Story Bible continuity.
+- Comic and game-generation prompts must use Story Bible continuity plus representative beginning/middle/ending context; malformed or empty structured output must be treated as a failed attempt so Fallback can recover.
 - Existing book-cover prompt behavior, cover rendering, interior layout, editor core, export, backup, and user-authored project content remain outside this creative-AI scope unless the user explicitly authorizes a separate change.
