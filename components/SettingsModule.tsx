@@ -1838,6 +1838,40 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                     </select>
                                 </div>
                             </div>
+                            <div className="mt-5 rounded-xl border border-slate-200 dark:border-slate-700 p-4">
+                                <div className="flex items-start justify-between gap-4">
+                                    <div>
+                                        <h3 className="text-sm font-bold text-slate-800 dark:text-white">Többnyelvű nyelvi ellenőrzés (LanguageTool)</h3>
+                                        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                                            Opcionális külső helyesírási, nyelvtani és központozási támpont a javításhoz és a többkörös fordítás finomításához.
+                                            Csak támogatott célnyelveken működik; a magyar nem támogatott.
+                                        </p>
+                                    </div>
+                                    <label className="flex items-center gap-2 shrink-0 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                                        <input
+                                            type="checkbox"
+                                            checked={providerSettings.languageToolEnabled === true}
+                                            onChange={e => handleChange('languageToolEnabled', e.target.checked)}
+                                            className="rounded text-indigo-600"
+                                        />
+                                        Bekapcsolva
+                                    </label>
+                                </div>
+                                <div className="mt-3">
+                                    <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">LanguageTool szerver címe</label>
+                                    <input
+                                        type="url"
+                                        value={providerSettings.languageToolBaseUrl || 'http://localhost:8081'}
+                                        onChange={e => handleChange('languageToolBaseUrl', e.target.value)}
+                                        placeholder="http://localhost:8081"
+                                        className="w-full rounded-lg border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 p-2 text-sm text-slate-800 dark:text-white"
+                                    />
+                                    <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
+                                        Alapértelmezés: helyi LanguageTool szerver. Távoli szerverhez HTTPS szükséges. A kéziratrészlet csak bekapcsolt állapotban kerül elküldésre a megadott szervernek.
+                                        A nyilvános, ingyenes LanguageTool API automatizált használata tiltott; hitelesített szolgáltatást vagy saját szervert használj.
+                                    </p>
+                                </div>
+                            </div>
                         </div>
 
 
