@@ -257,7 +257,7 @@ const AIGenerator: React.FC<AIGeneratorProps> = ({ project, updateProject, onGen
                     translatedParts.push(part.content);
                     previousTranslationContext = part.content.slice(-1800);
                 }
-                result = { title: 'AI Translation', content: translatedParts.join('\\n') };
+                result = { title: 'AI Translation', content: translatedParts.join('\n') };
             } else {
                 result = await generateComplexContent(mode, generationParams, abortControllerRef.current.signal);
             }
