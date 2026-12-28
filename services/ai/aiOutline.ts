@@ -119,9 +119,12 @@ export const ensureStoryOutline = async (
     }
 
     const headings = extractHeadings(contentHtml);
-    // Az elemzett ablak: eleje (4000) + vége (3000) — így a kezdet ÉS a jelenlegi irány is látszik.
-    const excerpt = text.length > 7000
-        ? text.substring(0, 4000) + '\n[... A MŰ KÖZEPE KIHAGYVA ...]\n' + text.substring(text.length - 3000)
+    // Sample the beginning, middle and end so a long work's outline does not
+    // mistake its opening setup for the complete narrative.
+    const excerpt = text.length > 7500
+        ? '[BEGINNING]\n' + text.substring(0, 2500) +
+          '\n[MIDDLE]\n' + text.substring(Math.max(0, Math.floor(text.length / 2) - 1250), Math.floor(text.length / 2) + 1250) +
+          '\n[ENDING]\n' + text.substring(text.length - 2500)
         : text;
 
     const settings = getProviderSettings();
