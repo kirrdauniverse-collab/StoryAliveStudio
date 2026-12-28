@@ -400,7 +400,7 @@ const MovieMaker: React.FC<MovieMakerProps> = ({ project, updateProject, showToa
       try {
           logger.info("Történet elemzése a Story Bible-höz...", "MovieMaker");
           const bible = await analyzeStoryForBible(project.content, project.storyBible, "Fókuszálj a vizuális elemekre a filmhez!", controller.signal);
-          updateProject(prev => ({ ...prev, storyBible: bible }));
+          updateProject(prev => prev.id === project.id ? { ...prev, storyBible: bible } : prev);
           setStep('SCRIPT');
           showToast("Elemzés kész! Kinyertük a karaktereket és helyszíneket.", 'success');
       } catch (e: any) {
