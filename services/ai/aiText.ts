@@ -20,7 +20,8 @@ import {
     // "openrouter/free"), amit az API hívásoknak kapnia kell.
     stripProviderPrefix
 } from "./aiBase";
-import { runWithFallback, sessionFailedModels } from "./aiFallback";
+import { runWithFallback, sessionFailedModels, getLastSuccessfulModelId } from "./aiFallback";
+import { buildIndependentReviewPrompt, parseIndependentReviewDecision, shouldRunIndependentReview } from "./independentReview";
 import { buildTranslationPrompt } from './translationPrompt';
 import { isUserAbortRequested, clearUserAbortRequest } from "./normalModeBudget";
 // Task C1 (2026-11-06): vázlat-kontextus nagy munkákhoz (teljes elemzés,
@@ -1188,10 +1189,10 @@ Only perform the specific operation defined by the task. If no required change e
 
                     if (mode === 'fix') {
                         taskDescription = `CONSERVATIVE, CONTENT-FAITHFUL LANGUAGE EDITING: Correct only clear, objective spelling, grammar and punctuation errors. Improve awkward phrasing only when it is demonstrably incorrect or confusing; do not polish merely because another wording sounds smoother. Never replace a valid source word with a synonym, near-synonym or speculative correction. Before changing a word, verify that the source form is genuinely erroneous in context and that the replacement is unambiguously correct. Preserve unusual, paradoxical, contradictory, humorous, absurd, vulgar, dialectal and deliberately raw expressions exactly when they may be intentional authorial choices. Preserve the story's meaning, events, facts, character intentions, point of view, authorial voice, character-specific speech, humor, dialect and tone. Preserve profanity, vulgarity and sexual wording; never censor, soften, omit or replace them with euphemisms. Do not add new narrative facts or events unless the user's additional instruction explicitly requests that change.`;
-                        strictModeRules = `Make only high-confidence, objectively necessary language corrections. Do not make stylistic substitutions, synonym swaps or changes based on personal preference. A valid but unusual word or sentence is not an error merely because it looks unfamiliar. Preserve deliberate paradoxes, contradictions, absurd humour, irony, metaphor, dialect, character-specific speech and intentionally awkward literary phrasing. Do not change meaning, event order, facts, character intentions, relationships, point of view or the author's distinctive voice. Preserve names and each character's vocabulary. NEVER censor, sanitize, soften, omit or euphemize profanity, vulgarity, sexual wording or other deliberately raw language. Do not add facts, actions, descriptions or dialogue unless the USER ADDITIONAL INSTRUCTION explicitly asks for them; when it does, carry out that request faithfully and only to the requested extent. originalSnippet must be an exact quote from INPUT TEXT. suggestedSnippet must preserve all unaffected source material. Explain the specific, objective reason for each change in the UI language (${uiLang}). If uncertain whether a change is genuinely necessary and correct, leave it unchanged.`;
+                        strictModeRules = `Do not split a valid Hungarian word into separate words or join words based only on model intuition. Preserve possible line-break hyphenation unless it is unambiguously invalid. Never change numbers, years, dates, measurements or quantities. Do not rewrite possible proper names or invented terms. Make only high-confidence, objectively necessary language corrections. Do not make stylistic substitutions, synonym swaps or changes based on personal preference. A valid but unusual word or sentence is not an error merely because it looks unfamiliar. Preserve deliberate paradoxes, contradictions, absurd humour, irony, metaphor, dialect, character-specific speech and intentionally awkward literary phrasing. Do not change meaning, event order, facts, character intentions, relationships, point of view or the author's distinctive voice. Preserve names and each character's vocabulary. NEVER censor, sanitize, soften, omit or euphemize profanity, vulgarity, sexual wording or other deliberately raw language. Do not add facts, actions, descriptions or dialogue unless the USER ADDITIONAL INSTRUCTION explicitly asks for them; when it does, carry out that request faithfully and only to the requested extent. originalSnippet must be an exact quote from INPUT TEXT. suggestedSnippet must preserve all unaffected source material. Explain the specific, objective reason for each change in the UI language (${uiLang}). If uncertain whether a change is genuinely necessary and correct, leave it unchanged.`;
                     } else if (mode === 'proofread') {
                         taskDescription = `STRICT PROOFREADING: Correct only obvious typos, spelling, punctuation and unequivocal grammar errors. Do not alter style, vocabulary, sentence structure or formatting.`;
-                        strictModeRules = `Minimal corrections only. No stylistic polish, synonyms, rewriting or subjective preferences. Respect literary phrasing, dialect, names and technical terms. originalSnippet must be exact source text. Explain briefly in the UI language (${uiLang}), regardless of the source language. If no genuine error exists, return no suggestion.`;
+                        strictModeRules = `Do not split a valid Hungarian word into separate words or join words based only on model intuition. Preserve possible line-break hyphenation unless it is unambiguously invalid. Never change numbers, years, dates, measurements or quantities. Do not rewrite possible proper names or invented terms. Minimal corrections only. No stylistic polish, synonyms, rewriting or subjective preferences. Respect literary phrasing, dialect, names and technical terms. originalSnippet must be exact source text. Explain briefly in the UI language (${uiLang}), regardless of the source language. If no genuine error exists, return no suggestion.`;
                     } else if (mode === 'expand') {
                         taskDescription = `EXPANSION TASK: Enrich the selected passage with concrete sensory details, atmosphere, setting, character reactions and emotional depth. Work in ${contentLang}. Do not rewrite the entire manuscript; provide focused passage-level suggestions. Do not repair unrelated HTML or technical markup. The originalSnippet must quote the exact passage to expand; suggestedSnippet must contain the expanded passage. Use the localized change category in ${uiLang}.`;
                         strictModeRules = `Add descriptive content only. Preserve the existing narrative direction, facts, characters, point of view and authorial voice. Do not introduce new plot events or characters. Every suggestion must target a specific source passage. If the content language is Hungarian, begin spoken dialogue lines with an en dash (–); otherwise follow the dialogue convention of ${contentLang}. Explanations must be in ${uiLang}.`;
@@ -1883,9 +1884,10 @@ ${providerSpecificOutputRules}
             // létezett) → ReferenceError, ha a continue-fallback ág valaha futott.
             // Most a forEach indexéből visszanyerjük az eredeti csomagszöveget.
             const validatedFormatChunkIndexes = new Set<number>();
-            batchResults.forEach((chunkRes, resIdx) => {
+            for (let resIdx = 0; resIdx < batchResults.length; resIdx++) {
+                let chunkRes = batchResults[resIdx];
                 const chunk = batch[resIdx] || '';
-                if (!chunkRes) return; // Skip skipped chunks
+                if (!chunkRes) continue; // Skip skipped chunks
 
                 // Formatting is atomic per source chunk. Multiple model edits are
                 // merged only when every quoted source range is exact and non-overlapping.
@@ -1894,16 +1896,16 @@ ${providerSpecificOutputRules}
                     if (!Array.isArray(chunkRes)) {
                         failedChunks++;
                         logger.warn('[AIText] Formázási csomag elutasítva: a modell nem strukturált javaslatlistát adott.', 'AIText');
-                        return;
+                        continue;
                     }
-                    if (chunkRes.length === 0) { if (mode === 'format') validatedFormatChunkIndexes.add(i + resIdx); return; }
+                    if (chunkRes.length === 0) { if (mode === 'format') validatedFormatChunkIndexes.add(i + resIdx); continue; }
                     const mergedChunk = resolveFormatChunkResult(chunk, chunkRes);
                     if (!mergedChunk) {
                         failedChunks++;
                         logger.warn('[AIText] Formázási csomag elutasítva: a modell részjavaslatai nem illeszthetők össze veszteség és átfedés nélkül (csomag ' + (i + resIdx + 1) + '/' + finalChunks.length + ').', 'AIText');
-                        return;
+                        continue;
                     }
-                    if (mergedChunk.suggestedSnippet === chunk) { validatedFormatChunkIndexes.add(i + resIdx); return; }
+                    if (mergedChunk.suggestedSnippet === chunk) { validatedFormatChunkIndexes.add(i + resIdx); continue; }
                     chunkRes = [{ originalSnippet: chunk, suggestedSnippet: mergedChunk.suggestedSnippet, explanation: 'A teljes forráscsomag formázása.' }];
                 }
 
@@ -1933,11 +1935,11 @@ ${providerSpecificOutputRules}
                             batchSuccessful++;
                         }
                     }
-                    return;
+                    continue;
                 }
 
                 let formatChunkRejected = false;
-                chunkRes.forEach((rawItem: any) => {
+                for (const rawItem of chunkRes) {
                   // Egyetlen hibás javaslat SOHA nem állíthatja meg a futást
                   // (2026-12-16: a 6. csomag összeomlása miatt a 7–12. csomag
                   // el sem indult). Hibás elem: naplósor + kihagyás, folytatás.
@@ -1975,9 +1977,66 @@ ${providerSpecificOutputRules}
                             totalRejectedSuggestions++;
                         }
                         if (mode === 'format') failedChunks++;
-                        return;
+                        continue;
                     }
                     item = tiered.accepted[0];
+                    // Optional independent review: a different model must assess the original
+                    // and proposed text. Failure or model collision is fail-closed (held aside).
+                    if ((mode === 'fix' || mode === 'proofread') &&
+                        globalSettings.independentReviewEnabled === true &&
+                        shouldRunIndependentReview(
+                            safeSuggestionText(item.originalSnippet),
+                            safeSuggestionText(item.suggestedSnippet),
+                            globalSettings.independentReviewMode === 'all' ? 'all' : 'selective',
+                            { punctuation: globalSettings.independentReviewPunctuation }
+                        )) {
+                        const reviewModelId = String(globalSettings.independentReviewModel || '').trim() ||
+                            String(globalSettings.fallbackModel1 || globalSettings.fallbackModel2 || globalSettings.fallbackModel3 || '').trim();
+                        if (!reviewModelId || reviewModelId === targetModelId) {
+                            const reason = 'independent-review-no-distinct-model';
+                            logger.warn('[AIText] Független ellenőrzés kihagyva: nincs az elsődleges modelltől eltérő ellenőrző modell (' + targetModelId + ').', 'AIText');
+                            if (persistRejectedEditSuggestion(item, reason, i + resIdx, finalChunks.length, mode, projectId)) totalRejectedSuggestions++;
+                            continue;
+                        }
+                        try {
+                            reportProgress('Független AI-ellenőrzés: ' + reviewModelId);
+                            const reviewPrompt = buildIndependentReviewPrompt(
+                                safeSuggestionText(item.originalSnippet),
+                                safeSuggestionText(item.suggestedSnippet),
+                                {
+                                    meaning: globalSettings.independentReviewMeaning,
+                                    names: globalSettings.independentReviewNames,
+                                    wordBoundaries: globalSettings.independentReviewWordBoundaries,
+                                    style: globalSettings.independentReviewStyle,
+                                    punctuation: globalSettings.independentReviewPunctuation
+                                }
+                            );
+                            const reviewRaw = await getAIResponse(reviewPrompt, {
+                                modelId: reviewModelId,
+                                systemPrompt: 'Independent manuscript integrity reviewer. Return only the requested JSON decision.',
+                                signal,
+                                temperature: 0.1,
+                                maxTokens: 400
+                            });
+                            const actualReviewModel = getLastSuccessfulModelId();
+                            const reviewDecision = parseIndependentReviewDecision(reviewRaw);
+                            if (!actualReviewModel || actualReviewModel === targetModelId || !reviewDecision || reviewDecision.decision !== 'approve') {
+                                const reason = !actualReviewModel || actualReviewModel === targetModelId
+                                    ? 'independent-review-model-not-independent'
+                                    : (reviewDecision?.reason || 'independent-review-uncertain-or-invalid');
+                                logger.warn('[AIText] Független ellenőrzés nem engedte át a javaslatot: ' + reason, 'AIText');
+                                if (persistRejectedEditSuggestion(item, reason, i + resIdx, finalChunks.length, mode, projectId)) totalRejectedSuggestions++;
+                                continue;
+                            }
+                            logger.info('[AIText] Független ellenőrzés jóváhagyta (' + actualReviewModel + ').', 'AIText');
+                        } catch (reviewError: any) {
+                            if (signal?.aborted || reviewError?.name === 'AbortError' || String(reviewError?.message || '').includes('ABORTED')) throw reviewError;
+                            const reason = 'independent-review-failed';
+                            logger.warn('[AIText] Független ellenőrzés sikertelen; javaslat félretéve: ' + String(reviewError?.message || reviewError).slice(0, 180), 'AIText');
+                            if (persistRejectedEditSuggestion(item, reason, i + resIdx, finalChunks.length, mode, projectId)) totalRejectedSuggestions++;
+                            continue;
+                        }
+                    }
                     if (mode === 'format' && settings?.formattingProfile) {
                         const profileViolations = validateFormattingProfileHtml(String(item.suggestedSnippet || ''), settings.formattingProfile);
                         if (profileViolations.length > 0) {
@@ -1986,7 +2045,7 @@ ${providerSpecificOutputRules}
                             if (persistRejectedEditSuggestion(item, reason, i + resIdx, finalChunks.length, mode, projectId)) totalRejectedSuggestions++;
                             failedChunks++;
                             formatChunkRejected = true;
-                            return;
+                            continue;
                         }
                     }
                     if (item.validationWarning) logger.warn(`[AIText] Javaslat figyelmeztetéssel átengedve (${item.validationWarning}, mód: ${vMode})`, "AIText");
@@ -1998,7 +2057,7 @@ ${providerSpecificOutputRules}
                     if (isTechnicalArtifact(suggestedRaw) && mode !== 'format' && mode !== 'proofread') {
                         logger.warn(`[AIText] Technika artefaktum félretéve ellenőrzésre: "${suggestedRaw.substring(0, 80)}"`, "AIText");
                         if (persistRejectedEditSuggestion({ ...item, originalSnippet: originalRaw, suggestedSnippet: suggestedRaw }, 'technical-artifact', i + resIdx, finalChunks.length, mode, projectId)) totalRejectedSuggestions++;
-                        return;
+                        continue;
                     }
 
                     // JAVÍTÁS (2026-11-01): cleanRawTextSnippet alkalmazása a suggestedSnippet-re
@@ -2026,7 +2085,7 @@ ${providerSpecificOutputRules}
                             if (persistRejectedEditSuggestion({ ...item, originalSnippet: originalRaw, suggestedSnippet: cleanedSuggested }, 'protected-placeholder-mismatch', i + resIdx, finalChunks.length, mode, projectId)) totalRejectedSuggestions++;
                             if (mode === 'format') formatChunkRejected = true;
                             if (mode === 'format') failedChunks++;
-                            return;
+                            continue;
                         }
                     }
 
@@ -2035,7 +2094,7 @@ ${providerSpecificOutputRules}
                     if (mode !== 'format' && isLikelyForeignLanguageReplacement(cleanedOriginal, cleanedSuggested)) {
                         logger.warn(`[AIText] Valószínű teljes angol fordítás félretéve ellenőrzésre: original="${cleanedOriginal.substring(0, 50)}..." → suggested="${cleanedSuggested.substring(0, 50)}..."`, "AIText");
                         if (persistRejectedEditSuggestion({ ...item, originalSnippet: cleanedOriginal, suggestedSnippet: cleanedSuggested }, 'foreign-language-replacement', i + resIdx, finalChunks.length, mode, projectId)) totalRejectedSuggestions++;
-                        return;
+                        continue;
                     }
 
                     // The validator already rejects unchanged text. Keep this final
@@ -2053,7 +2112,7 @@ ${providerSpecificOutputRules}
                         if (normalizeForCompare(cleanedSuggested) === normalizeForCompare(cleanedOriginal)) {
                             logger.debug(`[AIText] Változatlan javaslat félretéve ellenőrzésre: original="${cleanedOriginal.substring(0, 60)}..."`, "AIText");
                             if (persistRejectedEditSuggestion({ ...item, originalSnippet: cleanedOriginal, suggestedSnippet: cleanedSuggested }, 'unchanged-after-cleanup', i + resIdx, finalChunks.length, mode, projectId)) totalRejectedSuggestions++;
-                            return;
+                            continue;
                         }
                     }
 
@@ -2094,9 +2153,9 @@ ${providerSpecificOutputRules}
                     if (persistRejectedEditSuggestion(rawItem, 'invalid-suggestion', i + resIdx, finalChunks.length, mode, projectId)) totalRejectedSuggestions++;
                     logger.warn(`[AIText] Hibás javaslat félretéve ellenőrzésre (a futás folytatódik): ${itemError?.message || String(itemError)}`, "AIText");
                   }
-                });
+                }
                 if (mode === 'format' && !formatChunkRejected) validatedFormatChunkIndexes.add(i + resIdx);
-            });
+            }
 
             if (mode === 'format') {
                 for (const validatedIndex of validatedFormatChunkIndexes) {

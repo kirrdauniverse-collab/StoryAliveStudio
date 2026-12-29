@@ -37,4 +37,24 @@ describe('Hungarian Hunspell guidance', () => {
         expect(await getHunspellGuidance('helo world', 'en', false)).toEqual({ language: '', hints: [] });
         expect(await getHunspellGuidance('helo world', 'en', true)).toEqual({ language: 'en', hints: [] });
     });
+
+    test('adds a contextual accent hint when a dictionary-valid word is likely misspelled', async () => {
+        const guidance = await getHunspellGuidance('Anna koran felkelt. A Korán könyvet olvasta.', 'hu', true);
+        expect(guidance.hints.some((hint) => hint.includes('koran') && hint.includes('korán'))).toBe(true);
+        expect(guidance.hints.filter((hint) => hint.startsWith('- Kontextusfüggő ékezetellenőrzés'))).toHaveLength(1);
+    });
+
+    test('uses the real bundled Hungarian dictionary and protects dictionary-valid hyphenated forms', async () => {
+        const guidance = await getHunspellGuidance(
+            'Anna látta a sárkanyt, majd a gyer-mekek felé fordult.',
+            'hu',
+            true
+        );
+        expect(guidance.language).toBe('hu-HU');
+        expect(guidance.hints.some((hint) => hint.includes('sárkany') && hint.includes('sárkány'))).toBe(true);
+        expect(guidance.hints.some((hint) => hint.includes('gyer-mekek') && hint.includes('gyermekek'))).toBe(true);
+        expect(guidance.hints.some((hint) => hint.includes('Gyanús szó: "Anna"'))).toBe(false);
+        expect(guidance.hints.some((hint) => hint.includes('Gyanús szó: "gyer"'))).toBe(false);
+        expect(guidance.hints.some((hint) => hint.includes('Gyanús szó: "mekek"'))).toBe(false);
+    });
 });

@@ -785,6 +785,13 @@ export const getProviderSettings = (): ProviderSettings => {
         nightShiftMaxRetries: 0, // 0 = nincs globális plafon; az ismétlődő modellhibák külön kemény korlátot kapnak.
         nightShiftFallbackThreshold: 3, // ennyi átmeneti hiba után próbálhat másik modellt, ha fallback aktív.
         hunspellEnabled: false,
+        independentReviewEnabled: false,
+        independentReviewMode: 'selective',
+        independentReviewMeaning: true,
+        independentReviewNames: true,
+        independentReviewWordBoundaries: true,
+        independentReviewStyle: true,
+        independentReviewPunctuation: true,
         languageToolEnabled: false,
         nightShiftSkipThreshold: 10,
         textGenerationDelay: 0.5,
@@ -1612,7 +1619,7 @@ function stripSensitiveSettings(settings: any): any {
         'videoModel', 'defaultVideoModel',
         'audioModel', 'defaultAudioModel',
         'coderModel', 'defaultCoderModel',
-        'fallbackModel1', 'fallbackModel2', 'fallbackModel3',
+        'fallbackModel1', 'fallbackModel2', 'fallbackModel3', 'independentReviewModel',
         'nightShiftFallbackModels', 'nightShiftFallbackThreshold',
         'nightShiftEnabled', 'nightShiftMaxAttempts', 'nightShiftRetryDelay',
         'nightShiftHardRetry', 'nightShiftSkipThreshold',

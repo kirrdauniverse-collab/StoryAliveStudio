@@ -284,6 +284,51 @@ export const TextEditorAIConfig: React.FC<TextEditorAIConfigProps> = ({
                     )}
 
                     {(aiConfigMode === 'fix' || aiConfigMode === 'proofread') && providerSettings && (
+                        <div className="p-3 rounded-lg border border-violet-200 dark:border-violet-800 bg-violet-50/60 dark:bg-violet-950/20 space-y-3">
+                            <div className="flex items-center justify-between gap-3">
+                                <div>
+                                    <h4 className="text-sm font-semibold text-violet-900 dark:text-violet-100">Független AI-ellenőrzés</h4>
+                                    <p className="text-[10px] text-violet-800/80 dark:text-violet-200/80 mt-1">Másik modell külön ellenőrzi a javításokat. Bizonytalanság vagy hiba esetén a javaslat félrekerül.</p>
+                                </div>
+                                <label className="relative inline-flex items-center cursor-pointer flex-shrink-0">
+                                    <input type="checkbox" className="sr-only peer" checked={providerSettings.independentReviewEnabled === true} onChange={(e) => handleSettingChange('independentReviewEnabled', e.target.checked)} />
+                                    <div className="w-9 h-5 bg-zinc-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-violet-600"></div>
+                                </label>
+                            </div>
+                            {providerSettings.independentReviewEnabled === true && (
+                                <div className="space-y-3">
+                                    <div>
+                                        <label className="block text-[10px] font-bold text-zinc-500 uppercase mb-1">Ellenőrző modell (az elsődlegestől eltérő)</label>
+                                        <ModelManager
+                                            selectedModelId={providerSettings.independentReviewModel || ""}
+                                            onSelect={(m) => { handleSettingChange('independentReviewModel', m.id); if (m.providerId) registerModelProvider(m.id, m.providerId); }}
+                                            providerSettings={providerSettings}
+                                            setProviderSettings={setProviderSettings}
+                                            taskType="fallback"
+                                        />
+                                        <p className="text-[9px] text-zinc-500 mt-1">Itt külön jelöld ki az ellenőrzőt. A rendszer nem fogad el olyan ellenőrzést, amelyet az elsődleges modell végzett.</p>
+                                    </div>
+                                    <div>
+                                        <label className="block text-[10px] font-bold text-zinc-500 uppercase mb-1">Ellenőrzés gyakorisága</label>
+                                        <select value={providerSettings.independentReviewMode || 'selective'} onChange={(e) => handleSettingChange('independentReviewMode', e.target.value)} className="w-full text-xs rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-2 text-zinc-900 dark:text-white">
+                                            <option value="selective">Szelektív – csak tényleges szövegváltoztatásokat</option>
+                                            <option value="all">Alapos – minden javaslatot</option>
+                                        </select>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-2 text-[10px] text-zinc-700 dark:text-zinc-300">
+                                        <label className="flex items-center gap-2"><input type="checkbox" checked={providerSettings.independentReviewMeaning !== false} onChange={(e) => handleSettingChange('independentReviewMeaning', e.target.checked)} /> Jelentés és tények</label>
+                                        <label className="flex items-center gap-2"><input type="checkbox" checked={providerSettings.independentReviewNames !== false} onChange={(e) => handleSettingChange('independentReviewNames', e.target.checked)} /> Nevek és kitalált szavak</label>
+                                        <label className="flex items-center gap-2"><input type="checkbox" checked={providerSettings.independentReviewWordBoundaries !== false} onChange={(e) => handleSettingChange('independentReviewWordBoundaries', e.target.checked)} /> Szóhatárok és kötőjelek</label>
+                                        <label className="flex items-center gap-2"><input type="checkbox" checked={providerSettings.independentReviewStyle !== false} onChange={(e) => handleSettingChange('independentReviewStyle', e.target.checked)} /> Szerzői stílus</label>
+                                        <label className="flex items-center gap-2"><input type="checkbox" checked={providerSettings.independentReviewPunctuation !== false} onChange={(e) => handleSettingChange('independentReviewPunctuation', e.target.checked)} /> Írásjelek és párbeszéd</label>
+                                    </div>
+                                    <p className="text-[9px] text-amber-700 dark:text-amber-300">Bekapcsolva további modellhívásokat és várakozást jelent. Az ellenőrző csak jóváhagyási jelzést ad; a javaslatról továbbra is te döntesz.</p>
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {(aiConfigMode === 'fix' || aiConfigMode === 'proofread') && providerSettings && (
                         <div className="p-3 rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50/60 dark:bg-sky-950/20 space-y-3">
                             <div className="flex items-center justify-between gap-3">
                                 <div>

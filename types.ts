@@ -166,6 +166,15 @@ export interface ProviderSettings {
   /** Optional external LanguageTool assistance; manuscript text is sent only when enabled. */
   /** Optional bundled Hungarian Hunspell assistance for proofreading tasks. */
   hunspellEnabled?: boolean;
+  /** Optional independent AI review for proofreading/fix suggestions. */
+  independentReviewEnabled?: boolean;
+  independentReviewMode?: 'selective' | 'all';
+  independentReviewModel?: string;
+  independentReviewMeaning?: boolean;
+  independentReviewNames?: boolean;
+  independentReviewWordBoundaries?: boolean;
+  independentReviewStyle?: boolean;
+  independentReviewPunctuation?: boolean;
   languageToolEnabled?: boolean;
   languageToolBaseUrl?: string;
   /** Local-only credentials; never include these in backend settings sync. */

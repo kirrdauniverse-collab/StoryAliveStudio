@@ -264,6 +264,49 @@ export function isLikelyForeignLanguageReplacement(
   englishRatio >= 0.15;
 }
 
+/**
+ * Conservative clarification templates for edits whose surface form is
+ * plausible but whose meaning/orthography cannot be proven from the quote.
+ * These are held aside for explicit human review, never auto-applied.
+ */
+export function getSuggestionClarificationReason(original: string, suggested: string, mode: string): string | null {
+ if (mode !== 'fix' && mode !== 'proofread') return null;
+ const sourceText = plainTextFromHtml(original);
+ const proposedText = plainTextFromHtml(suggested);
+ const numbers = (value: string) => value.match(/\d+(?:[.,:/-]\d+)*/gu) || [];
+ if (!sameSequence(numbers(sourceText), numbers(proposedText))) return 'fix-changed-number-or-date';
+
+ const words = (value: string) => value.match(/[\p{L}\p{N}]+/gu) || [];
+ const before = words(sourceText);
+ const after = words(proposedText);
+ const compact = (items: string[]) => items.join('').toLocaleLowerCase('hu-HU');
+ // Splitting one source token into multiple words is especially risky:
+ // it can turn a valid Hungarian preverb+verb form into a grammatical error.
+ // Joining two tokens is left to the existing orthographic checks and tests.
+ if (before.length < after.length && compact(before) === compact(after)) {
+  return 'fix-ambiguous-word-boundary';
+ }
+
+ // A hyphenated source may be a deliberate compound, dialogue form, or
+ // line-end word division. Only changes to the actual hyphenated token trigger review.
+ const hyphenatedWords = (value: string) => value.match(/[\p{L}]+-\s*[\p{L}]+/gu) || [];
+ if (!sameSequence(hyphenatedWords(sourceText), hyphenatedWords(proposedText))) {
+  return 'fix-hyphenated-word-rewrite';
+ }
+
+ // Changes to capitalized tokens may alter a character/place/name.
+ // Common Hungarian sentence starters are excluded; new added names are handled by content checks.
+ const commonSentenceStarts = new Set(['A', 'Az', 'Egy', 'De', 'És', 'Hogy', 'Ha', 'Amikor', 'Mikor', 'Mert', 'Most', 'Akkor', 'Ott', 'Itt', 'Nem', 'Ő', 'Te', 'Mi', 'Ti', 'Ők', 'Már', 'Még', 'Csak', 'Valaki', 'Valami', 'Ez', 'Ezt', 'Azt', 'Aki', 'Ami']);
+ const properNames = (value: string) =>
+  (value.match(/[A-ZÁÉÍÓÖŐÚÜŰ][\p{L}]{1,}/gu) || []).filter(word => !commonSentenceStarts.has(word));
+ const sourceNames = properNames(sourceText);
+ const proposedNames = properNames(proposedText);
+ if (sourceNames.length > 0 && proposedNames.length <= sourceNames.length && !sameSequence(sourceNames, proposedNames)) {
+  return 'fix-possible-proper-name-change';
+ }
+ return null;
+}
+
 /** Returns null when a suggestion is safe to keep; otherwise a diagnostic reason. */
 export function getEditSuggestionValidationReason(item: any, source: string, mode: string, options: { allowFormattingPunctuationChanges?: boolean; allowFormattingWordChanges?: boolean; allowExplicitUserRequestedExpansion?: boolean } = {}): string | null {
  if (!item || typeof item !== 'object') return 'invalid-item';
@@ -320,6 +363,9 @@ export function getEditSuggestionValidationReason(item: any, source: string, mod
  if (mode === 'expand' || mode === 'continue') return null;
  if (mode !== 'fix' && mode !== 'proofread') return null;
  if (normalizeForNoOp(original) === normalizeForNoOp(suggested)) return 'unchanged-snippet';
+
+ const clarificationReason = getSuggestionClarificationReason(original, suggested, mode);
+ if (clarificationReason) return clarificationReason;
 
  // Explanation wording is not evidence that the suggested text is unchanged.
  if (mode === 'fix') {
@@ -428,6 +474,13 @@ const HARD_REASONS = new Set([
   'unchanged-format',
   'source-quote-not-exact',
  'foreign-language-replacement',
+ // Story facts such as dates, years, quantities and measurements are immutable
+ // in proofreading unless a separate user-directed content-edit workflow exists.
+ 'fix-changed-number-or-date',
+ // Ambiguous morphology, hyphenation and proper-name changes require explicit review.
+ 'fix-ambiguous-word-boundary',
+ 'fix-hyphenated-word-rewrite',
+ 'fix-possible-proper-name-change',
  'suggestion-changed-image-placeholder',
  'suggestion-changed-image',
  'suggestion-changed-instruction-marker',

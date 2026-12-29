@@ -63,24 +63,50 @@ const isSentenceInitial = (text: string, index: number): boolean => {
 export const buildHunspellHints = (sourceText: string, checker: HunspellChecker, limit = 15): string[] => {
     const text = cleanText(sourceText);
     const matches = new Map<string, { word: string; suggestions: string[]; context: string }>();
+    const preservationHints: string[] = [];
+    const protectedHyphenatedRanges: Array<{ start: number; end: number }> = [];
+    // A dictionary-valid joined form may be a line-break hyphenation or a
+    // deliberate compound. Do not feed its fragments to the model as two typos.
+    for (const match of text.matchAll(/([\p{L}]+)-\s*([\p{L}]+)/gu)) {
+        const joined = (match[1] + match[2]).toLocaleLowerCase('hu-HU');
+        if (!checker.correct(joined)) continue;
+        const start = match.index ?? 0;
+        const end = start + match[0].length;
+        protectedHyphenatedRanges.push({ start, end });
+        const context = text.slice(Math.max(0, start - 65), Math.min(text.length, end + 65)).replace(/\s+/g, ' ').trim();
+        preservationHints.push(`- Lehetséges szóelválasztás/kötőjelezés: "${match[0]}" | A szótár elfogadja az egybeírt "${match[1] + match[2]}" alakot. Ne cseréld másik szóra; csak akkor vond össze, ha a kötőjel valóban sorvégi elválasztás. | Környezet: "${context}"`);
+    }
+    // A few frequent accent ambiguities are dictionary-valid in another
+    // meaning. Add a contextual hint only when nearby grammar strongly favors
+    // the common Hungarian adverb; never treat the word alone as an error.
+    for (const match of text.matchAll(/\bkoran\b(?=\s+(?:felkelt|indult|elindult|érkezett|elment|jött|ébredt|kelt|kezdődött|lefeküdt))/gu)) {
+        const index = match.index ?? 0;
+        const context = text.slice(Math.max(0, index - 65), Math.min(text.length, index + match[0].length + 85)).replace(/\s+/g, ' ').trim();
+        preservationHints.push(`- Kontextusfüggő ékezetellenőrzés: "${match[0]}" | Az igei környezetben valószínűleg a "korán" határozószó szerepel. Ellenőrizd a jelentést; ne módosítsd, ha tulajdonnév vagy más szándékos alak. | Környezet: "${context}"`);
+    }
     const tokenPattern = /[\p{L}]+(?:['’][\p{L}]+)*/gu;
     for (const match of text.matchAll(tokenPattern)) {
         const word = match[0];
         const index = match.index ?? 0;
         if (word.length < 2 || /\d/.test(word)) continue;
+        if (protectedHyphenatedRanges.some(range => index >= range.start && index < range.end)) continue;
         const isCapitalized = /^[A-ZÁÉÍÓÖŐÚÜŰ]/.test(word);
         if (isCapitalized && !isSentenceInitial(text, index)) continue;
         const lookup = word.toLocaleLowerCase('hu-HU');
         if (checker.correct(lookup)) continue;
         if (matches.has(lookup)) continue;
         const suggestions = (checker.suggest(lookup) || []).slice(0, 3);
+        // Sentence-initial proper names are common. Only report a capitalized
+        // first word when Hunspell offers a plausible non-hyphenated correction.
+        if (isCapitalized && suggestions.length > 0 && suggestions.every(item => item.includes('-'))) continue;
         const context = text.slice(Math.max(0, index - 65), Math.min(text.length, index + word.length + 65)).replace(/\s+/g, ' ').trim();
         matches.set(lookup, { word, suggestions, context });
         if (matches.size >= limit) break;
     }
-    return Array.from(matches.values()).map(({ word, suggestions, context }) =>
+    const spellingHints = Array.from(matches.values()).map(({ word, suggestions, context }) =>
         `- Gyanús szó: "${word}"${suggestions.length ? ` | Szótári javaslatok: ${suggestions.join(' / ')}` : ' | Nincs közeli szótári javaslat'} | Környezet: "${context}"`
     );
+    return [...preservationHints, ...spellingHints].slice(0, limit);
 };
 
 export const getHunspellGuidance = async (

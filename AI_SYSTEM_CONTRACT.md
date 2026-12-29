@@ -103,6 +103,9 @@ Future work: extend capability-aware chunking to other high-volume generation/an
 - Sanitization must preserve meaningful whitespace; do not globally collapse text whitespace between inline elements.
 - Reject/accept state must be stored in the authoritative project state and scoped to project/document identity.
 - Save/export paths must strip transient suggestion markers.
+- Fix/proofread validation must hard-hold changes to numbers, years and dates, ambiguous Hungarian word-boundary changes that split one source token into multiple words, rewritten hyphenated words, and possible internal proper-name changes. These are review items, not automatically trusted corrections; the sidebar must explain the exact reason in Hungarian.
+- Hunspell is advisory only. Its dictionary-valid hyphenated joins may help identify possible line-break division, but must never trigger an automatic rewrite. Real bundled-dictionary behavior must have at least one integration test; mock-checker tests alone do not prove the dictionary works.
+- Independent AI review is optional and separate from operational fallback. It must use a distinct reviewer model, inspect the original and proposed text, and fail closed (hold aside) on reviewer failure, invalid output, uncertainty or model collision. It must never auto-apply edits; reviewer model selection remains local-only and is excluded from backend settings sync.
 
 ## 7. Chunk aggregation and validation
 ## 8. Literary translation
