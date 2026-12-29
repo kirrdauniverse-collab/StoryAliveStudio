@@ -1344,6 +1344,11 @@ ${providerSpecificOutputRules}
                             model: stripProviderPrefix(modelId),
                             contents: [{ role: 'user', parts: [{ text: fullPrompt }] }],
                             config: {
+                                // Keep Google's system-level instructions identical to the
+                                // system message sent to OpenAI-compatible and local providers.
+                                // Without this, Gemini received only fullPrompt and missed the
+                                // shared editing safeguards in fullSystemInstruction.
+                                systemInstruction: fullSystemInstruction,
                                 responseMimeType: 'application/json',
                                 responseSchema: schema,
                                 // HIBA 2: A hőmérséklet a feladat típusához igazodik
@@ -1372,8 +1377,12 @@ ${providerSpecificOutputRules}
                         // string, content-block tömb és message objektum is működik.
                         try {
                             const puterTimeoutMs = Math.max(60, getProviderSettings().modelResponseTimeout || 60) * 1000;
+                            // Puter's string-based chat call has no separate system-message
+                            // slot here. Explicitly include the same shared system rules so
+                            // it does not silently receive a weaker prompt than other providers.
+                            const puterPrompt = `${fullSystemInstruction}\n\nUSER TASK AND INPUT:\n${fullPrompt}`;
                             const resp = await raceWithTimeout(
-                                puter.ai.chat(fullPrompt, { model: stripProviderPrefix(modelId) }),
+                                puter.ai.chat(puterPrompt, { model: stripProviderPrefix(modelId) }),
                                 puterTimeoutMs,
                                 undefined,
                                 'Puter'
