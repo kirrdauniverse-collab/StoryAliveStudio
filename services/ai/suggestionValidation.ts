@@ -82,20 +82,35 @@ const decodeBasicEntities = (value: string): string => String(value ?? '')
 
 const plainTextFromHtml = (html: string): string => {
  const doc = htmlDocument(html);
- if (doc) return doc.body.textContent || '';
+ if (doc) {
+  // textContent concatenates adjacent block elements without a separator.
+  // Preserve semantic block boundaries as whitespace, while leaving inline markup intact.
+  const blockTags = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'DD', 'DIV', 'DL', 'DT', 'FIELDSET', 'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER', 'HR', 'LI', 'MAIN', 'NAV', 'OL', 'P', 'PRE', 'SECTION', 'TABLE', 'TBODY', 'TD', 'TFOOT', 'TH', 'THEAD', 'TR', 'UL']);
+  let output = '';
+  const visit = (node: Node): void => {
+   if (node.nodeType === 3) { output += node.nodeValue || ''; return; }
+   if (node.nodeType !== 1 && node.nodeType !== 9 && node.nodeType !== 11) return;
+   const element = node.nodeType === 1 ? node as Element : null;
+   if (element?.tagName === 'BR' || element?.tagName === 'HR') { output += ' '; return; }
+   const isBlock = !!element && blockTags.has(element.tagName);
+   if (isBlock) output += ' ';
+   for (const child of Array.from(node.childNodes)) visit(child);
+   if (isBlock) output += ' ';
+  };
+  visit(doc.body);
+  return output;
+ }
  return decodeBasicEntities(String(html ?? '')
-  .replace(/<br\s*\/?\s*>/gi, '\n')
-  .replace(/<\/(?:p|div|h[1-6]|li|blockquote|tr)>/gi, '\n')
+  .replace(/<br\s*\/?\s*>/gi, ' ')
+  .replace(/<\/(?:p|div|h[1-6]|li|blockquote|tr|section|article)>/gi, ' ')
   .replace(/<[^>]*>/g, ' '));
 };
 
+// Identical tokenization for comparison and restoration.
+const MANUSCRIPT_WORD_PATTERN = /[\p{L}\p{N}]+(?:[-\u2010\u2011\u00AD][\p{L}\p{N}]+)*(?:'[\p{L}\p{N}]+)*/gu;
+const normalizeManuscriptWord = (word: string): string => word.replace(/[-\u2010\u2011\u00AD]/g, '');
 const wordSequence = (html: string): string[] =>
- // Ignore HTML and punctuation for manuscript-word integrity. Treat ordinary
- // hyphens and soft hyphens inside a word as line-break/typographic separators,
- // so "ál-lomás" and "állomás" compare as the same manuscript word. En/em
- // dashes remain word separators because they can separate dialogue or clauses.
- (plainTextFromHtml(html).match(/[\p{L}\p{N}]+(?:[-‐‑\u00AD][\p{L}\p{N}]+)*(?:'[\p{L}\p{N}]+)*/gu) || [])
-  .map(word => word.replace(/[-‐‑\u00AD]/g, ''));
+ (plainTextFromHtml(html).match(MANUSCRIPT_WORD_PATTERN) || []).map(normalizeManuscriptWord);
 
 /**
  * Restore the exact manuscript words inside model-generated formatting while
@@ -116,7 +131,7 @@ export const restoreFormattingSourceWords = (
  let wordIndex = 0;
  const restored = String(formattedHtml).replace(/<!--[\s\S]*?-->|<[^>]*>|[^<]+/g, segment => {
   if (segment.startsWith('<')) return segment;
-  return segment.replace(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu, () => {
+  return segment.replace(MANUSCRIPT_WORD_PATTERN, () => {
    const replacement = sourceWords[wordIndex++];
    return replacement ?? '';
   });
@@ -127,7 +142,6 @@ export const restoreFormattingSourceWords = (
      restoredWords.some((word, index) => word !== sourceWords[index])) return null;
  return { html: restored, replacements: sourceWords.filter((word, index) => word !== formattedWords[index]).length };
 };
-
 const punctuationSequence = (html: string): string[] =>
  plainTextFromHtml(html).match(/[\p{P}]/gu) || [];
 

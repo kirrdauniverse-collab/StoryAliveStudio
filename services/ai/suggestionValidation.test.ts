@@ -201,6 +201,20 @@ describe('non-text suggestion fields (2026-12-16 local model log)',()=>{
   expect(result?.html).toBe(formatted);
   expect(result?.replacements).toBe(0);
  });
+ test('treats adjacent block boundaries as word separators even when HTML structure changes',()=>{
+  const source='<p>Az</p><p>alma k\u00F6rte</p>';
+  const formatted='<p>Az alma</p><p>k\u00F6rte</p>';
+  const result=restoreFormattingSourceWords(source,formatted);
+  expect(result?.html).toBe(formatted);
+  expect(result?.replacements).toBe(0);
+ });
+ test('uses the same hyphen-aware tokenizer when restoring manuscript words',()=>{
+  const source='<p>Az \u00E1l-lom\u00E1s titka.</p>';
+  const formatted='<p>Az \u00E1llom\u00E1s titka!</p>';
+  const result=restoreFormattingSourceWords(source,formatted);
+  expect(result?.html).toBe(formatted);
+  expect(result?.replacements).toBe(0);
+ });
  test('restores words across inline formatting elements without flattening markup',()=>{
   const source='<p>Az öreg állomás.</p>';
   const formatted='<p>A <em>régi</em> állomás.</p>';
