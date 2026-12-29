@@ -1,4 +1,4 @@
-import { getAiClient, runWithFallback, extractJson, getProviderSettings, getRawApiKey, getAvailableModels, inferProviderFromModelId, PROVIDER_BASE_URLS, stripProviderPrefix, findModelInfo, callLocalLLM, getLocalLLMDefaultUrl } from './aiBase';
+import { getAiClient, runWithFallback, extractJson, getProviderSettings, getRawApiKey, getAvailableModels, inferProviderFromModelId, PROVIDER_BASE_URLS, getProviderApiBaseUrl, refreshTokenraKeyStatus, stripProviderPrefix, findModelInfo, callLocalLLM, getLocalLLMDefaultUrl } from './aiBase';
 import { StoryBible, MovieScene } from '../../types';
 import { splitIntoParagraphChunks } from './aiUtils';
 import { createInvalidJsonResponseError } from './providerError';
@@ -87,7 +87,7 @@ async function callAIWithModel(modelId: string, prompt: string, signal?: AbortSi
     }
 
     // OpenAI-kompatibilis ágak (openrouter, openai, mistral, deepseek, grok, together, custom-*)
-    let baseUrl = PROVIDER_BASE_URLS[providerId];
+    let baseUrl = getProviderApiBaseUrl(providerId);
     if (!baseUrl) {
         const customBase = getCustomProviderBaseUrl(providerId);
         if (customBase) {
@@ -98,9 +98,10 @@ async function callAIWithModel(modelId: string, prompt: string, signal?: AbortSi
             throw new Error(`ISMERETLEN SZOLGÁLTATÓ: "${modelId}" provider-e nem határozható meg.`);
         }
     }
+    if (providerId === 'tokenra') await refreshTokenraKeyStatus();
     const apiKey = getRawApiKey(providerId);
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+    if (apiKey && providerId !== 'tokenra') headers['Authorization'] = `Bearer ${apiKey}`;
     if (providerId === 'openrouter') {
         headers['HTTP-Referer'] = 'https://storyalive.app';
         headers['X-Title'] = 'Story Alive Studio';

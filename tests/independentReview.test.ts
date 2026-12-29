@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildIndependentReviewPrompt, parseIndependentReviewDecision, shouldRunIndependentReview } from '../services/ai/independentReview.ts';
+import { buildIndependentReviewBatchPrompt, buildIndependentReviewPrompt, parseIndependentReviewBatchDecision, parseIndependentReviewDecision, shouldRunIndependentReview } from '../services/ai/independentReview.ts';
 
 describe('independent AI review', () => {
   it('selective mode reviews punctuation changes when enabled', () => {
@@ -16,6 +16,30 @@ describe('independent AI review', () => {
     assert.deepEqual(parseIndependentReviewDecision('{"decision":"approve","reason":"Valid correction."}'), { decision: 'approve', reason: 'Valid correction.' });
     assert.equal(parseIndependentReviewDecision('{"decision":"maybe","reason":"unclear"}'), null);
     assert.equal(parseIndependentReviewDecision('not json'), null);
+  });
+  it('does not instruct the reviewer to invent hypothetical reasons to reject ordinary Hungarian corrections', () => {
+    const prompt = buildIndependentReviewPrompt('haza ment', 'hazament');
+    assert.match(prompt, /Do not invent hypothetical meanings/);
+    assert.match(prompt, /concrete context-based risk/);
+  });
+  it('builds one review prompt for multiple suggestions', () => {
+    const prompt = buildIndependentReviewBatchPrompt([
+      { id: '0', original: 'fojton', suggested: 'folyton' },
+      { id: '1', original: 'hidon', suggested: 'hídon' }
+    ]);
+    assert.match(prompt, /"id":"0"/);
+    assert.match(prompt, /"id":"1"/);
+    assert.match(prompt, /Do NOT invent hypothetical alternate meanings/);
+  });
+  it('parses a complete batch decision and fails closed if any id is missing', () => {
+    const raw = JSON.stringify({ decisions: [
+      { id: '0', decision: 'approve', reason: 'Egyértelmű helyesírási javítás.' },
+      { id: '1', decision: 'hold', reason: 'A szövegben szereplő név.' }
+    ] });
+    const parsed = parseIndependentReviewBatchDecision(raw, ['0', '1']);
+    assert.equal(parsed?.get('0')?.decision, 'approve');
+    assert.equal(parsed?.get('1')?.decision, 'hold');
+    assert.equal(parseIndependentReviewBatchDecision(raw, ['0', '1', '2']), null);
   });
   it('includes only enabled review dimensions', () => {
     const prompt=buildIndependentReviewPrompt('Anna left.','Anna left!',{meaning:true,names:false,wordBoundaries:false,style:false,punctuation:true});

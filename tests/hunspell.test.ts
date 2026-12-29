@@ -1,5 +1,5 @@
 ﻿import { describe, expect, test } from 'bun:test';
-import { buildHunspellHints, getHunspellGuidance, HunspellChecker } from '../services/ai/hunspell';
+import { buildHunspellHints, getHunspellGuidance, isConfidentHungarianSpellingCorrection, HunspellChecker } from '../services/ai/hunspell';
 
 const fakeChecker: HunspellChecker = {
     correct: (word) => ['helyes', 'magyar', 'szöveg', 'és', 'ez', 'egy', 'mondat', 'kirrda', 'a', 'bolygó'].includes(word),
@@ -42,6 +42,12 @@ describe('Hungarian Hunspell guidance', () => {
         const guidance = await getHunspellGuidance('Anna koran felkelt. A Korán könyvet olvasta.', 'hu', true);
         expect(guidance.hints.some((hint) => hint.includes('koran') && hint.includes('korán'))).toBe(true);
         expect(guidance.hints.filter((hint) => hint.startsWith('- Kontextusfüggő ékezetellenőrzés'))).toHaveLength(1);
+    });
+
+    test('recognizes a confident dictionary-backed typo correction but not ambiguous word-boundary edits', async () => {
+        expect(await isConfidentHungarianSpellingCorrection('sárkanyt', 'sárkányt')).toBe(true);
+        expect(await isConfidentHungarianSpellingCorrection('haza ment', 'hazament')).toBe(false);
+        expect(await isConfidentHungarianSpellingCorrection('Anna', 'anna')).toBe(false);
     });
 
     test('uses the real bundled Hungarian dictionary and protects dictionary-valid hyphenated forms', async () => {

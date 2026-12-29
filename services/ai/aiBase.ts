@@ -38,6 +38,7 @@ import {
 export const inferProviderFromModelId = (modelId: string): string => {
     if (!modelId || modelId === 'auto') return 'google';
     if (modelId.startsWith('local:')) return 'local';
+    if (modelId === 'ox-alpha') return 'tokenra';
 
     // 0. A felhasználó választásakor regisztrált szolgáltató minden mást
     // megelőz: ugyanaz az azonosító több szolgáltatónál is létezhet
@@ -152,6 +153,7 @@ export const inferProviderFromModelId = (modelId: string): string => {
     if (modelId.includes(':') && !modelId.startsWith('local:')) {
         const prefix = modelId.split(':')[0].toLowerCase();
         if (prefix === 'openrouter') return 'openrouter';
+        if (prefix === 'tokenra') return 'tokenra';
         if (prefix === 'mistral') return 'mistral';
         if (prefix === 'puter') return 'puter';
         if (prefix === 'pollinations') return 'pollinations';
@@ -212,7 +214,7 @@ export const stripProviderPrefix = (modelId: string): string => {
     // Eltávolítjuk a provider prefixet (ha van)
     // Ismert provider prefixek: openrouter:, mistral:, puter:, pollinations:,
     // google:, deepseek:, grok:, openai:, huggingface:
-    const PROVIDER_PREFIXES = ['local:', 'openrouter:', 'mistral:', 'puter:', 'pollinations:',
+    const PROVIDER_PREFIXES = ['local:', 'openrouter:', 'tokenra:', 'mistral:', 'puter:', 'pollinations:',
         'google:', 'deepseek:', 'grok:', 'openai:', 'huggingface:', 'qwen:', 'glm:', 'kimi:'];
     for (const prefix of PROVIDER_PREFIXES) {
         if (result.toLowerCase().startsWith(prefix)) {
@@ -483,6 +485,9 @@ export const findModelInfo = (modelId: string): ModelCapability | undefined => {
     return all[0];
 };
 
+export const getProviderApiBaseUrl = (providerId: string): string =>
+    providerId === 'tokenra' ? '/api/tokenra' : (PROVIDER_BASE_URLS[providerId] || '');
+
 export const getRawApiKey = (providerId: string = 'google'): string | null => {
     // HELYI MODELLEK (Local LLM) nem igényelnek API kulcsot — a helyi
     // szerver (Ollama / LM Studio / GPT4All) a localhost-on fut, és
@@ -491,6 +496,10 @@ export const getRawApiKey = (providerId: string = 'google'): string | null => {
     // (pl. testConnection-ben) NE bukjanak el feleslegesen.
     if (providerId === 'local') {
         return 'local-no-key-required';
+    }
+    // TokenRa-kulcsot soha nem adunk vissza a böngészőnek; csak proxy-jelzőt.
+    if (providerId === 'tokenra') {
+        return localStorage.getItem('api_key_tokenra') === 'local-proxy' ? 'local-proxy' : null;
     }
 
     let key: string | null = null;
@@ -562,6 +571,63 @@ export const getRawApiKey = (providerId: string = 'google'): string | null => {
 
     return key;
 };
+
+export async function refreshTokenraKeyStatus(): Promise<boolean> {
+    try {
+        const stored = localStorage.getItem('api_key_tokenra');
+        // Korábban közvetlenül a böngészőben tárolt kulcs biztonságos migrálása
+        // a loopback-only helyi proxyba.
+        if (stored === 'local-proxy') return true;
+        if (stored && stored !== 'local-proxy') {
+            const saveResponse = await fetch('/api/local-provider-key', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ provider: 'tokenra', apiKey: stored })
+            });
+            if (!saveResponse.ok) return false;
+            localStorage.setItem('api_key_tokenra', 'local-proxy');
+            return true;
+        }
+        const response = await fetch('/api/local-provider-key/status', { cache: 'no-store' });
+        if (!response.ok) return false;
+        const status = await response.json();
+        if (status?.tokenraConfigured === true) {
+            localStorage.setItem('api_key_tokenra', 'local-proxy');
+            return true;
+        }
+        localStorage.removeItem('api_key_tokenra');
+        return false;
+    } catch {
+        return false;
+    }
+}
+
+export async function saveTokenraApiKey(apiKey: string): Promise<void> {
+    const key = String(apiKey || '').trim();
+    if (key.length < 12 || key.length > 512) throw new Error('Érvénytelen TokenRa API-kulcs.');
+    const response = await fetch('/api/local-provider-key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: 'tokenra', apiKey: key })
+    });
+    if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.message || 'A TokenRa-kulcs helyi mentése nem sikerült.');
+    }
+    localStorage.setItem('api_key_tokenra', 'local-proxy');
+    logger.info('TokenRa API-kulcs biztonságosan elmentve a helyi szerveren.', 'GeminiBase');
+}
+
+export async function deleteTokenraApiKey(): Promise<void> {
+    const response = await fetch('/api/local-provider-key/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: 'tokenra' })
+    });
+    if (!response.ok) throw new Error('A TokenRa-kulcs helyi törlése nem sikerült.');
+    localStorage.removeItem('api_key_tokenra');
+    logger.info('TokenRa API-kulcs törölve a helyi szerverről.', 'GeminiBase');
+}
 
 export const getAiClient = (providerId: string = 'google'): any => {
     const key = getRawApiKey(providerId);
@@ -848,7 +914,7 @@ export const getBestModelForTask = (taskType: 'creative' | 'code' | 'fast' | 'th
     // nélkül a text.pollinations.ai/openai/v1/chat/completions végponttal.
     // A dinamikus Pollinations lista főleg image/video modelleket ("community/...")
     // tartalmaz, amik NEM működnek a text.pollinations.ai API-val.
-    const API_KEY_PROVIDERS = ['google', 'openrouter', 'openai', 'deepseek', 'mistral', 'grok', 'together'];
+    const API_KEY_PROVIDERS = ['google', 'openrouter', 'tokenra', 'openai', 'deepseek', 'mistral', 'grok', 'together'];
     let hasAnyApiKey = false;
     try {
         hasAnyApiKey = API_KEY_PROVIDERS.some(p => {
@@ -897,7 +963,7 @@ const REFRESH_COOLDOWN = 30000; // 30 seconds cooldown for model list refresh
  * OpenAI-kompatibilis szolgáltatók, amelyek a `/v1/models` végpontot használják.
  * Mindegyik Bearer token authentikációt vár.
  */
-const OPENAI_COMPATIBLE_PROVIDERS = ['openai', 'deepseek', 'mistral', 'kimi', 'glm', 'qwen', 'openrouter', 'grok', 'together', 'huggingface'];
+const OPENAI_COMPATIBLE_PROVIDERS = ['openai', 'deepseek', 'mistral', 'kimi', 'glm', 'qwen', 'openrouter', 'tokenra', 'grok', 'together', 'huggingface'];
 
 /**
  * Frissíti a dinamikus modell listát az összes KONFIGURÁLT szolgáltatótól.
@@ -915,6 +981,7 @@ const OPENAI_COMPATIBLE_PROVIDERS = ['openai', 'deepseek', 'mistral', 'kimi', 'g
  *    listát, és a statikus lista is érvényesül.
  */
 export async function refreshAvailableModels(silent: boolean = false) {
+    await refreshTokenraKeyStatus();
     // Cooldown: ne pörgessük túl az API-kat (kvóta védelem)
     const now = Date.now();
     if (now - lastRefreshTime < REFRESH_COOLDOWN && !isModelListStale) {
@@ -995,7 +1062,7 @@ export async function refreshAvailableModels(silent: boolean = false) {
             continue;
         }
 
-        const baseUrl = PROVIDER_BASE_URLS[providerId];
+        const baseUrl = getProviderApiBaseUrl(providerId);
         if (!baseUrl) {
             logger.debug(`[Refresh] ${providerId}: nincs baseUrl konfigurálva, átugorva.`, "GeminiBase");
             continue;
@@ -1003,7 +1070,7 @@ export async function refreshAvailableModels(silent: boolean = false) {
 
         try {
             const headers: Record<string, string> = {
-                'Authorization': `Bearer ${key}`,
+                ...(providerId === 'tokenra' ? {} : { 'Authorization': `Bearer ${key}` }),
                 'Content-Type': 'application/json'
             };
             // OpenRouter specifikus fejlécek (kötelezőek a sikeres híváshoz)
@@ -1195,25 +1262,13 @@ export async function refreshAvailableModels(silent: boolean = false) {
  * @param options Beállítások (modelId, systemPrompt, signal, temperature, stb.)
  */
 export const exportAIConfigToFile = async (options?: {
-    includeApiKeys?: boolean;
     includeAllSettings?: boolean;
     includeProjectContent?: boolean;
 }) => {
     try {
         const settings = getProviderSettings();
-        const includeApiKeys = options?.includeApiKeys ?? false;
         const includeAllSettings = options?.includeAllSettings ?? false;
         const includeProjectContent = options?.includeProjectContent ?? false;
-
-        // API kulcsok: csak ha a felhasználó kéri
-        const apiKeys: Record<string, string> = {};
-        if (includeApiKeys) {
-            const KEY_PROVIDERS = ['google', 'openai', 'deepseek', 'mistral', 'openrouter', 'pollinations', 'huggingface', 'grok', 'qwen', 'glm', 'kimi', 'ernie', 'puter', 'together'];
-            KEY_PROVIDERS.forEach(p => {
-                const k = getRawApiKey(p);
-                if (k && k.trim().length > 0 && k !== 'local-no-key-required') apiKeys[p] = k;
-            });
-        }
 
         // Model beállítások (kedvencek, megjegyzések): csak ha a felhasználó kéri.
         // JAVÍTÁS: a localStorage-ből olvassuk, DE ha üres, megpróbáljuk a
@@ -1251,16 +1306,14 @@ export const exportAIConfigToFile = async (options?: {
         const data: any = {
             version: "2.0",
             timestamp: new Date().toISOString(),
-            settings: includeAllSettings ? settings : stripSensitiveSettings(settings),
-            apiKeys,
+            settings: stripSensitiveSettings(settings),
+            apiKeys: {},
             modelMap: includeAllSettings ? JSON.parse(localStorage.getItem('model_provider_map') || '{}') : {},
             modelSettings,
             selectedModelId,
-            notes: includeApiKeys
-                ? "StoryAlive AI Studio Backup (TELJES — API kulcsokkal, kedvencekkel, megjegyzésekkel)"
-                : includeAllSettings
-                    ? "StoryAlive AI Studio Backup (beállítások + kedvencek + megjegyzések, API kulcsok nélkül)"
-                    : "StoryAlive AI Studio Backup (alap beállítások csak — API kulcsok és model adatok nélkül)"
+            notes: includeAllSettings
+                ? "StoryAlive AI Studio Backup (beállítások + kedvencek + megjegyzések, API kulcsok nélkül)"
+                : "StoryAlive AI Studio Backup (alap beállítások csak — API kulcsok és model adatok nélkül)",
         };
 
         // Ha a felhasználó a teljes tartalmat is menteni akarja
@@ -1281,13 +1334,13 @@ export const exportAIConfigToFile = async (options?: {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        const suffix = includeApiKeys ? '_full' : includeAllSettings ? '_settings' : includeProjectContent ? '_with_content' : '';
+        const suffix = includeAllSettings ? (includeProjectContent ? '_settings_with_content' : '_settings') : includeProjectContent ? '_with_content' : '';
         a.download = `storyalive_ai_backup_${new Date().toISOString().slice(0, 10)}${suffix}.json`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
-        logger.info(`AI beállítások exportálva (API kulcsok: ${includeApiKeys ? 'IGEN' : 'NEM'}, modelSettings: ${Object.keys(modelSettings).length} db, teljes: ${includeAllSettings ? 'IGEN' : 'NEM'}, tartalom: ${includeProjectContent ? 'IGEN' : 'NEM'}).`, "GeminiBase");
+        logger.info(`AI beállítások exportálva (API kulcsok: NEM, modelSettings: ${Object.keys(modelSettings).length} db, teljes: ${includeAllSettings ? 'IGEN' : 'NEM'}, tartalom: ${includeProjectContent ? 'IGEN' : 'NEM'}).`, "GeminiBase");
     } catch (e: any) {
         logger.error("Exportálási hiba: " + e, "GeminiBase");
         alert("Exportálás sikertelen: " + e?.message);
@@ -1300,12 +1353,8 @@ export const importAIConfigFromFile = async (file: File): Promise<boolean> => {
         reader.onload = (e) => {
             try {
                 const data = JSON.parse(e.target?.result as string);
-                if (data.settings) localStorage.setItem('provider_settings', JSON.stringify(data.settings));
-                if (data.apiKeys) {
-                    Object.entries(data.apiKeys).forEach(([p, key]) => {
-                        if (key) localStorage.setItem(`api_key_${p}`, key as string);
-                    });
-                }
+                if (data.settings) localStorage.setItem('provider_settings', JSON.stringify(stripSensitiveSettings(data.settings)));
+                // Régi AI-backup fájlok apiKeys mezőjét szándékosan figyelmen kívül hagyjuk.
                 if (data.modelMap) localStorage.setItem('model_provider_map', JSON.stringify(data.modelMap));
                 if (data.modelSettings) localStorage.setItem('ai_model_settings', JSON.stringify(data.modelSettings));
                 
@@ -1339,6 +1388,7 @@ export async function getAIResponse(
         // megelőzi a 'unknown' provider → "/undefined/chat/completions" hibát.
         const modelInfo = findModelInfo(activeModelId);
         const providerId = modelInfo?.providerId || inferProviderFromModelId(activeModelId);
+        if (providerId === 'tokenra') await refreshTokenraKeyStatus();
         const apiKey = getRawApiKey(providerId);
         
         if (providerId === 'google') {
@@ -1483,9 +1533,10 @@ export async function getAIResponse(
             const suppressLocalThinking = !localThinkingEnabled;
             const messages = isLocalEndpoint && suppressLocalThinking ? withLocalNoThink(rawMessages, activeModelId) : rawMessages;
             
+            if (effectiveProviderId === 'tokenra') await refreshTokenraKeyStatus();
             const headers: Record<string, string> = { 'Content-Type': 'application/json' };
             const effectiveApiKey = getRawApiKey(effectiveProviderId);
-            if (effectiveApiKey) {
+            if (effectiveApiKey && effectiveProviderId !== 'tokenra') {
                 headers['Authorization'] = `Bearer ${effectiveApiKey}`;
             }
 
@@ -1495,7 +1546,8 @@ export async function getAIResponse(
                 headers['X-Title'] = 'Story Alive Studio';
             }
             
-            const res = await fetch(`${baseUrl}/chat/completions`, {
+            const requestBaseUrl = effectiveProviderId === 'tokenra' ? '/api/tokenra' : baseUrl;
+            const res = await fetch(`${requestBaseUrl}/chat/completions`, {
                 method: "POST",
                 headers,
                 body: JSON.stringify({
@@ -1545,6 +1597,10 @@ export async function getAIResponse(
 }
 
 export const saveApiKey = (provider: string, key: string) => {
+    if (provider === 'tokenra') {
+        void saveTokenraApiKey(key).catch(error => logger.error('TokenRa helyi kulcsmentési hiba: ' + String(error?.message || error), 'GeminiBase'));
+        return;
+    }
     localStorage.setItem(`api_key_${provider}`, key.trim());
     logger.info(`API kulcs mentve: ${provider}`, "GeminiBase");
 };
@@ -1554,6 +1610,10 @@ export const saveApiKey = (provider: string, key: string) => {
  *  újra. A szerveroldali törléshez a syncConfigToBackend
  *  deletedApiKeys listája kell (a wipe-védelem különben visszaállítaná). */
 export const deleteApiKey = (provider: string) => {
+    if (provider === 'tokenra') {
+        void deleteTokenraApiKey().catch(error => logger.error('TokenRa helyi kulcstörlési hiba: ' + String(error?.message || error), 'GeminiBase'));
+        return;
+    }
     localStorage.removeItem(`api_key_${provider}`);
     try {
         const settings = JSON.parse(localStorage.getItem('provider_settings') || '{}');
@@ -1582,56 +1642,27 @@ export const saveProviderSettings = (settings: ProviderSettings) => {
  * Fizikailag elmenti az összes AI beállítást a szerver fájlrendszerébe.
  * Ez biztosítja, hogy másik böngészőből nyitva is elérhetők legyenek.
  */
-/** Sanitize provider settings by removing API keys and sensitive data */
-function stripSensitiveSettings(settings: any): any {
+/** Sanitize provider settings by removing API keys and sensitive data recursively. */
+export function stripSensitiveSettings(settings: any): any {
+    if (Array.isArray(settings)) return settings.map(stripSensitiveSettings);
     if (!settings || typeof settings !== 'object') return settings;
-    const clean = { ...settings };
-    // VISSZAÁLLÍTVA (2026-11-04, modell választó hiba): A korábbi módosítás
-    // (amely megtartotta a modellválasztó mezőket) azt okozta, hogy a loadFromBackend
-    // betöltéskor a szerverről visszatöltött modellválasztó mezők felülírták a
-    // felhasználó frissen beállított modelljeit. A felhasználó panasza szerint
-    // "hiába választok egy modellt, másikat tesz be alapértelmezettnek".
-    //
-    // MEGOLDÁS: A modellválasztó mezőket SOHA nem mentjük a provider_settings-be
-    // (a szerverre). Ehelyett a syncConfigToBackend KÜLÖN menti őket a
-    // 'ai_model_preferences' localStorage kulcsba, és a loadFromBackend
-    // KÜLÖN tölti vissza őket — de CSAK akkor, ha a helyi provider_settings
-    // üres (új böngésző). Ha a helyi adat már létezik, a helyi marad.
-    //
-    // Ez biztosítja, hogy a felhasználó által helyben beállított modellválasztás
-    // SOHA ne íródjon felül a szerverről betöltött adatokkal.
-    const sensitiveKeys = [
-        // API kulcsok
-        'googleApiKey', 'openaiApiKey', 'deepseekApiKey', 'grokApiKey',
-        'mistralApiKey', 'qwenApiKey', 'glmApiKey', 'kimiApiKey', 'ernieApiKey',
-        'togetherApiKey',
-        'puterApiKey', 'openRouterApiKey', 'huggingFaceToken',
-        // M22 (LM Playground Android): a helyi szerver Bearer kulcsa se
-        // kerüljön a provider_settings-be (a szerverre mentéskor) — a
-        // syncConfigToBackend külön apiKeysForServer mechanizmussal menti.
-        'localLLMApiKey',
-        // LanguageTool Plus/Enterprise hitelesítő adatok: csak helyi tárolás.
-        'languageToolUsername', 'languageToolApiKey',
-        // Modellválasztó mezők — SOHA ne mentjük a provider_settings-be (szerverre)
-        'activeModelId',
-        'textModel', 'defaultTextModel',
-        'imageModel', 'defaultImageModel',
-        'videoModel', 'defaultVideoModel',
-        'audioModel', 'defaultAudioModel',
-        'coderModel', 'defaultCoderModel',
-        'fallbackModel1', 'fallbackModel2', 'fallbackModel3', 'independentReviewModel',
-        'nightShiftFallbackModels', 'nightShiftFallbackThreshold',
-        'nightShiftEnabled', 'nightShiftMaxAttempts', 'nightShiftRetryDelay',
-        'nightShiftHardRetry', 'nightShiftSkipThreshold',
-        'enableAutoFallback',
-        'globalAIProvider'
-    ];
-    for (const key of sensitiveKeys) {
-        if (key in clean) {
-            delete clean[key];
-        }
+    // Modellválasztó mezők nem kerülhetnek a provider_settings/backend-szinkronba.
+    const sensitiveKeys = new Set([
+        'activeModelId', 'textModel', 'defaultTextModel', 'imageModel', 'defaultImageModel',
+        'videoModel', 'defaultVideoModel', 'audioModel', 'defaultAudioModel',
+        'coderModel', 'defaultCoderModel', 'fallbackModel1', 'fallbackModel2', 'fallbackModel3',
+        'independentReviewModel', 'nightShiftFallbackModels', 'nightShiftFallbackThreshold',
+        'nightShiftEnabled', 'nightShiftMaxAttempts', 'nightShiftRetryDelay', 'nightShiftHardRetry',
+        'nightShiftSkipThreshold', 'enableAutoFallback', 'globalAIProvider',
+        'languageToolUsername'
+    ]);
+    const result: Record<string, any> = {};
+    for (const [key, value] of Object.entries(settings)) {
+        if (sensitiveKeys.has(key) ||
+            /api[_-]?key|token$|secret|credential|authorization/i.test(key)) continue;
+        result[key] = stripSensitiveSettings(value);
     }
-    return clean;
+    return result;
 }
 
 /**
@@ -1748,29 +1779,11 @@ export const syncConfigToBackend = async (settings: ProviderSettings, opts?: { d
 
         const selectedModelId = localStorage.getItem('selected_model_id') || '';
 
-        // JAVÍTÁS (felhasználói kérés): az API kulcsok mostantól MENTŐDNEK a
-        // szerverre (config/ai_config.json), hogy a konténer újraindulás után
-        // a loadAIConfig visszatöltse őket a localStorage-be. Korábban direkt
-        // üresen mentettük (apiKeys: {}), ami azt okozta, hogy a konténer
-        // újraindulás után az API kulcsok elvesztek.
-        const apiKeysForServer: Record<string, string> = {};
-        const KEY_PROVIDERS = ['google', 'openai', 'deepseek', 'mistral', 'openrouter', 'pollinations', 'huggingface', 'grok', 'qwen', 'glm', 'kimi', 'ernie', 'puter', 'together'];
-        KEY_PROVIDERS.forEach(p => {
-            const k = getRawApiKey(p);
-            if (k && k.trim().length > 0 && k !== 'local-no-key-required') apiKeysForServer[p] = k;
-        });
-        // M22 (LM Playground Android): a helyi LLM szerver Bearer kulcsa is
-        // kerüljön a szerverre mentett apiKeys közé — így sandbox-újraindítás
-        // után is visszatöltődik. (A providerSettings-ből a
-        // stripSensitiveSettings kivonja, ezért itt külön kezeljük.)
-        {
-            const localKey = (settings.localLLMApiKey || '').trim();
-            if (localKey) apiKeysForServer['localLLM'] = localKey;
-        }
+        // API-TITKOK: minden szolgáltatói és helyi LLM-kulcs kizárólag helyben marad.
 
         const payload = {
             providerSettings: sanitizedSettings,
-            apiKeys: apiKeysForServer, // MOSTANTÓL az API kulcsok is mentődik a szerverre
+            apiKeys: {}, // API-kulcsokat soha nem szinkronizálunk.
             modelSettings, // a teljes modelSettings mentődik (incl. note, favorite, stb.)
             modelPreferences, // JAVÍTÁS (2026-11-04): modellválasztó + éjjeli műszak (külön)
             selectedModelId,
@@ -1869,24 +1882,7 @@ export const loadFromBackend = async (): Promise<boolean> => {
             }
             localStorage.setItem('provider_settings', JSON.stringify(merged));
         }
-        if (apiKeys && Object.keys(apiKeys).length > 0) {
-            for (const [provider, key] of Object.entries(apiKeys)) {
-                if (key) localStorage.setItem(`api_key_${provider}`, key as string);
-            }
-            // M22 (LM Playground Android): a szerverre mentett localLLM kulcs
-            // visszatöltése a provider_settings.localLLMApiKey mezőbe — DE CSAK
-            // akkor, ha helyileg nincs beállítva (a helyi beállítás elsőbbséget élvez).
-            const localKey = (apiKeys as any)['localLLM'];
-            if (localKey && typeof localKey === 'string' && localKey.trim()) {
-                try {
-                    const ps = JSON.parse(localStorage.getItem('provider_settings') || '{}');
-                    if (!ps.localLLMApiKey) {
-                        ps.localLLMApiKey = localKey.trim();
-                        localStorage.setItem('provider_settings', JSON.stringify(ps));
-                    }
-                } catch { /* sérült JSON — kihagyjuk */ }
-            }
-        }
+        // API-kulcsokat nem olvasunk vissza a backendről; a helyi api_key_* értékek megmaradnak.
         if (modelSettings && Object.keys(modelSettings).length > 0) {
             // HIBA 2 JAVÍTÁS: A szerverről visszatöltött modelSettings-t ÖSSZEVONJUK
             // a már meglévő localStorage modelSettings-szel, NEM felülírjuk.
@@ -2262,6 +2258,7 @@ export const generateVisionTestImage = (): string => {
 };
 
 export const testConnection = async (providerId: string = 'google', modelId?: string, options?: { customImageDataUrl?: string, testTask?: string, codeTask?: string, promptId?: string }): Promise<TestConnectionResult> => {
+    if (providerId === 'tokenra') await refreshTokenraKeyStatus();
     // HIBA JAVÍTÁS (2026-10-28): stripProviderPrefix — a modell ID-ból
     // eltávolítja a provider prefixet (pl. "openrouter:openrouter/free" →
     // "openrouter/free"), amit az API hívásoknak kapnia kell.
@@ -2278,6 +2275,9 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
     if (!key && providerId !== 'pollinations' && providerId !== 'puter' && providerId !== 'local') {
         if (providerId === 'openrouter') {
             return { success: false, message: "Hiányzó OpenRouter API kulcs! Szerezz be egyet itt: https://openrouter.ai/keys" };
+        }
+        if (providerId === 'tokenra') {
+            return { success: false, message: "Hiányzó Tokenra API kulcs! Regisztráció: https://tokenra.io/register" };
         }
         if (providerId === 'huggingface') {
             return { success: false, message: "Hiányzó HuggingFace token! Szerezz be egyet itt: https://huggingface.co/settings/tokens" };
@@ -2919,7 +2919,7 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
         // tartalmazza az URL-t (az statikus fix provider-ekre vonatkozik csak).
         // Ilyenkor a localStorage.custom_providers tömbből keressük ki a
         // megfelelő custom provider baseUrl-jét.
-        let baseUrl: string | undefined = PROVIDER_BASE_URLS[providerId];
+        let baseUrl: string | undefined = getProviderApiBaseUrl(providerId);
         if (!baseUrl && providerId.startsWith('custom-')) {
             baseUrl = getCustomProviderBaseUrl(providerId);
         }
@@ -2933,11 +2933,12 @@ export const testConnection = async (providerId: string = 'google', modelId?: st
                 providerId === 'deepseek' ? 'deepseek-chat' :
                     providerId === 'grok' ? 'grok-3-mini-fast' : 
                         providerId === 'openrouter' ? 'google/gemini-3.8-flash:free' :
+                        providerId === 'tokenra' ? 'ox-alpha' :
                         providerId === 'huggingface' ? 'meta-llama/Llama-3.1-8B-Instruct' : 'auto');
 
         const headers: Record<string, string> = {
-            'Authorization': `Bearer ${key}`,
-            'Content-Type': 'application/json'
+            'Content-Type': 'application/json',
+            ...(providerId === 'tokenra' ? {} : { 'Authorization': `Bearer ${key}` })
         };
         // HIBA #4 javítás: OpenRouter kötelező fejlécek (HTTP-Referer + X-Title)
         // ezek nélkül 403-as hibát ad vissza.
@@ -3352,6 +3353,7 @@ export const compressImage = async (dataUrl: string, maxWidth: number = 640, qua
 };
 
 export const fetchProviderModels = async (providerId: string): Promise<ModelCapability[]> => {
+    if (providerId === 'tokenra' && !(await refreshTokenraKeyStatus())) return [];
     // TASK-5: Egyéni szolgáltatók (custom-<id>) modell listája.
     // A custom provider-eknél nem küldünk GET /models kérést a szervernek —
     // a felhasználó maga adta meg a modell ID-kat a hozzáadás modalban.
@@ -3472,12 +3474,12 @@ export const fetchProviderModels = async (providerId: string): Promise<ModelCapa
     }
 
     const key = getRawApiKey(providerId);
-    const baseUrl = PROVIDER_BASE_URLS[providerId];
+    const baseUrl = getProviderApiBaseUrl(providerId);
     if (!key || !baseUrl) return [];
 
     try {
         const res = await fetch(`${baseUrl}/models`, {
-            headers: { 'Authorization': `Bearer ${key}` }
+            headers: providerId === 'tokenra' ? {} : { 'Authorization': `Bearer ${key}` }
         });
         if (res.ok) {
             const contentType = res.headers.get("content-type");

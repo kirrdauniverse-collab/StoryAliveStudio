@@ -8,7 +8,7 @@ const store = new Map<string, string>();
   removeItem: (k: string) => { store.delete(k); },
 };
 
-import { saveApiKey, deleteApiKey, getRawApiKey } from '../services/ai/aiBase';
+import { saveApiKey, deleteApiKey, getRawApiKey, stripSensitiveSettings } from '../services/ai/aiBase';
 
 describe('API kulcs megadás a Beállításokban (2026-12-15)', () => {
   test('mentett kulcs visszaolvasható, törlés után nincs meg', () => {
@@ -26,6 +26,31 @@ describe('API kulcs megadás a Beállításokban (2026-12-15)', () => {
     const settings = JSON.parse(store.get('provider_settings') || '{}');
     expect(settings.uiLanguage).toBe('hu');
     expect('mistralApiKey' in settings).toBe(false);
+  });
+});
+
+describe('API-kulcsok helyi tárolása', () => {
+  test('érzékeny beállításokat rekurzívan kiszűr a backend-szinkronból', () => {
+    const safe = stripSensitiveSettings({
+      uiLanguage: 'hu',
+      openRouterApiKey: 'secret',
+      localLLMApiKey: 'secret',
+      maxTokens: 2048,
+      customProviders: [{ name: 'Local', apiKey: 'secret', baseUrl: 'http://localhost:1234/v1' }]
+    });
+    expect(safe.uiLanguage).toBe('hu');
+    expect(safe.openRouterApiKey).toBeUndefined();
+    expect(safe.localLLMApiKey).toBeUndefined();
+    expect(safe.maxTokens).toBe(2048);
+    expect(safe.customProviders[0].apiKey).toBeUndefined();
+    expect(safe.customProviders[0].baseUrl).toBe('http://localhost:1234/v1');
+  });
+  test('backend-szinkron és AI-backup nem küld vagy tölt vissza szolgáltatói titkokat', async () => {
+    const source = await Bun.file(new URL('../services/ai/aiBase.ts', import.meta.url)).text();
+    expect(source).toContain('apiKeys: {}, // API-kulcsokat soha nem szinkronizálunk.');
+    expect(source).toContain('API-kulcsokat nem olvasunk vissza a backendről');
+    expect(source).toContain('Régi AI-backup fájlok apiKeys mezőjét szándékosan figyelmen kívül hagyjuk.');
+    expect(source).toContain('settings: stripSensitiveSettings(settings)');
   });
 });
 

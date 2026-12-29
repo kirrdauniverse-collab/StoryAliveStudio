@@ -50,7 +50,9 @@ export const PROVIDER_BASE_URLS: Record<string, string> = {
     pollinations: 'https://gen.pollinations.ai/v1',
     // Together AI — OpenAI-kompatibilis végpont (api.together.xyz/v1).
     // Modell példák: meta-llama/Llama-3.3-70B-Instruct-Turbo, Qwen/Qwen2.5-72B-Instruct-Turbo
-    together: 'https://api.together.xyz/v1'
+    together: 'https://api.together.xyz/v1',
+    // Ox Alpha API via Tokenra: külön szolgáltatói útvonal, saját kulccsal.
+    tokenra: 'https://tokenra.io/v1'
 };
 
 // ─── Modell-feladat besorolás + Google képi útvonal (2026-12-15) ──────

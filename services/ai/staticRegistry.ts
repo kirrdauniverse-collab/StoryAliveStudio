@@ -103,8 +103,14 @@ export const TOGETHER_MODELS: ModelCapability[] = [
     { id: 'meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo', displayName: 'Llama 3.1 8B Turbo', description: 'Meta Llama 3.1 8B — kismodell, Together AI Turbo (nagyon gyors, olcsó).', isPro: false, isThinking: false, isFast: true, isImagen: false, isVeo: false, isTTS: false, contextWindow: 128000, usageSnippet: '', bestFor: 'Gyors feladatok', type: '📝', cost: '💰', testTask: 'text', providerId: 'together' }
 ];
 
+export const OX_ALPHA_MODELS: ModelCapability[] = [
+    { id: 'ox-alpha', displayName: 'Ox Alpha (Tokenra)', description: 'Ox Alpha közvetlen Tokenra API-útvonalon; külön Tokenra API-kulcs szükséges. A tényleges kontextus- és kvótalimitek szolgáltatófüggők.', isPro: true, isThinking: true, isFast: false, isImagen: false, isVeo: false, isTTS: false, contextWindow: 262144, usageSnippet: '', bestFor: 'Hosszú kéziratok és összetett elemzés', type: '🧠', cost: '💰', testTask: 'text', providerId: 'tokenra' },
+    { id: 'z-ai/glm-5.3-flash', displayName: 'Ox Alpha / GLM-5.3 Flash (OpenRouter)', description: 'Az OpenRouteren korábban stealth/ox-alpha néven futó modell jelenlegi, nyilvános GLM-5.3-Flash útvonala.', isPro: true, isThinking: true, isFast: true, isImagen: false, isVeo: false, isTTS: false, contextWindow: 1048576, usageSnippet: '', bestFor: 'Gyors, hosszú kontextusú munka', type: '🧠', cost: '💰', testTask: 'text', providerId: 'openrouter' }
+];
+
 export const ALL_STATIC_MODELS: ModelCapability[] = [
     ...GOOGLE_MODELS,
+    ...OX_ALPHA_MODELS,
     ...OPENAI_MODELS,
     ...MISTRAL_MODELS,
     ...DEEPSEEK_MODELS,

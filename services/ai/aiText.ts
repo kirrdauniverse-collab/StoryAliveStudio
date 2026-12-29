@@ -10,6 +10,7 @@ import {
     getAvailableModels, getRawApiKey, setAIProcessingStatus,
     getAIProcessingStatus, getAICurrentRequestId, getModelConfig,
     inferProviderFromModelId, recordModelSuccess, findModelInfo,
+    getProviderApiBaseUrl, refreshTokenraKeyStatus,
     // HIBA JAVÍTÁS (2026-10-21): A 'local' ág hiányzott a getAIEditSuggestions-ből.
     // Ez okozta a "POST /undefined/chat/completions 404" hibát, mert a local
     // provider az 'else' ágba esett, ahol PROVIDER_BASE_URLS['local'] undefined
@@ -21,7 +22,7 @@ import {
     stripProviderPrefix
 } from "./aiBase";
 import { runWithFallback, sessionFailedModels, getLastSuccessfulModelId } from "./aiFallback";
-import { buildIndependentReviewPrompt, parseIndependentReviewDecision, shouldRunIndependentReview } from "./independentReview";
+import { buildIndependentReviewBatchPrompt, parseIndependentReviewBatchDecision, shouldRunIndependentReview } from "./independentReview";
 import { buildTranslationPrompt } from './translationPrompt';
 import { isUserAbortRequested, clearUserAbortRequest } from "./normalModeBudget";
 // Task C1 (2026-11-06): vázlat-kontextus nagy munkákhoz (teljes elemzés,
@@ -62,7 +63,7 @@ import { validateEditSuggestions, getEditSuggestionValidationReason, isExplicitE
 import { getTrustedResumeCheckpoint, isChunkBeforeResumeCheckpoint, recordChunkOutcome } from './chunkProgress';
 import { stripIntroducedMarkdownEmphasis } from './mistralOutputSanitizer';
 import { getLanguageToolGuidance, resolveLanguageToolCode } from './languageTool';
-import { getHunspellGuidance } from './hunspell';
+import { getHunspellGuidance, isConfidentHungarianSpellingCorrection } from './hunspell';
 import { findOversizedChunk, resolveAdaptiveChunkPlan } from './adaptiveChunking';
 import { aggregateFormatSuggestions, resolveFormatChunkResult } from './formatSuggestionAggregation';
 import { filterObjectiveQualitySuggestions, mergeNonOverlappingQualitySuggestions, scoreFormattingQuality } from './qualityPass';
@@ -439,7 +440,7 @@ RULES:
             // getAIEditSuggestions-ben — ha a provider 'unknown', a baseUrl undefined
             // lenne, és a fetch "undefined/chat/completions"-re menne → 404.
             let genProviderId = providerId;
-            let baseUrl = PROVIDER_BASE_URLS[providerId];
+            let baseUrl = getProviderApiBaseUrl(providerId);
             if (!baseUrl) {
                 // TASK-5: Egyéni szolgáltatók (custom-<id>) baseUrl-jének kikeresése.
                 // Ha a providerId "custom-..." formátumú, a PROVIDER_BASE_URLS nem
@@ -459,6 +460,7 @@ RULES:
                     throw new Error(`ISMERETLEN SZOLGÁLTATÓ: A "${modelId}" modell provider-e nem határozható meg. Frissítsd a modelllistát vagy válassz másik modellt.`);
                 }
             }
+            if (genProviderId === 'tokenra') await refreshTokenraKeyStatus();
             const apiKey = getRawApiKey(genProviderId);
             // 2026-12-15: egyéni helyi végpontnál (Bionic localhost) eddig
             // max_tokens sem ment ki — a gondolkodó modell korlátlanul
@@ -470,7 +472,7 @@ RULES:
                 : [{ role: "system", content: currentContext }, { role: "user", content: currentUserPrompt }];
             const res = await fetch(`${baseUrl}/chat/completions`, {
                 method: "POST",
-                headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+                headers: { ...(genProviderId === 'tokenra' ? {} : { 'Authorization': `Bearer ${apiKey}` }), 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     model: stripProviderPrefix(modelId),
                     messages: genMessages,
@@ -1514,7 +1516,7 @@ ${providerSpecificOutputRules}
                         // hibát dobunk, hogy a fallback rendszer a következő modellre
                         // válthasson érthető okkal.
                         let effectiveProviderId = providerId;
-                        let baseUrl = PROVIDER_BASE_URLS[providerId];
+                        let baseUrl = getProviderApiBaseUrl(providerId);
                         if (!baseUrl) {
                             // TASK-5: Egyéni szolgáltatók baseUrl-jének kikeresése.
                             // Az aiBase.ts-hez hasonlóan: ha a providerId "custom-..."
@@ -1531,10 +1533,11 @@ ${providerSpecificOutputRules}
                                 throw new Error(`ISMERETLEN SZOLGÁLTATÓ: A "${modelId}" modell provider-e nem határozható meg. A modell nem érhető el API híváshoz. Megoldás: frissítsd a modelllistát (Modell Kezelő → 🔄), vagy válassz másik modellt.`);
                             }
                         }
+                        if (effectiveProviderId === 'tokenra') await refreshTokenraKeyStatus();
                         const apiKey = getRawApiKey(effectiveProviderId);
-                        const headers: Record<string, string> = { 
-                            'Authorization': `Bearer ${apiKey}`, 
-                            'Content-Type': 'application/json' 
+                        const headers: Record<string, string> = {
+                            ...(effectiveProviderId === 'tokenra' ? {} : { 'Authorization': `Bearer ${apiKey}` }),
+                            'Content-Type': 'application/json'
                         };
 
                         if (effectiveProviderId === 'openrouter') {
@@ -1939,7 +1942,78 @@ ${providerSpecificOutputRules}
                 }
 
                 let formatChunkRejected = false;
-                for (const rawItem of chunkRes) {
+                const reviewRequiredIndexes = new Set<number>();
+                const reviewDecisions = new Map<number, { decision: 'approve' | 'hold'; reason: string }>();
+                if ((mode === 'fix' || mode === 'proofread') && globalSettings.independentReviewEnabled === true) {
+                    const reviewMode = globalSettings.independentReviewMode === 'all' ? 'all' : 'selective';
+                    const reviewModelId = String(globalSettings.independentReviewModel || '').trim() ||
+                        String(globalSettings.fallbackModel1 || globalSettings.fallbackModel2 || globalSettings.fallbackModel3 || '').trim();
+                    const checks = {
+                        meaning: globalSettings.independentReviewMeaning,
+                        names: globalSettings.independentReviewNames,
+                        wordBoundaries: globalSettings.independentReviewWordBoundaries,
+                        style: globalSettings.independentReviewStyle,
+                        punctuation: globalSettings.independentReviewPunctuation
+                    };
+                    const candidates: { id: string; original: string; suggested: string }[] = [];
+                    const contentLanguage = String(globalSettings.contentLanguage || globalSettings.uiLanguage || 'hu').toLowerCase();
+                    const isHungarianContent = /^(hu|hu-hu|hungarian|magyar)/.test(contentLanguage);
+                    for (let reviewIndex = 0; reviewIndex < chunkRes.length; reviewIndex++) {
+                        const candidate = chunkRes[reviewIndex] as any;
+                        const original = safeSuggestionText(candidate?.originalSnippet);
+                        const suggested = safeSuggestionText(candidate?.suggestedSnippet);
+                        if (!original.trim() || !suggested.trim() || original.trim() === suggested.trim()) continue;
+                        if (!shouldRunIndependentReview(original, suggested, reviewMode, { punctuation: globalSettings.independentReviewPunctuation })) continue;
+                        // In selective mode, a bundled Hunspell dictionary can conclusively identify
+                        // a common misspelling -> valid-word correction. Names and ambiguous forms
+                        // remain under independent model review.
+                        if (reviewMode === 'selective' && isHungarianContent &&
+                            await isConfidentHungarianSpellingCorrection(original, suggested)) continue;
+                        reviewRequiredIndexes.add(reviewIndex);
+                        candidates.push({ id: String(reviewIndex), original, suggested });
+                    }
+                    if (candidates.length > 0) {
+                        if (!reviewModelId || reviewModelId === targetModelId) {
+                            for (const candidate of candidates) reviewDecisions.set(Number(candidate.id), {
+                                decision: 'hold', reason: 'independent-review-no-distinct-model'
+                            });
+                        } else {
+                            try {
+                                reportProgress('Független AI-ellenőrzés: ' + reviewModelId + ' (' + candidates.length + ' javaslat/csomag)');
+                                const reviewRaw = await getAIResponse(buildIndependentReviewBatchPrompt(candidates, checks), {
+                                    modelId: reviewModelId,
+                                    systemPrompt: 'Independent Hungarian manuscript reviewer. Return only the requested JSON decisions.',
+                                    signal,
+                                    temperature: 0.1,
+                                    maxTokens: Math.min(3000, 500 + candidates.length * 110)
+                                });
+                                const actualReviewModel = getLastSuccessfulModelId();
+                                const parsed = actualReviewModel && actualReviewModel !== targetModelId
+                                    ? parseIndependentReviewBatchDecision(reviewRaw, candidates.map(candidate => candidate.id))
+                                    : null;
+                                if (!parsed) {
+                                    const reason = !actualReviewModel || actualReviewModel === targetModelId
+                                        ? 'independent-review-model-not-independent'
+                                        : 'independent-review-batch-invalid-or-incomplete';
+                                    for (const candidate of candidates) reviewDecisions.set(Number(candidate.id), { decision: 'hold', reason });
+                                } else {
+                                    for (const candidate of candidates) {
+                                        reviewDecisions.set(Number(candidate.id), parsed.get(candidate.id)!);
+                                    }
+                                    logger.info('[AIText] Független ellenőrzés: ' + candidates.length + ' javaslat egyetlen hívásban, modell: ' + actualReviewModel, 'AIText');
+                                }
+                            } catch (reviewError: any) {
+                                if (signal?.aborted || reviewError?.name === 'AbortError' || String(reviewError?.message || '').includes('ABORTED')) throw reviewError;
+                                logger.warn('[AIText] Független ellenőrzési csomag sikertelen; az érintett javaslatok félretéve: ' + String(reviewError?.message || reviewError).slice(0, 180), 'AIText');
+                                for (const candidate of candidates) reviewDecisions.set(Number(candidate.id), {
+                                    decision: 'hold', reason: 'independent-review-failed'
+                                });
+                            }
+                        }
+                    }
+                }
+                for (let rawItemIndex = 0; rawItemIndex < chunkRes.length; rawItemIndex++) {
+                  const rawItem = chunkRes[rawItemIndex];
                   // Egyetlen hibás javaslat SOHA nem állíthatja meg a futást
                   // (2026-12-16: a 6. csomag összeomlása miatt a 7–12. csomag
                   // el sem indult). Hibás elem: naplósor + kihagyás, folytatás.
@@ -1980,59 +2054,11 @@ ${providerSpecificOutputRules}
                         continue;
                     }
                     item = tiered.accepted[0];
-                    // Optional independent review: a different model must assess the original
-                    // and proposed text. Failure or model collision is fail-closed (held aside).
-                    if ((mode === 'fix' || mode === 'proofread') &&
-                        globalSettings.independentReviewEnabled === true &&
-                        shouldRunIndependentReview(
-                            safeSuggestionText(item.originalSnippet),
-                            safeSuggestionText(item.suggestedSnippet),
-                            globalSettings.independentReviewMode === 'all' ? 'all' : 'selective',
-                            { punctuation: globalSettings.independentReviewPunctuation }
-                        )) {
-                        const reviewModelId = String(globalSettings.independentReviewModel || '').trim() ||
-                            String(globalSettings.fallbackModel1 || globalSettings.fallbackModel2 || globalSettings.fallbackModel3 || '').trim();
-                        if (!reviewModelId || reviewModelId === targetModelId) {
-                            const reason = 'independent-review-no-distinct-model';
-                            logger.warn('[AIText] Független ellenőrzés kihagyva: nincs az elsődleges modelltől eltérő ellenőrző modell (' + targetModelId + ').', 'AIText');
-                            if (persistRejectedEditSuggestion(item, reason, i + resIdx, finalChunks.length, mode, projectId)) totalRejectedSuggestions++;
-                            continue;
-                        }
-                        try {
-                            reportProgress('Független AI-ellenőrzés: ' + reviewModelId);
-                            const reviewPrompt = buildIndependentReviewPrompt(
-                                safeSuggestionText(item.originalSnippet),
-                                safeSuggestionText(item.suggestedSnippet),
-                                {
-                                    meaning: globalSettings.independentReviewMeaning,
-                                    names: globalSettings.independentReviewNames,
-                                    wordBoundaries: globalSettings.independentReviewWordBoundaries,
-                                    style: globalSettings.independentReviewStyle,
-                                    punctuation: globalSettings.independentReviewPunctuation
-                                }
-                            );
-                            const reviewRaw = await getAIResponse(reviewPrompt, {
-                                modelId: reviewModelId,
-                                systemPrompt: 'Independent manuscript integrity reviewer. Return only the requested JSON decision.',
-                                signal,
-                                temperature: 0.1,
-                                maxTokens: 400
-                            });
-                            const actualReviewModel = getLastSuccessfulModelId();
-                            const reviewDecision = parseIndependentReviewDecision(reviewRaw);
-                            if (!actualReviewModel || actualReviewModel === targetModelId || !reviewDecision || reviewDecision.decision !== 'approve') {
-                                const reason = !actualReviewModel || actualReviewModel === targetModelId
-                                    ? 'independent-review-model-not-independent'
-                                    : (reviewDecision?.reason || 'independent-review-uncertain-or-invalid');
-                                logger.warn('[AIText] Független ellenőrzés nem engedte át a javaslatot: ' + reason, 'AIText');
-                                if (persistRejectedEditSuggestion(item, reason, i + resIdx, finalChunks.length, mode, projectId)) totalRejectedSuggestions++;
-                                continue;
-                            }
-                            logger.info('[AIText] Független ellenőrzés jóváhagyta (' + actualReviewModel + ').', 'AIText');
-                        } catch (reviewError: any) {
-                            if (signal?.aborted || reviewError?.name === 'AbortError' || String(reviewError?.message || '').includes('ABORTED')) throw reviewError;
-                            const reason = 'independent-review-failed';
-                            logger.warn('[AIText] Független ellenőrzés sikertelen; javaslat félretéve: ' + String(reviewError?.message || reviewError).slice(0, 180), 'AIText');
+                    if (reviewRequiredIndexes.has(rawItemIndex)) {
+                        const reviewDecision = reviewDecisions.get(rawItemIndex);
+                        if (!reviewDecision || reviewDecision.decision !== 'approve') {
+                            const reason = reviewDecision?.reason || 'independent-review-uncertain-or-invalid';
+                            logger.warn('[AIText] Független ellenőrzés nem engedte át a javaslatot: ' + reason, 'AIText');
                             if (persistRejectedEditSuggestion(item, reason, i + resIdx, finalChunks.length, mode, projectId)) totalRejectedSuggestions++;
                             continue;
                         }
@@ -2313,11 +2339,12 @@ export const generateBlurb = async (content: string): Promise<string> => {
             if (!text) throw createEmptyResponseError('local', modelId);
             return text;
         } else {
+            if (providerId === 'tokenra') await refreshTokenraKeyStatus();
             const apiKey = getRawApiKey(providerId);
-            const baseUrl = PROVIDER_BASE_URLS[providerId] || PROVIDER_BASE_URLS.openrouter;
+            const baseUrl = getProviderApiBaseUrl(providerId) || PROVIDER_BASE_URLS.openrouter;
             const res = await fetch(`${baseUrl}/chat/completions`, {
                 method: "POST",
-                headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+                headers: { ...(providerId === 'tokenra' ? {} : { 'Authorization': `Bearer ${apiKey}` }), 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     model: stripProviderPrefix(modelId),
                     messages: [{ role: 'user', content: prompt }]

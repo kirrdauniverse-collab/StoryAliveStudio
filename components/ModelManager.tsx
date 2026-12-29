@@ -2,7 +2,7 @@ import { TOOLTIPS } from './tooltips';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Bot, Check, Play, ChevronDown, ChevronUp, X, Loader2, Search, Settings, Star, LogIn } from './Icons.tsx';
-import { getAvailableModels, testConnection, saveApiKey, fetchProviderModels, refreshAvailableModels, exportAIConfigToFile, importAIConfigFromFile, generateVisionTestImage, generateOCRTestImage, getTestPromptForTask, refreshLocalLLMModels, getProviderSettings, registerModelProvider, CODE_TEST_TASKS, TEXT_TEST_PROMPTS, IMAGE_TEST_PROMPTS, VIDEO_TEST_PROMPTS, AUDIO_TEST_PROMPTS } from '../services/ai/aiBase.ts';
+import { getAvailableModels, testConnection, saveApiKey, saveTokenraApiKey, refreshTokenraKeyStatus, fetchProviderModels, refreshAvailableModels, exportAIConfigToFile, importAIConfigFromFile, generateVisionTestImage, generateOCRTestImage, getTestPromptForTask, refreshLocalLLMModels, getProviderSettings, registerModelProvider, CODE_TEST_TASKS, TEXT_TEST_PROMPTS, IMAGE_TEST_PROMPTS, VIDEO_TEST_PROMPTS, AUDIO_TEST_PROMPTS } from '../services/ai/aiBase.ts';
 import { getPuter, isPuterLoaded } from '../services/ai/puterLoader.ts';
 import { ModelCapability, ProviderSettings } from '../types.ts';
 import { Download, Upload } from './Icons.tsx';
@@ -39,6 +39,7 @@ const PROVIDERS = [
     { id: 'together', name: 'Together AI', url: 'https://api.together.xyz/settings/api-keys' },
     { id: 'puter', name: 'Puter.js', url: 'https://puter.com/' },
     { id: 'openrouter', name: 'OpenRouter', url: 'https://openrouter.ai/keys' },
+    { id: 'tokenra', name: 'TokenRa (Ox Alpha)', url: 'https://tokenra.io/register' },
     { id: 'pollinations', name: 'Pollinations.ai', url: 'https://pollinations.ai/' },
     { id: 'huggingface', name: 'HuggingFace', url: 'https://huggingface.co/settings/tokens' },
     // Helyi modellek (Ollama, LM Studio, GPT4All, Bionic) — ingyenes, nem igényel API kulcsot
@@ -388,12 +389,14 @@ useEffect(() => {
             loadGoogleModels();
         }
 
-        const keys: Record<string, string> = {};
-        PROVIDERS.forEach(p => {
-            const key = localStorage.getItem(`api_key_${p.id}`);
-            if (key) keys[p.id] = key;
+        void refreshTokenraKeyStatus().then(() => {
+            const keys: Record<string, string> = {};
+            PROVIDERS.forEach(p => {
+                const key = localStorage.getItem(`api_key_${p.id}`);
+                if (key && (p.id !== 'tokenra' || key === 'local-proxy')) keys[p.id] = key;
+            });
+            setApiKeys(keys);
         });
-        setApiKeys(keys);
 
         // Ha van taskType, és még nincs kiválasztva semmi, töltsük be az utolsót
         if (taskType && selectedModelId === 'auto') {
@@ -895,7 +898,7 @@ useEffect(() => {
                                                         }
                                                         setIsOpen(false);
                                                         setConfiguringProvider(provider);
-                                                        setTempKey(apiKeys[provider.id] || '');
+                                                        setTempKey(provider.id === 'tokenra' ? '' : (apiKeys[provider.id] || ''));
                                                         // HIBA JAVÍTÁS (2026-10-03): Modal megnyitásakor
                                                         // alapértelmezetten rejtett kulcs.
                                                         setShowApiKey(false);
@@ -921,16 +924,16 @@ useEffect(() => {
                                         {showExportMenu && (
                                             <div className="absolute bottom-full left-0 right-0 mb-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg shadow-xl z-50 overflow-hidden">
                                                 <button
-                                                    onClick={async () => { await exportAIConfigToFile({ includeApiKeys: true, includeAllSettings: true, includeProjectContent: true }); setShowExportMenu(false); }}
+                                                    onClick={async () => { await exportAIConfigToFile({ includeAllSettings: true, includeProjectContent: true }); setShowExportMenu(false); }}
                                                     className="w-full text-left px-3 py-2 text-[10px] font-bold hover:bg-indigo-50 dark:hover:bg-slate-700 transition-colors border-b border-slate-100 dark:border-slate-700"
                                                 >
-                                                    🔴 Teljes mentés (API kulcsok + beállítások + kedvencek + megjegyzések + tartalom)
+                                                    🔴 Teljes mentés (beállítások + kedvencek + megjegyzések + tartalom; kulcsok nélkül)
                                                 </button>
                                                 <button
-                                                    onClick={async () => { await exportAIConfigToFile({ includeApiKeys: true, includeAllSettings: true }); setShowExportMenu(false); }}
+                                                    onClick={async () => { await exportAIConfigToFile({ includeAllSettings: true }); setShowExportMenu(false); }}
                                                     className="w-full text-left px-3 py-2 text-[10px] font-bold hover:bg-indigo-50 dark:hover:bg-slate-700 transition-colors border-b border-slate-100 dark:border-slate-700"
                                                 >
-                                                    🟠 Minden beállítás (API kulcsok + kedvencek + megjegyzések, tartalom nélkül)
+                                                    🟠 Minden beállítás (kulcsok nélkül; kedvencek + megjegyzések, tartalom nélkül)
                                                 </button>
                                                 <button
                                                     onClick={async () => { await exportAIConfigToFile({ includeAllSettings: true }); setShowExportMenu(false); }}
@@ -2163,26 +2166,29 @@ useEffect(() => {
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={(e) => {
+                                    onClick={async (e) => {
                                         e.preventDefault();
-                                        saveApiKey(configuringProvider.id, tempKey);
-                                        setApiKeys(prev => ({ ...prev, [configuringProvider.id]: tempKey }));
-                                        closeApiKeyModal();
-                                        // USER REQUEST: Frissítsük a modelleket azonnal a kulcs mentése után
-                                        const refreshPromise = configuringProvider.id === 'google'
-                                            ? refreshAvailableModels(true)
-                                            : fetchProviderModels(configuringProvider.id);
-
-                                        refreshPromise.then((models) => {
-                                            if (configuringProvider.id === 'google') {
-                                                setGoogleModels(getAvailableModels().filter(m => m.providerId === 'google'));
-                                            } else {
-                                                setRealModels(prev => ({
-                                                    ...prev,
-                                                    [configuringProvider.id]: Array.isArray(models) ? models : []
-                                                }));
-                                            }
-                                        });
+                                        try {
+                                            if (configuringProvider.id === 'tokenra') await saveTokenraApiKey(tempKey);
+                                            else saveApiKey(configuringProvider.id, tempKey);
+                                            setApiKeys(prev => ({ ...prev, [configuringProvider.id]: configuringProvider.id === 'tokenra' ? 'local-proxy' : tempKey }));
+                                            closeApiKeyModal();
+                                            const refreshPromise = configuringProvider.id === 'google'
+                                                ? refreshAvailableModels(true)
+                                                : fetchProviderModels(configuringProvider.id);
+                                            refreshPromise.then((models) => {
+                                                if (configuringProvider.id === 'google') {
+                                                    setGoogleModels(getAvailableModels().filter(m => m.providerId === 'google'));
+                                                } else {
+                                                    setRealModels(prev => ({
+                                                        ...prev,
+                                                        [configuringProvider.id]: Array.isArray(models) ? models : []
+                                                    }));
+                                                }
+                                            });
+                                        } catch (error: any) {
+                                            logger.error('API-kulcs mentési hiba: ' + String(error?.message || error), 'ModelManager');
+                                        }
                                     }}
                                     className="px-4 py-2 rounded-xl text-sm font-bold bg-indigo-600 text-white hover:bg-indigo-700 transition-colors"
                                 >

@@ -34,6 +34,12 @@ export const PROVIDER_META: Record<string, ProviderMeta> = {
         strengths: ['400+ modell egy kulccsal'],
         weaknesses: ['Regisztráció kell']
     },
+    tokenra: {
+        freeLimit: 'Az Ox Alpha útvonal elérhetősége és kvótája fiókfüggő; ellenőrizd a Tokenra felületén.',
+        apiKeyUrl: 'https://tokenra.io/register',
+        strengths: ['OpenAI-kompatibilis API', 'Ox Alpha modellútvonal'],
+        weaknesses: ['Külön szolgáltató és külön API-kulcs', 'A limitek változhatnak']
+    },
     mistral: {
         freeLimit: 'Ingyenes tier korlátokkal',
         apiKeyUrl: 'https://console.mistral.ai/api-keys',

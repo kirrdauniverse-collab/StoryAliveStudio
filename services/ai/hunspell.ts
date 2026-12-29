@@ -109,6 +109,33 @@ export const buildHunspellHints = (sourceText: string, checker: HunspellChecker,
     return [...preservationHints, ...spellingHints].slice(0, limit);
 };
 
+export const isConfidentHungarianSpellingCorrection = async (
+    original: string,
+    suggested: string
+): Promise<boolean> => {
+    try {
+        const checker = await loadHungarianChecker();
+        const sourceText = cleanText(original).trim();
+        const targetText = cleanText(suggested).trim();
+        const sourceWords = sourceText.match(/[\p{L}]+(?:-[\p{L}]+)?/gu) || [];
+        const targetWords = targetText.match(/[\p{L}]+(?:-[\p{L}]+)?/gu) || [];
+        if (sourceWords.length !== 1 || targetWords.length !== 1) return false;
+        const source = sourceWords[0];
+        const target = targetWords[0];
+        // Never bypass review for capitalized names or invented proper nouns.
+        if (/^[A-ZÁÉÍÓÖŐÚÜŰ]/u.test(source) || /^[A-ZÁÉÍÓÖŐÚÜŰ]/u.test(target)) return false;
+        const sourceLower = source.toLocaleLowerCase('hu-HU');
+        const targetLower = target.toLocaleLowerCase('hu-HU');
+        if (sourceLower === targetLower) return false;
+        if (checker.correct(sourceLower) || !checker.correct(targetLower)) return false;
+        const suggestions = checker.suggest(sourceLower).map(word => word.toLocaleLowerCase('hu-HU'));
+        return suggestions.includes(targetLower);
+    } catch {
+        // Dictionary load failure must never weaken independent review.
+        return false;
+    }
+};
+
 export const getHunspellGuidance = async (
     sourceText: string,
     contentLanguage: string,

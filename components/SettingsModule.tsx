@@ -10,7 +10,8 @@ import { t as translate, getAvailableLanguages } from '../services/i18n';
 import {
     getLocalLLMDefaultUrl, testLocalLLMConnection, refreshLocalLLMModels,
     registerLocalLLMAsFallback, unregisterLocalLLMFromFallback, getLocalLLMFallbackModels,
-    getRawApiKey, saveApiKey, deleteApiKey, syncConfigToBackend
+    getRawApiKey, saveApiKey, deleteApiKey, syncConfigToBackend,
+    refreshTokenraKeyStatus, saveTokenraApiKey, deleteTokenraApiKey
 } from '../services/ai/aiBase';
 import { PROVIDER_BASE_URLS } from '../services/ai/aiConstants';
 import ComfyUIWorkflowSettings from './ComfyUIWorkflowSettings';
@@ -71,6 +72,7 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
         { id: 'google', name: 'Google Gemini', status: 'unknown', detail: '' },
         { id: 'mistral', name: 'Mistral AI', status: 'unknown', detail: '' },
         { id: 'openrouter', name: 'OpenRouter', status: 'unknown', detail: '' },
+        { id: 'tokenra', name: 'Tokenra (Ox Alpha)', status: 'unknown', detail: '' },
         { id: 'pollinations', name: 'Pollinations', status: 'unknown', detail: '' },
         { id: 'openai', name: 'OpenAI', status: 'unknown', detail: '' },
         { id: 'deepseek', name: 'DeepSeek', status: 'unknown', detail: '' },
@@ -159,6 +161,7 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
             { id: 'google', name: 'Google Gemini' },
             { id: 'mistral', name: 'Mistral AI' },
             { id: 'openrouter', name: 'OpenRouter' },
+            { id: 'tokenra', name: 'Tokenra (Ox Alpha)' },
             { id: 'pollinations', name: 'Pollinations' },
             { id: 'openai', name: 'OpenAI' },
             { id: 'deepseek', name: 'DeepSeek' },
@@ -190,6 +193,7 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
         });
 
         // Párhuzamosan teszteljük az összes providert (gyorsabb)
+        await refreshTokenraKeyStatus();
         const results = await Promise.all(providers.map(async (p) => {
             const key = getRawApiKey(p.id);
             // A custom provider-ek esetén a getRawApiKey dummy értéket ad vissza,
@@ -228,12 +232,12 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                     // TASK-5: A custom provider-ek baseUrl-je a p.baseUrl
                     // mezőből jön (a fenti customEntries map-ből), ami ugyanaz,
                     // mint amit a getCustomProviderBaseUrl() visszaadna.
-                    const baseUrl = p.baseUrl || PROVIDER_BASE_URLS[p.id];
+                    const baseUrl = p.id === 'tokenra' ? '/api/tokenra' : (p.baseUrl || PROVIDER_BASE_URLS[p.id]);
                     if (!baseUrl) {
                         return { ...p, status: 'error' as ProviderHealthStatus, detail: 'Ismeretlen baseUrl', latencyMs: undefined };
                     }
                     res = await fetch(`${baseUrl}/models`, {
-                        headers: { 'Authorization': `Bearer ${key}` },
+                        headers: p.id === 'tokenra' ? {} : { 'Authorization': `Bearer ${key}` },
                         signal: AbortSignal.timeout(15000)
                     });
                 }
@@ -624,6 +628,7 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
         { id: 'google', name: 'Google Gemini' },
         { id: 'mistral', name: 'Mistral AI' },
         { id: 'openrouter', name: 'OpenRouter' },
+        { id: 'tokenra', name: 'Tokenra (Ox Alpha)' },
         { id: 'pollinations', name: 'Pollinations (opcionális)' },
         { id: 'openai', name: 'OpenAI' },
         { id: 'deepseek', name: 'DeepSeek' },
@@ -639,27 +644,43 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
     const [apiKeyDrafts, setApiKeyDrafts] = useState<Record<string, string>>({});
     const [apiKeyMsg, setApiKeyMsg] = useState<string>('');
     const [apiKeyVersion, setApiKeyVersion] = useState(0);
+    useEffect(() => {
+        void refreshTokenraKeyStatus().then(() => setApiKeyVersion(v => v + 1));
+    }, []);
     const maskedKeyHint = (providerId: string): string => {
         void apiKeyVersion;
         const k = getRawApiKey(providerId);
         if (!k) return 'Nincs kulcs megadva';
+        if (providerId === 'tokenra' && k === 'local-proxy') return 'Mentve a helyi szerveren';
         return k.length > 4 ? `Mentve: ••••${k.slice(-4)}` : 'Mentve';
     };
     const handleSaveApiKey = async (providerId: string, name: string) => {
         const draft = (apiKeyDrafts[providerId] || '').trim();
         if (!draft) return;
-        saveApiKey(providerId, draft);
-        setApiKeyDrafts(prev => ({ ...prev, [providerId]: '' }));
-        setApiKeyVersion(v => v + 1);
-        await syncConfigToBackend(providerSettings);
-        setApiKeyMsg(`✅ ${name} kulcs mentve helyben (maszkolva látszik, GitHubra nem kerül).`);
+        try {
+            if (providerId === 'tokenra') await saveTokenraApiKey(draft);
+            else saveApiKey(providerId, draft);
+            setApiKeyDrafts(prev => ({ ...prev, [providerId]: '' }));
+            setApiKeyVersion(v => v + 1);
+            await syncConfigToBackend(providerSettings);
+            setApiKeyMsg(providerId === 'tokenra'
+                ? `✅ ${name} kulcs biztonságosan elmentve a helyi szerverre.`
+                : `✅ ${name} kulcs mentve helyben (maszkolva látszik, GitHubra nem kerül).`);
+        } catch (error: any) {
+            setApiKeyMsg(`❌ ${name} kulcs mentése sikertelen: ${String(error?.message || error)}`);
+        }
     };
     const handleDeleteApiKey = async (providerId: string, name: string) => {
-        deleteApiKey(providerId);
-        setApiKeyDrafts(prev => ({ ...prev, [providerId]: '' }));
-        setApiKeyVersion(v => v + 1);
-        await syncConfigToBackend(providerSettings, { deletedApiKeys: [providerId] });
-        setApiKeyMsg(`🗑 ${name} kulcs törölve.`);
+        try {
+            if (providerId === 'tokenra') await deleteTokenraApiKey();
+            else deleteApiKey(providerId);
+            setApiKeyDrafts(prev => ({ ...prev, [providerId]: '' }));
+            setApiKeyVersion(v => v + 1);
+            await syncConfigToBackend(providerSettings, providerId === 'tokenra' ? {} : { deletedApiKeys: [providerId] });
+            setApiKeyMsg(`🗑 ${name} kulcs törölve.`);
+        } catch (error: any) {
+            setApiKeyMsg(`❌ ${name} kulcs törlése sikertelen: ${String(error?.message || error)}`);
+        }
     };
 
     return (
@@ -698,9 +719,9 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({ debugMode, setDebugMode
                                 🔑 API Kulcsok
                             </h2>
                             <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm max-w-2xl">
-                                Itt adhatod meg a szolgáltatók kulcsait. A kulcs csak a saját gépeden tárolódik
-                                (böngésző + <code className="font-mono">config/ai_config.json</code>, ami gitignore-olt,
-                                tehát GitHubra nem kerül), és maszkolva látszik. Üres mező mentése nem törli a meglévőt —
+                                Itt adhatod meg a szolgáltatók kulcsait. A kulcs csak ebben a helyi böngészőprofilban
+                                tárolódik, nem kerül a backend-szinkronba vagy GitHubra, és maszkolva látszik.
+                                Üres mező mentése nem törli a meglévőt —
                                 törléshez a Törlés gomb való.
                             </p>
                             {apiKeyMsg && (

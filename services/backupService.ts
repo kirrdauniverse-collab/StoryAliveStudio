@@ -8,17 +8,13 @@
  * is elérhető legyen.
  *
  * A teljes mentés tartalmazza:
- *  - Összes localStorage adat (API kulcsok, provider_settings, theme, stb.)
+ *  - A localStorage és sessionStorage nem titkos adatait (a szolgáltatói kulcsok kimaradnak)
  *  - Összes IndexedDB adat (current_project, backup_*, pending_ai_work_*)
  *  - A felhasználó által írt összes tartalom
  *
  * A mentés egyetlen JSON fájlba kerül, ami visszaállítható a restoreFullBackup()
- * függvénnyel. Ez az EGYETLEN módja annak, hogy a teljes app állapota
- * (tartalom + API kulcsok + beállítások) együtt legyen mentve.
- *
- * FONTOS: Az API kulcsok is bekerülnek a mentésbe — a felhasználó saját
- * felelősségére. A fájl neve tartalmazza a dátumot, hogy könnyebb legyen
- * azonosítani.
+ * függvénnyel. A helyi API-kulcsokat a mentés soha nem tartalmazza;
+ * visszaállításkor a jelenlegi gépen tárolt kulcsok megmaradnak.
  */
 
 import localforage from 'localforage';
@@ -33,13 +29,106 @@ export async function readCompleteIndexedDb(
     return { keys, data };
 }
 
+
+const isSensitiveFieldName = (key: string): boolean =>
+    /api[_-]?key|token$|^token$|access.?token|refresh.?token|auth.?token|secret|credential|authorization/i.test(key);
+
+const isPlainObject = (value: unknown): value is Record<string, any> =>
+    !!value && typeof value === 'object' && !Array.isArray(value);
+
+function stripSensitiveFields(value: any): any {
+    if (Array.isArray(value)) return value.map(stripSensitiveFields);
+    if (!isPlainObject(value)) return value;
+    const safe: Record<string, any> = {};
+    for (const [key, entry] of Object.entries(value)) {
+        if (!isSensitiveFieldName(key)) safe[key] = stripSensitiveFields(entry);
+    }
+    return safe;
+}
+
+function extractSensitiveFields(value: any): any {
+    if (Array.isArray(value)) return value.map(extractSensitiveFields);
+    if (!isPlainObject(value)) return undefined;
+    const secrets: Record<string, any> = {};
+    for (const [key, entry] of Object.entries(value)) {
+        if (isSensitiveFieldName(key)) {
+            secrets[key] = entry;
+        } else {
+            const nested = extractSensitiveFields(entry);
+            if (hasSensitiveFields(nested)) secrets[key] = nested;
+        }
+    }
+    return secrets;
+}
+
+function hasSensitiveFields(value: any): boolean {
+    if (Array.isArray(value)) return value.some(hasSensitiveFields);
+    return isPlainObject(value) && Object.keys(value).length > 0;
+}
+
+/** Removes credential-shaped fields from browser storage before export. */
+export function sanitizeStorageForBackup(data: Record<string, string>): Record<string, string> {
+    const safe: Record<string, string> = {};
+    for (const [key, value] of Object.entries(data)) {
+        if (isSensitiveFieldName(key)) continue;
+        try {
+            const parsed = JSON.parse(value);
+            if (parsed && typeof parsed === 'object') {
+                safe[key] = JSON.stringify(stripSensitiveFields(parsed));
+                continue;
+            }
+        } catch {
+            if (key === 'provider_settings') continue;
+        }
+        safe[key] = value;
+    }
+    return safe;
+}
+
+/** Restores current local credentials after applying a credential-free backup. */
+export function mergeSensitiveStorageValues(
+    restoredData: Record<string, string>,
+    currentData: Record<string, string>
+): Record<string, string> {
+    const merged = sanitizeStorageForBackup(restoredData);
+    for (const [key, currentValue] of Object.entries(currentData)) {
+        if (isSensitiveFieldName(key)) {
+            merged[key] = currentValue;
+            continue;
+        }
+        let currentParsed: any;
+        try { currentParsed = JSON.parse(currentValue); } catch { continue; }
+        const secrets = extractSensitiveFields(currentParsed);
+        if (!hasSensitiveFields(secrets)) continue;
+        let restoredParsed: any;
+        try { restoredParsed = JSON.parse(merged[key] || '{}'); } catch { restoredParsed = {}; }
+        merged[key] = JSON.stringify(mergeSensitiveFields(restoredParsed, secrets));
+    }
+    return merged;
+}
+
+function mergeSensitiveFields(target: any, secrets: any): any {
+    if (Array.isArray(secrets)) {
+        const base = Array.isArray(target) ? target : [];
+        return secrets.map((entry, index) => hasSensitiveFields(entry)
+            ? mergeSensitiveFields(base[index], entry)
+            : base[index]);
+    }
+    if (!isPlainObject(secrets)) return target;
+    const result: Record<string, any> = isPlainObject(target) ? { ...target } : {};
+    for (const [key, value] of Object.entries(secrets)) {
+        result[key] = isSensitiveFieldName(key)
+            ? value
+            : mergeSensitiveFields(result[key], value);
+    }
+    return result;
+}
+
 export function validateFullBackupPayload(value: unknown): {
     localStorageData: Record<string, string>;
     sessionStorageData: Record<string, string>;
     indexedDBData: Record<string, any>;
 } {
-    const isPlainObject = (input: unknown): input is Record<string, any> =>
-        !!input && typeof input === 'object' && !Array.isArray(input);
     if (!isPlainObject(value)) throw new Error('Ez nem egy érvényes Story Alive backup fájl.');
     const localStorageData = value.localStorage;
     const sessionStorageData = value.sessionStorage;
@@ -63,7 +152,11 @@ export function validateFullBackupPayload(value: unknown): {
     for (const [key, entry] of Object.entries(sessionStorageData)) {
         if (typeof entry !== 'string') throw new Error(`Érvénytelen backup: sessionStorage["${key}"] nem szöveg.`);
     }
-    return { localStorageData, sessionStorageData, indexedDBData };
+    return {
+        localStorageData: sanitizeStorageForBackup(localStorageData),
+        sessionStorageData: sanitizeStorageForBackup(sessionStorageData),
+        indexedDBData
+    };
 }
 
 export interface FullBackup {
@@ -135,28 +228,27 @@ export async function createFullBackup(): Promise<FullBackup> {
         throw new Error(`A teljes biztonsági mentés nem készült el: IndexedDB olvasási hiba. ${e?.message || ''}`);
     }
 
-    // 4. Ellenőrizzük, vannak-e API kulcsok
-    const hasApiKeys = Object.keys(localStorageData).some(k =>
-        k.includes('ApiKey') || k.includes('api_key') || k.includes('Token')
-    );
+    // 4. A titkos mezőket a letöltött backupból is kizárjuk.
+    const safeLocalStorageData = sanitizeStorageForBackup(localStorageData);
+    const safeSessionStorageData = sanitizeStorageForBackup(sessionStorageData);
 
     const backup: FullBackup = {
         version: '2.0',
         timestamp,
-        localStorage: localStorageData,
-        sessionStorage: sessionStorageData,
+        localStorage: safeLocalStorageData,
+        sessionStorage: safeSessionStorageData,
         indexedDB: indexedDBData,
         meta: {
             appVersion: 'Story Alive 2.0',
             backupType: 'full',
-            includesApiKeys: hasApiKeys,
+            includesApiKeys: false,
             projectCount,
             totalSize: JSON.stringify(indexedDBData).length,
             indexedDBKeyCount: keys.length,
         }
     };
 
-    logger.info(`Biztonsági mentés kész: ${projectCount} projekt, ${keys.length} IndexedDB kulcs, ${Object.keys(localStorageData).length} localStorage bejegyzés. API kulcsok: ${hasApiKeys ? 'IGEN' : 'NEM'}`, 'BackupService');
+    logger.info(`Biztonsági mentés kész: ${projectCount} projekt, ${keys.length} IndexedDB kulcs, ${Object.keys(safeLocalStorageData).length} localStorage bejegyzés. API kulcsok: NEM (kizárva)`, 'BackupService');
     return backup;
 }
 
@@ -210,8 +302,8 @@ export async function restoreFullBackup(file: File): Promise<boolean> {
         // állítható vissza, így nem törölheti a helyi projektek adatbázisát.
         const { localStorageData, sessionStorageData, indexedDBData } = validateFullBackupPayload(backup);
 
-        // Másolat (snapshot) a jelenlegi állapotról — ha bármi félbeszakad,
-        // ebből állítjuk vissza, hogy ne maradjon félkész adat.
+        // Másolat (snapshot) a jelenlegi állapotról — rollbackhez és a helyi
+        // API-kulcsok megőrzéséhez, amelyek nem részei a backup fájlnak.
         const snapshot = {
             localStorage: {} as Record<string, string>,
             sessionStorage: {} as Record<string, string>,
@@ -257,19 +349,21 @@ export async function restoreFullBackup(file: File): Promise<boolean> {
         logger.info('Biztonsági mentés visszaállítása...', 'BackupService');
 
         try {
-            // 1. localStorage visszaállítása
+            // 1. localStorage visszaállítása; a jelenlegi gép API-kulcsai megmaradnak.
+            const restoredLocalStorage = mergeSensitiveStorageValues(localStorageData, snapshot.localStorage);
             localStorage.clear();
-            for (const [key, value] of Object.entries(localStorageData)) {
+            for (const [key, value] of Object.entries(restoredLocalStorage)) {
                 localStorage.setItem(key, value);
             }
-            logger.info(`localStorage visszaállítva: ${Object.keys(localStorageData).length} bejegyzés`, 'BackupService');
+            logger.info(`localStorage visszaállítva: ${Object.keys(restoredLocalStorage).length} bejegyzés; helyi kulcsok megőrizve`, 'BackupService');
 
-            // 2. sessionStorage visszaállítása
+            // 2. sessionStorage visszaállítása, titkos helyi értékek megőrzésével.
+            const restoredSessionStorage = mergeSensitiveStorageValues(sessionStorageData, snapshot.sessionStorage);
             sessionStorage.clear();
-            for (const [key, value] of Object.entries(sessionStorageData)) {
+            for (const [key, value] of Object.entries(restoredSessionStorage)) {
                 sessionStorage.setItem(key, value);
             }
-            logger.info(`sessionStorage visszaállítva: ${Object.keys(sessionStorageData).length} bejegyzés`, 'BackupService');
+            logger.info(`sessionStorage visszaállítva: ${Object.keys(restoredSessionStorage).length} bejegyzés`, 'BackupService');
 
             // 3. IndexedDB (localforage) visszaállítása
             for (const key of currentKeys) {

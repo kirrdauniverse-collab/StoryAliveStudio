@@ -2,7 +2,7 @@ import { logger } from '../loggerService';
 import { ensureNormalModeBudget, endNormalModeBudget, recordNormalModeAttempt, recordNormalModeError, getNormalModeBudgetSnapshot, raceWithNormalModeDeadline, NormalModeBudgetExceededError, isNormalModeBudgetExceeded, registerActiveGeneration, raceWithAbort, recordNightShiftAttempt, clearNightShiftStatus, resolveNightShiftEnabled, isUserAbortRequested } from './normalModeBudget';
 import {
     getProviderSettings, getAvailableModels,
-    getBestModelForTask, inferProviderFromModelId, getRawApiKey, findModelInfo
+    getBestModelForTask, inferProviderFromModelId, getRawApiKey, findModelInfo, refreshTokenraKeyStatus
 } from './aiBase';
 import type { LocalLLMModel } from '../../types';
 import {
@@ -192,6 +192,9 @@ const runWithFallbackInternal = async <T>(
         const info = findModelInfo(modelId);
         return info?.providerId || inferProviderFromModelId(modelId);
     };
+    const possibleModels = [requestedModelId, settings.fallbackModel1, settings.fallbackModel2, settings.fallbackModel3,
+        ...(settings.nightShiftFallbackModels || '').split(',')].filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+    if (possibleModels.some(model => resolveProvider(model.trim()) === 'tokenra')) await refreshTokenraKeyStatus();
 
     // --- TASK 15: API kulcs státusz ellenőrzése ---
     // Ha NINCS API kulcs egyetlen provider-hez sem (Google, OpenRouter, OpenAI,
@@ -202,7 +205,7 @@ const runWithFallbackInternal = async <T>(
     // nevek 404/403-at adnak, ezért ki vannak véve a listából (a halott nevek
     // csak felesleges feketelistázási kört okoztak a fallback-láncban).
     const POLLINATIONS_STATIC_TEXT_MODELS = ['openai'];
-    const API_KEY_PROVIDERS = ['google', 'openrouter', 'openai', 'deepseek', 'mistral', 'grok', 'together'];
+    const API_KEY_PROVIDERS = ['google', 'openrouter', 'tokenra', 'openai', 'deepseek', 'mistral', 'grok', 'together'];
     let hasAnyApiKey = false;
     try {
         hasAnyApiKey = API_KEY_PROVIDERS.some(p => {

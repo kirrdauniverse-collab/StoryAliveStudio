@@ -163,6 +163,110 @@ async function startServer() {
     fs.renameSync(tmpPath, filePath);
   }
 
+  // A TokenRa kulcs külön, helyi fájlban marad. Nem része az AI-konfig
+  // backend-szinkronjának, exportjának vagy a böngésző localStorage-ének.
+  const LOCAL_PROVIDER_SECRETS_FILE = path.join(SETTINGS_DIR, 'local_provider_secrets.json');
+  function readLocalProviderSecrets(): Record<string, string> {
+    try {
+      if (!fs.existsSync(LOCAL_PROVIDER_SECRETS_FILE)) return {};
+      const parsed = JSON.parse(fs.readFileSync(LOCAL_PROVIDER_SECRETS_FILE, 'utf-8'));
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch { return {}; }
+  }
+  function isLoopbackRequest(req: ExpressRequest): boolean {
+    const remoteAddr = String(req.socket?.remoteAddress || '').toLowerCase().replace(/^::ffff:/, '');
+    return remoteAddr === '127.0.0.1' || remoteAddr === '::1';
+  }
+  function getTokenraKey(): string {
+    return String(readLocalProviderSecrets().tokenra || '');
+  }
+  function forwardTokenraResponse(upstream: Response, res: ExpressResponse): Promise<void> {
+    return upstream.text().then(body => {
+      const contentType = upstream.headers.get('content-type');
+      if (contentType) res.setHeader('Content-Type', contentType);
+      for (const header of ['retry-after', 'x-ratelimit-limit', 'x-ratelimit-remaining', 'x-ratelimit-reset']) {
+        const value = upstream.headers.get(header);
+        if (value) res.setHeader(header, value);
+      }
+      res.status(upstream.status).send(body);
+    });
+  }
+
+  app.get('/api/local-provider-key/status', (req, res) => {
+    if (!isLoopbackRequest(req)) return res.status(403).json({ success: false, message: 'A kulcsállapot csak a helyi gépről kérhető le.' });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ success: true, tokenraConfigured: !!getTokenraKey() });
+  });
+
+  app.post('/api/local-provider-key', (req, res) => {
+    if (!isLoopbackRequest(req)) return res.status(403).json({ success: false, message: 'Kulcsot csak a helyi gépről lehet menteni.' });
+    const provider = String(req.body?.provider || '');
+    const apiKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
+    if (provider !== 'tokenra' || apiKey.length < 12 || apiKey.length > 512) {
+      return res.status(400).json({ success: false, message: 'Érvénytelen TokenRa-kulcs vagy szolgáltató.' });
+    }
+    try {
+      ensureConfigDir();
+      const secrets = readLocalProviderSecrets();
+      secrets.tokenra = apiKey;
+      atomicWriteFile(LOCAL_PROVIDER_SECRETS_FILE, JSON.stringify(secrets, null, 2));
+      res.json({ success: true });
+    } catch {
+      res.status(500).json({ success: false, message: 'A helyi TokenRa-kulcs mentése nem sikerült.' });
+    }
+  });
+
+  app.post('/api/local-provider-key/delete', (req, res) => {
+    if (!isLoopbackRequest(req)) return res.status(403).json({ success: false, message: 'Kulcsot csak a helyi gépről lehet törölni.' });
+    if (String(req.body?.provider || '') !== 'tokenra') {
+      return res.status(400).json({ success: false, message: 'Ismeretlen helyi szolgáltató.' });
+    }
+    try {
+      const secrets = readLocalProviderSecrets();
+      delete secrets.tokenra;
+      ensureConfigDir();
+      atomicWriteFile(LOCAL_PROVIDER_SECRETS_FILE, JSON.stringify(secrets, null, 2));
+      res.json({ success: true });
+    } catch {
+      res.status(500).json({ success: false, message: 'A helyi TokenRa-kulcs törlése nem sikerült.' });
+    }
+  });
+
+  app.get('/api/tokenra/models', async (req, res) => {
+    if (!isLoopbackRequest(req)) return res.status(403).json({ success: false, message: 'A TokenRa-proxy csak a helyi gépről használható.' });
+    const apiKey = getTokenraKey();
+    if (!apiKey) return res.status(401).json({ error: { message: 'Nincs helyi TokenRa API-kulcs beállítva.' } });
+    try {
+      const upstream = await fetch('https://tokenra.io/v1/models', {
+        headers: { Authorization: 'Bearer ' + apiKey },
+        signal: AbortSignal.timeout(30000)
+      });
+      await forwardTokenraResponse(upstream, res);
+    } catch {
+      res.status(502).json({ error: { message: 'A TokenRa modelllista most nem érhető el.' } });
+    }
+  });
+
+  app.post('/api/tokenra/chat/completions', async (req, res) => {
+    if (!isLoopbackRequest(req)) return res.status(403).json({ success: false, message: 'A TokenRa-proxy csak a helyi gépről használható.' });
+    const apiKey = getTokenraKey();
+    if (!apiKey) return res.status(401).json({ error: { message: 'Nincs helyi TokenRa API-kulcs beállítva.' } });
+    if (!req.body || typeof req.body !== 'object' || req.body.stream === true) {
+      return res.status(400).json({ error: { message: 'A helyi TokenRa-proxy nem fogad streamelt kérést.' } });
+    }
+    try {
+      const upstream = await fetch('https://tokenra.io/v1/chat/completions', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...req.body, stream: false }),
+        signal: AbortSignal.timeout(120000)
+      });
+      await forwardTokenraResponse(upstream, res);
+    } catch {
+      res.status(502).json({ error: { message: 'A TokenRa kérés nem érte el a szolgáltatót.' } });
+    }
+  });
+
   /** Save all AI settings to the config file */
   app.post("/api/save-ai-config", (req, res) => {
     try {
