@@ -99,6 +99,22 @@ export function buildIndependentReviewBatchPrompt(
     'CANDIDATES:\n' + JSON.stringify(items);
 }
 
+/** Keep an uncertain/held review candidate visible for the author's decision.
+ * The independent reviewer is advisory: a hold is not proof that the edit is wrong.
+ * Deterministic source-integrity and content guardrails run before this helper.
+ */
+export function retainSuggestionAfterIndependentReview<T extends object>(
+  suggestion: T,
+  decision: IndependentReviewDecision | null | undefined
+): T & { independentReviewWarning?: string } {
+  if (decision?.decision === 'approve') return suggestion;
+  return {
+    ...suggestion,
+    independentReviewWarning: decision?.reason?.trim() ||
+      'A független ellenőrző nem adott érvényes döntést.'
+  };
+}
+
 export function parseIndependentReviewBatchDecision(
   raw: unknown,
   expectedIds: string[]

@@ -328,6 +328,7 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                         )}
                         {chunkLabel(s) && <p className="text-[9px] font-bold text-zinc-400 mb-1">{chunkLabel(s)}</p>}
                         {s.validationWarning && <p className="text-[9px] font-bold text-amber-600 bg-amber-50 dark:bg-amber-900/30 rounded px-2 py-1 mb-2">⚠ Ellenőrzési figyelmeztetés: {reasonText(s.validationWarning)} — te döntesz róla.</p>}
+                        {s.independentReviewWarning && <p className="text-[9px] font-bold text-amber-600 bg-amber-50 dark:bg-amber-900/30 rounded px-2 py-1 mb-2">⚠ Független ellenőrző: bizonytalan vagy nem adott érvényes döntést. A javaslat megmaradt, te döntesz róla. ({s.independentReviewWarning})</p>}
                         <p className="text-[9px] text-zinc-400 border-t dark:border-zinc-700 pt-2">{cleanText(s.explanation)}</p>
                         {s.modelExplanationOriginal && (
                             <details className="mt-2 text-[9px] text-zinc-500">

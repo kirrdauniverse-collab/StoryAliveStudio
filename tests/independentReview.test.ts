@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildIndependentReviewBatchPrompt, buildIndependentReviewPrompt, parseIndependentReviewBatchDecision, parseIndependentReviewDecision, shouldRunIndependentReview } from '../services/ai/independentReview.ts';
+import { buildIndependentReviewBatchPrompt, buildIndependentReviewPrompt, parseIndependentReviewBatchDecision, parseIndependentReviewDecision, retainSuggestionAfterIndependentReview, shouldRunIndependentReview } from '../services/ai/independentReview.ts';
 
 describe('independent AI review', () => {
   it('selective mode reviews punctuation changes when enabled', () => {
@@ -40,6 +40,28 @@ describe('independent AI review', () => {
     assert.equal(parsed?.get('0')?.decision, 'approve');
     assert.equal(parsed?.get('1')?.decision, 'hold');
     assert.equal(parseIndependentReviewBatchDecision(raw, ['0', '1', '2']), null);
+  });
+  it('retains a held suggestion for the author instead of dropping it', () => {
+    const item = { originalSnippet: 'fojton', suggestedSnippet: 'folyton' };
+    const retained = retainSuggestionAfterIndependentReview(item, {
+      decision: 'hold', reason: 'A reviewer could not confirm the spelling.'
+    });
+    assert.equal(retained.originalSnippet, 'fojton');
+    assert.equal(retained.suggestedSnippet, 'folyton');
+    assert.equal(retained.independentReviewWarning, 'A reviewer could not confirm the spelling.');
+  });
+  it('retains a candidate with a warning when the independent review is unavailable', () => {
+    const retained = retainSuggestionAfterIndependentReview(
+      { suggestedSnippet: 'folyton' }, null
+    );
+    assert.equal(retained.suggestedSnippet, 'folyton');
+    assert.ok(retained.independentReviewWarning);
+  });
+  it('does not add a warning to an approved suggestion', () => {
+    const item = { suggestedSnippet: 'folyton' };
+    assert.equal(retainSuggestionAfterIndependentReview(item, {
+      decision: 'approve', reason: 'Clear correction.'
+    }), item);
   });
   it('includes only enabled review dimensions', () => {
     const prompt=buildIndependentReviewPrompt('Anna left.','Anna left!',{meaning:true,names:false,wordBoundaries:false,style:false,punctuation:true});

@@ -53,8 +53,9 @@ describe('AI editor language and source-integrity guardrails', () => {
             type: 'fix'
         }], source, 'fix', 'balanced');
 
-        expect(result.accepted).toHaveLength(0);
-        expect(result.rejected[0]?.reason).toBe('fix-ambiguous-word-boundary');
+        expect(result.accepted).toHaveLength(1);
+        expect(result.accepted[0]?.validationWarning).toBe('fix-ambiguous-word-boundary');
+        expect(result.rejected).toHaveLength(0);
     });
 
     test('marks a rewritten hyphenated word for human review', () => {
@@ -66,11 +67,12 @@ describe('AI editor language and source-integrity guardrails', () => {
             type: 'fix'
         }], source, 'fix', 'balanced');
 
-        expect(result.accepted).toHaveLength(0);
-        expect(result.rejected[0]?.reason).toBe('fix-hyphenated-word-rewrite');
+        expect(result.accepted).toHaveLength(1);
+        expect(result.accepted[0]?.validationWarning).toBe('fix-hyphenated-word-rewrite');
+        expect(result.rejected).toHaveLength(0);
     });
 
-    test('holds a possible proper-name change even at the beginning of a sentence', () => {
+    test('retains a possible proper-name change as a warning at the beginning of a sentence', () => {
         const source = 'Anna belépett a szobába.';
         const result = validateEditSuggestionsTiered([{
             originalSnippet: 'Anna belépett a szobába.',
@@ -79,11 +81,12 @@ describe('AI editor language and source-integrity guardrails', () => {
             type: 'fix'
         }], source, 'fix', 'balanced');
 
-        expect(result.accepted).toHaveLength(0);
-        expect(result.rejected[0]?.reason).toBe('fix-possible-proper-name-change');
+        expect(result.accepted).toHaveLength(1);
+        expect(result.accepted[0]?.validationWarning).toBe('fix-possible-proper-name-change');
+        expect(result.rejected).toHaveLength(0);
     });
 
-    test('marks an internal proper-name change for human review', () => {
+    test('retains an internal proper-name change as a warning for the author', () => {
         const source = 'A professzor Annát szólította.';
         const result = validateEditSuggestionsTiered([{
             originalSnippet: 'A professzor Annát szólította.',
@@ -92,8 +95,9 @@ describe('AI editor language and source-integrity guardrails', () => {
             type: 'fix'
         }], source, 'fix', 'balanced');
 
-        expect(result.accepted).toHaveLength(0);
-        expect(result.rejected[0]?.reason).toBe('fix-possible-proper-name-change');
+        expect(result.accepted).toHaveLength(1);
+        expect(result.accepted[0]?.validationWarning).toBe('fix-possible-proper-name-change');
+        expect(result.rejected).toHaveLength(0);
     });
 
     test('keeps a small, genuine Hungarian punctuation correction', () => {

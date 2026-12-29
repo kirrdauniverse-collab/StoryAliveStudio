@@ -477,10 +477,8 @@ const HARD_REASONS = new Set([
  // Story facts such as dates, years, quantities and measurements are immutable
  // in proofreading unless a separate user-directed content-edit workflow exists.
  'fix-changed-number-or-date',
- // Ambiguous morphology, hyphenation and proper-name changes require explicit review.
- 'fix-ambiguous-word-boundary',
- 'fix-hyphenated-word-rewrite',
- 'fix-possible-proper-name-change',
+ // Ambiguous morphology, hyphenation and possible proper-name changes are
+ // advisory warnings, retained for the author's explicit decision.
  'suggestion-changed-image-placeholder',
  'suggestion-changed-image',
  'suggestion-changed-instruction-marker',

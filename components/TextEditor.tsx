@@ -2056,8 +2056,8 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
             showToast("A form?z?s nem teljes: legal?bb egy csomag hi?nyzik. A dokumentumot ?gy nem lehet elfogadni.", "error");
             return;
         }
-        const warned = suggestions.filter(x => x.validationWarning);
-        const includeWarned = warned.length === 0 || window.confirm(`${warned.length} javaslat ellenőrzési figyelmeztetéssel érkezett. Ezeket is elfogadod? (Mégse = csak a figyelmeztetés nélkülieket fogadom el.)`);
+        const warned = suggestions.filter(x => x.validationWarning || x.independentReviewWarning);
+        const includeWarned = warned.length === 0 || window.confirm(`${warned.length} javaslat ellenőrzési figyelmeztetéssel vagy bizonytalan független ellenőrzéssel érkezett. Ezeket is elfogadod? (Mégse = csak a figyelmeztetés nélkülieket fogadom el.)`);
         // One history checkpoint before the batch makes the whole AI acceptance
         // reversible with a single Undo, before the debounced input timer fires.
         pushToHistory(stripSuggestionMarkers(contentRef.current.innerHTML), project.bookSettings);
@@ -2065,7 +2065,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         setLoading(true);
         setLoadingMessage("Minden javaslat elfogadása...");
         let appliedCount = 0;
-        const queue = suggestions.filter(x => includeWarned || !x.validationWarning).reverse();
+        const queue = suggestions.filter(x => includeWarned || (!x.validationWarning && !x.independentReviewWarning)).reverse();
         let formattingApplied = false;
         const remaining = [...suggestions];
 

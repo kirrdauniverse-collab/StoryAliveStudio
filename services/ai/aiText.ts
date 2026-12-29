@@ -22,7 +22,7 @@ import {
     stripProviderPrefix
 } from "./aiBase";
 import { runWithFallback, sessionFailedModels, getLastSuccessfulModelId } from "./aiFallback";
-import { buildIndependentReviewBatchPrompt, parseIndependentReviewBatchDecision, shouldRunIndependentReview } from "./independentReview";
+import { buildIndependentReviewBatchPrompt, parseIndependentReviewBatchDecision, retainSuggestionAfterIndependentReview, shouldRunIndependentReview } from "./independentReview";
 import { buildTranslationPrompt } from './translationPrompt';
 import { isUserAbortRequested, clearUserAbortRequest } from "./normalModeBudget";
 // Task C1 (2026-11-06): vázlat-kontextus nagy munkákhoz (teljes elemzés,
@@ -2058,9 +2058,8 @@ ${providerSpecificOutputRules}
                         const reviewDecision = reviewDecisions.get(rawItemIndex);
                         if (!reviewDecision || reviewDecision.decision !== 'approve') {
                             const reason = reviewDecision?.reason || 'independent-review-uncertain-or-invalid';
-                            logger.warn('[AIText] Független ellenőrzés nem engedte át a javaslatot: ' + reason, 'AIText');
-                            if (persistRejectedEditSuggestion(item, reason, i + resIdx, finalChunks.length, mode, projectId)) totalRejectedSuggestions++;
-                            continue;
+                            item = retainSuggestionAfterIndependentReview(item, reviewDecision);
+                            logger.warn('[AIText] Független ellenőrzés bizonytalan; a javaslat figyelmeztetéssel megmarad a szerző döntésére: ' + reason, 'AIText');
                         }
                     }
                     if (mode === 'format' && settings?.formattingProfile) {
