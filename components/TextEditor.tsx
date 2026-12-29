@@ -2013,12 +2013,13 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                 contentRef.current?.appendChild(img);
             }
 
-            setSuggestions(prev => {
-                const newS = prev.filter(x => x.id !== s.id);
-                if (newS.length === 0) clearPendingWork();
-                updateProject({ ...project, suggestions: newS });
-                return newS;
-            });
+            // Keep parent-project updates and async cleanup outside the React state updater.
+            // React may evaluate updater functions during render; side effects here can
+            // trigger "Cannot update App while rendering TextEditor".
+            const newS = suggestions.filter(x => x.id !== s.id);
+            setSuggestions(newS);
+            if (newS.length === 0) clearPendingWork();
+            updateProject({ ...project, suggestions: newS });
             handleInput();
             setTimeout(() => triggerLayout(), 50);
             return;
@@ -2033,12 +2034,13 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
             : smartReplace(contentRef.current, s.originalSnippet, s.suggestedSnippet);
         if (success) {
             if (isFormattingSuggestion) preserveAcceptedAiFormatting(contentRef.current);
-            setSuggestions(prev => {
-                const newS = prev.filter(x => x.id !== s.id);
-                if (newS.length === 0) clearPendingWork();
-                updateProject({ ...project, suggestions: newS });
-                return newS;
-            });
+            // Keep parent-project updates and async cleanup outside the React state updater.
+            // React may evaluate updater functions during render; side effects here can
+            // trigger "Cannot update App while rendering TextEditor".
+            const newS = suggestions.filter(x => x.id !== s.id);
+            setSuggestions(newS);
+            if (newS.length === 0) clearPendingWork();
+            updateProject({ ...project, suggestions: newS });
             handleInput();
             setTimeout(() => triggerLayout(), 50);
         } else {

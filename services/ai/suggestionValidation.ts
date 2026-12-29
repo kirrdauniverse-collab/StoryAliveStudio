@@ -90,7 +90,12 @@ const plainTextFromHtml = (html: string): string => {
 };
 
 const wordSequence = (html: string): string[] =>
- plainTextFromHtml(html).match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu) || [];
+ // Ignore HTML and punctuation for manuscript-word integrity. Treat ordinary
+ // hyphens and soft hyphens inside a word as line-break/typographic separators,
+ // so "ál-lomás" and "állomás" compare as the same manuscript word. En/em
+ // dashes remain word separators because they can separate dialogue or clauses.
+ (plainTextFromHtml(html).match(/[\p{L}\p{N}]+(?:[-‐‑\u00AD][\p{L}\p{N}]+)*(?:'[\p{L}\p{N}]+)*/gu) || [])
+  .map(word => word.replace(/[-‐‑\u00AD]/g, ''));
 
 /**
  * Restore the exact manuscript words inside model-generated formatting while

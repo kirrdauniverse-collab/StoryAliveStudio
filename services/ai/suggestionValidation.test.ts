@@ -194,6 +194,13 @@ describe('non-text suggestion fields (2026-12-16 local model log)',()=>{
   expect(result?.html).toBe('<h1>A régi állomás titka.</h1>');
   expect(result?.replacements).toBe(1);
  });
+ test('ignores punctuation, HTML changes and ordinary hyphenation when checking manuscript words',()=>{
+  const source='<p>Az ál-lomás titka, régi tábla.</p>';
+  const formatted='<h1>Az állomás titka! <strong>régi</strong> tábla?</h1>';
+  const result=restoreFormattingSourceWords(source,formatted);
+  expect(result?.html).toBe(formatted);
+  expect(result?.replacements).toBe(0);
+ });
  test('restores words across inline formatting elements without flattening markup',()=>{
   const source='<p>Az öreg állomás.</p>';
   const formatted='<p>A <em>régi</em> állomás.</p>';
