@@ -16,6 +16,36 @@ import {
 import { loadRunCheckpoint, clearRunCheckpoint } from './runLog.ts';
 import { getTrustedResumeCheckpoint } from './chunkProgress.ts';
 
+const getMeaningfulHtmlTextLength = (html: string): number => String(html || '')
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;|&#160;/gi, ' ')
+    .replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')
+    .replace(/\s+/g, ' ').trim().length;
+
+const chooseStableAiSource = (editorHtml: string, savedHtml: string): string => {
+    const editorLength = getMeaningfulHtmlTextLength(editorHtml);
+    const savedLength = getMeaningfulHtmlTextLength(savedHtml);
+    // A renderer remount can briefly expose an empty/partial DOM while the
+    // persisted project still contains the manuscript. Never send that DOM
+    // snapshot to an AI task when it is clearly only a fraction of the source.
+    if (savedLength > 0 && (editorLength === 0 || (savedLength >= 1000 && editorLength * 4 < savedLength))) {
+        logger.warn(`[STABILITY] A szerkesztő DOM-ja csonkának tűnik (${editorLength} szövegkarakter), a mentett projektforrás megőrzése/használata (${savedLength} karakter).`, 'useTextEditorAI');
+        return savedHtml;
+    }
+    return editorHtml || savedHtml || '';
+};
+
+const hasValidSourceSnapshotOnly = (data: any): boolean =>
+    !!data && data.completed !== true &&
+    getMeaningfulHtmlTextLength(data.content || '') > 0 &&
+    Array.isArray(data.suggestions) && data.suggestions.length === 0 &&
+    !!data.mode && !!data.settings;
+
+const shouldResumeSnapshotOnly = (data: any, stoppedFlag: string | null): boolean =>
+    hasValidSourceSnapshotOnly(data) && !stoppedFlag &&
+    (data.nightShift === true || data.settings?.nightShiftEnabled === true);
+
 export interface AIProgress {
     current: number;
     total: number;
@@ -175,6 +205,20 @@ export const useTextEditorAI = (
                             handleAIAction(data.mode, data.settings, data);
                         }, 1500);
                     }
+                } else if (hasValidSourceSnapshotOnly(data)) {
+                    // A crash can happen before the first completed chunk has
+                    // produced suggestions. Keep/restore the manuscript snapshot
+                    // independently from the suggestion list.
+                    if (getMeaningfulHtmlTextLength(project.content || '') === 0) {
+                        logger.warn('[RESUME] A projekt tartalma üres, de érvényes AI-forráspillanatkép maradt. A kézirat visszaállítása a projektbe.', 'useTextEditorAI');
+                        updateProject({ ...project, content: data.content });
+                    }
+                    if (shouldResumeSnapshotOnly(data, stoppedFlag) && !loading && !getAIProcessingStatus()) {
+                        logger.warn('[RESUME] Kézirat-pillanatkép visszaállítva javaslat nélkül; az éjjeli AI-feladat biztonságos újraindítása következik.', 'useTextEditorAI');
+                        setTimeout(() => {
+                            if (loadGeneration === loadStateGenerationRef.current) handleAIAction(data.mode, data.settings, data);
+                        }, 1500);
+                    }
                 } else if (project.suggestions && project.suggestions.length > 0) {
                     reviewPersistRef.current = true;
                     setSuggestions(project.suggestions);
@@ -199,12 +243,23 @@ export const useTextEditorAI = (
                         totalCount: checkpoint.totalChunks || 0
                     };
                     reviewPersistRef.current = true;
-                    await localforage.setItem(
-                        pendingWorkKey(project.id),
-                        buildPendingWorkPayload(project.id, project.content || '', checkpoint.suggestions, '', {}, trustedCheckpointCount, true, checkpoint.totalChunks || 0)
-                    );
-                    if (loadGeneration !== loadStateGenerationRef.current) return;
-                    clearRunCheckpoint(project.id);
+                    const previousPending: any = await localforage.getItem(pendingWorkKey(project.id));
+                    const recoveryContent = getMeaningfulHtmlTextLength(project.content || '') > 0
+                        ? project.content
+                        : (getMeaningfulHtmlTextLength(previousPending?.content || '') > 0 ? previousPending.content : '');
+                    if (getMeaningfulHtmlTextLength(recoveryContent) > 0) {
+                        await localforage.setItem(
+                            pendingWorkKey(project.id),
+                            buildPendingWorkPayload(project.id, recoveryContent, checkpoint.suggestions, '', {}, trustedCheckpointCount, true, checkpoint.totalChunks || 0)
+                        );
+                        if (loadGeneration !== loadStateGenerationRef.current) return;
+                        clearRunCheckpoint(project.id);
+                    } else {
+                        // The emergency checkpoint contains suggestions but no manuscript.
+                        // Keep it intact; never convert an empty project state into the
+                        // authoritative recovery snapshot or delete the only checkpoint.
+                        logger.error('[RESUME] A javaslat-checkpoint megmaradt, de nincs hiteles kéziratforrás. Üres tartalommal nem készül pending mentés.', 'useTextEditorAI');
+                    }
                     logger.info(`[RESUME] ${checkpoint.suggestions.length} javaslat visszanyerve a futás-checkpointból — áttekintésre vár, elfogadásig/elutasításig megmarad.`, "useTextEditorAI");
                     setSuggestions(checkpoint.suggestions);
                     if (contentRef.current) {
@@ -229,7 +284,21 @@ export const useTextEditorAI = (
     const savePendingWork = useCallback(async (content: string, suggestions: AIFixSuggestion[], mode: string, settings: any, completedCount: number, completed: boolean = false, totalCount?: number) => {
         // HIBA JAVÍTÁS (2026-10-03): A totalCount-ot is elmentjük, hogy a
         // folytatás ablak a HELYES total értéket mutassa.
-        const data = buildPendingWorkPayload(project.id, content, suggestions, mode, settings, completedCount, completed, totalCount ?? lastTotalCountRef.current);
+        let safeContent = content || '';
+        if (getMeaningfulHtmlTextLength(safeContent) === 0) {
+            // A transient empty editor DOM must not overwrite a previously
+            // saved manuscript snapshot in the crash-recovery record.
+            const previous: any = await localforage.getItem(pendingWorkKey(project.id));
+            if (getMeaningfulHtmlTextLength(previous?.content || '') > 0) safeContent = previous.content;
+            else if (getMeaningfulHtmlTextLength(project.content || '') > 0) safeContent = project.content;
+            logger.warn(`[STABILITY] Üres AI-mentési tartalom elutasítva; biztonságos forrás használata (${getMeaningfulHtmlTextLength(safeContent)} szövegkarakter).`, 'useTextEditorAI');
+            if (getMeaningfulHtmlTextLength(safeContent) === 0) {
+                logger.error('[STABILITY] A pending mentés kihagyva: nincs hiteles, nem üres kéziratforrás. A meglévő checkpointot nem írjuk felül üres tartalommal.', 'useTextEditorAI');
+                return;
+            }
+        }
+        const data = buildPendingWorkPayload(project.id, safeContent, suggestions, mode, settings, completedCount, completed, totalCount ?? lastTotalCountRef.current);
+        data.nightShift = data.nightShift === true || settings?.nightShift === true || getProviderSettings().nightShiftEnabled === true;
         await localforage.setItem(pendingWorkKey(project.id), data);
         logger.system(`[STABILITY] Részbeni munka mentve (${project.id}) - Kész: ${completedCount}/${data.totalCount}, Befejezett: ${completed}, forcedModel: ${(settings as any)?.forcedModel || 'auto'}`, "useTextEditorAI");
     }, [project.id]);
@@ -424,13 +493,23 @@ export const useTextEditorAI = (
             setActiveAiMode(mode as any);
             setAIProcessingStatus(true);
 
-            let html = resumeState?.content || contentRef.current?.innerHTML || "";
+            const editorHtmlAtRunStart = contentRef.current?.innerHTML || '';
+            let html = resumeState?.content || chooseStableAiSource(editorHtmlAtRunStart, project.content || '');
+            if (getMeaningfulHtmlTextLength(html) === 0) {
+                throw new Error('A kéziratforrás üres vagy nem olvasható. Az AI-feladat biztonsági okból nem indult el; a projekt tartalma nem módosult.');
+            }
             
             if (!resumeState) {
                 logger.info(`[NEW] Új AI munka indítása: ${mode}`, "useTextEditorAI");
                 setSuggestions([]); // Régi eredmények törlése
                 await clearPendingWork(); // Régi mentett állapot törlése
-                
+                // Persist the immutable full-manuscript source before the first
+                // model request. A selected-text task must not be used as a full
+                // project recovery snapshot.
+                if (!selectedHtmlAtStart) {
+                    await savePendingWork(html, [], mode, settings, trustedResumeCount, false, 0);
+                }
+
                 if (selectedHtmlAtStart) {
                     html = selectedHtmlAtStart;
                     logger.info('AI futtatása a kijelölt részre; a forrás HTML tartalmazhat médiaadatokat, a modell csak védett, tisztított szöveges bemenetet kap.', "useTextEditorAI");
