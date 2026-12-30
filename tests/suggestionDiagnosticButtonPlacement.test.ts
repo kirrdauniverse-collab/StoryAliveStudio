@@ -26,13 +26,14 @@ test('diagnostic download button appears exactly once per suggestion card', () =
     assert.match(sidebar, /downloadSuggestionDiagnosticExport\(s\)/);
 });
 
-test('header diagnostic button is outside the scrollable card list and visibly marked', () => {
+test('header diagnostic button exports the complete panel, including held-back candidates and logs', () => {
     const headerButtonIndex = sidebar.indexOf('data-testid="suggestion-diagnostic-download-header"');
     const scrollListIndex = sidebar.indexOf('data-testid="suggestion-panel-scroll"');
     assert.notEqual(headerButtonIndex, -1);
     assert.ok(headerButtonIndex < scrollListIndex, 'header diagnostic button must precede the scrollable list');
-    assert.match(sidebar, /DIAGNOSZTIKA LETÖLTÉSE \(új build\)/);
-    assert.match(sidebar, /downloadSuggestionDiagnosticExport\(suggestions\[0\]\)/);
+    assert.match(sidebar, /TELJES AI-DIAGNOSZTIKA LETÖLTÉSE/);
+    assert.match(sidebar, /downloadFullSuggestionPanelDiagnosticExport\(/);
+    assert.match(sidebar, /suggestions,\s*rejected,\s*projectId,\s*logger\.getLogs\(\)/);
 });
 
 test('dev server watches client files so patches do not serve a stale bundle', () => {

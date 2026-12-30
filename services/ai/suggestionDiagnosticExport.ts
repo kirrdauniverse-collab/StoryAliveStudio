@@ -391,6 +391,64 @@ export const buildSuggestionDiagnosticExport = (
     liveSurroundingElements: captureLiveSurroundingElements(suggestion, doc),
 });
 
+/**
+ * Complete panel export: every visible suggestion, every held-back candidate,
+ * all attached raw model chunks, and the current retained application log.
+ * This is explicitly user-triggered because it may contain manuscript text.
+ */
+export const downloadFullSuggestionPanelDiagnosticExport = (
+    suggestions: AIFixSuggestion[],
+    rejected: AIFixSuggestion[] = [],
+    projectId = '',
+    runLogs: unknown[] = [],
+): string => {
+    const exportedAt = new Date().toISOString();
+    const entries = [
+        ...suggestions.map((suggestion, index) => ({
+            status: 'visible-suggestion',
+            index,
+            diagnostic: buildSuggestionDiagnosticExport(suggestion, document, exportedAt),
+        })),
+        ...rejected.map((suggestion, index) => ({
+            status: 'held-back-candidate',
+            index,
+            diagnostic: buildSuggestionDiagnosticExport(suggestion, document, exportedAt),
+        })),
+    ];
+    const payload = {
+        kind: 'storyalive-full-ai-panel-diagnostic',
+        version: 1,
+        exportedAt,
+        projectId,
+        summary: {
+            visibleSuggestionCount: suggestions.length,
+            heldBackCandidateCount: rejected.length,
+            totalCandidateCount: entries.length,
+            candidatesWithRawModelResponses: entries.filter(entry =>
+                entry.diagnostic.rawModelResponsesAvailable
+            ).length,
+            retainedLogEntryCount: runLogs.length,
+            note: 'A naplóbejegyzések a Logger által megőrzött állapotot tartalmazzák; a naplózás kikapcsolt állapotában nem minden információ kerül rögzítésre.',
+        },
+        candidates: entries,
+        applicationLogs: runLogs,
+        privacyWarning: 'A fájl kéziratrészleteket, modellválaszokat és alkalmazásnaplókat tartalmazhat. Megosztás előtt ellenőrizd a tartalmát.',
+    };
+    const safeProjectId = String(projectId || 'projekt').replace(/[^a-z0-9_-]+/gi, '-');
+    const stamp = exportedAt.replace(/[:.]/g, '-');
+    const filename = 'storyalive-teljes-ai-diagnosztika-' + safeProjectId + '-' + stamp + '.json';
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return filename;
+};
+
 export const downloadSuggestionDiagnosticExport = (suggestion: AIFixSuggestion): string => {
     const payload = buildSuggestionDiagnosticExport(suggestion);
     const safeId = String(suggestion.id || 'javaslat').replace(/[^a-z0-9_-]+/gi, '-');

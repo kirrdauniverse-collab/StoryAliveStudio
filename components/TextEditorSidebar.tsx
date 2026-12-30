@@ -7,7 +7,7 @@ import { LayoutDimensions } from './editor/EditorLayoutEngine';
 import { sanitizeEditorHtml, sanitizeSnippetHtml } from './editor/HtmlSanitizer';
 import { preserveAcceptedAiFormatting } from '../services/ai/aiFormatDom';
 import { logger } from '../services/loggerService';
-import { downloadSuggestionDiagnosticExport } from '../services/ai/suggestionDiagnosticExport';
+import { downloadFullSuggestionPanelDiagnosticExport, downloadSuggestionDiagnosticExport } from '../services/ai/suggestionDiagnosticExport';
 
 interface TextEditorSidebarProps {
     suggestions: AIFixSuggestion[];
@@ -176,21 +176,26 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                     </button>
                 </div>
             </div>
-            {suggestions.length > 0 && (
+            {(suggestions.length > 0 || rejected.length > 0) && (
                 <button
                     type="button"
                     data-testid="suggestion-diagnostic-download-header"
-                    data-diagnostic-build="diag-2026-12-26-header"
-                    style={{ display: 'block', width: '100%', padding: '10px 12px', background: '#f59e0b', color: '#111827', fontWeight: 900, fontSize: '12px', border: 0, cursor: 'pointer' }}
-                    title="Ideiglenes diagnosztika: teljes modellválasz és HTML-elemek JSON-fájlban"
+                    aria-label="Teljes AI diagnosztika letöltése"
+                    className="mx-3 mt-2 rounded bg-amber-100 px-3 py-2 text-[10px] font-black text-amber-950 hover:bg-amber-200 dark:bg-amber-900/50 dark:text-amber-100 dark:hover:bg-amber-900"
+                    title="A teljes AI-futás diagnosztikája: minden javaslat, félretett elem, modellválasz és megőrzött alkalmazásnapló"
                     onClick={(e) => {
                         e.stopPropagation();
                         e.preventDefault();
-                        const filename = downloadSuggestionDiagnosticExport(suggestions[0]);
-                        logger.info(`SIDEBAR: Ideiglenes javaslat-diagnosztika letöltve (${filename}).`, 'UI');
+                        const filename = downloadFullSuggestionPanelDiagnosticExport(
+                            suggestions,
+                            rejected,
+                            projectId,
+                            logger.getLogs(),
+                        );
+                        logger.info(`SIDEBAR: Teljes AI-diagnosztika letöltve (${filename}).`, 'UI');
                     }}
                 >
-                    DIAGNOSZTIKA LETÖLTÉSE (új build)
+                    TELJES AI-DIAGNOSZTIKA LETÖLTÉSE
                 </button>
             )}
             <div
