@@ -10,7 +10,7 @@ const dom = new JSDOM('<!doctype html><html><body></body></html>');
 const { logger } = await import('../services/loggerService');
 (globalThis as any).DOMParser = dom.window.DOMParser;
 after(() => { clearInterval((logger as any).saveInterval); dom.window.close(); });
-const { isSameDocumentContent, smartReplace, markSuggestionsInDom, replaceByMarker, hasSuggestionMarker } = await import('../components/editor/SearchManager');
+const { isSameDocumentContent, smartReplace, markSuggestionsInDom, replaceByMarker, hasSuggestionMarker, attachSuggestionSourceAnchors } = await import('../components/editor/SearchManager');
 describe('full-document AI replacement guard', () => {
     test('allows replacement only when the complete DOM still matches', () => {
         const container = document.createElement('div');
@@ -206,4 +206,83 @@ test('strips AI-supplied page geometry while preserving typography and dialogue 
     assert.equal(paragraph.style.textAlign, 'center');
     assert.equal(paragraph.style.fontWeight, 'bold');
     assert.equal(paragraph.textContent, '– Jó reggelt! – mondta Anna.');
+});
+
+
+test('rebases a suggestion through the immutable source mirror after earlier text and punctuation edits', () => {
+    const container = document.createElement('div');
+    const mirror = '<p>Intro paragraph.</p><p>Target sentence.</p><p>Stable ending.</p>';
+    container.innerHTML = mirror;
+    const suggestion = attachSuggestionSourceAnchors(mirror, [{
+        id: 'mirror-rebase', originalSnippet: 'Target sentence.', suggestedSnippet: 'Target corrected.',
+        explanation: 'Test', type: 'fix'
+    } as any])[0];
+    expect(suggestion.sourceAnchors?.length).toBe(1);
+    container.innerHTML = '<p>Author changed the intro!</p><p>Target sentence!</p><p>Stable ending.</p>';
+    const accepted = smartReplace(container, suggestion.originalSnippet, suggestion.suggestedSnippet, {
+        allowCrossBlock: true, sourceAnchors: suggestion.sourceAnchors
+    });
+    expect(accepted).toBe(true);
+    expect(container.textContent).toBe('Author changed the intro!Target corrected.Stable ending.');
+});
+
+test('mirror anchors choose the matching repeated passage by its surrounding context', () => {
+    const container = document.createElement('div');
+    const mirror = '<p>First scene: Same sentence. First ending.</p><p>Second scene: Same sentence. Second ending.</p>';
+    const suggestion = attachSuggestionSourceAnchors(mirror, [{
+        id: 'mirror-duplicate', originalSnippet: 'Same sentence.', suggestedSnippet: 'Corrected sentence.',
+        explanation: 'Test', type: 'fix'
+    } as any])[0];
+    container.innerHTML = '<p>Changed opening scene completely.</p><p>Second scene: Same sentence. Second ending.</p>';
+    const accepted = smartReplace(container, suggestion.originalSnippet, suggestion.suggestedSnippet, {
+        allowCrossBlock: true, sourceAnchors: suggestion.sourceAnchors
+    });
+    expect(accepted).toBe(true);
+    expect(container.textContent).toBe('Changed opening scene completely.Second scene: Corrected sentence. Second ending.');
+});
+
+
+test('rebases a multi-block formatting suggestion through the source mirror', () => {
+    const container = document.createElement('div');
+    const mirror = '<p>Opening paragraph.</p><p>Middle paragraph.</p><p>Final paragraph.</p>';
+    const originalChunk = '<p>Middle paragraph.</p><p>Final paragraph.</p>';
+    const suggestion = attachSuggestionSourceAnchors(mirror, [{
+        id: 'mirror-format-chunk', originalSnippet: originalChunk,
+        suggestedSnippet: '<h2>Middle paragraph.</h2><blockquote>Final paragraph.</blockquote>',
+        explanation: 'Formatting', type: 'format'
+    } as any])[0];
+    container.innerHTML = '<p>Author changed the opening paragraph.</p><p>Middle paragraph.</p><p>Final paragraph.</p>';
+    const accepted = smartReplace(container, suggestion.originalSnippet, suggestion.suggestedSnippet, {
+        allowCrossBlock: true, sourceAnchors: suggestion.sourceAnchors
+    });
+    expect(accepted).toBe(true);
+    expect(container.querySelector('h2')?.textContent).toBe('Middle paragraph.');
+    expect(container.querySelector('blockquote')?.textContent).toBe('Final paragraph.');
+});
+
+
+test('does not create text-only mirror anchors for protected media or instruction markup', () => {
+    const mirror = '<p>Before media.</p><img src="data:image/png;base64,AAAA"><p>After media.</p>';
+    const suggestion = attachSuggestionSourceAnchors(mirror, [{
+        id: 'protected-media', originalSnippet: mirror, suggestedSnippet: '<p>Changed.</p>',
+        explanation: 'Formatting', type: 'format'
+    } as any])[0];
+    expect(suggestion.sourceAnchors).toBeUndefined();
+});
+
+
+test('mirror rebase refuses to replace a range that now crosses newly inserted protected media', () => {
+    const mirror = '<p>Before target after.</p>';
+    const suggestion = attachSuggestionSourceAnchors(mirror, [{
+        id: 'new-media-conflict', originalSnippet: 'Before target after.', suggestedSnippet: 'Rewritten text.',
+        explanation: 'Test', type: 'fix'
+    } as any])[0];
+    const container = document.createElement('div');
+    container.innerHTML = '<p>Before <img src="data:image/png;base64,AAAA">target after.</p>';
+    const accepted = smartReplace(container, suggestion.originalSnippet, suggestion.suggestedSnippet, {
+        allowCrossBlock: true, sourceAnchors: suggestion.sourceAnchors
+    });
+    expect(accepted).toBe(false);
+    expect(container.querySelector('img')).not.toBeNull();
+    expect(container.textContent).toBe('Before target after.');
 });

@@ -39,7 +39,7 @@ import { executeLayout, applyBlockMirrorMargin, roundLayoutDimensions, emergency
 import { normalizeEditableRoot, needsBlankFirstPageRepair } from './editor/utils/editorDomIntegrity.ts';
 import { sanitizeContent, cleanPasteHtml, wrapRangeWithInstruction } from './editor/ContentSanitizer.ts';
 import { sanitizeEditorHtml, stripSuggestionMarkers } from './editor/HtmlSanitizer.ts';
-import { executeSearch, executeReplace, clearSearchHighlights, persistSearchHighlightStyles, getSearchMatches, scrollToMatch, smartReplace, markSuggestionsInDom, replaceByMarker, hasSuggestionMarker, SearchMatchInfo } from './editor/SearchManager.ts';
+import { executeSearch, executeReplace, clearSearchHighlights, persistSearchHighlightStyles, getSearchMatches, scrollToMatch, smartReplace, markSuggestionsInDom, replaceByMarker, hasSuggestionMarker, attachSuggestionSourceAnchors, SearchMatchInfo } from './editor/SearchManager.ts';
 import { ProviderSettings, BookConfiguration, Project, AIFixSuggestion } from '../types.ts';
 import { preserveAcceptedAiFormatting } from '../services/ai/aiFormatDom';
 import { t as translate } from '../services/i18n';
@@ -1956,6 +1956,18 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
     };
 
     // 9. Suggestions & Formatting Handlers
+    const replaceSuggestionAtSourceMirror = (suggestion: AIFixSuggestion): boolean => {
+        if (!contentRef.current) return false;
+        if (hasSuggestionMarker(contentRef.current, suggestion.id) &&
+            replaceByMarker(contentRef.current, suggestion.id, suggestion.suggestedSnippet)) return true;
+        const anchored = suggestion.sourceAnchors?.length
+            ? suggestion
+            : attachSuggestionSourceAnchors(contentRef.current.innerHTML, [suggestion])[0];
+        return smartReplace(contentRef.current, anchored.originalSnippet, anchored.suggestedSnippet, {
+            allowCrossBlock: true,
+            sourceAnchors: anchored.sourceAnchors
+        });
+    };
     const applySuggestion = (s: AIFixSuggestion) => {
 
         if (['Form?z?s', 'Format?l?s', 'Formatting', 'format'].includes(String(s.type)) &&
@@ -2029,9 +2041,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         // history push is debounced, so a fast Undo otherwise may lack a pre-edit entry.
         const isFormattingSuggestion = /^(formázás|formatálás|formatting|format)$/i.test(String(s.type).trim());
         pushToHistory(stripSuggestionMarkers(contentRef.current.innerHTML), project.bookSettings);
-        const success = hasSuggestionMarker(contentRef.current, s.id)
-            ? replaceByMarker(contentRef.current, s.id, s.suggestedSnippet)
-            : smartReplace(contentRef.current, s.originalSnippet, s.suggestedSnippet, { allowCrossBlock: true });
+        const success = replaceSuggestionAtSourceMirror(s);
         if (success) {
             if (isFormattingSuggestion) preserveAcceptedAiFormatting(contentRef.current);
             // Keep parent-project updates and async cleanup outside the React state updater.
@@ -2072,9 +2082,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         const remaining = [...suggestions];
 
         for (const s of queue) {
-            let success = hasSuggestionMarker(contentRef.current!, s.id)
-                ? replaceByMarker(contentRef.current!, s.id, s.suggestedSnippet)
-                : smartReplace(contentRef.current!, s.originalSnippet, s.suggestedSnippet, { allowCrossBlock: true });
+            const success = replaceSuggestionAtSourceMirror(s);
             if (success) {
                 appliedCount++;
                 if (/^(formázás|formatálás|formatting|format)$/i.test(String(s.type).trim())) formattingApplied = true;

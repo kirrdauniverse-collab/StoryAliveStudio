@@ -5,7 +5,7 @@ import { logger } from '../loggerService.ts';
 import { beginNormalModeBudget, endNormalModeBudget, subscribeNormalModeBudget } from './normalModeBudget.ts';
 import { getAICurrentRequestId, setAIProcessingStatus, getAIProcessingStatus, getProviderSettings, inferProviderFromModelId } from './aiBase.ts';
 import { getAIEditSuggestions } from './aiText.ts';
-import { markSuggestionsInDom } from '../../components/editor/SearchManager.ts';
+import { attachSuggestionSourceAnchors, markSuggestionsInDom } from '../../components/editor/SearchManager.ts';
 import {
     pendingWorkKey,
     stoppedFlagKey,
@@ -452,7 +452,13 @@ export const useTextEditorAI = (
                 status: `${scopeLabel} · ${resumeState ? "Folytatás előkészítése..." : "Feldolgozás előkészítése..."}`
             });
 
-            const results = await getAIEditSuggestions(
+            const rejectedKey = 'sa_rejected_suggestions_' + encodeURIComponent(project.id);
+            const preexistingRejectedIds = new Set<string>();
+            try {
+                const previousRejected = JSON.parse(localStorage.getItem(rejectedKey) || '[]');
+                if (Array.isArray(previousRejected)) previousRejected.forEach((item: any) => { if (item?.id) preexistingRejectedIds.add(String(item.id)); });
+            } catch { /* malformed legacy storage must not block the AI run */ }
+            const generatedResults = await getAIEditSuggestions(
                 html,
                 mode as any,
                 settings,
@@ -479,7 +485,10 @@ export const useTextEditorAI = (
                     // Formatting is a whole-document transaction: never expose or
                     // persist partial chunk suggestions that could be accepted alone.
                     if (mode === 'format') {
-                        const safeFormatSuggestions = partialSuggestions.filter(suggestion => Number.isInteger(suggestion.chunkIndex) && (suggestion.chunkIndex as number) < count);
+                        const safeFormatSuggestions = attachSuggestionSourceAnchors(
+                            html,
+                            partialSuggestions.filter(suggestion => Number.isInteger(suggestion.chunkIndex) && (suggestion.chunkIndex as number) < count)
+                        );
                         currentSuggestionsRef.current = [...safeFormatSuggestions];
                         const pending = buildPendingWorkPayload(project.id, html, safeFormatSuggestions, mode, settings, count, false, lastTotalCountRef.current);
                         pending.manualInterventionRequired = false;
@@ -487,10 +496,11 @@ export const useTextEditorAI = (
                         await localforage.setItem(pendingWorkKey(project.id), pending);
                         return;
                     }
+                    const anchoredSuggestions = attachSuggestionSourceAnchors(html, partialSuggestions);
                     if (contentRef.current) {
                         const scrollTop = contentRef.current.scrollTop;
-                        setSuggestions([...partialSuggestions]);
-                        markSuggestionsInDom(contentRef.current, partialSuggestions);
+                        setSuggestions([...anchoredSuggestions]);
+                        markSuggestionsInDom(contentRef.current, anchoredSuggestions);
                         triggerLayout();
                         // Restore scroll after layout reflow
                         requestAnimationFrame(() => {
@@ -510,7 +520,7 @@ export const useTextEditorAI = (
                     // ami a handleAIAction-ból érkezik (nem üres), DE a stopAI `settings: {}`-t
                     // mentett. Itt a savePendingWork már helyes értékeket ment.
                     if (count % 1 === 0 || settings.nightShift) {
-                        await savePendingWork(html, partialSuggestions, mode, settings, count, false, lastTotalCountRef.current);
+                        await savePendingWork(html, anchoredSuggestions, mode, settings, count, false, lastTotalCountRef.current);
                     }
                 },
                 abortController.signal,
@@ -518,6 +528,24 @@ export const useTextEditorAI = (
                 undefined,
                 project.id
             );
+            const results = attachSuggestionSourceAnchors(html, generatedResults);
+            // Rejected proposals are stored separately for explicit author review.
+            // Give them the same immutable-run source anchors before the panel restores them.
+            try {
+                const rejectedRaw = localStorage.getItem(rejectedKey);
+                if (rejectedRaw) {
+                    const rejectedItems = JSON.parse(rejectedRaw);
+                    if (Array.isArray(rejectedItems)) {
+                        const currentRunRejected = rejectedItems.filter((item: any) => item?.id && !preexistingRejectedIds.has(String(item.id)));
+                        const anchoredCurrentRun = attachSuggestionSourceAnchors(html, currentRunRejected);
+                        const anchoredById = new Map(anchoredCurrentRun.map((item: any) => [item.id, item]));
+                        localStorage.setItem(rejectedKey, JSON.stringify(rejectedItems.map((item: any) => anchoredById.get(item.id) || item)));
+                        window.dispatchEvent(new CustomEvent('sa-rejected-suggestions-updated'));
+                    }
+                }
+            } catch (error) {
+                logger.warn('[AI] Could not persist source-mirror anchors for held suggestions: ' + String(error), 'useTextEditorAI');
+            }
 
             if (abortController.signal.aborted) {
                 // HIBA 3 JAVÍTÁS: Megszakított munka = BEFEJEZETT. Az eddigi eredményeket

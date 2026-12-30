@@ -995,6 +995,8 @@ export interface AIFixSuggestion {
   /** Original model explanation kept only when it ignored the StoryAlive UI language. */
   modelExplanationOriginal?: string;
   layoutProps?: { margin?: string; pageSize?: string; orientation?: string; };
+  /** Source-mirror anchors captured when the AI task starts; used to rebase edits after unrelated document changes. */
+  sourceAnchors?: Array<{ start: number; end: number; before: string; after: string }>;
   /** Temporary formatting diagnostic; never written to the normal run log. */
   diagnosticExport?: SuggestionDiagnosticExport;
 }

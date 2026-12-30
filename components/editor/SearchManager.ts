@@ -156,24 +156,115 @@ const createRangeFromIndices = (nodes: any[], startIdx: number, endIdx: number):
 };
 
 // --- OKOS CSERE (Entry Point) ---
+
+export interface SuggestionSourceAnchor { start: number; end: number; before: string; after: string; }
+const mirrorText = (html: string): string => {
+    const host = document.createElement('div'); host.innerHTML = html;
+    const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+    let value = '', node: Node | null;
+    while ((node = walker.nextNode())) value += node.textContent || '';
+    return value;
+};
+const anchorNormalize = (value: string): string =>
+    value.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+export const attachSuggestionSourceAnchors = <T extends AIFixSuggestion>(sourceHtml: string, suggestions: T[]): T[] => {
+    const source = mirrorText(sourceHtml), clean = anchorNormalize(source);
+    return suggestions.map(item => {
+        const originalRaw = String(item.originalSnippet || '');
+        // Text anchors must never flatten or span protected media/instruction objects.
+        // Those suggestions keep the existing structural HTML replacement path.
+        if (/<(?:img|video|audio|svg|object|iframe)\b|data:(?:image|video|audio)\/|data-layout-shift|data-(?:ai-)?instruction|__SAI_(?:IMAGE|MEDIA|INSTRUCTION)|\[\[(?:IMAGE|MEDIA|VIDEO|AUDIO|INSTRUCTION)|(?:IMAGE|MEDIA|INSTRUCTION)_PLACEHOLDER/i.test(originalRaw)) return item;
+        const original = mirrorText(originalRaw), needle = anchorNormalize(original);
+        if (!needle) return item;
+        const anchors: SuggestionSourceAnchor[] = [];
+        let at = 0;
+        while (anchors.length < 12 && (at = clean.indexOf(needle, at)) >= 0) {
+            let offset = 0, count = 0;
+            while (offset < source.length && count < at) { const c = anchorNormalize(source[offset]); if (c) count += c.length; offset++; }
+            if (!/^[^\p{L}\p{N}\s]/u.test(original)) while (offset < source.length && !anchorNormalize(source[offset])) offset++;
+            const start = offset;
+            while (offset < source.length && count < at + needle.length) { const c = anchorNormalize(source[offset]); if (c) count += c.length; offset++; }
+            if (/[^\p{L}\p{N}\s]$/u.test(original)) while (offset < source.length && /[^\p{L}\p{N}\s]/u.test(source[offset])) offset++;
+            const end = offset;
+            anchors.push({ start, end, before: source.slice(Math.max(0, start - 100), start), after: source.slice(end, end + 100) });
+            at += needle.length;
+        }
+        return anchors.length ? { ...item, sourceAnchors: anchors } : item;
+    });
+};
+const findAnchoredRange = (container: HTMLElement, original: string, anchors: SuggestionSourceAnchor[]): Range | null => {
+    const originalPlain = mirrorText(original);
+    const includeLeadingPunctuation = /^[^\p{L}\p{N}\s]/u.test(originalPlain);
+    const includeTrailingPunctuation = /[^\p{L}\p{N}\s]$/u.test(originalPlain);
+    const current = mirrorText(container.innerHTML), needle = anchorNormalize(mirrorText(original)), clean = anchorNormalize(current);
+    if (!needle) return null;
+    const hits: Array<{ start: number; end: number; score: number; distance: number }> = [];
+    let at = 0;
+    while ((at = clean.indexOf(needle, at)) >= 0 && hits.length < 100) {
+        let start = 0, count = 0;
+        while (start < current.length && count < at) { const c = anchorNormalize(current[start]); if (c) count += c.length; start++; }
+        if (!includeLeadingPunctuation) while (start < current.length && !anchorNormalize(current[start])) start++;
+        let end = start, endCount = 0;
+        while (end < current.length && endCount < needle.length) { const c = anchorNormalize(current[end]); if (c) endCount += c.length; end++; }
+        if (includeLeadingPunctuation) while (start > 0 && /[^\p{L}\p{N}\s]/u.test(current[start - 1])) start--;
+        if (includeTrailingPunctuation) while (end < current.length && /[^\p{L}\p{N}\s]/u.test(current[end])) end++;
+        for (const anchor of anchors) {
+            const before = anchorNormalize(current.slice(Math.max(0, start - 100), start));
+            const after = anchorNormalize(current.slice(end, end + 100));
+            const a = anchorNormalize(anchor.before), b = anchorNormalize(anchor.after);
+            let score = 0, n = 0;
+            while (score < a.length && score < before.length && a[a.length - 1 - score] === before[before.length - 1 - score]) score++;
+            while (n < b.length && n < after.length && b[n] === after[n]) n++;
+            hits.push({ start, end, score: score + n, distance: Math.abs(start - anchor.start) });
+        }
+        at += needle.length;
+    }
+    hits.sort((a,b) => b.score-a.score || a.distance-b.distance);
+    if (!hits.length || (hits.length > 1 && hits[0].score === hits[1].score && hits[0].distance === hits[1].distance)) return null;
+    const range = document.createRange(), walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    let node: Node | null, cursor = 0, startSet = false;
+    while ((node = walker.nextNode())) {
+        const len = (node.textContent || '').length;
+        if (!startSet && hits[0].start >= cursor && hits[0].start < cursor + len) { range.setStart(node, hits[0].start - cursor); startSet = true; }
+        if (startSet && hits[0].end > cursor && hits[0].end <= cursor + len) {
+            range.setEnd(node, hits[0].end - cursor);
+            const protectedNode = range.cloneContents().querySelector(
+                'img, video, audio, svg, object, iframe, [data-layout-shift], [data-ai-instruction], [data-instruction-marker], [data-media-placeholder], [data-protected-placeholder]'
+            );
+            if (protectedNode) {
+                logger.warn('Mirror rebase stopped: the current range crosses protected media or instruction content.', 'SearchManager');
+                return null;
+            }
+            return range;
+        }
+        cursor += len;
+    }
+    return null;
+};
+
 export interface SmartReplaceOptions {
-    /** Explicit user acceptance may replace an exact, contiguous selection spanning complete blocks. */
     allowCrossBlock?: boolean;
+    sourceAnchors?: SuggestionSourceAnchor[];
 }
+
 
 export const smartReplace = (container: HTMLElement, originalText: string, newHtml: string, options: SmartReplaceOptions = {}): boolean => {
     logger.info("SmartReplace indítása...", "SearchManager");
 
     // DETEKTÁLÁS: HTML alapú csere (Formázás)
-    if (/<[a-z][\s\S]*>/i.test(originalText) || originalText.includes('data-layout-shift')) {
+    if (!options.sourceAnchors?.length && (/<[a-z][\s\S]*>/i.test(originalText) || originalText.includes('data-layout-shift'))) {
         return htmlReplace(container, originalText, newHtml);
     }
 
     try {
         // 1. Próbálkozás: Pontos vagy laza (whitespace-független) keresés
-        let range = findTextRange(container, originalText);
+        let range = options.sourceAnchors?.length ? findAnchoredRange(container, originalText, options.sourceAnchors) : findTextRange(container, originalText);
         
         // 2. Próbálkozás: Ha nem találtuk, próbáljuk meg teljesen figyelmen kívül hagyni a whitespace-eket
+        if (!range && options.sourceAnchors?.length) {
+            logger.warn('SmartReplace: mirror anchor did not resolve safely; suggestion left unchanged.', 'SearchManager');
+            return false;
+        }
         if (!range) {
             logger.debug("SmartReplace: Pontos keresés sikertelen, próbálkozás laza módban...", "SearchManager");
             range = findTextRange(container, originalText, true);
