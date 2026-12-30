@@ -17,6 +17,7 @@ interface TextEditorSidebarProps {
     scrollToSuggestion: (s: AIFixSuggestion) => void;
     rejectSuggestion: (s: AIFixSuggestion) => void;
     applySuggestion: (s: AIFixSuggestion) => void;
+    restoreRejectedSuggestion: (s: AIFixSuggestion) => boolean;
     saveSelection: () => void;
     dims?: LayoutDimensions;
     config?: BookConfiguration;
@@ -49,7 +50,7 @@ const prepareFormattingPreviewHtml = (html: string): string => {
 
 export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
     suggestions, setSuggestions, acceptAllSuggestions, rejectAllSuggestions,
-    scrollToSuggestion, rejectSuggestion, applySuggestion, saveSelection,
+    scrollToSuggestion, rejectSuggestion, applySuggestion, restoreRejectedSuggestion, saveSelection,
     dims, config, projectId
 }) => {
     const [rejected, setRejected] = useState<any[]>(() => readRejectedSuggestions(projectId));
@@ -402,9 +403,9 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                                 <div className="flex flex-wrap gap-3 pt-1">
                                     {!(r.type === 'format' || r.type === 'Formatting' || r.type === 'Formázás' || r.type === 'Formatálás') && <button className="text-[9px] font-black text-blue-600 underline" onClick={() => scrollToSuggestion(r)}>Mutasd a helyét</button>}
                                     <button className="text-[9px] font-black text-indigo-600 underline" onClick={() => {
-                                        updateRejected(rejected.filter((x: any) => x.id !== r.id));
-                                        setSuggestions([...suggestions, { ...r, validationWarning: r.validationWarning }]);
-                                    }}>Visszaállítás a javaslatok közé</button>
+                                        const restored = restoreRejectedSuggestion({ ...r, validationWarning: r.validationWarning } as AIFixSuggestion);
+                                        if (restored) updateRejected(rejected.filter((x: any) => x.id !== r.id));
+                                    }}>{isFormattingSuggestionType(r.type) ? 'Összefűzés a teljes formázással' : 'Visszaállítás a javaslatok közé'}</button>
                                     <button
                                         type="button"
                                         className="text-[9px] font-black text-red-600 underline"

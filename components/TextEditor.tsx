@@ -39,9 +39,10 @@ import { executeLayout, applyBlockMirrorMargin, roundLayoutDimensions, emergency
 import { normalizeEditableRoot, needsBlankFirstPageRepair } from './editor/utils/editorDomIntegrity.ts';
 import { sanitizeContent, cleanPasteHtml, wrapRangeWithInstruction } from './editor/ContentSanitizer.ts';
 import { sanitizeEditorHtml, stripSuggestionMarkers } from './editor/HtmlSanitizer.ts';
-import { executeSearch, executeReplace, clearSearchHighlights, persistSearchHighlightStyles, getSearchMatches, scrollToMatch, smartReplace, markSuggestionsInDom, replaceByMarker, hasSuggestionMarker, attachSuggestionSourceAnchors, SearchMatchInfo } from './editor/SearchManager.ts';
+import { executeSearch, executeReplace, clearSearchHighlights, persistSearchHighlightStyles, getSearchMatches, scrollToMatch, smartReplace, markSuggestionsInDom, replaceByMarker, hasSuggestionMarker, attachSuggestionSourceAnchors, mergeFormattingChunkIntoDocument, SearchMatchInfo } from './editor/SearchManager.ts';
 import { ProviderSettings, BookConfiguration, Project, AIFixSuggestion } from '../types.ts';
 import { preserveAcceptedAiFormatting } from '../services/ai/aiFormatDom';
+import { getEditSuggestionValidationReason } from '../services/ai/suggestionValidation';
 import { t as translate } from '../services/i18n';
 
 interface TextEditorProps {
@@ -1970,7 +1971,13 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
     };
     const applySuggestion = (s: AIFixSuggestion) => {
 
-        if (['Form?z?s', 'Format?l?s', 'Formatting', 'format'].includes(String(s.type)) &&
+        const formattingType = /^(formázás|formatálás|formatting|format)$/i.test(String(s.type).trim());
+        const integrityWarning = formattingType && /format-changed-manuscript-words|format-changed-punctuation|format-dropped-image|format-dropped-instruction-marker|protected-placeholder-mismatch/i.test(String(s.validationWarning || ''));
+        if (integrityWarning) {
+            showToast("A formázási javaslat megváltoztatná a kézirat szövegét vagy védett tartalmát; ezt nem lehet elfogadni.", "error");
+            return;
+        }
+        if (formattingType &&
             String(s.validationWarning || '').startsWith('Nem teljes dokumentum:')) {
             showToast("Ez csak r?szleges form?z?si el?n?zet; a teljes dokumentum nem fogadhat? el.", "error");
             return;
@@ -2058,11 +2065,75 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         }
     };
 
+    const restoreRejectedSuggestion = (rejectedSuggestion: AIFixSuggestion): boolean => {
+        const isFormatting = /^(formázás|formatálás|formatting|format)$/i.test(String(rejectedSuggestion.type).trim());
+        if (!isFormatting) {
+            const next = [...suggestions, rejectedSuggestion];
+            setSuggestions(next);
+            updateProject({ ...project, suggestions: next });
+            return true;
+        }
+
+        // A held chunk is merged only into an existing complete-document format
+        // proposal. It is never exposed as a standalone partial-document replace.
+        const formatIndex = suggestions.findIndex(item =>
+            /^(formázás|formatálás|formatting|format)$/i.test(String(item.type).trim()) &&
+            String(item.originalSnippet || '').length > String(rejectedSuggestion.originalSnippet || '').length
+        );
+        if (formatIndex < 0) {
+            showToast("Ehhez a félretett részhez nincs teljes formázási javaslat a panelben. Külön részletként nem illesztem be.", "error");
+            return false;
+        }
+        const heldReason = getEditSuggestionValidationReason(
+            rejectedSuggestion,
+            rejectedSuggestion.originalSnippet,
+            'format',
+            { allowFormattingPunctuationChanges: false, allowFormattingWordChanges: false }
+        );
+        if (heldReason) {
+            showToast("A félretett formázás tartalmi eltérést tartalmaz (" + heldReason + "); a kézirat védelmében nem fűzhető hozzá.", "error");
+            return false;
+        }
+        const currentFormat = suggestions[formatIndex];
+        const mergedHtml = mergeFormattingChunkIntoDocument(
+            currentFormat.suggestedSnippet,
+            currentFormat.originalSnippet,
+            rejectedSuggestion.originalSnippet,
+            rejectedSuggestion.suggestedSnippet
+        );
+        if (!mergedHtml) {
+            showToast("A félretett formázási rész helyét nem sikerült egyértelműen megtalálni a teljes javaslatban. Semmi nem változott.", "error");
+            return false;
+        }
+        const next = suggestions.map((item, index) => index === formatIndex
+            ? {
+                ...item,
+                suggestedSnippet: mergedHtml,
+                diagnosticExport: item.diagnosticExport && rejectedSuggestion.diagnosticExport
+                    ? {
+                        ...item.diagnosticExport,
+                        chunks: Array.from(
+                            [...item.diagnosticExport.chunks, ...rejectedSuggestion.diagnosticExport.chunks]
+                                .reduce((byIndex, chunk) => byIndex.set(chunk.chunkIndex, chunk), new Map<number, any>())
+                                .values()
+                        ).sort((a, b) => a.chunkIndex - b.chunkIndex)
+                    }
+                    : item.diagnosticExport || rejectedSuggestion.diagnosticExport
+            }
+            : item
+        );
+        setSuggestions(next);
+        updateProject({ ...project, suggestions: next });
+        showToast("A félretett formázási rész hozzáfűzve a teljes javaslathoz. Most már egyben ellenőrizheted és illesztheted be.", "success");
+        return true;
+    };
+
     const acceptAllSuggestions = async () => {
         if (!contentRef.current || suggestions.length === 0) return;
         const hasIncompleteFormat = suggestions.some(x =>
-            ['Form?z?s', 'Format?l?s', 'Formatting', 'format'].includes(String(x.type)) &&
-            String(x.validationWarning || '').startsWith('Nem teljes dokumentum:')
+            /^(formázás|formatálás|formatting|format)$/i.test(String(x.type).trim()) &&
+            (/^Nem teljes dokumentum:/.test(String(x.validationWarning || '')) ||
+             /format-changed-manuscript-words|format-changed-punctuation|format-dropped-image|format-dropped-instruction-marker|protected-placeholder-mismatch/i.test(String(x.validationWarning || '')))
         );
         if (hasIncompleteFormat) {
             showToast("A form?z?s nem teljes: legal?bb egy csomag hi?nyzik. A dokumentumot ?gy nem lehet elfogadni.", "error");
@@ -4569,7 +4640,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
                     </div>
                 </div>
 
-                <TextEditorSidebar projectId={project.id} suggestions={suggestions} setSuggestions={setSuggestions} acceptAllSuggestions={acceptAllSuggestions} rejectAllSuggestions={() => { setSuggestions([]); clearPendingWork(); }} scrollToSuggestion={scrollToSuggestion} rejectSuggestion={(s) => setSuggestions(p => p.filter(x => x.id !== s.id))} applySuggestion={applySuggestion} saveSelection={saveSelection} dims={dims} config={config} />
+                <TextEditorSidebar projectId={project.id} suggestions={suggestions} setSuggestions={setSuggestions} acceptAllSuggestions={acceptAllSuggestions} rejectAllSuggestions={() => { setSuggestions([]); clearPendingWork(); }} scrollToSuggestion={scrollToSuggestion} rejectSuggestion={(s) => setSuggestions(p => p.filter(x => x.id !== s.id))} applySuggestion={applySuggestion} restoreRejectedSuggestion={restoreRejectedSuggestion} saveSelection={saveSelection} dims={dims} config={config} />
             </div>
 
             <TextEditorSettings config={config} project={project} updateConfig={(s) => { updateProject({ ...project, bookSettings: { ...config, ...s } }); }} updateProject={updateProject} onClose={() => setShowSettingsMenu(false)} show={showSettingsMenu} providerSettings={providerSettings} setProviderSettings={setProviderSettings} />

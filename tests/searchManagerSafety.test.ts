@@ -10,7 +10,7 @@ const dom = new JSDOM('<!doctype html><html><body></body></html>');
 const { logger } = await import('../services/loggerService');
 (globalThis as any).DOMParser = dom.window.DOMParser;
 after(() => { clearInterval((logger as any).saveInterval); dom.window.close(); });
-const { isSameDocumentContent, smartReplace, markSuggestionsInDom, replaceByMarker, hasSuggestionMarker, attachSuggestionSourceAnchors } = await import('../components/editor/SearchManager');
+const { isSameDocumentContent, smartReplace, markSuggestionsInDom, replaceByMarker, hasSuggestionMarker, attachSuggestionSourceAnchors, mergeFormattingChunkIntoDocument } = await import('../components/editor/SearchManager');
 describe('full-document AI replacement guard', () => {
     test('allows replacement only when the complete DOM still matches', () => {
         const container = document.createElement('div');
@@ -156,6 +156,35 @@ test('rebases a later multi-paragraph formatting chunk after an earlier full-doc
         '<p>Middle paragraph, formatted.</p><p>Omega paragraph, formatted.</p>'), true);
     assert.equal(container.querySelector('h1')?.textContent, 'Formatted title');
     assert.equal(container.textContent, 'Formatted titleAlpha paragraph.Middle paragraph, formatted.Omega paragraph, formatted.');
+});
+
+test('merges a held formatting chunk into the complete formatted proposal through the original-source mirror', () => {
+    const original = '<p>Alpha paragraph.</p><p>Middle paragraph.</p><p>Omega paragraph.</p>';
+    const formatted = '<h1>Book title</h1><p>Alpha paragraph.</p><p>Middle paragraph.</p><p>Omega paragraph.</p>';
+    const merged = mergeFormattingChunkIntoDocument(
+        formatted,
+        original,
+        '<p>Middle paragraph.</p><p>Omega paragraph.</p>',
+        '<h2>Middle paragraph.</h2><p>Omega paragraph.</p>'
+    );
+    assert.ok(merged);
+    const check = document.createElement('div');
+    check.innerHTML = merged!;
+    assert.equal(check.querySelector('h1')?.textContent, 'Book title');
+    assert.equal(check.querySelector('h2')?.textContent, 'Middle paragraph.');
+    assert.equal(check.textContent, 'Book titleAlpha paragraph.Middle paragraph.Omega paragraph.');
+});
+
+test('refuses to merge a held formatting chunk when the source range is ambiguous', () => {
+    const original = '<p>Repeated words here.</p><p>Repeated words here.</p>';
+    const formatted = '<p>Repeated words here.</p><p>Repeated words here.</p>';
+    const merged = mergeFormattingChunkIntoDocument(
+        formatted,
+        original,
+        '<p>Repeated words here.</p>',
+        '<h2>Repeated words here.</h2>'
+    );
+    assert.equal(merged, null);
 });
 
 test('removes AI layout classes and constrains semantic blocks to the text area', () => {

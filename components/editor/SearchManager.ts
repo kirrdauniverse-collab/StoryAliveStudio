@@ -260,18 +260,30 @@ export const smartReplace = (container: HTMLElement, originalText: string, newHt
         // 1. Próbálkozás: Pontos vagy laza (whitespace-független) keresés
         let range = options.sourceAnchors?.length ? findAnchoredRange(container, originalText, options.sourceAnchors) : findTextRange(container, originalText);
         
-        // 2. Próbálkozás: Ha nem találtuk, próbáljuk meg teljesen figyelmen kívül hagyni a whitespace-eket
+        // 2. Mirror-anchor fallback: ha a környezeti horgony elavult vagy
+        // két azonos előfordulás között nem tudott dönteni, egyetlen, egyértelmű
+        // szövegtalálat még biztonságosan használható. Több találatnál továbbra is
+        // fail-closed: soha nem cserélünk találomra.
         if (!range && options.sourceAnchors?.length) {
-            logger.warn('SmartReplace: mirror anchor did not resolve safely; suggestion left unchanged.', 'SearchManager');
-            return false;
+            const plainOriginal = mirrorText(originalText);
+            const needle = anchorNormalize(plainOriginal);
+            const currentMirror = mirrorText(container.innerHTML);
+            const haystack = anchorNormalize(currentMirror);
+            const first = needle ? haystack.indexOf(needle) : -1;
+            const second = first >= 0 ? haystack.indexOf(needle, first + needle.length) : -1;
+            if (first >= 0 && second < 0) {
+                range = findTextRange(container, plainOriginal, true, true);
+                if (range) logger.warn('SmartReplace: egyedi tükörszöveg-találat alapján biztonságos tartalékpozíció használva.', 'SearchManager');
+            }
+            if (!range) logger.warn('SmartReplace: a tükörhorgony és az egyedi tartalékkeresés sem adott biztonságos találatot; a javaslat változatlan maradt.', 'SearchManager');
         }
-        if (!range) {
+        if (!range && !options.sourceAnchors?.length) {
             logger.debug("SmartReplace: Pontos keresés sikertelen, próbálkozás laza módban...", "SearchManager");
             range = findTextRange(container, originalText, true);
         }
 
         // 3. Próbálkozás: Szuper-laza keresés (minden speciális karakter és írásjel figyelmen kívül hagyása)
-        if (!range) {
+        if (!range && !options.sourceAnchors?.length) {
             logger.debug("SmartReplace: Laza keresés sikertelen, próbálkozás szuper-laza módban...", "SearchManager");
             range = findTextRange(container, originalText, true, true);
         }
@@ -353,6 +365,35 @@ export const smartReplace = (container: HTMLElement, originalText: string, newHt
         logger.error(`SmartReplace Kritikus Hiba: ${e}`, "SearchManager");
         return false;
     }
+};
+
+/**
+ * Rebase a held formatting chunk into an already assembled whole-document
+ * formatting proposal. The lookup is anchored against the original manuscript,
+ * while replacement is performed on a detached copy of the formatted result.
+ */
+export const mergeFormattingChunkIntoDocument = (
+    formattedDocument: string,
+    originalDocument: string,
+    chunkOriginal: string,
+    chunkSuggested: string
+): string | null => {
+    if (!formattedDocument || !originalDocument || !chunkOriginal || !chunkSuggested) return null;
+    const anchorSuggestion = attachSuggestionSourceAnchors(originalDocument, [{
+        id: 'held-format-merge',
+        originalSnippet: chunkOriginal,
+        suggestedSnippet: chunkSuggested,
+        explanation: 'Held formatting chunk',
+        type: 'Formázás'
+    } as AIFixSuggestion])[0];
+    if (!anchorSuggestion.sourceAnchors?.length) return null;
+    const detached = document.createElement('div');
+    detached.innerHTML = formattedDocument;
+    const merged = smartReplace(detached, chunkOriginal, chunkSuggested, {
+        allowCrossBlock: true,
+        sourceAnchors: anchorSuggestion.sourceAnchors
+    });
+    return merged ? detached.innerHTML : null;
 };
 
 /**
