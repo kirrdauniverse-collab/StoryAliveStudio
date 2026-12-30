@@ -53,6 +53,21 @@ describe('HTML suggestion replacement safety', () => {
         assert.equal(container.textContent?.includes('Omega paragraph.'), true);
     });
 
+    test('allows explicit acceptance of a complete contiguous multi-block text suggestion', () => {
+        const container = document.createElement('div');
+        container.innerHTML = '<p>Alpha paragraph.</p><p>Middle paragraph must survive.</p><p>Omega paragraph.</p>';
+        const accepted = smartReplace(
+            container,
+            'Alpha paragraph.\nMiddle paragraph must survive.',
+            'Replaced text',
+            { allowCrossBlock: true }
+        );
+        assert.equal(accepted, true);
+        assert.equal(container.querySelectorAll('p').length, 2);
+        assert.equal(container.querySelector('p')?.textContent, 'Replaced text');
+        assert.equal(container.textContent, 'Replaced textOmega paragraph.');
+    });
+
     test('rejects stale full-document formatting after an in-place edit', () => {
         const container = document.createElement('div');
         container.innerHTML = '<p>Alpha paragraph.</p><p>Middle paragraph.</p>';

@@ -2031,7 +2031,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         pushToHistory(stripSuggestionMarkers(contentRef.current.innerHTML), project.bookSettings);
         const success = hasSuggestionMarker(contentRef.current, s.id)
             ? replaceByMarker(contentRef.current, s.id, s.suggestedSnippet)
-            : smartReplace(contentRef.current, s.originalSnippet, s.suggestedSnippet);
+            : smartReplace(contentRef.current, s.originalSnippet, s.suggestedSnippet, { allowCrossBlock: true });
         if (success) {
             if (isFormattingSuggestion) preserveAcceptedAiFormatting(contentRef.current);
             // Keep parent-project updates and async cleanup outside the React state updater.
@@ -2074,7 +2074,7 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
         for (const s of queue) {
             let success = hasSuggestionMarker(contentRef.current!, s.id)
                 ? replaceByMarker(contentRef.current!, s.id, s.suggestedSnippet)
-                : smartReplace(contentRef.current!, s.originalSnippet, s.suggestedSnippet);
+                : smartReplace(contentRef.current!, s.originalSnippet, s.suggestedSnippet, { allowCrossBlock: true });
             if (success) {
                 appliedCount++;
                 if (/^(formázás|formatálás|formatting|format)$/i.test(String(s.type).trim())) formattingApplied = true;

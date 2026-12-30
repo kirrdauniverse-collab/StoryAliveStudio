@@ -578,8 +578,11 @@ const persistRejectedEditSuggestion = (
     );
     const entry = {
         id: `rejected-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        originalSnippet: safeSuggestionText(source.originalSnippet).slice(0, 6000),
-        suggestedSnippet: safeSuggestionText(source.suggestedSnippet).slice(0, 6000),
+        // Rejected formatting suggestions must retain the complete source chunk.
+        // The configured formatting chunk can exceed 6,000 characters; truncating
+        // either HTML side makes later explicit user acceptance impossible to rebase.
+        originalSnippet: safeSuggestionText(source.originalSnippet).slice(0, 20000),
+        suggestedSnippet: safeSuggestionText(source.suggestedSnippet).slice(0, 20000),
         explanation: localizedExplanation.text.slice(0, 1200),
         modelExplanationOriginal: localizedExplanation.original?.slice(0, 1200),
         type: safeSuggestionText(source.type, fallbackType).slice(0, 80),
@@ -594,7 +597,8 @@ const persistRejectedEditSuggestion = (
         const previousRaw = window.localStorage.getItem(storageKey) || '[]';
         const parsed = JSON.parse(previousRaw);
         const previous = Array.isArray(parsed) ? parsed : [];
-        window.localStorage.setItem(storageKey, JSON.stringify([...previous, entry].slice(-200)));
+        // Keep the browser storage bounded while retaining full 15k formatting chunks.
+        window.localStorage.setItem(storageKey, JSON.stringify([...previous, entry].slice(-50)));
         window.dispatchEvent(new CustomEvent('sa-rejected-suggestions-updated'));
         return true;
     } catch (error) {

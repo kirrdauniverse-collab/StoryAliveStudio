@@ -156,7 +156,12 @@ const createRangeFromIndices = (nodes: any[], startIdx: number, endIdx: number):
 };
 
 // --- OKOS CSERE (Entry Point) ---
-export const smartReplace = (container: HTMLElement, originalText: string, newHtml: string): boolean => {
+export interface SmartReplaceOptions {
+    /** Explicit user acceptance may replace an exact, contiguous selection spanning complete blocks. */
+    allowCrossBlock?: boolean;
+}
+
+export const smartReplace = (container: HTMLElement, originalText: string, newHtml: string, options: SmartReplaceOptions = {}): boolean => {
     logger.info("SmartReplace indítása...", "SearchManager");
 
     // DETEKTÁLÁS: HTML alapú csere (Formázás)
@@ -197,8 +202,49 @@ export const smartReplace = (container: HTMLElement, originalText: string, newHt
             return null;
         };
         if (closestBlock(range.startContainer) !== closestBlock(range.endContainer)) {
-            logger.warn("SmartReplace elutasítva: a javaslat több HTML-blokkot érint; a kézirat szerkezete változatlan marad.", "SearchManager");
-            return false;
+            const startBlock = closestBlock(range.startContainer);
+            const endBlock = closestBlock(range.endContainer);
+            if (!options.allowCrossBlock || !startBlock || !endBlock) {
+                logger.warn("SmartReplace elutasítva: a javaslat több HTML-blokkot érint; a kézirat szerkezete változatlan marad.", "SearchManager");
+                return false;
+            }
+
+            // User-approved cross-block edits are safe only when the exact match
+            // covers complete, contiguous leaf blocks. Never consume a partial
+            // paragraph or an unrelated block between the endpoints.
+            const prefix = document.createRange();
+            prefix.selectNodeContents(startBlock);
+            prefix.setEnd(range.startContainer, range.startOffset);
+            const suffix = document.createRange();
+            suffix.setStart(range.endContainer, range.endOffset);
+            suffix.setEnd(endBlock, endBlock.childNodes.length);
+            const atBlockBoundaries = !prefix.toString().trim() && !suffix.toString().trim();
+            const blockTags = ['P','DIV','H1','H2','H3','H4','H5','H6','BLOCKQUOTE','LI'];
+            const selector = blockTags.join(',');
+            const allBlocks = Array.from(container.querySelectorAll(selector))
+                .filter(block => !block.querySelector(selector));
+            const startIndex = allBlocks.indexOf(startBlock);
+            const endIndex = allBlocks.indexOf(endBlock);
+            const selectedBlocks = startIndex >= 0 && endIndex > startIndex
+                ? allBlocks.slice(startIndex, endIndex + 1)
+                : [];
+            const contiguous = selectedBlocks.length > 1 &&
+                selectedBlocks[0] === startBlock &&
+                selectedBlocks[selectedBlocks.length - 1] === endBlock;
+            if (!atBlockBoundaries || !contiguous) {
+                logger.warn("SmartReplace elutasítva: a többblokkos kijelölés nem teljes, összefüggő blokkokból áll.", "SearchManager");
+                return false;
+            }
+
+            const host = document.createElement('div');
+            host.innerHTML = sanitizeFormattingHtml(newHtml, true);
+            const fragment = document.createDocumentFragment();
+            while (host.firstChild) fragment.appendChild(host.firstChild);
+            startBlock.parentNode?.insertBefore(fragment, startBlock);
+            selectedBlocks.forEach(block => block.parentNode?.removeChild(block));
+            container.normalize();
+            logger.info("SmartReplace: felhasználó által jóváhagyott, teljes és összefüggő HTML-blokkok cserélve.", "SearchManager");
+            return true;
         }
 
         logger.debug("SmartReplace: Hely megtalálva, csere végrehajtása...", "SearchManager");
