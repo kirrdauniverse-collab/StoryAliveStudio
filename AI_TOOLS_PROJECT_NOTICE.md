@@ -13,7 +13,7 @@ A StoryAlive jelenleg használt, elsődleges projektmappája:
 - Ne írj felül, ne törölj és ne fogadj el automatikusan felhasználói tartalmat vagy AI-javaslatot.
 - A kézirat, Story Bible, projektmentések, szerkesztőmag, könyvbelív és export működése védett; ezekhez külön, kifejezett engedély szükséges.
 - API-kulcsot, tokent vagy más titkot soha ne másolj Gitbe, kliens buildbe, csomagba, naplóba vagy külső szolgáltatásba. A titkok kizárólag helyben maradhatnak.
-- Ne indíts párhuzamos fejlesztő szervert, ha a meglévő példány használható. A jelenlegi fejlesztői szerver címe: `http://127.0.0.1:3009`.
+- Ne indíts párhuzamos fejlesztő szervert, ha a meglévő példány használható. A jelenlegi fejlesztői szerver címe: `http://127.0.0.1:3010`.
 - A projekt módosításai előtt és után ellenőrizd a teszteket és a futó alkalmazást.
 
 Ez a fájl tájékoztató; önmagában nem regisztrálja a projektet az IDE-kben. Az eszközökben a fenti mappát kell megnyitni.
