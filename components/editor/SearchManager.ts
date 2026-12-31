@@ -222,24 +222,33 @@ const findAnchoredRange = (container: HTMLElement, original: string, anchors: Su
     hits.sort((a,b) => b.score-a.score || a.distance-b.distance);
     if (!hits.length || (hits.length > 1 && hits[0].score === hits[1].score && hits[0].distance === hits[1].distance)) return null;
     const range = document.createRange(), walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
-    let node: Node | null, cursor = 0, startSet = false;
+    let node: Node | null, cursor = 0;
+    let startPosition: { node: Node; offset: number } | null = null;
+    let endPosition: { node: Node; offset: number } | null = null;
     while ((node = walker.nextNode())) {
         const len = (node.textContent || '').length;
-        if (!startSet && hits[0].start >= cursor && hits[0].start < cursor + len) { range.setStart(node, hits[0].start - cursor); startSet = true; }
-        if (startSet && hits[0].end > cursor && hits[0].end <= cursor + len) {
-            range.setEnd(node, hits[0].end - cursor);
-            const protectedNode = range.cloneContents().querySelector(
-                'img, video, audio, svg, object, iframe, [data-layout-shift], [data-ai-instruction], [data-instruction-marker], [data-media-placeholder], [data-protected-placeholder]'
-            );
-            if (protectedNode) {
-                logger.warn('Mirror rebase stopped: the current range crosses protected media or instruction content.', 'SearchManager');
-                return null;
-            }
-            return range;
+        if (!startPosition && hits[0].start >= cursor && hits[0].start < cursor + len) {
+            startPosition = { node, offset: hits[0].start - cursor };
+        }
+        if (!endPosition && hits[0].end > cursor && hits[0].end <= cursor + len) {
+            endPosition = { node, offset: hits[0].end - cursor };
         }
         cursor += len;
+        if (startPosition && endPosition) break;
     }
-    return null;
+    // Mirror matches may cross inline wrappers. A DOM Range can span those nodes;
+    // the previous implementation only completed a range inside one text node.
+    if (!startPosition || !endPosition) return null;
+    range.setStart(startPosition.node, startPosition.offset);
+    range.setEnd(endPosition.node, endPosition.offset);
+    const protectedNode = range.cloneContents().querySelector(
+        'img, video, audio, svg, object, iframe, [data-layout-shift], [data-ai-instruction], [data-instruction-marker], [data-media-placeholder], [data-protected-placeholder]'
+    );
+    if (protectedNode) {
+        logger.warn('Mirror rebase stopped: the current range crosses protected media or instruction content.', 'SearchManager');
+        return null;
+    }
+    return range;
 };
 
 export interface SmartReplaceOptions {

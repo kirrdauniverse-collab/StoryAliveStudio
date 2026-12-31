@@ -255,6 +255,20 @@ test('rebases a suggestion through the immutable source mirror after earlier tex
     expect(container.textContent).toBe('Author changed the intro!Target corrected.Stable ending.');
 });
 
+test('mirror anchors replace a match that spans inline text nodes after surrounding edits', () => {
+    const container = document.createElement('div');
+    const mirror = '<p>First scene: <strong>Same sentence</strong>. First ending.</p><p>Second scene: <em>Same sentence</em>. Second ending.</p>';
+    const suggestion = attachSuggestionSourceAnchors(mirror, [{
+        id: 'mirror-inline-cross-node', originalSnippet: 'Same sentence', suggestedSnippet: 'Corrected sentence',
+        explanation: 'Test', type: 'fix'
+    } as any])[0];
+    container.innerHTML = '<p>First scene changed completely.</p><p>Second scene: <em>Same sentence</em>. Second ending.</p>';
+    const accepted = smartReplace(container, suggestion.originalSnippet, suggestion.suggestedSnippet, {
+        allowCrossBlock: true, sourceAnchors: suggestion.sourceAnchors
+    });
+    assert.equal(accepted, true);
+    assert.equal(container.textContent, 'First scene changed completely.Second scene: Corrected sentence. Second ending.');
+});
 test('mirror anchors choose the matching repeated passage by its surrounding context', () => {
     const container = document.createElement('div');
     const mirror = '<p>First scene: Same sentence. First ending.</p><p>Second scene: Same sentence. Second ending.</p>';

@@ -1972,15 +1972,15 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
     const applySuggestion = (s: AIFixSuggestion) => {
 
         const formattingType = /^(formázás|formatálás|formatting|format)$/i.test(String(s.type).trim());
-        const integrityWarning = formattingType && /format-changed-manuscript-words|format-changed-punctuation|format-dropped-image|format-dropped-instruction-marker|protected-placeholder-mismatch/i.test(String(s.validationWarning || ''));
-        if (integrityWarning) {
-            showToast("A formázási javaslat megváltoztatná a kézirat szövegét vagy védett tartalmát; ezt nem lehet elfogadni.", "error");
-            return;
-        }
-        if (formattingType &&
-            String(s.validationWarning || '').startsWith('Nem teljes dokumentum:')) {
-            showToast("Ez csak r?szleges form?z?si el?n?zet; a teljes dokumentum nem fogadhat? el.", "error");
-            return;
+        const validationWarnings = [s.validationWarning, s.independentReviewWarning]
+            .map(value => String(value || '').trim())
+            .filter(Boolean);
+        if (validationWarnings.length > 0) {
+            const warningText = validationWarnings.join('\n');
+            if (!window.confirm(
+                "A rendszer figyelmeztetést adott ehhez a javaslathoz:\n\n" + warningText +
+                "\n\nA javaslat ettől még a te döntésed. Biztosan elfogadod?"
+            )) return;
         }
         if (!contentRef.current) return;
         if (s.type === 'LAYOUT_UPDATE' && s.layoutProps) {
@@ -2090,10 +2090,10 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
             'format',
             { allowFormattingPunctuationChanges: false, allowFormattingWordChanges: false }
         );
-        if (heldReason) {
-            showToast("A félretett formázás tartalmi eltérést tartalmaz (" + heldReason + "); a kézirat védelmében nem fűzhető hozzá.", "error");
-            return false;
-        }
+        if (heldReason && !window.confirm(
+            "A félretett formázási rész ellenőrzési figyelmeztetést kapott: " + heldReason +
+            "\n\nA hozzáfűzés megváltoztathatja a kézirat szövegét. Saját felelősségre hozzáfűzöd a teljes javaslathoz?"
+        )) return false;
         const currentFormat = suggestions[formatIndex];
         const mergedHtml = mergeFormattingChunkIntoDocument(
             currentFormat.suggestedSnippet,
@@ -2135,12 +2135,13 @@ const handleAutoPromptImage = async (adultThemes: string[], customInstruction?: 
             (/^Nem teljes dokumentum:/.test(String(x.validationWarning || '')) ||
              /format-changed-manuscript-words|format-changed-punctuation|format-dropped-image|format-dropped-instruction-marker|protected-placeholder-mismatch/i.test(String(x.validationWarning || '')))
         );
-        if (hasIncompleteFormat) {
-            showToast("A form?z?s nem teljes: legal?bb egy csomag hi?nyzik. A dokumentumot ?gy nem lehet elfogadni.", "error");
-            return;
-        }
         const warned = suggestions.filter(x => x.validationWarning || x.independentReviewWarning);
-        const includeWarned = warned.length === 0 || window.confirm(`${warned.length} javaslat ellenőrzési figyelmeztetéssel vagy bizonytalan független ellenőrzéssel érkezett. Ezeket is elfogadod? (Mégse = csak a figyelmeztetés nélkülieket fogadom el.)`);
+        const includeWarned = warned.length === 0 || window.confirm(
+            String(warned.length) + " javaslat ellenőrzési figyelmeztetéssel érkezett." +
+            (hasIncompleteFormat ? " A formázás nem teljes, legalább egy csomag hiányzik." : "") +
+            " A figyelmeztetett javaslatok elfogadása a kézirat tartalmát vagy szerkezetét is megváltoztathatja.\n\n" +
+            "Elfogadod a figyelmeztetett javaslatokat is? (Mégse = csak a figyelmeztetés nélkülieket fogadom el.)"
+        );
         // One history checkpoint before the batch makes the whole AI acceptance
         // reversible with a single Undo, before the debounced input timer fires.
         pushToHistory(stripSuggestionMarkers(contentRef.current.innerHTML), project.bookSettings);
