@@ -259,6 +259,9 @@ export const needsThinkingSuppression = (modelId: string): boolean => {
     const id = String(modelId || '');
     return isThinkingModelId(id)
         || /(^|[/:_-])qwen3(\.\d+)?([/:_-]|$)/i.test(id)
+        // Gemma 4 E2B/E4B supports an explicit thinking toggle. Treat it as
+        // controllable-thinking even though its model ID has no "thinking" token.
+        || /(^|[/:_-])gemma[-_]?4([/:_.-]|$)/i.test(id)
         || /thinking|reasoning/i.test(id);
 };
 
@@ -290,10 +293,21 @@ export const withLocalNoThink = (messages: ChatMessage[], modelId: string): Chat
  * kapcsolója (LM Studio/Bionic); ahol a sablon nem ismeri, figyelmen
  * kívül marad. Nem gondolkodó modellnél üres objektum.
  */
-export const localThinkingRequestFields = (modelId: string): Record<string, unknown> =>
-    needsThinkingSuppression(modelId)
-        ? { chat_template_kwargs: { enable_thinking: false } }
-        : {};
+export const localThinkingRequestFields = (modelId: string): Record<string, unknown> => {
+    if (!needsThinkingSuppression(modelId)) return {};
+    const isGemma4 = /(^|[/:_-])gemma[-_]?4([/:_.-]|$)/i.test(String(modelId || ''));
+    if (isGemma4) {
+        // Gemma 4 exposes a dedicated enable_thinking template variable. Send
+        // both the OpenAI-compatible reasoning switch and the template kwarg:
+        // local servers differ in which one they honor.
+        return {
+            reasoning_effort: 'off',
+            enable_thinking: false,
+            chat_template_kwargs: { enable_thinking: false },
+        };
+    }
+    return { chat_template_kwargs: { enable_thinking: false } };
+};
 
 /** Helyi generálás abszolút token-plafonja (lassú gép, véges idő). */
 export const LOCAL_MAX_TOKENS_CAP = 8_192;

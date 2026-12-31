@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { t as translate } from '../services/i18n';
+import localforage from 'localforage';
 import { Sparkles, CheckCircle, Trash2, X, Eye, Check } from './Icons';
 import { TOOLTIPS } from './tooltips';
 import { AIFixSuggestion, BookConfiguration } from '../types';
@@ -34,6 +35,21 @@ const readRejectedSuggestions = (projectId: string): any[] => {
     } catch { return []; }
 };
 
+const rejectedDiagnosticArchivePrefix = (projectId: string) =>
+    `sa_rejected_diagnostic_${encodeURIComponent(projectId || 'global')}_`;
+
+const readRejectedDiagnosticArchive = async (projectId: string): Promise<any[]> => {
+    try {
+        const prefix = rejectedDiagnosticArchivePrefix(projectId);
+        const keys = (await localforage.keys()).filter(key => key.startsWith(prefix));
+        const values = await Promise.all(keys.map(key => localforage.getItem<any>(key)));
+        return values.filter(Boolean);
+    } catch (error) {
+        logger.warn(`Sidebar: a tartós AI-diagnosztikai archívum nem olvasható: ${String(error)}`, 'UI');
+        return [];
+    }
+};
+
 const isFormattingSuggestionType = (type: unknown): boolean =>
     /^(formázás|formatálás|formatting|format)$/i.test(String(type || '').trim());
 
@@ -59,26 +75,44 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
     const [showRejected, setShowRejected] = useState(() => readRejectedSuggestions(projectId).length > 0);
 
     useEffect(() => {
-        setRejected(readRejectedSuggestions(projectId));
+        let active = true;
         const refreshRejected = () => {
-            const next = readRejectedSuggestions(projectId);
-            setRejected(next);
-            if (next.length > 0) setShowRejected(true);
+            const localItems = readRejectedSuggestions(projectId);
+            setRejected(localItems);
+            void readRejectedDiagnosticArchive(projectId).then(archivedItems => {
+                if (!active) return;
+                const merged = new Map<string, any>();
+                [...localItems, ...archivedItems].forEach(item => {
+                    if (item?.id) merged.set(String(item.id), item);
+                });
+                const next = [...merged.values()];
+                setRejected(next);
+                if (next.length > 0) setShowRejected(true);
+            });
         };
+        refreshRejected();
         window.addEventListener('sa-rejected-suggestions-updated', refreshRejected);
         window.addEventListener('storage', refreshRejected);
         return () => {
+            active = false;
             window.removeEventListener('sa-rejected-suggestions-updated', refreshRejected);
             window.removeEventListener('storage', refreshRejected);
         };
     }, [projectId]);
 
     const updateRejected = (next: any[]) => {
+        const keepIds = new Set(next.map(item => String(item?.id || '')));
+        const removed = rejected.filter(item => item?.id && !keepIds.has(String(item.id)));
+        removed.forEach(item => {
+            const archiveKey = rejectedDiagnosticArchivePrefix(projectId) + String(item.id);
+            void localforage.removeItem(archiveKey).catch(error =>
+                logger.warn(`Sidebar: diagnosztikai archívum törlése sikertelen: ${String(error)}`, 'UI')
+            );
+        });
         setRejected(next);
         try {
             window.localStorage.setItem(rejectedSuggestionsKey(projectId), JSON.stringify(next));
-            window.dispatchEvent(new CustomEvent('sa-rejected-suggestions-updated'));
-        } catch { /* a lista látható marad a memóriában akkor is, ha a tárhely megtelt */ }
+        } catch { /* IndexedDB is the durable source; the visible list remains in memory. */ }
     };
 
     if (suggestions.length === 0 && rejected.length === 0) return null;
@@ -113,6 +147,7 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
         'format-dropped-image': 'a javaslat kihagyott egy képet',
         'format-dropped-instruction-marker': 'a javaslat kihagyott egy utasításjelölőt',
         'invalid-item': 'a modell eredménye nem értelmezhető javaslatként',
+        'invalid-model-response': 'a modell teljes nyers válasza nem felelt meg a várt JSON-javaslatsémának',
     } as Record<string, string>)[code || ''] || code || 'ismeretlen ok';
     const chunkLabel = (s: AIFixSuggestion) => (s.chunkIndex !== undefined && s.chunkCount)
         ? `${s.chunkIndex + 1}/${s.chunkCount}. csomag` : null;
@@ -391,7 +426,10 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                                     </div>
                                 ) : null}
                                 {!r.originalSnippet && !r.suggestedSnippet && r.rawOutput ? (
-                                    <pre className="text-[9px] whitespace-pre-wrap break-words max-h-40 overflow-y-auto custom-scrollbar">{String(r.rawOutput)}</pre>
+                                    <div>
+                                        <p className="text-[8px] uppercase font-black tracking-wide text-zinc-500 mb-1">A modell teljes nyers válasza</p>
+                                        <pre className="text-[9px] whitespace-pre-wrap break-words max-h-72 overflow-y-auto custom-scrollbar bg-white/70 dark:bg-zinc-900/40 rounded p-2">{String(r.rawOutput)}</pre>
+                                    </div>
                                 ) : null}
                                 {r.explanation ? <p className="text-[9px] text-zinc-500 border-t border-amber-200/70 pt-2">{String(r.explanation)}</p> : null}
                                 {r.modelExplanationOriginal ? (
@@ -402,10 +440,10 @@ export const TextEditorSidebar: React.FC<TextEditorSidebarProps> = ({
                                 ) : null}
                                 <div className="flex flex-wrap gap-3 pt-1">
                                     {!(r.type === 'format' || r.type === 'Formatting' || r.type === 'Formázás' || r.type === 'Formatálás') && <button className="text-[9px] font-black text-blue-600 underline" onClick={() => scrollToSuggestion(r)}>Mutasd a helyét</button>}
-                                    <button className="text-[9px] font-black text-indigo-600 underline" onClick={() => {
+                                    {r.validationWarning !== 'invalid-model-response' && <button className="text-[9px] font-black text-indigo-600 underline" onClick={() => {
                                         const restored = restoreRejectedSuggestion({ ...r, validationWarning: r.validationWarning } as AIFixSuggestion);
                                         if (restored) updateRejected(rejected.filter((x: any) => x.id !== r.id));
-                                    }}>{isFormattingSuggestionType(r.type) ? 'Összefűzés a teljes formázással' : 'Visszaállítás a javaslatok közé'}</button>
+                                    }}>{isFormattingSuggestionType(r.type) ? 'Összefűzés a teljes formázással' : 'Visszaállítás a javaslatok közé'}</button>}
                                     <button
                                         type="button"
                                         className="text-[9px] font-black text-red-600 underline"

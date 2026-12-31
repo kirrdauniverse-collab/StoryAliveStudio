@@ -132,12 +132,13 @@ test('merged formatting suggestion keeps every chunk diagnostic in order', () =>
     );
 });
 
-test('emergency checkpoint strips bulky temporary diagnostics', () => {
+test('emergency checkpoint preserves full diagnostics until explicitly cleared', () => {
     saveRunCheckpoint([suggestion], 1, 1, 'diagnostic-project');
     const loaded = loadRunCheckpoint('diagnostic-project');
     assert.equal(loaded?.suggestions[0].id, suggestion.id);
-    assert.equal('diagnosticExport' in loaded!.suggestions[0], false);
-    assert.equal(JSON.stringify(loaded).includes('FULL_RAW_RESPONSE_TAIL'), false);
+    assert.equal(loaded?.checkpointVersion, 2);
+    assert.equal(loaded?.suggestions[0].diagnosticExport.chunks[0].rawModelResponse, raw);
+    assert.equal(JSON.stringify(loaded).includes('FULL_RAW_RESPONSE_TAIL'), true);
 });
 
 

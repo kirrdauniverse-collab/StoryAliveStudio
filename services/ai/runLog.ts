@@ -21,7 +21,7 @@ const KEY = 'sa_run_log';
 function persist(run: RunRecord): void {
   try {
     const prev: RunRecord[] = JSON.parse(localStorage.getItem(KEY) || '[]');
-    const next = [...prev.filter(r => r.id !== run.id), run].slice(-20);
+    const next = [...prev.filter(r => r.id !== run.id), run];
     localStorage.setItem(KEY, JSON.stringify(next));
   } catch { /* naplóhiba sosem állíthatja meg a munkát */ }
 }
@@ -62,16 +62,10 @@ export function exportRunLogJson(): string {
 /** Project-scoped emergency checkpoint storage. */
 const checkpointKey = (projectId?: string): string => projectId ? 'sa_run_checkpoint_' + encodeURIComponent(projectId) : 'sa_run_checkpoint';
 export function saveRunCheckpoint(suggestions: unknown[], completedCount: number, totalChunks: number, projectId?: string): void {
-  // Temporary diagnostics contain full model responses/manuscript chunks.
-  // Keep them only in the live suggestion/pending-work state, never in this
-  // small localStorage emergency checkpoint where they could exhaust quota.
-  const checkpointSuggestions = suggestions.map(suggestion => {
-    if (!suggestion || typeof suggestion !== 'object') return suggestion;
-    const { diagnosticExport: _diagnosticExport, ...rest } = suggestion as Record<string, unknown>;
-    return rest;
-  });
-  try { localStorage.setItem(checkpointKey(projectId), JSON.stringify({ projectId: projectId || null, suggestions: checkpointSuggestions, completedCount, totalChunks, checkpointVersion: 2, savedAt: Date.now() })); }
-  catch { /* kv?tahiba eset?n a fut?s folytat?dik */ }
+  // Keep the complete author-review payload, including diagnostics, until the
+  // user explicitly clears the related suggestions/checkpoint.
+  try { localStorage.setItem(checkpointKey(projectId), JSON.stringify({ projectId: projectId || null, suggestions, completedCount, totalChunks, checkpointVersion: 2, savedAt: Date.now() })); }
+  catch { /* Storage failure must never interrupt the AI run. */ }
 }
 export function loadRunCheckpoint(projectId?: string): { projectId?: string | null; suggestions: any[]; completedCount: number; totalChunks: number; checkpointVersion?: number; savedAt: number } | null {
   try { const raw = localStorage.getItem(checkpointKey(projectId)); const parsed = raw ? JSON.parse(raw) : null; if (!parsed || (projectId && parsed.projectId !== projectId)) return null; return parsed; }

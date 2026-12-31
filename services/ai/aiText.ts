@@ -3,6 +3,7 @@
 // enum sehol nem volt használatban. Az SDK amúgy is ki van véve a hívási
 // útvonalból (aiBase, 2026-10) — ezzel a bundle-be sem húzódik bele többé.
 import { getPuter } from './puterLoader';
+import localforage from 'localforage';
 import { GeneratedContent, AIFixSuggestion, AIEditSettings, SuggestionDiagnosticChunk } from "../../types.ts";
 import { logger } from '../loggerService';
 import {
@@ -570,7 +571,9 @@ const persistRejectedEditSuggestion = (
     const source = item && typeof item === 'object' ? item : {};
     let rawOutput = '';
     try {
-        rawOutput = typeof item === 'string' ? item : JSON.stringify(item ?? '');
+        rawOutput = typeof source.rawOutput === 'string'
+            ? source.rawOutput
+            : typeof item === 'string' ? item : JSON.stringify(item ?? '');
     } catch { rawOutput = String(item ?? ''); }
     const localizedExplanation = localizeSuggestionExplanation(
         source.explanation,
@@ -586,25 +589,34 @@ const persistRejectedEditSuggestion = (
         explanation: localizedExplanation.text.slice(0, 1200),
         modelExplanationOriginal: localizedExplanation.original?.slice(0, 1200),
         type: safeSuggestionText(source.type, fallbackType).slice(0, 80),
-        rawOutput: rawOutput.slice(0, 5000),
+        rawOutput,
+        diagnosticExport: source.diagnosticExport,
         validationWarning: reason,
         rejectedAt: Date.now(),
         chunkIndex,
         chunkCount
     };
+    const projectScope = encodeURIComponent(projectId || 'global');
+    // IndexedDB is the durable source of truth; localStorage is only the fast
+    // sidebar index. No automatic count/age eviction is applied to diagnostics.
+    void localforage.setItem(`sa_rejected_diagnostic_${projectScope}_${entry.id}`, entry)
+        .then(() => {
+            try { window.dispatchEvent(new window.CustomEvent('sa-rejected-suggestions-updated')); } catch { /* archive is already durable */ }
+        })
+        .catch(error => logger.error(`[AIText] A diagnosztikai archívum mentése nem sikerült: ${String(error)}`, 'AIText'));
     try {
         const storageKey = projectId ? 'sa_rejected_suggestions_' + encodeURIComponent(projectId) : 'sa_rejected_suggestions';
         const previousRaw = window.localStorage.getItem(storageKey) || '[]';
         const parsed = JSON.parse(previousRaw);
         const previous = Array.isArray(parsed) ? parsed : [];
-        // Keep the browser storage bounded while retaining full 15k formatting chunks.
-        window.localStorage.setItem(storageKey, JSON.stringify([...previous, entry].slice(-50)));
-        window.dispatchEvent(new CustomEvent('sa-rejected-suggestions-updated'));
-        return true;
+        // Author-owned review history is never silently evicted. The user deletes
+        // rejected candidates explicitly from the review panel.
+        window.localStorage.setItem(storageKey, JSON.stringify([...previous, entry]));
     } catch (error) {
-        logger.warn(`[AIText] A kiszűrt javaslat nem menthető a böngészőtárba: ${String(error)}`, "AIText");
-        return false;
+        logger.warn(`[AIText] A gyors diagnosztikai lista nem menthető, az IndexedDB-archívum megőrzi: ${String(error)}`, "AIText");
     }
+    try { window.dispatchEvent(new window.CustomEvent('sa-rejected-suggestions-updated')); } catch { /* the durable IndexedDB write is independent of UI events */ }
+    return true;
 };
 
 export const getAIEditSuggestions = async (
@@ -1677,13 +1689,13 @@ ${providerSpecificOutputRules}
                                 return '';
                             };
                             const suggested = pick(
-                                'suggestedSnippet', 'suggestedText', 'suggestedHtml', 'suggested',
+                                'suggestedSnippet', 'suggestedText', 'suggestedHtml', 'suggested_html', 'suggestedHTML', 'suggested',
                                 'formattedHtml', 'formattedHTML', 'formatted_html', 'formattedText',
-                                'formatted_content', 'newHtml', 'newHTML', 'replacement',
+                                'formatted_content', 'formatted_output', 'formattedOutput', 'formatted_result', 'formattedResult', 'formatted_manuscript', 'formattedManuscript', 'newHtml', 'newHTML', 'replacement',
                                 'resultHtml', 'result', 'html', 'output', 'content'
                             );
                             if (!suggested) return [];
-                            const original = pick('originalSnippet', 'originalText', 'original', 'sourceText', 'source', 'inputText', 'input') || chunk;
+                            const original = pick('originalSnippet', 'originalText', 'original_quote', 'originalQuote', 'source_quote', 'sourceQuote', 'original', 'sourceText', 'source', 'inputText', 'input') || chunk;
                             const explanation = pick('explanation', 'reason', 'description') || 'A formázási eredmény normalizálva; ellenőrzés alatt.';
                             return [{ originalSnippet: original, suggestedSnippet: suggested, explanation }];
                         });
@@ -1695,6 +1707,28 @@ ${providerSpecificOutputRules}
                     if (inspectedResponse.status === 'invalid' || !hasEditSuggestionPayload(inspectedResponse.value)) {
                         const rawPreview = String(rawModelResponse || '');
                         logger.error(`[AIText] JSON-helyreállítás sikertelen | Feladat: ${mode} | Modell: ${modelId} | Provider: ${providerId} | Csomag: ${globalIdx + 1}/${finalChunks.length} | Válaszhossz: ${rawPreview.length} karakter | finish_reason: ${modelFinishReason || 'nincs adat'} | Kezdet: ${rawPreview.slice(0, 100).replace(/\s+/g, ' ')} | Vég: ${rawPreview.slice(-100).replace(/\s+/g, ' ')}`, 'AIText');
+                        // Keep malformed model output visible and durable for author review.
+                        const failedDiagnosticChunk: SuggestionDiagnosticChunk = {
+                            chunkIndex: globalIdx,
+                            chunkCount: finalChunks.length,
+                            mode,
+                            providerId,
+                            modelId,
+                            capturedAt: new Date().toISOString(),
+                            sourceChunk: chunk,
+                            rawModelResponse: rawPreview,
+                            parsedModelResponse: inspectedResponse.value ?? null,
+                        };
+                        if (persistRejectedEditSuggestion({
+                            originalSnippet: '',
+                            suggestedSnippet: '',
+                            explanation: 'A modell válasza nem felelt meg a szerkesztési JSON-sémának. A teljes nyers válasz megőrizve.',
+                            type: mode,
+                            rawOutput: rawPreview,
+                            diagnosticExport: { version: 1, temporary: true, chunks: [failedDiagnosticChunk] },
+                        }, 'invalid-model-response', globalIdx, finalChunks.length, mode, projectId)) {
+                            totalRejectedSuggestions++;
+                        }
                         throw createInvalidJsonResponseError(providerId, modelId,
                             `Csomag: ${chunk.length} karakter; modellválasz: ${rawPreview.length} karakter; finish_reason: ${modelFinishReason || 'nincs adat'}. A JSON-helyreállítás nem talált biztonságosan használható szerkesztési javaslatot.`);
                     }

@@ -209,6 +209,10 @@ test('needsThinkingSuppression: thinking és Qwen3 család igen, sima nem', () =
     assert.equal(needsThinkingSuppression('qwen/qwen3.5-4b'), true);
     assert.equal(needsThinkingSuppression('qwen3-4b'), true);
     assert.equal(needsThinkingSuppression('ggml-org/qwen3.5-4b'), true);
+    assert.equal(needsThinkingSuppression('google/gemma-4-e4b'), true);
+    assert.equal(needsThinkingSuppression('local:google/gemma-4-e4b'), true);
+    assert.equal(needsThinkingSuppression('gemma-4-e2b-it'), true);
+    assert.equal(needsThinkingSuppression('gemma-3-4b-it'), false);
     assert.equal(needsThinkingSuppression('llama-3-8b-lexi-uncensored'), false);
     assert.equal(needsThinkingSuppression('mistral-catmacaroni-slerp-uncensored-7b'), false);
     assert.equal(needsThinkingSuppression('taltos-27b'), false);
@@ -226,12 +230,21 @@ test('withLocalNoThink: gondolkodó modellnél utasítás, egyébként változat
     );
     assert.ok(sys[0].content.startsWith('Író vagy.'));
     assert.ok(sys[0].content.includes('/no_think'));
+    const gemma4 = withLocalNoThink(msgs, 'google/gemma-4-e4b');
+    assert.equal(gemma4[0].role, 'system');
+    assert.ok(gemma4[0].content.includes('/no_think'));
+    assert.equal(gemma4[1].content, 'OK?');
     const plain = withLocalNoThink(msgs, 'llama-3-8b');
     assert.deepEqual(plain, msgs);
 });
 
 test('localThinkingRequestFields + resolveLocalMaxTokens: plafon és kapcsoló', () => {
     assert.deepEqual(localThinkingRequestFields('qwen3-4b'), { chat_template_kwargs: { enable_thinking: false } });
+    assert.deepEqual(localThinkingRequestFields('google/gemma-4-e4b'), {
+        reasoning_effort: 'off',
+        enable_thinking: false,
+        chat_template_kwargs: { enable_thinking: false },
+    });
     assert.deepEqual(localThinkingRequestFields('llama-3-8b'), {});
     assert.equal(resolveLocalMaxTokens(16_384), LOCAL_MAX_TOKENS_CAP);
     assert.equal(resolveLocalMaxTokens(undefined), 4_096);

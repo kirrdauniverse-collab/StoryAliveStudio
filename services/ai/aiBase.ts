@@ -1486,13 +1486,25 @@ export async function getAIResponse(
             const defaultLocalTimeoutSec = /thinking|reasoning|heretic/i.test(cleanModel) ? 900 : 300;
             const localResponseTimeoutSec = (settings.localLLMResponseTimeout && settings.localLLMResponseTimeout >= 30)
                 ? settings.localLLMResponseTimeout : defaultLocalTimeoutSec;
+            const isGemma4Local = /(^|[/:_-])gemma[-_]?4([/:_.-]|$)/i.test(cleanModel);
+            // Gemma 4 E4B formatting needs deterministic output and more room for
+            // complete HTML. Respect explicit task values; when only the untouched
+            // application defaults are present, use the local Gemma-specific defaults.
+            const localTemperature = isGemma4Local && settings.temperature === 0.7
+                ? 0.3 : (settings.temperature ?? 0.7);
+            const localMaxTokens = isGemma4Local && settings.maxTokens === 4096
+                ? 8192 : (settings.maxTokens ?? 4096);
+            const effectiveLocalTemperature = isGemma4Local && settings.temperature === 0.7 && (temperature === undefined || temperature === 0.7)
+                ? 0.3 : (temperature ?? localTemperature);
+            const effectiveLocalMaxTokens = isGemma4Local && settings.maxTokens === 4096 && (maxTokens === undefined || maxTokens === 4096)
+                ? 8192 : (maxTokens ?? localMaxTokens);
 
             const result = await callLocalLLM({
                 baseUrl,
                 model: cleanModel,
                 messages,
-                temperature: temperature ?? settings.temperature ?? 0.7,
-                maxTokens: maxTokens ?? settings.maxTokens ?? 4096,
+                temperature: effectiveLocalTemperature,
+                maxTokens: effectiveLocalMaxTokens,
                 signal, // csak Stop — időkorlát nélkül
                 timeoutMs: localResponseTimeoutSec * 1000
             });

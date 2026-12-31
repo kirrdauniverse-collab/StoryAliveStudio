@@ -830,12 +830,12 @@ export const extractJson = (text: string): any[] => {
     if (candidates.length > 0) {
         const payloadScore = (items: any[]) => items.reduce((score, item) => {
             if (!item || typeof item !== 'object' || Array.isArray(item)) return score;
-            const hasOriginal = ['originalSnippet', 'originalText', 'original', 'sourceText', 'source', 'inputText', 'input']
+            const hasOriginal = ['originalSnippet', 'originalText', 'original_quote', 'originalQuote', 'source_quote', 'sourceQuote', 'original', 'sourceText', 'source', 'inputText', 'input']
                 .some(key => typeof item[key] === 'string');
             const suggestedKeys = [
-                'suggestedSnippet', 'suggestedText', 'suggestedHtml', 'suggested',
+                'suggestedSnippet', 'suggestedText', 'suggestedHtml', 'suggested_html', 'suggestedHTML', 'suggested',
                 'formattedHtml', 'formattedHTML', 'formatted_html', 'formattedText',
-                'formatted_content', 'newHtml', 'newHTML', 'replacement',
+                'formatted_content', 'formatted_output', 'formattedOutput', 'formatted_result', 'formattedResult', 'formatted_manuscript', 'formattedManuscript', 'newHtml', 'newHTML', 'replacement',
                 'resultHtml', 'result', 'html', 'output', 'content'
             ];
             const hasSuggested = suggestedKeys.some(key => typeof item[key] === 'string' && item[key].trim().length > 0);
