@@ -241,7 +241,7 @@ test('withLocalNoThink: gondolkodó modellnél utasítás, egyébként változat
 test('localThinkingRequestFields + resolveLocalMaxTokens: plafon és kapcsoló', () => {
     assert.deepEqual(localThinkingRequestFields('qwen3-4b'), { chat_template_kwargs: { enable_thinking: false } });
     assert.deepEqual(localThinkingRequestFields('google/gemma-4-e4b'), {
-        reasoning_effort: 'off',
+        reasoning_effort: 'none',
         enable_thinking: false,
         chat_template_kwargs: { enable_thinking: false },
     });

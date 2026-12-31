@@ -301,7 +301,7 @@ export const localThinkingRequestFields = (modelId: string): Record<string, unkn
         // both the OpenAI-compatible reasoning switch and the template kwarg:
         // local servers differ in which one they honor.
         return {
-            reasoning_effort: 'off',
+            reasoning_effort: 'none',
             enable_thinking: false,
             chat_template_kwargs: { enable_thinking: false },
         };
